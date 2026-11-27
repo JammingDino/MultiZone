@@ -141,18 +141,18 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           title={open ? "Hide the steps" : "Show every step"}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left"
         >
           <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="max-w-[14rem] shrink-0 truncate font-medium text-[var(--color-text)]">{plan.title || "Plan"}</span>
+          <span className="min-w-[3rem] max-w-[14rem] truncate font-medium text-[var(--color-text)]">{plan.title || "Plan"}</span>
           <span
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+            className={`min-w-0 truncate rounded px-1.5 py-0.5 text-[10px] ${
               draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
             }`}
           >
             {status}
           </span>
-          <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">
+          <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline">
             {draft ? `${steps.length} steps` : `${done}/${steps.length}`}
           </span>
           {!draft && (
@@ -164,7 +164,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             </span>
           )}
           {current && !open && (
-            <span className="min-w-0 truncate text-[var(--color-text-muted)]">
+            <span className="hidden min-w-0 truncate text-[var(--color-text-muted)] sm:inline">
               {draft ? "1. " : "Now: "}
               {draft ? steps[0]?.step : current.step}
             </span>
@@ -177,8 +177,9 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 onClick={() => setOpen(true)}
                 className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
                 title="Reorder, edit or remove steps"
+                aria-label="Edit the plan"
               >
-                <Pencil size={11} /> Edit
+                <Pencil size={11} /> <span className="hidden sm:inline">Edit</span>
               </button>
               <button
                 onClick={() => act(() => approveAndRun(chatId, plan, null, false), "Couldn't approve the plan")}
@@ -195,9 +196,10 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 onClick={() => act(() => requestPlanStop(chatId, plan.id), "Couldn't ask the run to stop")}
                 disabled={busy}
                 title="Let the step in hand finish, then stop"
+                aria-label="Stop after step"
                 className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
               >
-                <Square size={10} /> Stop after step
+                <Square size={10} /> <span className="hidden sm:inline">Stop after step</span>
               </button>
             )
           )}
