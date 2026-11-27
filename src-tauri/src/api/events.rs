@@ -39,8 +39,9 @@ use super::ApiState;
 /// The events a remote window needs to behave like a local one.
 ///
 /// Deliberately a list rather than a wildcard. Everything here is a *fact about
-/// the app* that a second window should know; what is left out is anything that
-/// asks the window to do something only a window can do.
+/// the app* that a second window should know, plus the layout requests any
+/// window can carry out; what is left out is anything that asks the window to
+/// do something only the desktop window can do (read a PDF, open a path).
 pub const FORWARDED: &[&str] = &[
     // The turn itself: tokens, tool calls, approval prompts.
     "stream",
@@ -63,6 +64,15 @@ pub const FORWARDED: &[&str] = &[
     "app-data-changed",
     // A device paired or was revoked.
     "devices-changed",
+    // Files under a granted folder, MCP servers' status, scheduled runs.
+    "files-changed",
+    "mcp-status-changed",
+    "schedules-changed",
+    // Layout asked for over the API or by a model (0.21.0). A browser tab is
+    // the app's only window when it opens in the browser, so agent control of
+    // the layout has to reach it; a phone applies them to its one pane (0.22).
+    "show-tab",
+    "layout-set",
 ];
 
 /// How many events a slow client may fall behind before it is told it has.
@@ -190,6 +200,12 @@ mod tests {
 
     /// The turn itself is the one that must never be left out — it is the whole
     /// reason a remote window is worth having.
+    /// Everything an agent can do to the layout reaches a browser window too.
+    #[test]
+    fn layout_requests_are_forwarded() {
+        assert!(FORWARDED.contains(&"show-tab") && FORWARDED.contains(&"layout-set"));
+    }
+
     #[test]
     fn the_stream_event_is_forwarded() {
         assert!(FORWARDED.contains(&"stream"));
