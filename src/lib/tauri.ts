@@ -59,6 +59,7 @@ import type {
   Memory,
   Plan,
   PlanStep,
+  PlanEntry,
   SessionEvent,
   Message,
   PendingMode,
@@ -164,6 +165,8 @@ export const deleteContextPin = (chatId: string, pinId: string) =>
 // Plan mode & plans (0.12.0)
 export const setChatPlanMode = (chatId: string, on: boolean) =>
   invoke<void>("set_chat_plan_mode", { chatId, on });
+export const setChatPlanEntry = (chatId: string, entry: PlanEntry | null) =>
+  invoke<void>("set_chat_plan_entry", { chatId, entry });
 export const listPlans = (chatId: string) =>
   invoke<Plan[]>("list_plans", { chatId });
 export const pendingPlan = (chatId: string) =>

@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { GraduationCap, MessageSquare, PanelLeft, Plus, Repeat, Settings } from "lucide-react";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
-import { SectionBody, TABS as SECTIONS, usePlanFocus } from "@/components/Workspace/WorkspacePanel";
+import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { useApp } from "@/store/app";
@@ -142,7 +142,6 @@ export function Tiles({ renderTab, renderBar }: {
   narrowRef.current = narrow;
   const activeChatId = useApp((s) => s.activeChatId);
   // The phone's drawer runs its own (WorkspacePanel).
-  usePlanFocus(narrow ? null : activeChatId);
   const [ws, setWs] = useState<WorkspaceHandle | null>(null);
   const host = useRef<HTMLDivElement>(null);
   // The layout the tiles last reported, so it is not handed straight back.

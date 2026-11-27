@@ -92,6 +92,9 @@ export interface Chat {
    * plan (or the user) turns it off.
    */
   planMode: boolean;
+  /** This chat's own `planEntry` (0.22.1), or null/absent to inherit the
+   *  project's and then Settings → Runs → Plan mode. */
+  planEntry?: PlanEntry | null;
   /**
    * This session's own spend ceiling in billed tokens (0.14.4), or null to use
    * the global default from Settings.
@@ -271,6 +274,9 @@ export interface Plan {
   createdAt: number;
   updatedAt: number;
   approvedAt: number | null;
+  /** "message" when the user's reply ("looks good, go ahead") approved it
+   *  (0.22.1); null for the button or the API route. */
+  approvedVia?: string | null;
 }
 
 /**
@@ -1408,6 +1414,12 @@ export interface AppSettings {
    */
   planEntry: "auto" | "ask" | "manual";
   /**
+   * A short reply such as "looks good, go ahead" to a waiting plan approves
+   * it (0.22.1). Anything longer, or with words beyond the approval, goes to
+   * the model as feedback.
+   */
+  planApproveByMessage: boolean;
+  /**
    * Tokens of repository map injected at session start (0.14.5), or 0 for none.
    *
    * The map is every source file's definitions, ranked by a PageRank over which
@@ -1632,6 +1644,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   planOfferFull: true,
   promptSections: {},
   planEntry: "ask",
+  planApproveByMessage: true,
   repoMapTokens: 1000,
   checkpointMaxMb: 512,
   visionOverrides: {},

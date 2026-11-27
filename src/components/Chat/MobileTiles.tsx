@@ -3,7 +3,6 @@ import { GraduationCap, Menu, MessageSquare, Plus, Repeat, X } from "lucide-reac
 import { useApp } from "@/store/app";
 import { HOME_TAB, activate, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
 import { phonePane } from "@/lib/mobileLayout";
-import { usePlanFocus } from "@/components/Workspace/WorkspacePanel";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { nameOf } from "./Tiles";
@@ -26,7 +25,6 @@ export function MobileTiles({ renderTab, renderBar }: {
   const openChats = useApp((s) => s.setSidebarOpen);
   // A filed plan brings the workspace drawer out, as it brings the Plan pane
   // forward on a wide window.
-  usePlanFocus(useApp((s) => s.activeChatId));
   const { tabs, active } = phonePane(layout);
   const bar = renderBar(active);
 

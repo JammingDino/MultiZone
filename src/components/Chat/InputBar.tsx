@@ -132,6 +132,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const audioOverrides = useApp((s) => s.appSettings.audioOverrides);
   const videoOverrides = useApp((s) => s.appSettings.videoOverrides);
   const planMode = !!chats.find((c) => c.id === chatId)?.planMode;
+  const planWaiting = useApp((s) => !!s.pendingPlanByChat[chatId]);
+  const approveByReply = useApp((s) => s.appSettings.planApproveByMessage);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
   const togglePlanMode = () =>
     setChatPlanMode(chatId, !planMode).catch(reportError("Couldn't switch plan mode"));
@@ -690,7 +692,13 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             ref={taRef}
             rows={1}
             placeholder={
-              disabled ? "Configure a zone for this chat first" : "Send a message…"
+              disabled
+                ? "Configure a zone for this chat first"
+                : planWaiting
+                  ? approveByReply
+                    ? "Say “go ahead” to approve the plan, or what to change…"
+                    : "Say what to change in the plan…"
+                  : "Send a message…"
             }
             className={`relative block w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm leading-relaxed outline-none ${
               tokens.textClass
