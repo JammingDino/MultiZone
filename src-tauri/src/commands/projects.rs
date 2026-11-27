@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::db::models::{Project, Tag};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -177,7 +177,7 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
         None => None,
     };
     let is_new = old.is_none();
-    let id = input.id.clone().unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(input.id.clone());
 
     // Absent keeps the old name; blank is an error, not "keep".
     let name = match (input.name.as_deref().map(str::trim), &old) {
@@ -502,7 +502,7 @@ pub struct TagInput {
 
 #[tauri::command]
 pub async fn upsert_tag(state: State<'_, AppState>, tag: TagInput) -> AppResult<Tag> {
-    let id = tag.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(tag.id);
     let now = now_ts();
     sqlx::query(
         "INSERT INTO tags (id, name, color, context_snippet, created_at, updated_at)

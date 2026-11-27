@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::db::models::Zone;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -48,7 +48,7 @@ pub struct ZoneInput {
 
 #[tauri::command]
 pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResult<Zone> {
-    let id = zone.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(zone.id);
     let now = now_ts();
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());

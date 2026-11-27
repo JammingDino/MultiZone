@@ -38,3 +38,23 @@ pub fn now_ts() -> i64 {
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
+
+/// The id an upsert saves under: the caller's, or a new one when it sent none.
+/// A blank id counts as none: an API caller sending `"id": ""` means "new",
+/// and storing it verbatim made a row no route can address.
+pub fn id_or_new(id: Option<String>) -> String {
+    id.filter(|s| !s.trim().is_empty()).unwrap_or_else(new_id)
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::id_or_new;
+
+    #[test]
+    fn a_blank_id_means_a_new_row() {
+        assert_eq!(id_or_new(Some("abc".into())), "abc");
+        for blank in [None, Some(String::new()), Some("  ".into())] {
+            assert_eq!(id_or_new(blank).len(), 36);
+        }
+    }
+}

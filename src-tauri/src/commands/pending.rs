@@ -29,7 +29,6 @@ use std::sync::{Mutex, OnceLock};
 use tauri::State;
 
 use crate::commands::messages::InputPart;
-use crate::commands::new_id;
 use crate::error::AppResult;
 use crate::state::AppState;
 
@@ -61,7 +60,7 @@ fn queues() -> &'static Mutex<HashMap<String, Vec<Pending>>> {
 
 /// Add a message to a chat's queue. Returns its id.
 pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode) -> String {
-    let id = id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(id);
     let mut map = queues().lock().unwrap();
     map.entry(chat_id.to_string())
         .or_default()
@@ -154,6 +153,7 @@ pub async fn cancel_pending_message(chat_id: String, message_id: String) -> AppR
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::new_id;
 
     #[test]
     fn steers_drain_first_and_next_messages_survive() {

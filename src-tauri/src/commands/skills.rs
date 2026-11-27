@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::db::models::Skill;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -74,7 +74,7 @@ pub struct SkillInput {
 
 #[tauri::command]
 pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppResult<Skill> {
-    let id = skill.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(skill.id);
     let now = now_ts();
     let content = skill.content.unwrap_or_default();
     let enabled = skill.enabled.unwrap_or(true);

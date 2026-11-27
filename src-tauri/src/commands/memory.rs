@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::db::models::Memory;
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -32,7 +32,7 @@ pub struct MemoryInput {
 /// `save_memory` handler instead (which also enforces the per-scope size cap).
 #[tauri::command]
 pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> AppResult<Memory> {
-    let id = memory.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(memory.id);
     let now = now_ts();
     let scope_id = match memory.scope.as_str() {
         "global" => None,

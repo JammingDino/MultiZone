@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::db::models::Provider;
 use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
@@ -31,7 +31,7 @@ pub async fn upsert_provider(
     state: State<'_, AppState>,
     provider: ProviderInput,
 ) -> AppResult<Provider> {
-    let id = provider.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(provider.id);
     let now = now_ts();
 
     sqlx::query(

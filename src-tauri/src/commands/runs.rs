@@ -1,6 +1,6 @@
 //! Saved parameterised runs (0.15.4) — CRUD, and turning one into a prompt.
 
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
 use crate::runs::{self, RunParam, SavedRun};
 use crate::state::AppState;
@@ -41,7 +41,7 @@ pub async fn upsert_saved_run(
     if name.is_empty() {
         return Err(AppError::Invalid("a saved run needs a name".into()));
     }
-    let id = run.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(run.id);
     let now = now_ts();
     let params = serde_json::to_string(&run.params).unwrap_or_else(|_| "[]".into());
 

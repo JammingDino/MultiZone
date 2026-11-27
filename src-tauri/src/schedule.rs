@@ -11,7 +11,7 @@
 //! wants one sweep, not three.
 
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
-use crate::commands::{new_id, now_ts};
+use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
@@ -151,7 +151,7 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
         _ => return Err(bad("repeat must be once, interval, daily or weekly")),
     };
     let name = if name.is_empty() { prompt.chars().take(40).collect() } else { name };
-    let id = input.id.clone().unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(input.id.clone());
     let ts = now_ts();
     sqlx::query(
         "INSERT INTO scheduled_runs (id, name, prompt, target, chat_id, zone_id, project_id, watch_chat_id,

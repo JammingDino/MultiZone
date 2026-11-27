@@ -68,7 +68,7 @@ pub async fn upsert_mcp_server(
     state: State<'_, AppState>,
     server: McpServerInput,
 ) -> AppResult<McpServer> {
-    let id = server.id.unwrap_or_else(new_id);
+    let id = crate::commands::id_or_new(server.id);
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
     sqlx::query(
