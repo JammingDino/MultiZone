@@ -162,7 +162,7 @@ pub struct Policy {
     /// Whether the model may enter plan mode by itself. Decided here rather
     /// than by the State category so "Ask first" holds even where the user
     /// auto-approves everything else.
-    plan_entry: crate::plans::PlanEntry,
+    pub(crate) plan_entry: crate::plans::PlanEntry,
 }
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's

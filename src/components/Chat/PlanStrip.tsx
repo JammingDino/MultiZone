@@ -1,0 +1,337 @@
+import { useMemo, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CircleDot,
+  ClipboardList,
+  Maximize2,
+  Minus,
+  Pencil,
+  Plus,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import type { Plan, PlanStep } from "@/lib/types";
+import { parsePlanSteps } from "@/lib/types";
+import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
+import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
+import { reportError } from "@/lib/reportError";
+import { RiskChip } from "./PlanReview";
+
+/** Approve a waiting plan and start the run — the button's path, shared with
+ *  the Plan panel. The approval turn is a system line, not words in the
+ *  user's mouth (see `systemTurn.ts`). */
+export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[] | null, edited: boolean) {
+  await useApp.getState().approvePlan(chatId, plan.id, steps, edited || plan.editedByUser);
+  await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
+}
+
+/** The plan the strip shows: the one waiting on the user, else this chat's
+ *  own plan that is running or stopped. A finished plan leaves the strip. */
+export function stripPlan(pending: Plan | null, tree: Plan[] | undefined, chatId: string): Plan | null {
+  if (pending) return pending;
+  const live = (tree ?? []).filter(
+    (p) => p.chatId === chatId && !p.parentPlanId && ["approved", "executing", "stopped"].includes(p.status),
+  );
+  return live.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
+}
+
+/**
+ * The plan, pinned above the composer (0.22.1, reviews R and T).
+ *
+ * One line while it is out of the way — title, progress, the step in hand —
+ * and the whole list when opened, with the controls a plan needs: approve,
+ * edit, reorder, strike, stop after this step. It never takes the composer's
+ * place: typing a reply is a first-class answer to a plan ("looks good, go
+ * ahead" approves it; anything else goes to the model as feedback), so the
+ * strip says which of the two a reply turned out to be.
+ *
+ * Edits save as they are made (`POST /api/plans/:id/steps`), so whichever way
+ * the plan is then approved — this button, the Plan panel, a reply, the API —
+ * it is the edited plan that runs. The Plan panel keeps the paged, full-detail
+ * review for a plan whose steps carry real specifications.
+ */
+export function PlanStrip({ chatId }: { chatId: string }) {
+  const pending = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
+  const tree = useApp((s) => s.planTreeByChat[chatId]);
+  const plan = stripPlan(pending, tree, chatId);
+  const messages = useApp((s) => s.messagesByChat[chatId]);
+  const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const byMessage = useApp((s) => s.appSettings.planApproveByMessage);
+  const setPlanSteps = useApp((s) => s.setPlanSteps);
+  const rejectPlan = useApp((s) => s.rejectPlan);
+  const requestPlanStop = useApp((s) => s.requestPlanStop);
+  const focusWorkspace = useApp((s) => s.focusWorkspace);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const steps = useMemo(() => (plan ? parsePlanSteps(plan) : []), [plan]);
+
+  // A reply to a waiting plan that did not approve it went to the model as
+  // feedback; say so, so "why didn't it start?" has its answer on screen.
+  const lastUserAt = useMemo(() => {
+    const users = (messages ?? []).filter((m) => m.role === "user" && !m.zoneId);
+    return users.at(-1)?.createdAt ?? 0;
+  }, [messages]);
+
+  if (!plan) return null;
+  const draft = plan.status === "draft";
+  const done = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
+  const feedback = draft && lastUserAt > plan.createdAt;
+
+  const status = draft
+    ? feedback
+      ? streaming
+        ? "Revising from your reply"
+        : "Your reply went to the agent as feedback"
+      : "Waiting for you"
+    : plan.stopRequested
+      ? "Stopping after this step"
+      : plan.status === "stopped"
+        ? "Stopped"
+        : plan.approvedVia === "message"
+          ? "Approved from your message"
+          : plan.status === "approved"
+            ? "Approved"
+            : "Running";
+
+  const save = (next: PlanStep[]) =>
+    setPlanSteps(chatId, plan.id, next).catch(reportError("Couldn't change the plan"));
+  // Only a step not yet started is the user's to change mid-run; a draft's
+  // steps are all pending.
+  const editable = (s: PlanStep) => s.status === "pending";
+  function move(i: number, d: number) {
+    const j = i + d;
+    if (j < 0 || j >= steps.length || !editable(steps[i]) || !editable(steps[j])) return;
+    const next = [...steps];
+    [next[i], next[j]] = [next[j], next[i]];
+    void save(next);
+  }
+  function add() {
+    const id = `new-${Date.now()}`;
+    void save([...steps, { id, step: "New step", files: [], risk: "low", status: "pending" }]);
+    setEditing(id);
+    setOpen(true);
+  }
+  async function act(f: () => Promise<void>, what: string) {
+    setBusy(true);
+    try {
+      await f();
+    } catch (e) {
+      reportError(what)(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      data-plan-strip
+      className="mx-auto mb-2 max-w-3xl overflow-hidden rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] text-xs"
+    >
+      <div className="flex items-center gap-2 px-2.5 py-1.5">
+        <button
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          title={open ? "Hide the steps" : "Show every step"}
+          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left"
+        >
+          <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
+          <span className="min-w-[3rem] max-w-[14rem] truncate font-medium text-[var(--color-text)]">{plan.title || "Plan"}</span>
+          <span
+            className={`min-w-0 truncate rounded px-1.5 py-0.5 text-[10px] ${
+              draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
+            }`}
+          >
+            {status}
+          </span>
+          <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline">
+            {draft ? `${steps.length} steps` : `${done}/${steps.length}`}
+          </span>
+          {!draft && (
+            <span className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-[var(--color-border)]">
+              <span
+                className="block h-full rounded-full bg-[var(--color-accent)] transition-[width]"
+                style={{ width: `${steps.length ? (done / steps.length) * 100 : 0}%` }}
+              />
+            </span>
+          )}
+          {current && !open && (
+            <span className="hidden min-w-0 truncate text-[var(--color-text-muted)] sm:inline">
+              {draft ? "1. " : "Now: "}
+              {draft ? steps[0]?.step : current.step}
+            </span>
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {draft ? (
+            <>
+              <button
+                onClick={() => setOpen(true)}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
+                title="Reorder, edit or remove steps"
+                aria-label="Edit the plan"
+              >
+                <Pencil size={11} /> <span className="hidden sm:inline">Edit</span>
+              </button>
+              <button
+                onClick={() => act(() => approveAndRun(chatId, plan, null, false), "Couldn't approve the plan")}
+                disabled={busy || streaming || steps.length === 0}
+                className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium ${PRIMARY_ACTION}`}
+              >
+                <Check size={11} /> Approve
+              </button>
+            </>
+          ) : (
+            ["approved", "executing"].includes(plan.status) &&
+            !plan.stopRequested && (
+              <button
+                onClick={() => act(() => requestPlanStop(chatId, plan.id), "Couldn't ask the run to stop")}
+                disabled={busy}
+                title="Let the step in hand finish, then stop"
+                aria-label="Stop after step"
+                className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
+              >
+                <Square size={10} /> <span className="hidden sm:inline">Stop after step</span>
+              </button>
+            )
+          )}
+          <button
+            onClick={() => setOpen(!open)}
+            aria-label={open ? "Collapse the plan" : "Expand the plan"}
+            className={`rounded p-1 ${CHROME_QUIET}`}
+          >
+            {open ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div className="border-t border-[var(--color-border)]">
+          <ol className="max-h-[min(40vh,420px)] overflow-y-auto overscroll-contain px-2.5 py-1.5">
+            {steps.map((s, i) => (
+              <li key={s.id} className="group flex items-center gap-2 rounded px-1 py-0.5 hover:bg-[var(--color-panel-hover)]">
+                <StepIcon status={s.status} index={i} />
+                {editing === s.id ? (
+                  <input
+                    autoFocus
+                    defaultValue={s.step}
+                    aria-label={`Step ${i + 1}`}
+                    onBlur={(e) => {
+                      const text = e.target.value.trim();
+                      setEditing(null);
+                      if (text && text !== s.step) void save(steps.map((x) => (x.id === s.id ? { ...x, step: text } : x)));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                      if (e.key === "Escape") setEditing(null);
+                    }}
+                    className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]"
+                  />
+                ) : (
+                  <span
+                    title={s.intent ?? undefined}
+                    className={`min-w-0 flex-1 truncate ${
+                      s.status === "done" || s.status === "skipped"
+                        ? "text-[var(--color-text-muted)] line-through"
+                        : s.status === "in_progress"
+                          ? "font-medium text-[var(--color-text)]"
+                          : "text-[var(--color-text)]"
+                    }`}
+                  >
+                    {s.step}
+                  </span>
+                )}
+                <RiskChip risk={s.risk} />
+                {editable(s) && editing !== s.id && (
+                  <span className="flex shrink-0 items-center opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
+                    <Icon label={`Move step ${i + 1} up`} onClick={() => move(i, -1)} disabled={i === 0 || !editable(steps[i - 1])}>
+                      <ArrowUp size={11} />
+                    </Icon>
+                    <Icon label={`Move step ${i + 1} down`} onClick={() => move(i, 1)} disabled={i === steps.length - 1}>
+                      <ArrowDown size={11} />
+                    </Icon>
+                    <Icon label={`Edit step ${i + 1}`} onClick={() => setEditing(s.id)}>
+                      <Pencil size={11} />
+                    </Icon>
+                    <Icon label={`Remove step ${i + 1}`} onClick={() => void save(steps.filter((x) => x.id !== s.id))}>
+                      <Trash2 size={11} />
+                    </Icon>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-border)] px-2.5 py-1.5">
+            <button onClick={add} className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}>
+              <Plus size={11} /> Add step
+            </button>
+            <button
+              onClick={() => focusWorkspace("plan")}
+              title="Every step's detail, one at a time, in the Plan panel"
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
+            >
+              <Maximize2 size={10} /> Full detail
+            </button>
+            {draft && (
+              <button
+                onClick={() => act(() => rejectPlan(chatId, plan.id), "Couldn't turn the plan down")}
+                disabled={busy}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
+              >
+                <X size={11} /> Keep planning
+              </button>
+            )}
+            <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">
+              {draft
+                ? byMessage
+                  ? "Or reply: “go ahead” approves, anything else is feedback."
+                  : "Or reply with what to change."
+                : "Edits reach the run at its next step."}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StepIcon({ status, index }: { status: PlanStep["status"]; index: number }) {
+  const cls = "h-3.5 w-3.5 shrink-0";
+  if (status === "done") return <Check className={`${cls} text-green-500`} />;
+  if (status === "in_progress") return <CircleDot className={`${cls} animate-pulse text-[var(--color-accent)]`} />;
+  if (status === "skipped") return <Minus className={`${cls} text-[var(--color-text-muted)]`} />;
+  if (status === "failed") return <X className={`${cls} text-[var(--color-danger)]`} />;
+  return <span className="w-3.5 shrink-0 text-right text-[10px] tabular-nums text-[var(--color-text-muted)]">{index + 1}</span>;
+}
+
+function Icon({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className={`rounded p-0.5 ${CHROME_QUIET} disabled:opacity-30`}
+    >
+      {children}
+    </button>
+  );
+}

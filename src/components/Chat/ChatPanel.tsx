@@ -12,6 +12,7 @@ import { chatOf, chatTab, closeTab, floatTab, focusGroup, isFileTab, isShowing, 
 import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
+import { PlanStrip } from "./PlanStrip";
 import { ZonePicker } from "./ZonePicker";
 import { WorkspaceToggle } from "@/components/Workspace/WorkspaceToggle";
 import { ConversationIndicator } from "./ConversationIndicator";
@@ -444,6 +445,25 @@ function ChatPane({ chatId }: { chatId: string }) {
     }
   }, [chatId, planFiledMarker, pendingPlan?.id, loadPendingPlan]);
 
+  // A reply to a waiting plan may have approved it (0.22.1: "looks good, go
+  // ahead" — decided by the backend as the message is saved). Re-read the
+  // plan, its tree and the chat's plan mode once the reply lands.
+  const lastUserId = useMemo(() => {
+    if (!chatId) return null;
+    const msgs = messagesByChat[chatId] ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "user") return msgs[i].id;
+    return null;
+  }, [chatId, messagesByChat]);
+  const refreshChats = useApp((s) => s.refreshChats);
+  const hadPendingPlan = useRef(false);
+  hadPendingPlan.current = !!pendingPlan;
+  useEffect(() => {
+    if (!chatId || !lastUserId || !hadPendingPlan.current) return;
+    void loadPendingPlan(chatId);
+    void loadPlanTree(chatId);
+    void refreshChats();
+  }, [chatId, lastUserId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Live task state (0.12.1). The plan tree is reloaded when the transcript
   // grows a tool result, which is exactly when a step can have changed status —
   // cheaper and more truthful than polling, since `update_plan` writing the row
@@ -624,7 +644,12 @@ function ChatPane({ chatId }: { chatId: string }) {
             chatId={activeChat.id}
             disabled={inputDisabled}
             ref={inputRef}
-            notice={subchatNotice}
+            notice={
+              <>
+                {subchatNotice}
+                <PlanStrip chatId={activeChat.id} />
+              </>
+            }
           />
         </div>
       )}

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
-import * as api from "@/lib/tauri";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { usePersistentChoice } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
 import { Toggle } from "@/components/common/Toggle";
-import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
 import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
+import { approveAndRun } from "@/components/Chat/PlanStrip";
+import type { PlanEntry } from "@/lib/types";
 import { ReviewQueue } from "@/components/Chat/ReviewQueue";
 import { TerminalPanel } from "@/components/Chat/TerminalPanel";
 import { ContextPanel } from "./ContextPanel";
@@ -121,19 +121,6 @@ export const TABS: { id: WorkspaceSection; label: string; title: string; icon: R
   { id: "context", label: "Ctx", title: "What is in the context window", icon: <Gauge size={13} /> },
 ];
 
-/** A newly filed plan is a decision waiting: bring the Plan section forward. */
-export function usePlanFocus(chatId: string | null) {
-  const pendingPlan = useApp((s) => (chatId ? s.pendingPlanByChat[chatId] ?? null : null));
-  const focusWorkspace = useApp((s) => s.focusWorkspace);
-  const seenPlan = useRef<string | null>(null);
-  useEffect(() => {
-    if (pendingPlan && pendingPlan.id !== seenPlan.current) {
-      seenPlan.current = pendingPlan.id;
-      focusWorkspace("plan");
-    }
-  }, [pendingPlan, focusWorkspace]);
-}
-
 /** The chat's study project, when it is in one — the Study section's subject. */
 function useStudyProject(chatId: string) {
   return useApp((s) => {
@@ -145,7 +132,6 @@ function useStudyProject(chatId: string) {
 function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const pendingPlan = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
-  usePlanFocus(chatId);
 
   // The five sections were a stack of collapsible bands, all in one scroller
   // (0.18). Every one started closed, so reaching the tree meant opening it
@@ -235,18 +221,26 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
   );
 }
 
+const ENTRY_LABEL: Record<PlanEntry, string> = {
+  auto: "Automatic",
+  ask: "Ask first",
+  manual: "Only when I ask",
+};
+
 function PlanSection({ chatId }: { chatId: string }) {
   const isStreaming = useApp(
     (s) => Boolean(s.streamingByChat[chatId]) || Object.keys(s.perspectiveStreamsByChat[chatId] ?? {}).length > 0,
   );
   const pendingPlan = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const plans = useApp((s) => s.planTreeByChat[chatId]);
-  const approvePlan = useApp((s) => s.approvePlan);
   const rejectPlan = useApp((s) => s.rejectPlan);
   const [planBusy, setPlanBusy] = useState(false);
   const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "stopped"].includes(p.status));
   const planMode = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.planMode);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
+  const planEntry = useApp((s) => s.chats.find((c) => c.id === chatId)?.planEntry ?? null);
+  const globalEntry = useApp((s) => s.appSettings.planEntry);
+  const setChatPlanEntry = useApp((s) => s.setChatPlanEntry);
   return (
     <>
       <div
@@ -261,6 +255,25 @@ function PlanSection({ chatId }: { chatId: string }) {
         </span>
         <Toggle checked={planMode} onChange={(on) => setChatPlanMode(chatId, on).catch(reportError("Couldn't switch plan mode"))} />
       </div>
+      {/* This chat's own answer to "may the model start planning by itself"
+          (0.22.1); Settings → Runs → Plan mode is the default. */}
+      <label className="-mx-1 mb-2 flex items-center justify-between gap-2 px-1">
+        <span className="text-[11px] text-[var(--color-text-muted)]">The model may plan</span>
+        <select
+          value={planEntry ?? ""}
+          onChange={(e) =>
+            setChatPlanEntry(chatId, (e.target.value || null) as PlanEntry | null).catch(
+              reportError("Couldn't change how this chat plans"),
+            )
+          }
+          className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[11px]"
+        >
+          <option value="">As in Settings ({ENTRY_LABEL[globalEntry]})</option>
+          <option value="auto">{ENTRY_LABEL.auto}</option>
+          <option value="ask">{ENTRY_LABEL.ask}</option>
+          <option value="manual">{ENTRY_LABEL.manual}</option>
+        </select>
+      </label>
       {pendingPlan ? (
         <PlanReview
           plan={pendingPlan}
@@ -268,13 +281,10 @@ function PlanSection({ chatId }: { chatId: string }) {
           onApprove={async (steps, edited) => {
             setPlanBusy(true);
             try {
-              await approvePlan(chatId, pendingPlan.id, steps, edited);
               // Approval is a decision, not a message: the turn that
               // executes it starts here rather than waiting for the user
-              // to also type "go". Sent as a system turn so the model is
-              // told to proceed without the transcript claiming the user
-              // typed the sentence.
-              await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
+              // to also type "go".
+              await approveAndRun(chatId, pendingPlan, steps, edited);
             } finally {
               setPlanBusy(false);
             }

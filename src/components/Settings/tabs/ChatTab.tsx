@@ -428,6 +428,14 @@ export function AgentsTab() {
             ["manual", "Only when I ask", "The model never switches by itself."],
           ]}
         />
+        <div className="mt-3">
+          <ToggleRow
+            label="Approve a plan by replying to it"
+            description="A short “looks good, go ahead” or “approve” approves the waiting plan; anything more goes to the model as feedback."
+            checked={appSettings.planApproveByMessage}
+            onChange={(v) => setAppSettings({ planApproveByMessage: v })}
+          />
+        </div>
         {appSettings.planEntry !== "manual" && (
           <div className="mt-3">
             <ToggleRow

@@ -1127,6 +1127,13 @@ async fn run_send(
         }
     }
 
+    // "Looks good, go ahead" in reply to a waiting plan approves it (0.22.1),
+    // before the message is saved, so this very turn runs the plan.
+    let mut parts = parts;
+    if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
+        parts.push(InputPart::HiddenText { text: note });
+    }
+
     // Convert input parts to ContentParts and save user message
     let content_parts: Vec<ContentPart> = parts
         .into_iter()
@@ -1177,6 +1184,44 @@ async fn run_send(
 
     run_turn(ctx, sink, chat_id, ov, cancel).await;
     Ok(())
+}
+
+/// Approve the chat's waiting plan when the user's reply reads as approving it
+/// (`plans::reads_as_approval`), and say so to the model. Text only: a reply
+/// carrying an attachment is showing the model something, not saying yes. Off
+/// with the `planApproveByMessage` setting.
+async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputPart]) -> Option<String> {
+    let mut text = String::new();
+    for p in parts {
+        match p {
+            InputPart::Text { text: t } => text.push_str(t),
+            InputPart::HiddenText { .. } => {}
+            _ => return None,
+        }
+    }
+    if !crate::plans::reads_as_approval(&text) {
+        return None;
+    }
+    if !app_flag(db, "planApproveByMessage", true).await {
+        return None;
+    }
+    let plan = crate::plans::pending_draft(db, chat_id).await?;
+    let plan = crate::plans::approve(db, &plan.id, None, plan.edited_by_user).await.ok()?;
+    let _ = sqlx::query("UPDATE plans SET approved_via = 'message' WHERE id = ?1")
+        .bind(&plan.id)
+        .execute(db)
+        .await;
+    crate::events::record(
+        db,
+        chat_id,
+        None,
+        plan.zone_id.as_deref(),
+        "plan_approved",
+        format!("You approved “{}” in your message", plan.title),
+        Some(plan.to_json()),
+    )
+    .await;
+    Some("[MultiZone] The user approved the plan with this message — carry out the plan.".into())
 }
 
 /// Load a zone and its provider by zone id. Shared by the agentic loop (initial
@@ -2121,6 +2166,14 @@ async fn run_participant_turn_inner(
     // positive is one wasted sentence rather than a plan nobody asked for.
     // Keyed on the tool being offered: under "Only when I ask" it is not, and
     // the nudge would point at nothing.
+    // A plan is waiting and this message did not approve it (run_send would
+    // have): it is feedback or a question, and the model should not guess.
+    if crate::plans::pending_draft(&ctx.db, chat_id).await.is_some()
+        && api_messages.last().is_some_and(|m| m.role == "user")
+    {
+        push_system_note(&mut api_messages, crate::plans::plan_feedback_note());
+    }
+
     if !planning && tools.iter().any(|t| t.function.name == "enter_plan_mode") {
         if let Some(text) = last_user_text(&api_messages) {
             if crate::plans::reads_as_plan_request(&text) {
@@ -2942,12 +2995,15 @@ async fn run_participant_turn_inner(
         // start a new turn for it (0.14.2).
         let project_approvals =
             crate::commands::projects::approvals_for_chat(&ctx.db, chat_id).await;
-        let policy = crate::approvals::Policy::load(
+        let mut policy = crate::approvals::Policy::load(
             &ctx.db,
             project_approvals.as_deref(),
             zone.approvals.as_deref(),
         )
         .await;
+        // The chat's own planEntry (0.22.1) beats the project's; one reader
+        // for it, so the tool's offer and its approval cannot disagree.
+        policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -4345,6 +4401,28 @@ mod tests {
             "the system prompt changed as the history grew, so every request \
              behind it misses the prefix cache",
         );
+    }
+
+    /// "Looks good, go ahead" approves the waiting plan and tells the model;
+    /// "change step 1" leaves it waiting (0.22.1).
+    #[tokio::test]
+    async fn a_short_yes_approves_the_waiting_plan() {
+        let pool = pool_with_long_chat().await;
+        let step = crate::plans::PlanStep::sanitize(&serde_json::json!({ "step": "Write a.txt" })).unwrap();
+        let plan = crate::plans::save_draft(&pool, "c1", None, "Notes", None, None, &[step]).await.unwrap();
+        let text = |t: &str| vec![InputPart::Text { text: t.into() }];
+
+        assert!(approve_plan_from_reply(&pool, "c1", &text("change step 1 to b.txt")).await.is_none());
+        assert_eq!(crate::plans::get(&pool, &plan.id).await.unwrap().status, "draft");
+
+        let note = approve_plan_from_reply(&pool, "c1", &text("Looks good, go ahead")).await;
+        assert!(note.unwrap().contains("approved the plan"));
+        let after = crate::plans::get(&pool, &plan.id).await.unwrap();
+        assert_eq!(after.status, "approved");
+        assert_eq!(after.approved_via.as_deref(), Some("message"));
+        assert!(!crate::plans::in_plan_mode(&pool, "c1").await);
+        // Nothing left waiting, so another "yes" approves nothing.
+        assert!(approve_plan_from_reply(&pool, "c1", &text("yes")).await.is_none());
     }
 
     /// A plan is filed under the zone whose tools filed it; the prompt has to

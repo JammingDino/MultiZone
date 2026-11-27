@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
+import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanEntry, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { pruneChatMaps } from "@/lib/chatMaps";
@@ -686,6 +686,8 @@ interface AppStore {
   setChatSmart: (chatId: string, smart: boolean) => Promise<void>;
   /** Plan mode (0.12.0) — the user's hand on the same switch the model has. */
   setChatPlanMode: (chatId: string, on: boolean) => Promise<void>;
+  /** This chat's own planEntry (0.22.1); null inherits. */
+  setChatPlanEntry: (chatId: string, entry: PlanEntry | null) => Promise<void>;
   /**
    * The plan waiting on the user, per chat. Loaded when a chat opens and
    * refreshed when a turn files one, so a plan proposed yesterday is still
@@ -2156,6 +2158,11 @@ export const useApp = create<AppStore>((set, get) => ({
   async setPlanSteps(chatId, planId, steps) {
     const updated = await api.updatePlanSteps(planId, steps);
     set((s) => ({
+      // The plan strip edits a waiting plan in place (0.22.1).
+      pendingPlanByChat:
+        s.pendingPlanByChat[chatId]?.id === planId
+          ? { ...s.pendingPlanByChat, [chatId]: updated }
+          : s.pendingPlanByChat,
       planTreeByChat: {
         ...s.planTreeByChat,
         [chatId]: (s.planTreeByChat[chatId] ?? []).map((p) => (p.id === planId ? updated : p)),
@@ -2178,6 +2185,12 @@ export const useApp = create<AppStore>((set, get) => ({
     await api.setChatPlanMode(chatId, on);
     set((s) => ({
       chats: s.chats.map((c) => (c.id === chatId ? { ...c, planMode: on } : c)),
+    }));
+  },
+  async setChatPlanEntry(chatId, entry) {
+    await api.setChatPlanEntry(chatId, entry);
+    set((s) => ({
+      chats: s.chats.map((c) => (c.id === chatId ? { ...c, planEntry: entry } : c)),
     }));
   },
   async loadPendingPlan(chatId) {

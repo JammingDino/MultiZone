@@ -378,6 +378,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "The model can ask to switch, and you approve or decline.",
       "Only when I ask",
       "The model never switches by itself.",
+      "Approve a plan by replying to it",
+      "A short “looks good, go ahead” or “approve” approves the waiting plan; anything more goes to the model as feedback.",
       "Full planning offer in the system prompt",
       "Off sends one line instead (~270 tokens less)."
     ]

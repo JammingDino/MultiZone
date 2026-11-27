@@ -229,10 +229,14 @@ pub struct Plan {
     pub created_at: i64,
     pub updated_at: i64,
     pub approved_at: Option<i64>,
+    /// `Some("message")` when the user's reply was read as the approval
+    /// (0.22.1); `None` for the button or the API route.
+    #[serde(default)]
+    pub approved_via: Option<String>,
 }
 
 pub const PLAN_COLS: &str = "id, chat_id, zone_id, parent_plan_id, title, goal, context, \
-     doc_path, steps, status, edited_by_user, stop_requested, created_at, updated_at, approved_at";
+     doc_path, steps, status, edited_by_user, stop_requested, created_at, updated_at, approved_at, approved_via";
 
 impl Plan {
     pub fn parsed_steps(&self) -> Vec<PlanStep> {
@@ -424,10 +428,20 @@ impl PlanEntry {
             .unwrap_or_default()
     }
 
-    /// The chat's project's `approvals.planEntry` if it sets one (0.20.0),
-    /// else the app setting. Must agree with `approvals::Policy::load`, which
-    /// decides the same question for the call itself.
+    /// The chat's own `plan_entry` (0.22.1), else its project's
+    /// `approvals.planEntry` (0.20.0), else the app setting. The agentic loop
+    /// hands this to `approvals::Policy` too, so the offer and the call agree.
     pub async fn load(db: &SqlitePool, chat_id: &str) -> Self {
+        let own: Option<String> = sqlx::query_scalar("SELECT plan_entry FROM chats WHERE id = ?1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        if let Some(e) = own.as_deref().and_then(Self::from_key) {
+            return e;
+        }
         let project = crate::commands::projects::approvals_for_chat(db, chat_id)
             .await
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -1148,6 +1162,79 @@ pub fn reads_as_plan_request(text: &str) -> bool {
     PLAN_REQUEST_PHRASES.iter().any(|p| hay.contains(p))
 }
 
+/// Words that approve a plan on their own ("looks good", "go ahead").
+const APPROVE_PHRASES: &[&str] = &[
+    "i approve", "approve", "approved", "looks good", "look good", "looks great", "lgtm",
+    "go ahead", "go for it", "do it", "yes", "yep", "yeah", "yup", "ship it", "sounds good",
+    "proceed", "let's go", "lets go", "run it", "start", "execute", "carry on", "make it so",
+    "all good", "good to go", "go", "begin",
+];
+
+/// Words that may sit around an approval without changing it ("ok, go ahead
+/// please"). None of them approves anything by itself.
+const APPROVE_FILLER: &[&str] = &[
+    "ok", "okay", "sure", "please", "thanks", "thank you", "great", "perfect", "fine", "cool",
+    "nice", "good", "it", "that", "this", "the plan", "plan", "now", "then", "and", "so",
+    "with it", "ahead",
+];
+
+/// Is this reply to a waiting plan an approval of it (0.22.1)?
+///
+/// Deliberately narrow, because a false yes runs a plan the user meant to
+/// change: the message must be short, and every word of it must belong to an
+/// approval phrase or to filler around one. "looks good, go ahead" approves;
+/// "looks good but drop step 3", "not yet" and "change step 3 to …" do not —
+/// the leftover words are what make them feedback, and feedback goes to the
+/// model as an ordinary message.
+pub fn reads_as_approval(text: &str) -> bool {
+    let lower = text.to_lowercase().replace(['\u{2019}', '\u{02BC}'], "'");
+    if lower.chars().count() > 60 || lower.contains('?') {
+        return false;
+    }
+    let cleaned: String = lower
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '\'' || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 8 {
+        return false;
+    }
+    fn split(list: &[&'static str]) -> Vec<Vec<&'static str>> {
+        list.iter().map(|p| p.split(' ').collect()).collect()
+    }
+    let (approve, filler) = (split(APPROVE_PHRASES), split(APPROVE_FILLER));
+    let (mut i, mut approved) = (0, false);
+    'words: while i < words.len() {
+        // Longest phrase first, so "go ahead" is not read as "go" + leftover.
+        for (list, strong) in [(&approve, true), (&filler, false)] {
+            let best = list
+                .iter()
+                .filter(|p| words[i..].starts_with(p))
+                .map(|p| p.len())
+                .max();
+            if let Some(n) = best {
+                approved |= strong;
+                i += n;
+                continue 'words;
+            }
+        }
+        return false;
+    }
+    approved
+}
+
+/// Pushed into a turn when a plan is waiting and the user's message was not
+/// read as approving it: say what to do with a reply rather than leave the
+/// model to guess whether it may start.
+pub fn plan_feedback_note() -> String {
+    "# Note\n\
+     The plan you filed is still waiting for the user's approval, and their message above did \
+     not approve it. If it asks for changes, revise the plan and file it again with \
+     `exit_plan_mode`. If it is a question, answer it and leave the plan waiting. Do not start \
+     the work."
+        .to_string()
+}
+
 /// The reminder pushed into a turn whose opening message asks for a plan.
 ///
 /// A note in the message list rather than another system snippet, deliberately:
@@ -1263,6 +1350,24 @@ mod tests {
         assert_eq!(steps[2].status, "pending");
     }
 
+    #[test]
+    fn short_approvals_approve_and_feedback_does_not() {
+        for yes in [
+            "approve", "Looks good, go ahead", "yes do it", "LGTM!", "ok go", "go ahead please",
+            "Yes.", "sounds good, let\u{2019}s go", "approve the plan", "👍 ship it",
+        ] {
+            assert!(reads_as_approval(yes), "should approve: {yes}");
+        }
+        for no in [
+            "change step 3 to use serde", "looks good but drop step 2", "no", "not yet",
+            "don't do it", "ok", "thanks", "go ahead?", "yes, and also add a step for docs",
+            "wait", "",
+            "yes yes yes yes yes yes yes yes yes",
+        ] {
+            assert!(!reads_as_approval(no), "should not approve: {no}");
+        }
+    }
+
     /// Build a plan row without a database, for the pure rendering tests below.
     fn fixture(steps: &[Value]) -> Plan {
         Plan {
@@ -1278,6 +1383,7 @@ mod tests {
             status: "approved".into(),
             edited_by_user: true,
             stop_requested: false,
+            approved_via: None,
             created_at: 0,
             updated_at: 0,
             approved_at: Some(1),
