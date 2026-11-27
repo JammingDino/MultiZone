@@ -1,9 +1,8 @@
 import "@danfessler/trellis/style.css";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GraduationCap, MessageSquare, PanelLeft, Plus, Repeat, Settings } from "lucide-react";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
-import { SettingsView } from "@/components/Settings/SettingsModal";
 import { SectionBody, TABS as SECTIONS, usePlanFocus } from "@/components/Workspace/WorkspacePanel";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -16,6 +15,8 @@ import {
 } from "@/lib/tabLayout";
 import { evenPanels, fromDocument, resizePanel, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
+
+const SettingsView = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsView })));
 
 type Phase = "move" | "drop" | "cancel";
 
@@ -527,7 +528,7 @@ function Tile({ render }: { render: (tab: string) => ReactNode }) {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {view.id === SIDEBAR_TAB ? <Sidebar docked />
-        : view.id === SETTINGS_TAB ? <SettingsView />
+        : view.id === SETTINGS_TAB ? <Suspense fallback={null}><SettingsView /></Suspense>
         : section ? <SectionView section={section} />
         : render(view.id)}
     </div>

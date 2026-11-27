@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -25,7 +25,6 @@ import {
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
 import { HomeScreen } from "./HomeScreen";
-import { SettingsModal } from "@/components/Settings/SettingsModal";
 import { ProjectsPanel } from "@/components/Projects/ProjectsPanel";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
@@ -233,7 +232,11 @@ export function ChatPanel() {
       {replayChatId && (
         <ReplayView chatId={replayChatId} onClose={closeReplay} />
       )}
-      {settingsOpen && <SettingsModal />}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      )}
       {projectsPanelOpen && <ProjectsPanel />}
     </main>
   );
@@ -645,6 +648,9 @@ function ChatPane({ chatId }: { chatId: string }) {
 import type { Zone } from "@/lib/types";
 import { claimSettingsDrop } from "@/lib/importSettings";
 import { laneZone } from "@/lib/grouping";
+
+// Settings is a large chunk most launches never open; it loads on first open.
+const SettingsModal = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 
 /**
  * Notice above the composer in a subchat, naming the zone that started it.
