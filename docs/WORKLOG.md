@@ -26,7 +26,17 @@ chunk went from 2,015 to 1,561 KB.
 (and close the Android app): a history push landing before a pending back()
 resolved. Fixed (0eff83a). Settings as a tab through `POST /api/layout/show`
 does not open in browser mode: the page's store and its Trellis layout
-disagree. Pre-existing, handed to a worker.
+disagree. Pre-existing, handed to a worker. *Later the same day: the
+real cause was simpler. The event bridge never forwarded `show-tab` or
+`layout-set`, so a browser window never heard the request (0fd12fc).*
+
+**Second batch.** Replay rebuilt after DeepSeek Harness's trajectory view and
+Kilo Code's task timeline: run numbers on top, a coloured strip of the run,
+turns with numbered tool steps, search, and detail tabs (60dfa2c). Worker 2
+pinned the plan above the composer and let a short reply ("go ahead") approve
+it. Worker 1 made a turn's changed files a before/after diff, so a command's
+files count too. All three are on the review page as non-blocking items; the
+merge only conflicted on one import line.
 
 ## 2026-11-28 (0.21) — Overnight runtime-test pass on the Mac mini
 
