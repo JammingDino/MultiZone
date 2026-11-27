@@ -476,6 +476,54 @@ Raised after using 0.20.0, plus the first-request work that was 0.20.2. Planned 
 - [ ] Left for later: screen-lock detection for relock; ~~F6/Ctrl+Shift+Enter inside a docked Settings tab while a model list is open~~ (2026-11-28: Trellis's own bindings bypassed open layers and Ctrl+Shift+Enter picked a model; both fixed, Playwright-checked); ~~Settings' Ctrl+F behind a dialog over it~~ (2026-11-28: the tab's Ctrl+F stands down while any layer is up); the APK keyboard inset untested on a device
 - [x] PBKDF2 off the async runtime (`hash_blocking`/`verify_blocking`); ZoneLibrary's Save/Add menus on the Escape stack
 
+### 0.21.1 — Saved runs you can share (released 2026-11-28)
+
+Saved runs written and shared from Settings, ⌘K asking for a run's parameters, a lighter thread, and the fixes from the end-to-end sweep. Notes: [docs/release-notes/0.21.1.md](release-notes/0.21.1.md).
+
+---
+
+## 0.22.x — Agents that keep going
+
+Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **agent minutes** (one agent, background builds, hot reload, batched rebuilds); run up to three at once. Speed and the agent loop go first. Everything new must be controllable over the API like the rest of the app, window and pane layout included.
+
+### 0.22.0 — Light, and a loop that recovers
+
+- [ ] **Speed and memory loop** (~240 min, repeatable): install a release build to /Applications and measure there, not in dev: idle memory (~950 MB seen in the webview), startup, streaming, scrolling. Find out why, fix the biggest, measure again; repeat until it is light. Streaming smoothness (review AB) is part of it
+- [ ] **Agent loop manager** (~300 min): repair a malformed tool call against its schema before it fails the step; one corrective nudge after a failed step; resume a run after a crash or an outage. No supervisor model: coordinator zones already do that for those who want it
+- [ ] **A looping sub-agent's stop reaches its parent** (~45 min, review S): the parent hears why its sub-agent stopped
+- [ ] **Persist the loop-guard notice** (~20 min): it stays in the chat after a reload
+- [ ] **Declined approvals** (~30 min): their own warning, not counted as failed; replay lists each once
+- [ ] **Fallback zone comes back on its own** (~60 min, review O): a background probe returns to the main provider when it answers again; a small dismissable notice at the top of the chat names the zone that answered; the agent keeps working
+- [ ] **Real-model tests** (~60 min): a Haiku agent through the Claude Code provider runs the agentic scenarios that the mock can't judge
+
+### 0.22.1 — See what changed, and how it was planned
+
+- [ ] **Changed files by diff** (~150 min, review W): before/after diff (git, else a snapshot), so files a command created count too; a small collapsed dropdown by default, with an appearance setting to show it under the tool that made the change
+- [ ] **Plan pinned above the composer** (~180 min, reviews R/T): non-blocking; approve by button or by telling the agent; more control over the planning tools; plan card shows more steps
+- [ ] **File edits as search/replace blocks** (~150 min): whitespace-tolerant matching, a clear error when a block is ambiguous, the diff shown
+- [ ] **Replay overhaul** (~240 min, review K): modelled on the DeepSeek harness and Kilo Code's in-editor view (research both first); built, then reviewed by the user without blocking other work
+- [ ] **Revert, re-reviewed** (~30 min, review Q): after a real push-like flow
+
+### 0.22.2 — Small, and remembered
+
+- [ ] **Memory manager** (~240 min): a built-in memory that is fast and token-efficient, instead of MCP or skill add-ons
+- [ ] **Quick assistant** (~180 min): a global shortcut opens a small window on the base zone; quick chats are saved as normal chats, marked Quick
+- [ ] **Deep research with one agent** (~180 min): one agent with a search budget, so it works on a small API budget; faster multi-agent setups stay the user's own
+- [ ] **Glass on macOS** (~90 min): `macOSPrivateApi` and the feature on, reviewed in the real window (MZ Helper screenshots)
+
+### 0.22.x — Smaller fixes from the 0.21 review
+
+- [ ] Search jump opens the chat in a new tab by default (~20 min, review H)
+- [ ] A chat opened by a run looks like the normal new-chat screen (~30 min, review U)
+- [ ] Right-click does something app-specific everywhere, never the webview's own menu (~90 min, review AF)
+- [ ] First-run provider setup opens scrolled past its own header (~30 min; reproduced 2026-11-28 in a fresh profile)
+- [ ] ⌘K opens over the Settings dialog (~15 min)
+- [ ] MCP prompt arguments: a small form, and an agent can fill it; a missing resource is a 404, not a 500 (~60 min)
+- [ ] `.git` protected by default (~20 min)
+- [ ] Spell-check off while the prompt holds a `/command` or a path (~20 min)
+- [ ] Skill named "Test Skill" re-tested as `/Test-Skill` (~15 min, review AE)
+- [ ] Nits: "Show This chat" capitalisation; a delete route for settings (~20 min)
+
 ---
 
 ## 1.0.0 — Hardening & Public Release
