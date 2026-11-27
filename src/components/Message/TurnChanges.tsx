@@ -1,8 +1,19 @@
 import { useState } from "react";
-import { FilePlus2, FilePen, FileX2, Undo2, TriangleAlert, Loader2 } from "lucide-react";
-import type { Checkpoint, CheckpointFile, RestoreReport } from "@/lib/types";
+import {
+  FilePlus2,
+  FilePen,
+  FileX2,
+  Undo2,
+  TriangleAlert,
+  Loader2,
+  ChevronRight,
+  ChevronDown,
+  ExternalLink,
+} from "lucide-react";
+import type { ChangedFile, CheckpointFile, FileDiff, RestoreReport, TurnChangeSet } from "@/lib/types";
 import { useApp } from "@/store/app";
-import { revealPath } from "@/lib/tauri";
+import { openPath, turnChangeDiff } from "@/lib/tauri";
+import { DiffView } from "@/components/common/DiffView";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -17,6 +28,11 @@ import { reportError } from "@/lib/reportError";
  * A path the user has edited since the assistant wrote it is marked, and
  * reverting it is refused until they say so explicitly — an undo that silently
  * discards the user's own work would be worse than no undo at all.
+ *
+ * Since 0.22.1 the list is the turn's diff (`turn_changes.rs`): files a command
+ * created count too, not only the file tools' writes. It is a collapsed
+ * dropdown; with `changedFilesShow: "tool"` a change credited to a tool call is
+ * listed under that tool instead (`ToolChangedFiles`), and this keeps the rest.
  */
 
 const CHANGE_ICON = {
@@ -45,6 +61,24 @@ function outcomeSummary(report: RestoreReport): string {
     .join(", ");
 }
 
+/** A row: the diff's view of a file, with the checkpoint's when it has one. */
+interface Row {
+  file: ChangedFile;
+  checkpoint?: CheckpointFile;
+}
+
+const key = (path: string) => path.replace(/\\/g, "/").toLowerCase();
+
+function counts(files: ChangedFile[]) {
+  const added = files.reduce((n, f) => n + (f.added ?? 0), 0);
+  const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0);
+  return { added, removed, any: files.some((f) => f.added !== undefined) };
+}
+
+function plural(n: number) {
+  return `${n} file${n === 1 ? "" : "s"} changed`;
+}
+
 export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds: string[] }) {
   const checkpoint = useApp((s) =>
     (s.checkpointsByChat[chatId] ?? []).find(
@@ -54,14 +88,33 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
       (c) => c.label !== "rewind" && c.messageId !== null && messageIds.includes(c.messageId),
     ),
   );
+  const changeSet = useApp((s) =>
+    (s.turnChangesByChat[chatId] ?? []).find((t) => t.messageId !== null && messageIds.includes(t.messageId)),
+  );
+  const underTools = useApp((s) => s.appSettings.changedFilesShow === "tool");
   const revert = useApp((s) => s.revertCheckpoint);
 
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   // Paths the user has been told diverged and has chosen to overwrite anyway.
   const [forced, setForced] = useState<Set<string>>(new Set());
 
-  if (!checkpoint || checkpoint.files.length === 0) return null;
+  // The diff is the list; a checkpointed path the diff didn't see (outside the
+  // chat's folders) is still listed, because it can still be reverted.
+  const byKey = new Map((checkpoint?.files ?? []).map((f) => [key(f.path), f]));
+  const rows: Row[] = (changeSet?.files ?? []).map((file) => {
+    const cp = byKey.get(key(file.path));
+    byKey.delete(key(file.path));
+    return { file, checkpoint: cp };
+  });
+  for (const cp of byKey.values()) {
+    rows.push({ file: { path: cp.path, displayPath: cp.displayPath, change: cp.change }, checkpoint: cp });
+  }
+  const shown = underTools ? rows.filter((r) => !r.file.toolCallId) : rows;
+
+  if (rows.length === 0) return null;
+  if (shown.length === 0 && !checkpoint) return null;
 
   async function run(label: string, paths?: string[], force?: boolean) {
     if (!checkpoint) return;
@@ -80,41 +133,66 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
     }
   }
 
-  const diverged = checkpoint.files.filter((f) => f.diverged);
-  const restorable = checkpoint.files.filter((f) => !f.unstorable);
+  const diverged = (checkpoint?.files ?? []).filter((f) => f.diverged);
+  const restorable = (checkpoint?.files ?? []).filter((f) => !f.unstorable);
+  const total = counts(shown.map((r) => r.file));
 
   return (
-    <div className="mt-2 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-xs">
-      <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-1.5">
-        <span className="text-[var(--color-text-muted)]">
-          Changed {checkpoint.files.length} file{checkpoint.files.length === 1 ? "" : "s"}
-        </span>
-        {checkpoint.restoredAt !== null && (
+    <div
+      className="mt-2 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-xs"
+      data-testid="turn-changes"
+    >
+      <div className="flex items-center gap-2 px-3 py-1.5">
+        <button
+          onClick={() => setOpen((v) => !v)}
+          disabled={shown.length === 0}
+          aria-expanded={open}
+          className="flex min-w-0 items-center gap-1.5 text-left text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-text-muted)]"
+        >
+          {shown.length > 0 && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
+          <span>
+            {shown.length > 0 ? plural(shown.length) : `${plural(rows.length)}, shown under their tools`}
+            {changeSet?.truncated ? " (and more)" : ""}
+          </span>
+          {total.any && (
+            <span className="tabular-nums">
+              <span className="text-emerald-500">+{total.added}</span>{" "}
+              <span className="text-red-500">−{total.removed}</span>
+            </span>
+          )}
+        </button>
+        {checkpoint?.restoredAt != null && (
           <span className="text-[var(--color-text-muted)]">· reverted</span>
         )}
-        <button
-          onClick={() => run("all", undefined, diverged.length === 0 ? undefined : false)}
-          disabled={busy !== null || restorable.length === 0}
-          className={`ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
-          title="Put every file this turn changed back the way it was"
-        >
-          {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
-          Revert turn
-        </button>
+        {checkpoint && (
+          <button
+            onClick={() => run("all", undefined, diverged.length === 0 ? undefined : false)}
+            disabled={busy !== null || restorable.length === 0}
+            className={`ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
+            title="Put every file this turn's file tools changed back the way it was"
+          >
+            {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
+            Revert turn
+          </button>
+        )}
       </div>
 
-      <ul className="divide-y divide-[var(--color-border)]">
-        {checkpoint.files.map((file) => (
-          <FileRow
-            key={file.path}
-            file={file}
-            busy={busy}
-            forced={forced.has(file.path)}
-            onArm={() => setForced((s) => new Set(s).add(file.path))}
-            onRevert={(force) => run(file.path, [file.path], force)}
-          />
-        ))}
-      </ul>
+      {open && shown.length > 0 && (
+        <ul className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
+          {shown.map((row) => (
+            <FileRow
+              key={row.file.path}
+              chatId={chatId}
+              turnId={changeSet?.turnId}
+              row={row}
+              busy={busy}
+              forced={forced.has(row.file.path)}
+              onArm={() => setForced((s) => new Set(s).add(row.file.path))}
+              onRevert={(force) => run(row.checkpoint!.path, [row.checkpoint!.path], force)}
+            />
+          ))}
+        </ul>
+      )}
 
       {result && (
         <div className="border-t border-[var(--color-border)] px-3 py-1.5 text-[var(--color-text-muted)]">
@@ -125,69 +203,175 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
   );
 }
 
+/**
+ * The files a tool call changed, inside that tool's card — the "under the tool"
+ * appearance (`changedFilesShow: "tool"`). Nothing in the default appearance.
+ */
+export function ToolChangedFiles({ chatId, toolCallId }: { chatId: string; toolCallId: string }) {
+  const found = useApp((s) =>
+    s.appSettings.changedFilesShow === "tool" ? findByCall(s.turnChangesByChat[chatId], toolCallId) : null,
+  );
+  if (!found) return null;
+  return (
+    <ul
+      className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)] text-xs"
+      data-testid="tool-changed-files"
+    >
+      {found.files.map((file) => (
+        <FileRow key={file.path} chatId={chatId} turnId={found.turnId} row={{ file }} busy={null} />
+      ))}
+    </ul>
+  );
+}
+
+/** How many files a tool call changed, for its card's header. */
+export function useToolChangeCount(chatId: string, toolCallId: string): number {
+  return useApp((s) =>
+    s.appSettings.changedFilesShow === "tool"
+      ? (findByCall(s.turnChangesByChat[chatId], toolCallId)?.files.length ?? 0)
+      : 0,
+  );
+}
+
+// Memoised per store snapshot, so a selector returns the same object until the
+// list is re-read — a fresh one each call would re-render every tool card.
+const byCallCache = new WeakMap<TurnChangeSet[], Map<string, { turnId: string; files: ChangedFile[] }>>();
+
+function findByCall(sets: TurnChangeSet[] | undefined, toolCallId: string) {
+  if (!sets) return null;
+  let index = byCallCache.get(sets);
+  if (!index) {
+    index = new Map();
+    for (const set of sets) {
+      for (const file of set.files) {
+        if (!file.toolCallId) continue;
+        const entry = index.get(file.toolCallId) ?? { turnId: set.turnId, files: [] };
+        entry.files.push(file);
+        index.set(file.toolCallId, entry);
+      }
+    }
+    byCallCache.set(sets, index);
+  }
+  return index.get(toolCallId) ?? null;
+}
+
 function FileRow({
-  file,
+  chatId,
+  turnId,
+  row,
   busy,
-  forced,
+  forced = false,
   onArm,
   onRevert,
 }: {
-  file: CheckpointFile;
+  chatId: string;
+  turnId?: string;
+  row: Row;
   busy: string | null;
-  forced: boolean;
-  onArm: () => void;
-  onRevert: (force: boolean) => void;
+  forced?: boolean;
+  onArm?: () => void;
+  onRevert?: (force: boolean) => void;
 }) {
+  const { file, checkpoint } = row;
   const Icon = CHANGE_ICON[file.change];
+  const [diff, setDiff] = useState<FileDiff | null>(null);
+  const [showDiff, setShowDiff] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+
+  async function toggleDiff() {
+    if (!turnId) return;
+    const next = !showDiff;
+    setShowDiff(next);
+    if (next && !diff) {
+      try {
+        setDiff(await turnChangeDiff(chatId, turnId, file.path));
+      } catch (e) {
+        setDiffError(errorText(e));
+      }
+    }
+  }
+
   return (
-    <li className="flex items-center gap-2 px-3 py-1.5">
-      <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-      <button
-        onClick={() => revealPath(file.path).catch(reportError("Couldn't show it in Explorer"))}
-        className="truncate text-left hover:underline"
-        title={file.displayPath}
-      >
-        {basename(file.displayPath)}
-      </button>
-      <span className="shrink-0 text-[var(--color-text-muted)]">{CHANGE_LABEL[file.change]}</span>
-
-      {file.diverged && (
-        <span
-          className="flex shrink-0 items-center gap-1 text-amber-500"
-          title="This file has been edited since the assistant wrote it — reverting would discard that edit"
+    <li>
+      <div className="flex items-center gap-2 px-3 py-1.5">
+        <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
+        <button
+          onClick={() => void toggleDiff()}
+          disabled={!turnId}
+          className="truncate text-left font-mono hover:underline disabled:no-underline"
+          title={turnId ? `${file.path} — show the diff` : file.path}
         >
-          <TriangleAlert size={12} />
-          edited since
-        </span>
-      )}
-
-      <div className="ml-auto shrink-0">
-        {file.unstorable ? (
-          <span className="text-[var(--color-text-muted)]" title={file.unstorable}>
-            not captured
+          {file.displayPath || basename(file.path)}
+        </button>
+        <span className="shrink-0 text-[var(--color-text-muted)]">{CHANGE_LABEL[file.change]}</span>
+        {file.added !== undefined && (
+          <span className="shrink-0 tabular-nums">
+            <span className="text-emerald-500">+{file.added}</span>{" "}
+            <span className="text-red-500">−{file.removed ?? 0}</span>
           </span>
-        ) : file.diverged && !forced ? (
-          <button
-            onClick={onArm}
-            className="rounded border border-transparent px-1.5 py-0.5 text-amber-500 transition hover:border-amber-500"
-          >
-            Revert anyway…
-          </button>
-        ) : (
-          <button
-            onClick={() => onRevert(forced)}
-            disabled={busy !== null}
-            className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
-          >
-            {busy === file.path ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Undo2 size={12} />
-            )}
-            {forced ? "Confirm revert" : "Revert"}
-          </button>
         )}
+
+        {checkpoint?.diverged && (
+          <span
+            className="flex shrink-0 items-center gap-1 text-amber-500"
+            title="This file has been edited since the assistant wrote it — reverting would discard that edit"
+          >
+            <TriangleAlert size={12} />
+            edited since
+          </span>
+        )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {file.change !== "deleted" && (
+            <button
+              onClick={() => openPath(file.path).catch(reportError("Couldn't open it"))}
+              className={`rounded p-0.5 ${CHROME_QUIET}`}
+              title="Open the file"
+              aria-label={`Open ${basename(file.path)}`}
+            >
+              <ExternalLink size={12} />
+            </button>
+          )}
+          {checkpoint && onRevert && onArm && (
+            checkpoint.unstorable ? (
+              <span className="text-[var(--color-text-muted)]" title={checkpoint.unstorable}>
+                not captured
+              </span>
+            ) : checkpoint.diverged && !forced ? (
+              <button
+                onClick={onArm}
+                className="rounded border border-transparent px-1.5 py-0.5 text-amber-500 transition hover:border-amber-500"
+              >
+                Revert anyway…
+              </button>
+            ) : (
+              <button
+                onClick={() => onRevert(forced)}
+                disabled={busy !== null}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
+              >
+                {busy === checkpoint.path ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Undo2 size={12} />
+                )}
+                {forced ? "Confirm revert" : "Revert"}
+              </button>
+            )
+          )}
+        </div>
       </div>
+      {showDiff && (
+        <div className="px-3 pb-2">
+          {diff ? (
+            <DiffView diff={diff} />
+          ) : diffError ? (
+            <p className="text-[var(--color-danger)]">{diffError}</p>
+          ) : (
+            <Loader2 size={12} className="animate-spin text-[var(--color-text-muted)]" />
+          )}
+        </div>
+      )}
     </li>
   );
 }

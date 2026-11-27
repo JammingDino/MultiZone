@@ -237,6 +237,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "chat",
     "tabLabel": "Chat",
+    "heading": "Changed files",
+    "description": "What a turn changed in the chat's folders, found by comparing them before and after, so files a command made count too.",
+    "keywords": [
+      "A dropdown at the end of the turn",
+      "Under the tool that changed them"
+    ]
+  },
+  {
+    "tab": "chat",
+    "tabLabel": "Chat",
     "heading": "Closing the window",
     "description": "",
     "keywords": [

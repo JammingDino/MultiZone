@@ -877,6 +877,8 @@ export type StreamEvent =
    */
   | { type: "spend_limit"; spent: number; cap: number; midTurn: boolean }
   | { type: "done" }
+  /** The finished turn's changed files were recorded (0.22.1); sent after `done`. */
+  | { type: "files_changed"; count: number }
   | { type: "error"; message: string };
 
 /** One labelled component of a chat's fixed per-turn cost. */
@@ -1027,6 +1029,13 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
+  /**
+   * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
+   * at the end of the turn, or under the tool call that made each change (a
+   * change no tool can be credited with stays in the end-of-turn dropdown).
+   * Anything else reads as "dropdown".
+   */
+  changedFilesShow: "dropdown" | "tool";
   /** Automatically generate a chat title after the first assistant response. */
   autoTitle: boolean;
   /** Start thinking/reasoning blocks expanded instead of collapsed. */
@@ -1567,6 +1576,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatClickOpens: "tab",
   searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
+  changedFilesShow: "dropdown",
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,
@@ -1756,6 +1766,30 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+}
+
+/** One file a turn changed, found by diffing its folders before and after (0.22.1). */
+export interface ChangedFile {
+  /** Absolute. */
+  path: string;
+  /** Relative to the chat folder it is in. */
+  displayPath: string;
+  change: "created" | "changed" | "deleted";
+  added?: number;
+  removed?: number;
+  /** The tool call after which the change first showed. */
+  toolCallId?: string;
+}
+
+/** One turn's changed files (`GET /api/chats/:id/turn-changes`). */
+export interface TurnChangeSet {
+  turnId: string;
+  messageId: string | null;
+  zoneId: string | null;
+  createdAt: number;
+  files: ChangedFile[];
+  /** A folder was too big to scan whole, or the turn changed over 500 files. */
+  truncated: boolean;
 }
 
 /** A turn's worth of file changes, revertible as one (0.10.1). */

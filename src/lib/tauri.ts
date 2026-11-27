@@ -31,6 +31,8 @@ import type {
   PendingApproval,
   RemoteStatus,
   Checkpoint,
+  TurnChangeSet,
+  FileDiff,
   CheckpointUsage,
   StagedEdit,
   PruneOutcome,
@@ -333,6 +335,14 @@ export const resetToolUsage = (zoneId?: string) =>
 /** Every turn in this chat that changed files, newest first (0.10.1). */
 export const listCheckpoints = (chatId: string) =>
   invoke<Checkpoint[]>("list_checkpoints", { chatId });
+
+/** Every turn in this chat that changed files, by diff, newest first (0.22.1). */
+export const listTurnChanges = (chatId: string) =>
+  invoke<TurnChangeSet[]>("list_turn_changes", { chatId });
+
+/** One changed file's diff against what it held before that turn. */
+export const turnChangeDiff = (chatId: string, turnId: string, path: string) =>
+  invoke<FileDiff>("turn_change_diff", { chatId, turnId, path });
 
 /**
  * Put a checkpoint's paths back. `paths` restores a subset; `force` proceeds

@@ -109,6 +109,20 @@ export function ChatTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Changed files</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          What a turn changed in the chat's folders, found by comparing them before and after, so files a command made count too.
+        </p>
+        <OptionCards
+          value={appSettings.changedFilesShow === "tool" ? "tool" : "dropdown"}
+          onChange={(changedFilesShow) => setAppSettings({ changedFilesShow })}
+          options={[
+            ["dropdown", "A dropdown at the end of the turn"],
+            ["tool", "Under the tool that changed them"],
+          ]}
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Closing the window</h3>
 
         <ToggleRow

@@ -24,6 +24,7 @@ import { PlanBlock, PlanProposalBlock, toPlanData, toPlanProposal } from "@/comp
 import { CheatsheetBlock, FlashcardDeckBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
 import { familyIcon } from "./visuals/familyIcon";
+import { ToolChangedFiles, useToolChangeCount } from "./TurnChanges";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
@@ -181,6 +182,7 @@ function ToolStepView({
 
   const status = baseStatus === "done" && mermaidFailed ? "error" : baseStatus;
   const shown = useToolName(name);
+  const changedCount = useToolChangeCount(chatId, toolCall.id);
   // A run of twenty steps was a column of identical wrenches; the family glyph
   // is the one thing that makes a collapsed rail scannable.
   const StepIcon = familyIcon(name);
@@ -221,8 +223,17 @@ function ToolStepView({
             </span>
           )}
         </span>
-        <span className="ml-auto flex items-center gap-1">{statusIcon}</span>
+        <span className="ml-auto flex items-center gap-1">
+          {changedCount > 0 && (
+            <span className="text-[10px] text-[var(--color-text-muted)]">
+              {changedCount} file{changedCount === 1 ? "" : "s"} changed
+            </span>
+          )}
+          {statusIcon}
+        </span>
       </button>
+
+      {open && <ToolChangedFiles chatId={chatId} toolCallId={toolCall.id} />}
 
       {/* Live streaming args — visible while the model is still generating them */}
       {pending && open && (
