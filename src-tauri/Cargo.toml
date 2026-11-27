@@ -24,7 +24,7 @@ tauri-build = { version = "2.0", features = [] }
 [dependencies]
 # `tray-icon` for close-to-tray (0.18). Tauri gates the tray on `desktop`
 # itself, so the phone build carries the feature flag and none of the code.
-tauri = { version = "2.1", features = ["tray-icon"] }
+tauri = { version = "2.1", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-dialog = "2.0"
 tauri-plugin-fs = "2.0"
 # Mobile too: the moment a run stops for an approval is exactly the moment the

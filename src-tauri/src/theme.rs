@@ -165,7 +165,7 @@ fn fields() -> Vec<Field> {
         Field { name: "windowOpacity", kind: Number { min: 0.3, max: 1.0 }, default: json!(0.85),
             doc: "How solid a see-through window is." },
         Field { name: "windowBlur", kind: Enum(WINDOW_BLURS), default: json!("blur"),
-            doc: "What Windows does to the desktop behind a see-through window: none, blur (Acrylic) or mica (Windows 11 wallpaper tint)." },
+            doc: "What the OS does to the desktop behind a see-through window: none, blur (Acrylic on Windows, vibrancy on macOS) or mica (Windows 11 wallpaper tint; macOS window material)." },
         Field { name: "titleBar", kind: Enum(TITLE_BARS), default: json!("shown"),
             doc: "The window's title bar. shown: always there · autohide: collapsed to a strip along the top edge, slides in when the pointer reaches the top (or a title-bar control has keyboard focus) · hidden: no bar; the window buttons appear in a small cluster at the top-right when the pointer reaches the top edge, and the window is dragged from that edge or the cluster's grip." },
         Field { name: "customCssEnabled", kind: Bool, default: json!(false),

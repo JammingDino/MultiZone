@@ -10,6 +10,7 @@ import type { SettingsBundle } from "@/lib/settingsBundle";
 import { clearAttention, finishedNotice, notifyWaiting } from "@/lib/notify";
 import { toolLabel } from "@/lib/stepSummary";
 import { shade } from "@/lib/color";
+import { IS_MAC } from "@/lib/shortcuts";
 import { isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { normalizeApprovals } from "@/lib/approvals";
 import type { PendingAttachment } from "@/lib/attachFiles";
@@ -1255,8 +1256,8 @@ function applyThemeToDom(theme: ThemePrefs) {
 let appliedWindowBlur: WindowBlur | null = null;
 
 /**
- * Ask Windows to blur (Acrylic) or tint (Mica) what is behind a see-through
- * window. Only the parts the page leaves transparent show it, which is why
+ * Ask the OS to blur (Acrylic; macOS vibrancy) or tint (Mica; macOS's window
+ * material) what is behind a see-through window. Only the parts the page leaves transparent show it, which is why
  * this is off unless the window is see-through. Outside the desktop shell
  * (a phone, a browser) there is no window to ask, and the failure is ignored.
  */
@@ -1267,11 +1268,17 @@ function applyWindowBlur(theme: ThemePrefs) {
   appliedWindowBlur = want;
   if (first && want === "none") return;
   void import("@tauri-apps/api/window")
-    .then(({ getCurrentWindow, Effect }) => {
+    .then(({ getCurrentWindow, Effect, EffectState }) => {
       const w = getCurrentWindow();
-      return want === "none"
-        ? w.clearEffects()
-        : w.setEffects({ effects: [want === "mica" ? Effect.Mica : Effect.Acrylic] });
+      // Acrylic and Mica are Windows-only; macOS takes its own vibrancy materials.
+      // shortcut: on macOS the call succeeds but shows no visible blur yet (0.22,
+      // pixel-identical to none in the real window), and Tauri's clearEffects is a
+      // no-op there; revisit with vibrancy applied from Rust.
+      const effect = IS_MAC
+        ? want === "mica" ? Effect.WindowBackground : Effect.UnderWindowBackground
+        : want === "mica" ? Effect.Mica : Effect.Acrylic;
+      // Active: macOS otherwise greys the material out whenever the window loses focus.
+      return want === "none" ? w.clearEffects() : w.setEffects({ effects: [effect], state: EffectState.Active });
     })
     .catch((e) => console.warn("window effect not applied", e));
 }
