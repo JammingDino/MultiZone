@@ -1,0 +1,162 @@
+// The replay's shape (0.22): a run read as turns and steps, coloured by what
+// each moment was, with the run's own numbers on top — after DeepSeek Harness's
+// trajectory view and Kilo Code's task timeline. Pure, so it is tested alone.
+
+/**
+ * One line of the replay. The event log and the transcript describe the same run
+ * from two sides, so both are reduced to this before being interleaved.
+ */
+export interface ReplayEntry {
+  id: string;
+  /** Epoch ms this happened at. */
+  at: number;
+  kind: string;
+  /** The one-line summary shown in the list. */
+  label: string;
+  /** Prose — a question, an answer, a tool's output. Shown as written. */
+  body?: string | null;
+  /** A structured blob (tool arguments, an event's payload), pretty-printed. */
+  detail?: string | null;
+  /** Names what `detail` is, when it sits under a body. */
+  detailLabel?: string;
+  /** Extra facts for the header line, e.g. "1.4s · error". */
+  meta?: string | null;
+  turnId?: string | null;
+  /** How long it took, when known (a tool call). */
+  durationMs?: number | null;
+  /**
+   * A tool call, so the replay can draw the same visual the transcript does
+   * (0.13.1). Replay is read precisely when something went wrong, so showing a
+   * worse view of the call here than in the chat would be the wrong way round.
+   */
+  tool?: { name: string; args: unknown; parsed: unknown; isError: boolean };
+}
+
+/** What a moment was, for colour and for the filter chips. */
+export type Category = "you" | "answer" | "tool" | "file" | "problem" | "plan" | "context" | "run";
+
+export const CATEGORY_LABEL: Record<Category, string> = {
+  you: "You",
+  answer: "Answers",
+  tool: "Tools",
+  file: "Files",
+  problem: "Problems",
+  plan: "Plan",
+  context: "Context",
+  run: "Run",
+};
+
+const PROBLEM = new Set(["tool_error", "error", "tool_failed", "turn_error", "tool_invalid", "denial", "cancelled", "runaway", "checks_failed"]);
+const CONTEXT = new Set(["instructions", "zone_switch", "zone_fallback", "nudge", "tool_repair"]);
+
+export function categoryOf(kind: string): Category {
+  if (PROBLEM.has(kind)) return "problem";
+  if (kind === "user_message") return "you";
+  if (kind === "assistant_text" || kind === "thinking") return "answer";
+  if (kind === "file_change") return "file";
+  if (kind.startsWith("plan")) return "plan";
+  if (CONTEXT.has(kind)) return "context";
+  if (kind === "tool_call" || kind === "tool_result" || kind === "approval") return "tool";
+  return "run";
+}
+
+/** An entry with where it sits in the run. */
+export interface Placed {
+  entry: ReplayEntry;
+  /** 1-based turn: each message of yours starts one. 0 is anything before the first. */
+  turn: number;
+  /** 1-based tool step within the turn, for tool results; null otherwise. */
+  step: number | null;
+}
+
+/** Number turns and steps. A turn is what followed one of your messages. */
+export function place(entries: ReplayEntry[]): Placed[] {
+  let turn = 0;
+  let step = 0;
+  return entries.map((entry) => {
+    if (entry.kind === "user_message" && !entry.label.startsWith("You attached")) {
+      turn++;
+      step = 0;
+    }
+    const isStep = entry.kind === "tool_result" || entry.kind === "tool_failed";
+    if (isStep) step++;
+    return { entry, turn, step: isStep ? step : null };
+  });
+}
+
+/**
+ * Problems as counted in the numbers: a failed call appears twice in the run —
+ * the log's `tool_error` (or `tool_invalid`) and the transcript's failed
+ * result — so only the result counts. Both still show in the list.
+ */
+function countsAsProblem(kind: string): boolean {
+  return categoryOf(kind) === "problem" && kind !== "tool_error" && kind !== "tool_invalid";
+}
+
+export interface RunStats {
+  durationMs: number;
+  turns: number;
+  calls: number;
+  problems: number;
+  files: number;
+}
+
+export function runStats(placed: Placed[]): RunStats {
+  const at = placed.map((p) => p.entry.at).filter(Number.isFinite);
+  return {
+    durationMs: at.length ? Math.max(...at) - Math.min(...at) : 0,
+    turns: placed.reduce((n, p) => Math.max(n, p.turn), 0),
+    calls: placed.filter((p) => p.step !== null).length,
+    problems: placed.filter((p) => countsAsProblem(p.entry.kind)).length,
+    files: placed.filter((p) => p.entry.kind === "file_change").length,
+  };
+}
+
+/** Case-insensitive search over everything an entry carries. Empty matches all. */
+export function matches(entry: ReplayEntry, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [entry.label, entry.body, entry.detail, entry.meta, entry.tool?.name]
+    .some((s) => typeof s === "string" && s.toLowerCase().includes(q));
+}
+
+/** Per-turn summary for the group headers. */
+export interface TurnSummary {
+  turn: number;
+  startAt: number;
+  endAt: number;
+  calls: number;
+  problems: number;
+}
+
+export function turnSummaries(placed: Placed[]): Map<number, TurnSummary> {
+  const out = new Map<number, TurnSummary>();
+  for (const p of placed) {
+    const t = out.get(p.turn) ?? { turn: p.turn, startAt: p.entry.at, endAt: p.entry.at, calls: 0, problems: 0 };
+    t.startAt = Math.min(t.startAt, p.entry.at);
+    t.endAt = Math.max(t.endAt, p.entry.at);
+    if (p.step !== null) t.calls++;
+    if (countsAsProblem(p.entry.kind)) t.problems++;
+    out.set(p.turn, t);
+  }
+  return out;
+}
+
+/** `tool {short args} → short result`, the one line a tool step reads as. */
+export function toolLine(name: string, args: unknown, outcome: string, result: string | null | undefined): string {
+  const a = args && typeof args === "object" ? compactArgs(args as Record<string, unknown>) : "";
+  const r = result ? `: ${flat(result, 50)}` : "";
+  return `${name}${a ? ` ${a}` : ""} → ${outcome}${r}`;
+}
+
+function compactArgs(args: Record<string, unknown>): string {
+  const parts = Object.entries(args)
+    .slice(0, 2)
+    .map(([k, v]) => `${k}=${typeof v === "string" ? JSON.stringify(flat(v, 30)) : flat(JSON.stringify(v) ?? "", 30)}`);
+  return parts.length ? `(${parts.join(", ")}${Object.keys(args).length > 2 ? ", …" : ""})` : "";
+}
+
+function flat(text: string, max: number): string {
+  const f = text.replace(/\s+/g, " ").trim();
+  return f.length > max ? `${f.slice(0, max - 1)}…` : f;
+}
