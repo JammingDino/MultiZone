@@ -13,9 +13,15 @@ test("with nothing open every shortcut fires", () => {
 
 test("an open layer blocks shortcuts that act behind it", () => {
   const open = { ...none, settings: true };
-  for (const a of ["newChat", "toggleSidebar", "focusComposer", "nextChat", "openCommandPalette", "openProjects"]) {
+  for (const a of ["newChat", "toggleSidebar", "focusComposer", "nextChat", "openProjects"]) {
     assert.equal(shortcutFires(a, true, open), false, a);
   }
+});
+
+test("the palette is the one shortcut that opens over Settings", () => {
+  assert.equal(shortcutFires("openCommandPalette", true, { ...none, settings: true }), true);
+  assert.equal(shortcutFires("openCommandPalette", true, { ...none, projects: true }), false);
+  assert.equal(shortcutFires("openCommandPalette", true, none), false);
 });
 
 test("a shortcut still closes the surface it opened", () => {

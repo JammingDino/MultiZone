@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
@@ -59,7 +60,13 @@ export function fuzzyScore(query: string, text: string): number | null {
   return fuzzyMatch(query, text)?.score ?? null;
 }
 
+// Portalled to the body like every Modal, so it can stack over one: ⌘K opens
+// it over the Settings dialog (0.22), which would otherwise cover it.
 export function CommandPalette() {
+  return createPortal(<Palette />, document.body);
+}
+
+function Palette() {
   const zoneModel = useZoneModel();
   const open = useApp((s) => s.commandPaletteOpen);
   const close = useApp((s) => s.closeCommandPalette);
@@ -77,6 +84,13 @@ export function CommandPalette() {
   const activeChatId = useApp((s) => s.activeChatId);
   // A saved run with parameters asks for them here before it starts (0.15.4).
   const [form, setForm] = useState<{ run: SavedRun; values: Record<string, string> } | null>(null);
+
+  // ⌘K opens over the Settings dialog (0.22); what it then runs happens in
+  // the window, so the dialog goes with the palette rather than hiding it.
+  const closeAll = () => {
+    close();
+    useApp.getState().closeSettings();
+  };
 
   useDismissOnEscape(open, close);
   useBackDismiss(open, close);
@@ -107,7 +121,7 @@ export function CommandPalette() {
     if (!open) return [];
     const s = useApp.getState();
     const go = (fn: () => void) => () => {
-      close();
+      closeAll();
       fn();
     };
     const out: Item[] = [];
@@ -250,7 +264,7 @@ export function CommandPalette() {
   if (!open) return null;
 
   async function startRun(r: SavedRun, values: Record<string, string>) {
-    close();
+    closeAll();
     try {
       const s = useApp.getState();
       const rendered = await api.renderSavedRun(r.id, values);

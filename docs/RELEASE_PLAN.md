@@ -517,7 +517,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 - [ ] A chat opened by a run looks like the normal new-chat screen (~30 min, review U)
 - [ ] Right-click does something app-specific everywhere, never the webview's own menu (~90 min, review AF)
 - [x] First-run provider setup opens scrolled past its own header (~30 min; reproduced 2026-11-28 in a fresh profile) — *the card was flex-centred in a box shorter than it, so its top overflowed upwards where nothing could scroll; now centred by auto margins in a scroller, so it starts at the top*
-- [ ] ⌘K opens over the Settings dialog (~15 min)
+- [x] ⌘K opens over the Settings dialog (~15 min) — *the one shortcut let through from behind Settings; the palette is portalled so it stacks on top, and running an item closes the dialog with it*
 - [ ] MCP prompt arguments: a small form, and an agent can fill it; a missing resource is a 404, not a 500 (~60 min)
 - [ ] `.git` protected by default (~20 min)
 - [ ] Spell-check off while the prompt holds a `/command` or a path (~20 min)
