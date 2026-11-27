@@ -742,8 +742,11 @@ async function renderVisuals(
       } else if (name === "plot_function") {
         const plot = toMathPlotData(body?.functions ? body : item.args);
         if (!plot) continue;
-        const svg = renderPlotSvg(plot);
-        if (svg) cache.set(key, svg);
+        jobs.push(
+          renderPlotSvg(plot).then((svg) => {
+            if (svg) cache.set(key, svg);
+          }),
+        );
       } else if (name === "render_chart") {
         // Charts are strings all the way down, so the export draws them itself
         // rather than lifting them out of the live document — which is what

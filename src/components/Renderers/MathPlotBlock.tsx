@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import functionPlot, { EvalBuiltIn } from "function-plot";
+// function-plot (with its interval and d3 dependencies) loads on the first
+// plot rather than at startup: most sessions never draw one.
+let fp: typeof import("function-plot") | null = null;
+const loadFunctionPlot = async () => (fp ??= await import("function-plot"));
 import { useSettledValue } from "@/lib/useSettledValue";
 import { readChartTheme, seriesColor, type ChartTheme } from "@/lib/chart";
 import { useChartTheme } from "@/components/Renderers/ChartBlock";
@@ -70,7 +73,7 @@ function samplePoints(c: PlotCurve, xRange: [number, number]): [number, number][
   const N = 240;
   const at = (datum: any, prop: string, scope: object): number => {
     try {
-      const v = EvalBuiltIn(datum, prop, scope);
+      const v = fp!.EvalBuiltIn(datum, prop, scope);
       return typeof v === "number" ? v : NaN;
     } catch {
       return NaN;
@@ -143,10 +146,11 @@ export function resolveDomains(data: MathPlotData, aspect = 2): { x: [number, nu
   return { x, y };
 }
 
+/** Draws synchronously; call `loadFunctionPlot()` first. */
 function drawPlot(target: HTMLElement, data: MathPlotData, theme: ChartTheme, width: number) {
   // function-plot's margins are ~30px left/right and ~20px top/bottom.
   const { x, y } = resolveDomains(data, Math.max(1, width - 60) / (PLOT_HEIGHT - 40));
-  functionPlot({
+  fp!.default({
     target,
     width,
     height: PLOT_HEIGHT,
@@ -189,13 +193,23 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
 
   useEffect(() => {
     if (!ref.current || !data || width <= 0) return;
-    setError(null);
-    ref.current.innerHTML = "";
-    try {
-      drawPlot(ref.current, data, theme, width);
-    } catch (e: any) {
-      setError(String(e?.message || e));
-    }
+    let live = true;
+    loadFunctionPlot().then(
+      () => {
+        if (!live || !ref.current) return;
+        setError(null);
+        ref.current.innerHTML = "";
+        try {
+          drawPlot(ref.current, data, theme, width);
+        } catch (e: any) {
+          setError(String(e?.message || e));
+        }
+      },
+      (e) => live && setError(String(e?.message || e)),
+    );
+    return () => {
+      live = false;
+    };
   }, [JSON.stringify(data), theme, width]);
 
   if (isError || error) {
@@ -267,7 +281,8 @@ export function toMathPlotData(raw: any): MathPlotData | null {
  * export so plots appear as plots. Draws into a detached, off-screen host
  * (function-plot measures its target), then lifts the SVG out.
  */
-export function renderPlotSvg(data: MathPlotData): string | null {
+export async function renderPlotSvg(data: MathPlotData): Promise<string | null> {
+  await loadFunctionPlot();
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-10000px;top:0;width:620px;";
   document.body.appendChild(host);

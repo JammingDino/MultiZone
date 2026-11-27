@@ -12,7 +12,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import QRCode from "qrcode";
 import {
   AlertTriangle,
   Check,
@@ -500,7 +499,10 @@ function PairingQr({ link }: { link: string }) {
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    QRCode.toCanvas(canvas, link, { width: 148, margin: 1 }).catch(() => setFailed(true));
+    // Loaded here, not at startup: only pairing draws a code.
+    import("qrcode")
+      .then((QRCode) => QRCode.toCanvas(canvas, link, { width: 148, margin: 1 }))
+      .catch(() => setFailed(true));
   }, [link]);
 
   if (failed) return null;
