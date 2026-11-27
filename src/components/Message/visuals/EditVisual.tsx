@@ -1,6 +1,7 @@
 import { DiffView } from "@/components/common/DiffView";
 import type { DiffLine, FileDiff } from "@/lib/types";
 import { Shaped } from "./Shaped";
+import { parseUnified } from "@/lib/unifiedDiff";
 
 /**
  * Family 1 — a file write as the diff it is (0.13.0).
@@ -27,16 +28,23 @@ export function EditVisual({
     (typeof args?.path === "string" && args.path) ||
     "";
 
-  // `edits[]` is several replacements in one call; each draws as its own diff.
-  const edits: { old_text?: unknown; new_text?: unknown }[] | null =
+  // An edit answers with the diff that landed (0.22.1), with the file's real
+  // line numbers — drawn as is. Older results, and a refused call, fall back to
+  // the call's own blocks: `edits[]` is several, each drawn as its own diff.
+  const landed = name !== "write" && path && typeof result?.diff === "string" && result.diff
+    ? parseUnified(path, result.diff)
+    : null;
+  const edits: Record<string, unknown>[] | null =
     Array.isArray(args?.edits) && args.edits.length > 0 ? args.edits : null;
   const diffs: FileDiff[] = !path
     ? []
-    : name === "write"
-      ? [creationDiff(path, String(args?.content ?? ""))].filter((d): d is FileDiff => !!d)
-      : (edits ?? [args ?? {}])
-          .map((e) => editDiff(path, String(e?.old_text ?? ""), String(e?.new_text ?? "")))
-          .filter((d): d is FileDiff => !!d);
+    : landed
+      ? [landed]
+      : name === "write"
+        ? [creationDiff(path, String(args?.content ?? ""))].filter((d): d is FileDiff => !!d)
+        : (edits ?? [args ?? {}])
+            .map((e) => editDiff(path, blockText(e, "old"), blockText(e, "new")))
+            .filter((d): d is FileDiff => !!d);
   const diff = diffs[0] ?? null;
 
   // A write with no path, or an edit whose arguments never arrived, is a shape
@@ -59,6 +67,13 @@ export function EditVisual({
       {note && <div className="text-[10px] text-[var(--color-text-muted)]">{note}</div>}
     </div>
   );
+}
+
+/** A block's search or replace side, under any of the names `edit` reads. */
+function blockText(e: Record<string, unknown> | undefined, side: "old" | "new"): string {
+  const keys = side === "old" ? ["old_text", "search", "old_string"] : ["new_text", "replace", "new_string"];
+  const hit = keys.map((k) => e?.[k]).find((v) => typeof v === "string");
+  return String(hit ?? "");
 }
 
 function display(path: string): string {

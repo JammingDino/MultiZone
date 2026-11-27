@@ -184,6 +184,31 @@ pub fn diff_hunks(before: &str, after: &str) -> Vec<Hunk> {
     hunks
 }
 
+/// The diff as compact unified text, for a model to read in a tool result
+/// (0.22.1: `edit` answers with what landed). Real line numbers; capped, since
+/// a rewrite of a whole file is not worth echoing back in full.
+pub fn unified(before: &str, after: &str) -> String {
+    const MAX: usize = 200;
+    let mut out = Vec::new();
+    for h in diff_hunks(before, after) {
+        out.push(format!("@@ -{},{} +{},{} @@", h.old_start + 1, h.old_len, h.new_start + 1, h.new_len));
+        for l in h.lines {
+            let mark = match l.kind.as_str() {
+                "add" => '+',
+                "remove" => '-',
+                _ => ' ',
+            };
+            out.push(format!("{mark}{}", l.text.trim_end_matches('\r')));
+        }
+    }
+    if out.len() > MAX {
+        let more = out.len() - MAX;
+        out.truncate(MAX);
+        out.push(format!("… {more} more diff lines"));
+    }
+    out.join("\n")
+}
+
 /// Rebuild the file with only `selected` hunks applied.
 ///
 /// Everything outside a hunk is old content by definition; inside one it is the

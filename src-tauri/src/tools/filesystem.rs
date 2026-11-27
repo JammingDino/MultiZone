@@ -343,8 +343,10 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                      more than once the edit is refused with the count, so include enough \
                      surrounding lines to make it unique (or set `replace_all` when you really do \
                      mean every occurrence). Indentation and trailing whitespace are matched \
-                     leniently when an exact match fails. To change several places in one file, \
-                     pass them all in `edits` in one call rather than calling once per place."
+                     leniently when an exact match fails, and a CRLF file keeps its line endings. To \
+                     change several places in one file, pass them all in `edits` (search/replace \
+                     blocks) in one call rather than calling once per place: they apply in order, \
+                     and if any block fails nothing is written. The result is the diff that landed."
                 ),
                 parameters: json!({
                     "type": "object",
@@ -1824,8 +1826,7 @@ pub struct ResolvedEdit {
 /// ever bites.
 pub fn resolve_edit_args(current: &str, args: &Value) -> Result<ResolvedEdit, String> {
     let Some(edits) = args.get("edits").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) else {
-        let old_text = args.get("old_text").and_then(|v| v.as_str()).unwrap_or("");
-        let new_text = args.get("new_text").and_then(|v| v.as_str()).unwrap_or("");
+        let (old_text, new_text) = edit_pair(args);
         let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
         return resolve_edit(current, old_text, new_text, replace_all);
     };
@@ -1833,8 +1834,7 @@ pub fn resolve_edit_args(current: &str, args: &Value) -> Result<ResolvedEdit, St
     let mut matched = EditMatch::Exact;
     let mut occurrences = 0;
     for (i, e) in edits.iter().enumerate() {
-        let old_text = e.get("old_text").and_then(|v| v.as_str()).unwrap_or("");
-        let new_text = e.get("new_text").and_then(|v| v.as_str()).unwrap_or("");
+        let (old_text, new_text) = edit_pair(e);
         let r = resolve_edit(&text, old_text, new_text, false)
             .map_err(|why| format!("edits[{i}]: {why} Nothing was written — fix that edit and resend all of them."))?;
         if r.matched != EditMatch::Exact {
@@ -1852,6 +1852,93 @@ pub fn resolve_edit_args(current: &str, args: &Value) -> Result<ResolvedEdit, St
 /// what was wrong *and* what to do differently, because "not found" on its own
 /// reliably produces the same call again.
 pub fn resolve_edit(
+    current: &str,
+    old_text: &str,
+    new_text: &str,
+    replace_all: bool,
+) -> Result<ResolvedEdit, String> {
+    // A CRLF file is edited as LF and written back as CRLF, so an anchor the
+    // model quoted with `\n` still matches exactly and the lines it adds don't
+    // come out as LF in the middle of a CRLF file. A file mixing the two is
+    // left as it is (the tolerant match still sees through a `\r`).
+    if is_crlf(current) {
+        let lf = |t: &str| t.replace("\r\n", "\n");
+        let mut r = resolve_edit_lf(&lf(current), &lf(old_text), &lf(new_text), replace_all)?;
+        r.updated = r.updated.replace('\n', "\r\n");
+        return Ok(r);
+    }
+    resolve_edit_lf(current, old_text, new_text, replace_all)
+}
+
+/// `{old_text, new_text}`, also read as `{search, replace}` (the search/replace
+/// block shape) and `{old_string, new_string}` — the names models trained on
+/// other harnesses reach for. `llm::repair` leaves keys it doesn't know alone,
+/// and it never looks inside `edits[]`, so the aliases are read here.
+fn edit_pair(v: &Value) -> (&str, &str) {
+    let get = |keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("");
+    (get(&["old_text", "search", "old_string"]), get(&["new_text", "replace", "new_string"]))
+}
+
+fn is_crlf(s: &str) -> bool {
+    s.contains("\r\n") && !s.replace("\r\n", "").contains('\n')
+}
+
+/// 1-based line of a byte offset.
+fn line_at(s: &str, offset: usize) -> usize {
+    s[..offset].matches('\n').count() + 1
+}
+
+/// "lines 3, 9 and 14", capped so a hundred matches stay one sentence.
+fn line_list(lines: &[usize]) -> String {
+    let mut shown: Vec<String> = lines.iter().take(10).map(usize::to_string).collect();
+    if lines.len() > 10 {
+        shown.push(format!("{} more", lines.len() - 10));
+    }
+    match shown.len() {
+        1 => format!("line {}", shown[0]),
+        n => format!("lines {} and {}", shown[..n - 1].join(", "), shown[n - 1]),
+    }
+}
+
+/// Where the file comes closest to a block that matched nowhere, with line
+/// numbers, so the model can see what is really there instead of re-sending
+/// the same block. `None` when nothing is at least half alike, or the file is
+/// too big to compare line by line cheaply.
+fn closest_region(current: &str, old_text: &str) -> Option<String> {
+    let needle: Vec<&str> = old_text.lines().map(str::trim).collect();
+    let lines: Vec<&str> = current.lines().collect();
+    let k = needle.len().min(lines.len());
+    // shortcut: past ~100k line comparisons there is no hint; a prefilter on
+    // the first line would lift that if huge files start mattering.
+    if k == 0 || lines.len() * k > 100_000 {
+        return None;
+    }
+    let mut best = (0.0f32, 0usize);
+    for start in 0..=lines.len() - k {
+        let score = (0..k)
+            .map(|i| similar::TextDiff::from_chars(lines[start + i].trim(), needle[i]).ratio())
+            .sum::<f32>()
+            / needle.len() as f32;
+        if score > best.0 {
+            best = (score, start);
+        }
+    }
+    if best.0 < 0.5 {
+        return None;
+    }
+    let (from, to) = (best.1, best.1 + k);
+    let shown: Vec<String> =
+        lines[from..to].iter().enumerate().map(|(i, l)| format!("{:>5}| {l}", from + i + 1)).collect();
+    Some(format!(
+        "The closest is lines {}-{} ({}% alike):\n{}",
+        from + 1,
+        to,
+        (best.0 * 100.0).round(),
+        shown.join("\n")
+    ))
+}
+
+fn resolve_edit_lf(
     current: &str,
     old_text: &str,
     new_text: &str,
@@ -1883,10 +1970,12 @@ pub fn resolve_edit(
                     occurrences: n,
                 });
             }
+            let at: Vec<usize> = current.match_indices(old_text).map(|(i, _)| line_at(current, i)).collect();
             return Err(format!(
-                "old_text appears {n} times in this file, so which one to change is ambiguous. \
-                 Include more surrounding lines to make it unique, or set replace_all: true if \
-                 every occurrence should change."
+                "old_text appears {n} times in this file (at {}), so which one to change is \
+                 ambiguous. Include more surrounding lines to make it unique, or set \
+                 replace_all: true if every occurrence should change.",
+                line_list(&at)
             ));
         }
         _ => {}
@@ -1897,9 +1986,11 @@ pub fn resolve_edit(
     // most often mean nothing.
     let spans = tolerant_spans(current, old_text);
     match spans.len() {
-        0 => Err("old_text was not found in the file, even ignoring indentation and trailing \
-                  whitespace. Read the file again — it may have changed since you last saw it."
-            .into()),
+        0 => Err(format!(
+            "old_text was not found in the file, even ignoring indentation and trailing \
+             whitespace. {}Read the file again — it may have changed since you last saw it.",
+            closest_region(current, old_text).map(|c| format!("{c}\n")).unwrap_or_default()
+        )),
         1 => {
             let (start, end) = spans[0];
             let indented = reindent(current, old_text, new_text, start);
@@ -1910,8 +2001,9 @@ pub fn resolve_edit(
             Ok(ResolvedEdit { updated, matched: EditMatch::Tolerant, occurrences: 1 })
         }
         n => Err(format!(
-            "old_text has no exact match, and ignoring whitespace it matches {n} places — which \
-             one to change is ambiguous. Include more surrounding lines to make it unique."
+            "old_text has no exact match, and ignoring whitespace it matches {n} places (at {}) \
+             — which one to change is ambiguous. Include more surrounding lines to make it unique.",
+            line_list(&spans.iter().map(|(start, _)| line_at(current, *start)).collect::<Vec<_>>())
         )),
     }
 }
@@ -1981,6 +2073,29 @@ fn reindent(current: &str, old_text: &str, new_text: &str, start: usize) -> Stri
                 .collect::<Vec<_>>()
                 .join("\n");
         }
+    }
+    // Spaces quoted against a tab-indented file, or the other way round: each
+    // replacement line's indent is converted at the ratio the anchor implies.
+    let tabs = |s: &str| !s.is_empty() && s.chars().all(|c| c == '\t');
+    let spaces = |s: &str| !s.is_empty() && s.chars().all(|c| c == ' ');
+    let convert = |per_tab: usize, to_tabs: bool| -> String {
+        new_text
+            .lines()
+            .map(|l| {
+                let ws = leading_ws(l);
+                let width: usize = ws.chars().map(|c| if c == '\t' { per_tab } else { 1 }).sum();
+                let indent =
+                    if to_tabs { "\t".repeat(width / per_tab) + &" ".repeat(width % per_tab) } else { " ".repeat(width) };
+                format!("{indent}{}", &l[ws.len()..])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if spaces(old_indent) && tabs(file_indent) && old_indent.len() % file_indent.len() == 0 {
+        return convert(old_indent.len() / file_indent.len(), true);
+    }
+    if tabs(old_indent) && spaces(file_indent) && file_indent.len() % old_indent.len() == 0 {
+        return convert(file_indent.len() / old_indent.len(), false);
     }
     new_text.to_string()
 }
@@ -2153,6 +2268,9 @@ pub async fn edit_file(
         "ok": true,
         "matched": resolved.matched.as_str(),
         "replacements": resolved.occurrences,
+        // What landed, with the file's real line numbers: the model checks
+        // its edit against it, and the tool card draws it.
+        "diff": crate::diffs::unified(&current, &resolved.updated),
     })
     .to_string())
 }
@@ -2877,5 +2995,92 @@ mod tests {
         // The single-pair shape still works and honours replace_all.
         let single = json!({ "old_text": "x", "new_text": "y", "replace_all": true });
         assert_eq!(resolve_edit_args("x x\n", &single).unwrap().updated, "y y\n");
+    }
+
+    // ─── Search/replace blocks (0.22.1) ──────────────────────────────────────
+
+    /// `{search, replace}` and `{old_string, new_string}` are the same block.
+    #[test]
+    fn search_replace_blocks_are_read_under_their_other_names() {
+        let args = json!({ "edits": [
+            { "search": "one", "replace": "1" },
+            { "old_string": "two", "new_string": "2" },
+        ]});
+        assert_eq!(resolve_edit_args("one\ntwo\n", &args).unwrap().updated, "1\n2\n");
+        let top = json!({ "search": "two", "replace": "2" });
+        assert_eq!(resolve_edit_args("one\ntwo\n", &top).unwrap().updated, "one\n2\n");
+    }
+
+    /// A CRLF file matched by an LF anchor, exactly, and every line written
+    /// back — the new ones included — ends CRLF.
+    #[test]
+    fn a_crlf_file_matches_an_lf_block_and_stays_crlf() {
+        let src = "fn a() {\r\n    x();\r\n}\r\n";
+        let r = resolve_edit(src, "    x();\n}", "    x();\n    y();\n}", false).unwrap();
+        assert_eq!(r.matched, EditMatch::Exact);
+        assert_eq!(r.updated, "fn a() {\r\n    x();\r\n    y();\r\n}\r\n");
+        // And tolerantly, with the indentation dropped.
+        let r = resolve_edit(src, "x();", "z();", false).unwrap();
+        assert_eq!(r.updated, "fn a() {\r\n    z();\r\n}\r\n");
+    }
+
+    /// Spaces quoted against a tab-indented file: matched, and the replacement
+    /// is written with the file's tabs.
+    #[test]
+    fn a_tab_indented_file_keeps_its_tabs() {
+        let src = "func a() {\n\tif x {\n\t\treturn\n\t}\n}\n";
+        let r = resolve_edit(src, "    if x {\n        return\n    }", "    if x {\n        y()\n        return\n    }", false)
+            .unwrap();
+        assert_eq!(r.matched, EditMatch::Tolerant);
+        assert_eq!(r.updated, "func a() {\n\tif x {\n\t\ty()\n\t\treturn\n\t}\n}\n");
+    }
+
+    /// An ambiguous block names where it matched, so the model knows which
+    /// surrounding lines would tell them apart.
+    #[test]
+    fn an_ambiguous_block_names_its_lines() {
+        let err = resolve_edit("a = 1;\nb\na = 1;\nc\na = 1;\n", "a = 1;", "x", false).unwrap_err();
+        assert!(err.contains("3 times") && err.contains("lines 1, 3 and 5"), "{err}");
+        let err = resolve_edit("  x = 1\n  y = 2\nmid\n    x = 1\n    y = 2\n", "x = 1\ny = 2", "z", false).unwrap_err();
+        assert!(err.contains("lines 1 and 4"), "{err}");
+    }
+
+    /// A block that matches nowhere shows what is really there, numbered.
+    #[test]
+    fn a_missing_block_shows_the_closest_region() {
+        let src = "fn main() {\n    let total = count(items);\n    println!(\"{total}\");\n}\n";
+        let err = resolve_edit(src, "let total = count(item);\nprintln!(\"{total}\");", "x", false).unwrap_err();
+        assert!(err.contains("closest is lines 2-3"), "{err}");
+        assert!(err.contains("    2|     let total = count(items);"), "{err}");
+        // Nothing alike: no invented hint.
+        let err = resolve_edit(src, "zzzzzzzz qqqq", "x", false).unwrap_err();
+        assert!(!err.contains("closest"), "{err}");
+    }
+
+    /// Several blocks are all or nothing: a later block failing leaves the file
+    /// exactly as it was, on disk.
+    #[tokio::test]
+    async fn a_failing_block_writes_nothing_and_a_good_call_returns_the_diff() {
+        let sb = Sandbox::new("blocks");
+        sb.write("b.txt", "alpha\nbeta\ngamma\nbeta\n");
+        let bad = json!({ "path": "b.txt", "edits": [
+            { "search": "alpha", "replace": "ALPHA" },
+            { "search": "beta", "replace": "BETA" },
+        ]});
+        let v: Value = serde_json::from_str(&edit_file(&bad, &sb.zone_config(), sb.dir(), CHAT).await.unwrap()).unwrap();
+        let err = v["error"].as_str().unwrap();
+        assert!(err.starts_with("edits[1]:") && err.contains("lines 2 and 4"), "{err}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "alpha\nbeta\ngamma\nbeta\n");
+
+        let good = json!({ "path": "b.txt", "edits": [
+            { "search": "alpha", "replace": "ALPHA" },
+            { "search": "gamma\nbeta", "replace": "gamma\nBETA" },
+        ]});
+        let v: Value = serde_json::from_str(&edit_file(&good, &sb.zone_config(), sb.dir(), CHAT).await.unwrap()).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "ALPHA\nbeta\ngamma\nBETA\n");
+        let diff = v["diff"].as_str().unwrap();
+        assert!(diff.starts_with("@@ -1,4 +1,4 @@"), "{diff}");
+        assert!(diff.contains("-alpha\n+ALPHA") && diff.contains("-beta\n+BETA"), "{diff}");
     }
 }
