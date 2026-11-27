@@ -513,7 +513,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 
 ### 0.22.x — Smaller fixes from the 0.21 review
 
-- [ ] Search jump opens the chat in a new tab by default (~20 min, review H)
+- [x] Search jump opens the chat in a new tab by default (~20 min, review H) — *a new tab whatever "Clicking a chat" says; Settings → Chat → "Jumping to a search result" (`searchJumpOpens: "click"`) restores the old behaviour*
 - [ ] A chat opened by a run looks like the normal new-chat screen (~30 min, review U)
 - [ ] Right-click does something app-specific everywhere, never the webview's own menu (~90 min, review AF)
 - [ ] First-run provider setup opens scrolled past its own header (~30 min; reproduced 2026-11-28 in a fresh profile)

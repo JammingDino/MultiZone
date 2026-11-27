@@ -1014,6 +1014,13 @@ export interface AppSettings {
    */
   chatClickOpens: "tab" | "replace";
   /**
+   * Where jumping to a message search result opens it (0.22): "tab" always
+   * adds a tab, so the chat on screen is never swapped out from under the
+   * search; "click" follows `chatClickOpens`, as before 0.22. Anything else
+   * reads as "tab".
+   */
+  searchJumpOpens: "tab" | "click";
+  /**
    * Where Settings opens (0.21): the dialog, as always, or a tab in the main
    * column that docks, splits and floats like any other. While a Settings tab
    * is open every way in goes to it, whichever this says; a phone keeps the
@@ -1542,6 +1549,7 @@ export interface AppSettings {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   sendKey: "enter",
   chatClickOpens: "tab",
+  searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
   autoTitle: true,
   expandThinkingByDefault: false,

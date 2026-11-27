@@ -1404,7 +1404,7 @@ export const useApp = create<AppStore>((set, get) => ({
     // already mounted for this chat sees it on the same render that the
     // messages arrive, rather than a frame later.
     set({ pendingJump: { chatId, messageId } });
-    await get().setActiveChat(chatId);
+    await get().setActiveChat(chatId, get().appSettings.searchJumpOpens === "click" ? undefined : "tab");
   },
   clearPendingJump() {
     set({ pendingJump: null });
