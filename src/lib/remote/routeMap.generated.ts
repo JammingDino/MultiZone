@@ -164,6 +164,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   session_context_usage: { method: "GET", path: "/api/chats/:id/usage" },
   set_chat_knowledge: { method: "POST", path: "/api/chats/:id/knowledge" },
   set_chat_perspective_mode: { method: "POST", path: "/api/chats/:id/perspective-mode" },
+  set_chat_plan_entry: { method: "POST", path: "/api/chats/:id/plan-entry" },
   set_chat_plan_mode: { method: "POST", path: "/api/chats/:id/plan-mode" },
   set_chat_project: { method: "POST", path: "/api/chats/:id/project" },
   set_chat_project_context: { method: "POST", path: "/api/chats/:id/project-context" },

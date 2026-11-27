@@ -387,6 +387,7 @@ pub fn run() {
             commands::chats::set_chat_smart,
             commands::messages::set_chat_spend_limit,
             commands::plans::set_chat_plan_mode,
+            commands::plans::set_chat_plan_entry,
             commands::plans::list_plans,
             commands::plans::pending_plan,
             commands::plans::approve_plan,

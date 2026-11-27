@@ -32,6 +32,34 @@ pub async fn set_chat_plan_mode(
     Ok(())
 }
 
+/// This chat's own answer to "may the model enter plan mode by itself"
+/// (0.22.1): "auto", "ask", "manual", or null to inherit the project's and
+/// then the app's `planEntry`.
+#[tauri::command]
+pub async fn set_chat_plan_entry(
+    state: State<'_, AppState>,
+    chat_id: String,
+    entry: Option<String>,
+) -> AppResult<()> {
+    let entry = entry.filter(|e| !e.is_empty());
+    if let Some(e) = entry.as_deref() {
+        if plans::PlanEntry::from_key(e).is_none() {
+            return Err(crate::error::AppError::Invalid(
+                "entry must be \"auto\", \"ask\", \"manual\" or null".into(),
+            ));
+        }
+    }
+    let done = sqlx::query("UPDATE chats SET plan_entry = ?1 WHERE id = ?2")
+        .bind(&entry)
+        .bind(&chat_id)
+        .execute(&state.db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(crate::error::AppError::NotFound(format!("chat {chat_id}")));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn list_plans(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Plan>> {
     plans::list_for_chat(&state.db, &chat_id).await
@@ -108,6 +136,13 @@ pub async fn update_plan_steps(
     let parsed = plans::sanitize_steps(&steps);
     let before = plans::get(&state.db, &plan_id).await?.parsed_steps().len();
     plans::write_steps(&state.db, &plan_id, &parsed).await?;
+    // An edit to a plan still waiting is the user's version of it (0.22.1:
+    // the plan strip saves as it goes), so approving it later — by button or
+    // in words — says the model is held to edited steps.
+    sqlx::query("UPDATE plans SET edited_by_user = 1 WHERE id = ?1 AND status = 'draft'")
+        .bind(&plan_id)
+        .execute(&state.db)
+        .await?;
     let plan = plans::get(&state.db, &plan_id).await?;
     crate::events::record(
         &state.db,

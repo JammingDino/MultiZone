@@ -129,9 +129,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/smart", "Turn Smart chat routing on or off"),
     r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the global default)"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
+    r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the project's, then Settings → Runs → Plan mode)"),
     r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run"),
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
-    r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
+    r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn a plan down; the chat stays in plan mode"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps})"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
@@ -396,6 +397,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     // Plan mode and plans (0.12.0). The reads are ordinary reads; approving a
     // plan is the user's decision, so it is a control route like the rest.
     ("plans::set_chat_plan_mode", Route("POST /api/chats/:id/plan-mode")),
+    ("plans::set_chat_plan_entry", Route("POST /api/chats/:id/plan-entry")),
     ("plans::list_plans", Route("GET /api/chats/:id/plans")),
     ("plans::pending_plan", Route("GET /api/chats/:id/plans/pending")),
     ("plans::approve_plan", Route("POST /api/plans/:id/approve")),
@@ -1037,6 +1039,16 @@ pub async fn set_chat_plan_mode(
 ) -> ApiResult<StatusCode> {
     let on = b(&body, "on").unwrap_or(false);
     commands::plans::set_chat_plan_mode(app_state(&st), id, on).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_chat_plan_entry(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<StatusCode> {
+    let entry = body.get("entry").and_then(Value::as_str).map(str::to_string);
+    commands::plans::set_chat_plan_entry(app_state(&st), id, entry).await?;
     Ok(NO_CONTENT)
 }
 
