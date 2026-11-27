@@ -220,6 +220,35 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     TurnState { running, interrupted, runaway }
 }
 
+/// Why the chat's latest turn stopped short, if it did — for a leader reading
+/// its sub-agent's reply (0.22.0). A loop-guard stop, a failure, the spend
+/// limit or a cancel each ends a sub-agent's turn with a plausible-looking
+/// last message, and the leader used to read that as a finished answer.
+pub async fn stop_reason(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, label FROM session_events
+         WHERE turn_id = (SELECT turn_id FROM session_events
+                          WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
+                          ORDER BY created_at DESC, rowid DESC LIMIT 1)
+           AND kind IN ('runaway', 'turn_error', 'spend_limit', 'cancelled')
+         ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .ok()?;
+    stop_reason_of(&rows)
+}
+
+fn stop_reason_of(rows: &[(String, String)]) -> Option<String> {
+    let (kind, label) = rows.first()?;
+    Some(match kind.as_str() {
+        "runaway" => format!("Loop detection stopped it ({label}); its reply is its own account of a run that went nowhere"),
+        "cancelled" => "It was stopped before it finished; the reply may be partial".to_string(),
+        _ => label.clone(),
+    })
+}
+
 /// What the resumed run is told. Not stored: it lives in this turn's request.
 fn resume_note(i: &Interrupted) -> String {
     let why = match (i.reason, &i.error) {
@@ -313,6 +342,18 @@ mod tests {
         let key = r#"{"error":"401 Unauthorized","transient":false}"#;
         let e = ev(&[("turn_start", None), ("turn_error", Some(key))]);
         assert_eq!(classify(&e, Some(("user", false))), None);
+    }
+
+    #[test]
+    fn a_stopped_turn_names_why_first() {
+        let rows = vec![
+            ("runaway".to_string(), "Stopped: `read` failed 3 times in a row".to_string()),
+            ("turn_error".to_string(), "The turn failed: x".to_string()),
+        ];
+        let why = stop_reason_of(&rows).unwrap();
+        assert!(why.starts_with("Loop detection stopped it (Stopped: `read` failed"), "{why}");
+        assert_eq!(stop_reason_of(&rows[1..]).as_deref(), Some("The turn failed: x"));
+        assert_eq!(stop_reason_of(&[]), None);
     }
 
     #[test]

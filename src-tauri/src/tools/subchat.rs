@@ -400,13 +400,13 @@ pub async fn spawn(
     crate::tools::teamwork::release_all_for_chat(&ctx.db, &subchat_id).await;
 
     let response = last_response(&ctx.db, &subchat_id).await?;
-    Ok(json!({
+    let out = json!({
         "status": "ok",
         "subchat_id": subchat_id,
         "zone": { "id": target_zone_id, "name": target_zone_name },
         "response": response,
-    })
-    .to_string())
+    });
+    Ok(with_outcome(&ctx.db, &subchat_id, out).await.to_string())
 }
 
 /// `send_subchat_message` — send a follow-up to an existing subchat and return
@@ -456,7 +456,8 @@ pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     crate::tools::teamwork::release_all_for_chat(&ctx.db, &subchat_id).await;
 
     let response = last_response(&ctx.db, &subchat_id).await?;
-    Ok(json!({ "status": "ok", "subchat_id": subchat_id, "response": response }).to_string())
+    let out = json!({ "status": "ok", "subchat_id": subchat_id, "response": response });
+    Ok(with_outcome(&ctx.db, &subchat_id, out).await.to_string())
 }
 
 /// `collect_subagents` — wait for background runs and return their replies.
@@ -561,12 +562,13 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
             }
             RunState::Done => {
                 pending().lock().unwrap().remove(id);
-                results.push(json!({
+                let out = json!({
                     "subchat_id": id,
                     "zone": zone_name,
                     "status": "ok",
                     "response": last_response(db, id).await?,
-                }));
+                });
+                results.push(with_outcome(db, id, out).await);
             }
             RunState::Failed(e) => {
                 pending().lock().unwrap().remove(id);
@@ -1013,6 +1015,15 @@ pub(crate) async fn transcript(db: &SqlitePool, chat_id: &str) -> AppResult<Stri
         out.push_str(&format!("{label}: {text}\n\n"));
     }
     Ok(out.trim_end().to_string())
+}
+
+/// A sub-agent's result for its leader: `ok`, or `stopped` with why (0.22.0).
+async fn with_outcome(db: &SqlitePool, subchat_id: &str, mut out: Value) -> Value {
+    if let Some(why) = crate::commands::messages::resume::stop_reason(db, subchat_id).await {
+        out["status"] = json!("stopped");
+        out["stopped"] = json!(why);
+    }
+    out
 }
 
 /// Last assistant turn's text for a chat (the subagent's response).
