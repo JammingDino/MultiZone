@@ -172,11 +172,7 @@ function Palette() {
         detail: zoneModel(z),
         group: "Zones",
         icon: <ZoneIcon size={14} />,
-        run: go(async () => {
-          const chat = await api.createChat(z.id, null);
-          await s.refreshChats();
-          await s.setActiveChat(chat.id);
-        }),
+        run: go(() => { s.triggerNewChat(null, { zoneId: z.id }); void s.setActiveChat(null); }),
       });
     }
 
@@ -268,10 +264,10 @@ function Palette() {
     try {
       const s = useApp.getState();
       const rendered = await api.renderSavedRun(r.id, values);
-      const chat = await api.createChat(rendered.zoneId, null);
-      await s.refreshChats();
-      await s.setActiveChat(chat.id);
-      s.setComposerDraft(rendered.prompt);
+      // The new-chat screen, zone picked and prompt staged: the chat is made
+      // when it is sent, exactly as from New chat.
+      s.triggerNewChat(null, { zoneId: rendered.zoneId, draft: rendered.prompt });
+      await s.setActiveChat(null);
     } catch (e) {
       console.error("saved run failed", e);
     }

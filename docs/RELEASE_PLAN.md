@@ -514,7 +514,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 ### 0.22.x — Smaller fixes from the 0.21 review
 
 - [x] Search jump opens the chat in a new tab by default (~20 min, review H) — *a new tab whatever "Clicking a chat" says; Settings → Chat → "Jumping to a search result" (`searchJumpOpens: "click"`) restores the old behaviour*
-- [ ] A chat opened by a run looks like the normal new-chat screen (~30 min, review U)
+- [x] A chat opened by a run looks like the normal new-chat screen (~30 min, review U) — *⌘K's saved runs and "New chat in <zone>" made an empty chat and opened that, the bare thread with the composer at the bottom; they now open the new-chat screen itself with the zone picked and the prompt staged, and the chat is made on send. A scheduled run sends its prompt at once, so its chat is never empty and needed nothing*
 - [ ] Right-click does something app-specific everywhere, never the webview's own menu (~90 min, review AF)
 - [x] First-run provider setup opens scrolled past its own header (~30 min; reproduced 2026-11-28 in a fresh profile) — *the card was flex-centred in a box shorter than it, so its top overflowed upwards where nothing could scroll; now centred by auto margins in a scroller, so it starts at the top*
 - [x] ⌘K opens over the Settings dialog (~15 min) — *the one shortcut let through from behind Settings; the palette is portalled so it stacks on top, and running an item closes the dialog with it*

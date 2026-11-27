@@ -181,6 +181,7 @@ export function HomeScreen() {
   const globalPerspectiveMode = useApp((s) => s.appSettings.perspectiveMode);
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   const newChatProjectId = useApp((s) => s.newChatProjectId);
+  const newChatZoneId = useApp((s) => s.newChatZoneId);
   const newChatTimestamp = useApp((s) => s.newChatTimestamp);
   const homeScreenDraft = useApp((s) => s.homeScreenDraft);
   const setHomeScreenDraft = useApp((s) => s.setHomeScreenDraft);
@@ -201,7 +202,7 @@ export function HomeScreen() {
   const [mode, setMode] = useState<Mode>(() => {
     // Mount path for "new chat" started from a project: honour its default zone.
     const proj = newChatProjectId ? projects.find((p) => p.id === newChatProjectId) : null;
-    const projZone = proj?.defaultZoneId;
+    const projZone = newChatZoneId ?? proj?.defaultZoneId;
     if (projZone && zones.some((z) => z.id === projZone)) return { type: "zone", id: projZone };
     if (quickAvailable) return { type: "quick" };
     if (zones[0]) return { type: "zone", id: zones[0].id };
@@ -319,7 +320,10 @@ export function HomeScreen() {
     // A project's own default zone wins over the global Quick Chat default when
     // the new chat was started from that project.
     const proj = newChatProjectId ? projects.find((p) => p.id === newChatProjectId) : null;
-    const projZone = proj?.defaultZoneId;
+    // A run's zone wins over the project's.
+    const projZone = newChatZoneId ?? proj?.defaultZoneId;
+    // The store's draft is this box's own text unless a run just staged its prompt there.
+    setText(useApp.getState().homeScreenDraft);
     setMode(projZone && zones.some((z) => z.id === projZone)
       ? { type: "zone", id: projZone }
       : quickAvailable ? { type: "quick" } : zones[0] ? { type: "zone", id: zones[0].id } : { type: "quick" });

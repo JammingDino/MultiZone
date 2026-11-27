@@ -790,9 +790,16 @@ interface AppStore {
 
   /** Project pre-selected for the next new chat, consumed by HomeScreen. */
   newChatProjectId: string | null;
+  /** Zone pre-selected for the next new chat (a saved run's, or ⌘K's "New chat in"), consumed the same way. */
+  newChatZoneId: string | null;
   /** Bumped every time a new-chat action is triggered; HomeScreen watches this to reset its state. */
   newChatTimestamp: number;
-  triggerNewChat: (projectId?: string | null) => void;
+  /**
+   * Start the new-chat screen afresh. `zoneId` picks its zone and `draft`
+   * fills its composer: a run opens the same screen New chat does (0.22),
+   * rather than an empty chat that looks like nothing else in the app.
+   */
+  triggerNewChat: (projectId?: string | null, opts?: { zoneId?: string | null; draft?: string }) => void;
 
   /** Persists the HomeScreen composer text across navigations. */
   homeScreenDraft: string;
@@ -1341,6 +1348,7 @@ export const useApp = create<AppStore>((set, get) => ({
   projectsPanelOpen: false,
   projectsPanelInitId: null,
   newChatProjectId: null,
+  newChatZoneId: null,
   newChatTimestamp: 0,
   homeScreenDraft: "",
   homeScreenAttachments: [],
@@ -2559,8 +2567,10 @@ export const useApp = create<AppStore>((set, get) => ({
 
   openProjectsPanel: (projectId?: string) => set({ projectsPanelOpen: true, projectsPanelInitId: projectId ?? null }),
   closeProjectsPanel: () => set({ projectsPanelOpen: false, projectsPanelInitId: null }),
-  triggerNewChat: (projectId) => set((s) => ({
+  triggerNewChat: (projectId, opts) => set((s) => ({
     newChatProjectId: projectId ?? null,
+    newChatZoneId: opts?.zoneId ?? null,
+    ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
     newChatTimestamp: s.newChatTimestamp + 1,
   })),
   setHomeScreenDraft: (text) => set({ homeScreenDraft: text }),
