@@ -204,10 +204,20 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Clicking a chat",
-    "description": "In the sidebar, search and the command palette; New chat follows it too. A chat that is already open is brought forward. Middle-click always opens a new tab, Ctrl+click opens it to the side.",
+    "description": "In the sidebar and the command palette; New chat follows it too. A chat that is already open is brought forward. Middle-click always opens a new tab, Ctrl+click opens it to the side.",
     "keywords": [
       "Opens a new tab",
       "Replaces the current tab"
+    ]
+  },
+  {
+    "tab": "chat",
+    "tabLabel": "Chat",
+    "heading": "Jumping to a search result",
+    "description": "From message search in the sidebar. A chat that is already open is brought forward.",
+    "keywords": [
+      "Opens a new tab",
+      "Same as clicking a chat"
     ]
   },
   {
@@ -449,7 +459,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Edit without asking",
       "{project} C:\\Users\\me\\scratch",
       "Never edit",
-      "{project}/.git {project}/node_modules"
+      "{project}/.git {project}/node_modules",
+      "Protect.git folders",
+      "File edits inside any.git are refused; git commands still work."
     ]
   },
   {

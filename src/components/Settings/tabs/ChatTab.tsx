@@ -59,7 +59,7 @@ export function ChatTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Clicking a chat</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          In the sidebar, search and the command palette; New chat follows it too. A chat that is already open is brought forward.
+          In the sidebar and the command palette; New chat follows it too. A chat that is already open is brought forward.
           Middle-click always opens a new tab, Ctrl+click opens it to the side.
         </p>
         <OptionCards
@@ -68,6 +68,20 @@ export function ChatTab() {
           options={[
             ["tab", "Opens a new tab"],
             ["replace", "Replaces the current tab"],
+          ]}
+        />
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Jumping to a search result</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          From message search in the sidebar. A chat that is already open is brought forward.
+        </p>
+        <OptionCards
+          value={appSettings.searchJumpOpens === "click" ? "click" : "tab"}
+          onChange={(searchJumpOpens) => setAppSettings({ searchJumpOpens })}
+          options={[
+            ["tab", "Opens a new tab"],
+            ["click", "Same as clicking a chat"],
           ]}
         />
       </section>
@@ -228,6 +242,14 @@ export function ApprovalsTab() {
             onChange={(editDeny) =>
               setAppSettings({ approvals: { ...appSettings.approvals, editDeny } })
             }
+          />
+        </div>
+        <div className="mt-3">
+          <ToggleRow
+            label="Protect .git folders"
+            description="File edits inside any .git are refused; git commands still work."
+            checked={appSettings.protectGit !== false}
+            onChange={(v) => setAppSettings({ protectGit: v })}
           />
         </div>
       </section>

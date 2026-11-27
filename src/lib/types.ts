@@ -1014,6 +1014,13 @@ export interface AppSettings {
    */
   chatClickOpens: "tab" | "replace";
   /**
+   * Where jumping to a message search result opens it (0.22): "tab" always
+   * adds a tab, so the chat on screen is never swapped out from under the
+   * search; "click" follows `chatClickOpens`, as before 0.22. Anything else
+   * reads as "tab".
+   */
+  searchJumpOpens: "tab" | "click";
+  /**
    * Where Settings opens (0.21): the dialog, as always, or a tab in the main
    * column that docks, splits and floats like any other. While a Settings tab
    * is open every way in goes to it, whichever this says; a phone keeps the
@@ -1112,6 +1119,11 @@ export interface AppSettings {
    * *where* an edit may land rather than whether edits are approved at all.
    */
   approvals: ApprovalPolicy;
+  /**
+   * Refuse file edits inside any `.git` folder (0.22), whatever the path lists
+   * say and with or without a project. Anything but false reads as on.
+   */
+  protectGit: boolean;
   /**
    * Notify when a run stops and waits for you — a tool approval or an
    * `ask_user` (0.14.3). The taskbar entry is highlighted, and an OS
@@ -1542,6 +1554,7 @@ export interface AppSettings {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   sendKey: "enter",
   chatClickOpens: "tab",
+  searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
   autoTitle: true,
   expandThinkingByDefault: false,
@@ -1563,6 +1576,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   apiDiscovery: true,
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
+  protectGit: true,
   notifyWhenWaiting: true,
   notifyWhenFinished: true,
   notifyPreview: true,

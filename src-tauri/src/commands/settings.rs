@@ -106,6 +106,27 @@ pub async fn set_setting(
     .bind(&value)
     .execute(&state.db)
     .await?;
+    after_write(&app, &state, &key).await;
+    Ok(())
+}
+
+/// Delete one settings row, so whoever owns it reads its defaults again
+/// (0.22, `DELETE /api/settings/:key`). Returns whether there was a row.
+pub async fn delete_setting(app: AppHandle, state: State<'_, AppState>, key: String) -> AppResult<bool> {
+    let gone = sqlx::query("DELETE FROM settings WHERE key = ?1")
+        .bind(&key)
+        .execute(&state.db)
+        .await?
+        .rows_affected()
+        > 0;
+    if gone {
+        after_write(&app, &state, &key).await;
+    }
+    Ok(gone)
+}
+
+/// What every change to a settings row sets off, written or deleted.
+async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
     // The default directory + auto-reindex toggle live in app_settings; re-sync
     // the knowledge watcher so a change takes effect immediately.
     if key == "app_settings" {
@@ -119,13 +140,12 @@ pub async fn set_setting(
     // Mirror user-facing preferences to the installer-safe backup so they survive
     // a version update that clears the per-app data dir. Best-effort — a failed
     // backup must not fail the settings write the user just made.
-    if BACKUP_KEYS.contains(&key.as_str()) {
+    if BACKUP_KEYS.contains(&key) {
         if let Err(e) = write_backup(&state.db, &state.settings_backup_path).await {
             tracing::warn!("settings backup failed: {e}");
         }
     }
     let _ = app.emit("settings-updated", serde_json::json!({ "key": key }));
-    Ok(())
 }
 
 /// Merge a JSON object into a settings row that already holds one, and return

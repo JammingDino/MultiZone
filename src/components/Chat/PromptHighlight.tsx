@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type RefObject } from "react";
 import * as api from "@/lib/tauri";
-import { replaceRange, segments, slashAt } from "@/lib/promptTokens";
+import { holdsCommandOrPath, replaceRange, segments, slashAt } from "@/lib/promptTokens";
 import { skillPartText } from "@/lib/skillRuns";
 
 /**
@@ -58,6 +58,9 @@ export function usePromptTokens(
       if (slashAt(value, at) === null) setDismissed(false);
     },
     textareaProps: {
+      // Off for the whole box while it holds a command or a path: the
+      // attribute is per element, and red underlines on those read as typos.
+      spellCheck: !holdsCommandOrPath(text),
       onSelect: (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart ?? 0),
       onScroll: (e: React.UIEvent<HTMLTextAreaElement>) => {
         if (overlayRef.current) overlayRef.current.scrollTop = e.currentTarget.scrollTop;

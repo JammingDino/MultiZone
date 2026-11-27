@@ -434,7 +434,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/stats", get(h::db_stats))
         .route(
             "/api/settings/:key",
-            get(h::get_setting).put(h::set_setting).patch(h::patch_setting),
+            get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),
         )
         .route("/api/theme", get(h::get_theme).patch(h::patch_theme))
         // Remote access (0.17.0)

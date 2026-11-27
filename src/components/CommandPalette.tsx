@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
@@ -59,7 +60,13 @@ export function fuzzyScore(query: string, text: string): number | null {
   return fuzzyMatch(query, text)?.score ?? null;
 }
 
+// Portalled to the body like every Modal, so it can stack over one: ⌘K opens
+// it over the Settings dialog (0.22), which would otherwise cover it.
 export function CommandPalette() {
+  return createPortal(<Palette />, document.body);
+}
+
+function Palette() {
   const zoneModel = useZoneModel();
   const open = useApp((s) => s.commandPaletteOpen);
   const close = useApp((s) => s.closeCommandPalette);
@@ -77,6 +84,13 @@ export function CommandPalette() {
   const activeChatId = useApp((s) => s.activeChatId);
   // A saved run with parameters asks for them here before it starts (0.15.4).
   const [form, setForm] = useState<{ run: SavedRun; values: Record<string, string> } | null>(null);
+
+  // ⌘K opens over the Settings dialog (0.22); what it then runs happens in
+  // the window, so the dialog goes with the palette rather than hiding it.
+  const closeAll = () => {
+    close();
+    useApp.getState().closeSettings();
+  };
 
   useDismissOnEscape(open, close);
   useBackDismiss(open, close);
@@ -107,7 +121,7 @@ export function CommandPalette() {
     if (!open) return [];
     const s = useApp.getState();
     const go = (fn: () => void) => () => {
-      close();
+      closeAll();
       fn();
     };
     const out: Item[] = [];
@@ -125,7 +139,7 @@ export function CommandPalette() {
       { id: "act:keys", label: "Keyboard shortcuts", group: "Actions", icon: <Keyboard size={14} />, run: go(s.openShortcutsHelp) },
       // Brings a closed workspace tab back, or forward if it is behind another.
       ...WORKSPACE_TABS.filter((t) => t.id !== "study").map((t) => ({
-        id: `act:show:${t.id}`, label: `Show ${t.name}`, detail: t.title, group: "Actions", icon: t.icon,
+        id: `act:show:${t.id}`, label: `Show ${t.name[0].toLowerCase()}${t.name.slice(1)}`, detail: t.title, group: "Actions", icon: t.icon,
         run: go(() => s.focusWorkspace(t.id)),
       })),
     );
@@ -158,11 +172,7 @@ export function CommandPalette() {
         detail: zoneModel(z),
         group: "Zones",
         icon: <ZoneIcon size={14} />,
-        run: go(async () => {
-          const chat = await api.createChat(z.id, null);
-          await s.refreshChats();
-          await s.setActiveChat(chat.id);
-        }),
+        run: go(() => { s.triggerNewChat(null, { zoneId: z.id }); void s.setActiveChat(null); }),
       });
     }
 
@@ -250,14 +260,14 @@ export function CommandPalette() {
   if (!open) return null;
 
   async function startRun(r: SavedRun, values: Record<string, string>) {
-    close();
+    closeAll();
     try {
       const s = useApp.getState();
       const rendered = await api.renderSavedRun(r.id, values);
-      const chat = await api.createChat(rendered.zoneId, null);
-      await s.refreshChats();
-      await s.setActiveChat(chat.id);
-      s.setComposerDraft(rendered.prompt);
+      // The new-chat screen, zone picked and prompt staged: the chat is made
+      // when it is sent, exactly as from New chat.
+      s.triggerNewChat(null, { zoneId: rendered.zoneId, draft: rendered.prompt });
+      await s.setActiveChat(null);
     } catch (e) {
       console.error("saved run failed", e);
     }

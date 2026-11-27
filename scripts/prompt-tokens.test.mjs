@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slashAt, segments, commandState, commandsIn, replaceRange, withoutCommand, commandName } from "../src/lib/promptTokens.ts";
+import { slashAt, segments, commandState, commandsIn, replaceRange, withoutCommand, commandName, holdsCommandOrPath } from "../src/lib/promptTokens.ts";
 
 const known = new Set(["review", "commit", "impeccable"]);
 
@@ -83,4 +83,13 @@ test("a skill name with spaces is one command word, the same way the backend mak
   assert.equal(commandName("commit-conventions"), "commit-conventions");
   assert.equal(commandName("a/b (draft)"), "a-b-draft");
   assert.deepEqual(commandsIn("/release-notes for 0.21", new Set(["release-notes"])), ["release-notes"]);
+});
+
+test("spell-check goes off for a /word or a path, and stays on for prose", () => {
+  for (const t of ["/review this", "then /co", "look at ~/notes", "./run.sh", "../x", "C:\\Users\\me", "edit src/lib/x.ts", "/usr/bin/env", "a\\b\\c"]) {
+    assert.equal(holdsCommandOrPath(t), true, t);
+  }
+  for (const t of ["", "plain prose here", "and/or either", "1/2 a cup", "http: no", "end."]) {
+    assert.equal(holdsCommandOrPath(t), false, t);
+  }
 });

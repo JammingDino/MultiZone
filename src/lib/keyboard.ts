@@ -32,7 +32,8 @@ export function shortcutFires(action: ShortcutAction, layerOpen: boolean, open: 
     case "openSettings": return open.settings;
     case "openZoneLibrary": return open.zones;
     case "openProjects": return open.projects;
-    case "openCommandPalette": return open.palette;
+    // The one way in from behind a dialog: the palette opens over Settings.
+    case "openCommandPalette": return open.palette || open.settings;
     case "toggleShortcutsHelp": return open.help;
     default: return false;
   }

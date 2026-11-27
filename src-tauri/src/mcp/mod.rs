@@ -356,6 +356,11 @@ fn extract_result(resp: Value) -> AppResult<Value> {
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("unknown MCP error");
+        // -32002 is MCP's "resource not found": the caller asked for something
+        // that is not there, which the API answers with a 404, not a 500.
+        if err.get("code").and_then(Value::as_i64) == Some(-32002) {
+            return Err(AppError::NotFound(format!("MCP resource: {msg}")));
+        }
         return Err(AppError::Other(format!("MCP error: {msg}")));
     }
     Ok(resp.get("result").cloned().unwrap_or(Value::Null))
@@ -1150,6 +1155,15 @@ mod tests {
 #[cfg(test)]
 mod resource_prompt_tests {
     use super::*;
+
+    #[test]
+    fn a_missing_resource_is_not_found_and_other_errors_are_not() {
+        let missing = json!({ "error": { "code": -32002, "message": "resource not found: x" } });
+        assert!(matches!(extract_result(missing), Err(AppError::NotFound(m)) if m.contains("resource not found: x")));
+        let other = json!({ "error": { "code": -32602, "message": "unknown prompt" } });
+        assert!(matches!(extract_result(other), Err(AppError::Other(_))));
+        assert_eq!(extract_result(json!({ "result": { "a": 1 } })).unwrap(), json!({ "a": 1 }));
+    }
 
     #[test]
     fn resource_text_parts_are_joined() {
