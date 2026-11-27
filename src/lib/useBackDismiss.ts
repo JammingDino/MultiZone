@@ -29,21 +29,43 @@ type Layer = { close: () => void };
 
 const stack: Layer[] = [];
 
-/** True while we are the ones calling `history.back()`, so the `popstate` it
- *  causes is bookkeeping rather than a press of the button. */
-let unwinding = 0;
+/** How many of our entries are in history right now. */
+let depth = 0;
+/** A `history.back()` of ours is in flight; its `popstate` is bookkeeping. */
+let traversing = false;
+
+/**
+ * Bring history to one entry per open layer, one step at a time. A push while
+ * a `back()` is still in flight lands *before* the back resolves, and Chrome
+ * then pops the new entry instead: one layer closing as another opens (⌘K
+ * handing over to Settings, or React's double-run of effects in dev) left a
+ * layer with no entry, and its close stepped back out of the app (0.22).
+ */
+function reconcile() {
+  if (traversing) return; // resumes on the popstate
+  if (depth < stack.length) {
+    history.pushState({ mzLayer: true }, "");
+    depth++;
+    reconcile();
+  } else if (depth > stack.length) {
+    traversing = true;
+    history.back();
+  }
+}
 
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
-    if (unwinding > 0) {
-      unwinding--;
+    depth = Math.max(0, depth - 1);
+    if (traversing) {
+      traversing = false;
+      reconcile();
       return;
     }
-    const top = stack.pop();
-    // No layer means the entry belonged to something already gone. Nothing to
-    // close; the next press leaves the app, which is what should happen at the
-    // root of a screen with nothing open on it.
-    top?.close();
+    // A press of back took our top entry: close the top layer. No layer means
+    // the entry belonged to something already gone; the next press leaves the
+    // app, which is right at the root of a screen with nothing open.
+    stack.pop()?.close();
+    reconcile();
   });
 }
 
@@ -61,18 +83,16 @@ export function useBackDismiss(active: boolean, onDismiss: () => void) {
     stack.push(layer);
     // The entry carries no state the app reads — it exists to be popped. The
     // marker is for anyone looking at the history stack in a debugger.
-    history.pushState({ mzLayer: true }, "");
+    reconcile();
 
     return () => {
       const i = stack.lastIndexOf(layer);
-      // Already popped by a back press: the entry is gone with it, and asking
-      // for another `history.back()` here would eat the caller's own screen.
+      // Already popped by a back press: the entry is gone with it.
       if (i === -1) return;
       stack.splice(i, 1);
       // Closed by the X, the backdrop or Escape — take the entry back out so a
       // later back press is not absorbed by a layer nobody can see.
-      unwinding++;
-      history.back();
+      reconcile();
     };
   }, [active]);
 }
