@@ -255,6 +255,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
+    r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
     r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks)"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised"),
@@ -2062,6 +2063,26 @@ pub async fn set_setting(
     }
     commands::settings::set_setting(st.app.clone(), app_state(&st), key, value).await?;
     Ok(NO_CONTENT)
+}
+
+/// Delete a settings row: its owner falls back to its defaults. 404 when there
+/// was none. Not `app_settings` from an agent: that would put the chat-lock
+/// idle time back to its default, which can lengthen it (see agent_idle_check).
+pub async fn delete_setting(
+    State(st): State<ApiState>,
+    Path(key): Path<String>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+) -> ApiResult<StatusCode> {
+    if agent.is_some() && key == "app_settings" {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "app_control cannot reset all of app_settings; PATCH the fields to change instead".into(),
+        )));
+    }
+    if commands::settings::delete_setting(st.app.clone(), app_state(&st), key.clone()).await? {
+        Ok(NO_CONTENT)
+    } else {
+        Err(ApiError(crate::error::AppError::NotFound(format!("no settings row '{key}'"))))
+    }
 }
 
 /// `app_control` may make chat locks close sooner, never later.

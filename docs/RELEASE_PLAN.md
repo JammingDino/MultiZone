@@ -522,7 +522,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 - [x] `.git` protected by default (~20 min) — *built into the approval policy rather than a default `editDeny` line, so it reaches installs whose list was already saved and chats with no project; app setting `protectGit` (Settings → Chat, "Protect .git folders") turns it off*
 - [x] Spell-check off while the prompt holds a `/command` or a path (~20 min) — *both composers; any `/word`, `~/`, `./`, a drive letter or a word with two slashes (`holdsCommandOrPath`, tested); `and/or` keeps spell-check*
 - [ ] Skill named "Test Skill" re-tested as `/Test-Skill` (~15 min, review AE)
-- [ ] Nits: "Show This chat" capitalisation; a delete route for settings (~20 min)
+- [x] Nits: "Show This chat" capitalisation; a delete route for settings (~20 min) — *palette entries are sentence case; `DELETE /api/settings/:key` removes the row so it reads as its defaults (404 if none; app_control may not reset all of `app_settings`)*
 
 ---
 
