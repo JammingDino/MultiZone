@@ -501,7 +501,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 - [ ] **Changed files by diff** (~150 min, review W): before/after diff (git, else a snapshot), so files a command created count too; a small collapsed dropdown by default, with an appearance setting to show it under the tool that made the change
 - [ ] **Plan pinned above the composer** (~180 min, reviews R/T): non-blocking; approve by button or by telling the agent; more control over the planning tools; plan card shows more steps
 - [ ] **File edits as search/replace blocks** (~150 min): whitespace-tolerant matching, a clear error when a block is ambiguous, the diff shown
-- [ ] **Replay overhaul** (~240 min, review K): modelled on the DeepSeek harness and Kilo Code's in-editor view (research both first); built, then reviewed by the user without blocking other work
+- [x] **Replay overhaul** (~240 min, review K): modelled on the DeepSeek harness and Kilo Code's in-editor view (research both first); built, then reviewed by the user without blocking other work — **built** 2026-11-28 ([replayModel.ts](../src/lib/replayModel.ts)): run numbers on top (took, turns, tool calls, problems, files), a coloured strip of the whole run that jumps to a moment, category chips, search, the list grouped into foldable turns with numbered tool steps, and Summary / Arguments / Output / Timing tabs; a failure counts once. **Awaiting the user's review** (non-blocking)
 - [ ] **Revert, re-reviewed** (~30 min, review Q): after a real push-like flow
 
 ### 0.22.2 — Small, and remembered
