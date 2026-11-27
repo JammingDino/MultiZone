@@ -110,3 +110,14 @@ export function withoutCommand(text: string, name: string): string {
 export function replaceRange(text: string, start: number, end: number, insert: string): { text: string; caret: number } {
   return { text: text.slice(0, start) + insert + text.slice(end), caret: start + insert.length };
 }
+
+/**
+ * Whether a prompt holds a `/word` or a path, so the composer turns spell-check
+ * off (0.22): a textarea cannot skip single words, and `/Release-notes` or
+ * `src/lib/x.ts` underlined in red reads as a mistake. A word that starts with
+ * `/`, `~/`, `./`, `../` or a drive letter counts, and so does a word with two
+ * slashes in it; one slash (`and/or`) does not.
+ */
+export function holdsCommandOrPath(text: string): boolean {
+  return /(^|\s)(~|\.{1,2})?[\\/]\S|(^|\s)[A-Za-z]:[\\/]|\S[\\/]\S*[\\/]\S/.test(text);
+}
