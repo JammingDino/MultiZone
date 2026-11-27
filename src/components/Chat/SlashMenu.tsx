@@ -5,6 +5,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { McpPrompt, McpResource, SavedRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
+import { PRIMARY_ACTION } from "@/lib/chrome";
 
 /**
  * MCP prompts and resources in the composer (0.15.3).
@@ -72,6 +73,9 @@ export function SlashMenu({
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState(0);
+  // An MCP prompt that declares arguments asks for them first (0.22), in place
+  // of the list; it used to be expanded with none, so a required one failed.
+  const [form, setForm] = useState<{ e: Extract<Entry, { kind: "prompt" }>; values: Record<string, string> } | null>(null);
 
   // Only enabled servers, and only once per open — `prompts/list` and
   // `resources/list` reach a live process, so this is not something to do on
@@ -131,9 +135,13 @@ export function SlashMenu({
 
   useEffect(() => setCursor(0), [query]);
 
-  async function choose(e: Entry) {
+  async function choose(e: Entry, args?: Record<string, string>) {
     if (e.kind === "builtin" || e.kind === "skill") {
       onPick(`/${e.name} `);
+      return;
+    }
+    if (e.kind === "prompt" && !args && e.prompt.arguments.length > 0) {
+      setForm({ e, values: {} });
       return;
     }
     try {
@@ -141,7 +149,7 @@ export function SlashMenu({
         e.kind === "run"
           ? (await api.renderSavedRun(e.run.id)).prompt
           : e.kind === "prompt"
-          ? await api.getMcpPrompt(e.serverId, e.prompt.name)
+          ? await api.getMcpPrompt(e.serverId, e.prompt.name, args)
           : await api.readMcpResource(e.serverId, e.resource.uri);
       onPick(text);
     } catch (err) {
@@ -155,6 +163,14 @@ export function SlashMenu({
   // attributes would be worse; a ref callback keeps it explicit.
   useEffect(() => {
     function onKey(ev: KeyboardEvent) {
+      // The form's own fields take the keys; Escape goes back to the list.
+      if (form) {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          setForm(null);
+        }
+        return;
+      }
       if (results.length === 0) return;
       if (ev.key === "ArrowDown") {
         ev.preventDefault();
@@ -174,6 +190,49 @@ export function SlashMenu({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
+
+  if (form) {
+    const { e, values } = form;
+    const args = e.prompt.arguments;
+    const blank = args.filter((a) => a.required && !values[a.name]?.trim()).map((a) => a.name);
+    const submit = (ev: React.FormEvent) => {
+      ev.preventDefault();
+      if (blank.length) return;
+      // Blank optional fields are left out, not sent as "".
+      void choose(e, Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim())));
+    };
+    return (
+      <form
+        onSubmit={submit}
+        aria-label={`Arguments for ${e.prompt.name}`}
+        className="absolute bottom-full left-0 z-50 mb-2 flex max-h-80 w-full max-w-md flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
+      >
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Terminal size={13} className="text-[var(--color-text-muted)]" />
+          <span className="min-w-0 flex-1 truncate">{e.prompt.name}</span>
+          <span className="text-[11px] font-normal text-[var(--color-text-muted)]">{e.serverName}</span>
+        </div>
+        {args.map((a, i) => (
+          <label key={a.name} className="block">
+            <span className="mb-0.5 block text-xs text-[var(--color-text-muted)]">{a.name}{a.required ? " *" : ""}</span>
+            <input
+              autoFocus={i === 0}
+              name={a.name}
+              value={values[a.name] ?? ""}
+              placeholder={a.description ?? ""}
+              onChange={(ev) => setForm({ e, values: { ...values, [a.name]: ev.target.value } })}
+              className="w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-sm outline-none focus:border-[var(--color-accent)]"
+            />
+          </label>
+        ))}
+        <div className="flex items-center gap-2">
+          <span className="mr-auto text-[11px] text-[var(--color-text-muted)]">{blank.length ? `Needs ${blank.join(", ")}` : "Expands into the prompt, not sent."}</span>
+          <button type="button" onClick={() => setForm(null)} className="rounded border border-[var(--color-border)] px-2.5 py-1 text-xs">Back</button>
+          <button type="submit" disabled={blank.length > 0} className={`rounded px-2.5 py-1 text-xs ${PRIMARY_ACTION}`}>Insert</button>
+        </div>
+      </form>
+    );
+  }
 
   if (results.length === 0 && (!busy || skills.length > 0)) return null;
 
