@@ -19,6 +19,28 @@ pub async fn list_checkpoints(
     checkpoints::list_for_chat(&state.db, &chat_id).await
 }
 
+/// Every turn in a chat that changed files, newest first, found by diffing its
+/// folders before and after the turn (0.22.1) — so files a command created
+/// count too, not only the file tools' writes.
+#[tauri::command]
+pub async fn list_turn_changes(
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> AppResult<Vec<crate::turn_changes::TurnChanges>> {
+    crate::turn_changes::list(&state.db, &chat_id).await
+}
+
+/// One changed file's diff against what it held before that turn.
+#[tauri::command]
+pub async fn turn_change_diff(
+    state: State<'_, AppState>,
+    chat_id: String,
+    turn_id: String,
+    path: String,
+) -> AppResult<crate::diffs::FileDiff> {
+    crate::turn_changes::file_diff(&state.db, &chat_id, &turn_id, &path).await
+}
+
 /// Put a checkpoint's paths back.
 ///
 /// `paths` restricts the restore to a subset — a turn that got three edits

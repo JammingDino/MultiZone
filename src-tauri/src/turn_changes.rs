@@ -1,0 +1,733 @@
+//! Changed files by diff (0.22.1).
+//!
+//! Checkpoints only see the file tools, so a turn whose `shell_exec` ran
+//! `cargo new` said it changed nothing. This compares the chat's folders before
+//! and after the turn instead: `git status` against the state at turn start
+//! where the folder is in a git repo, else a size + mtime snapshot. Both are
+//! bounded (the search tools' `SKIP_DIRS`, a file cap, a time cap) and run on
+//! the blocking pool. A rescan after each tool call that can write attributes a
+//! change to the call that made it, so the UI can show it under that tool.
+//!
+//! The result is a `files_changed` event on the turn: what the transcript and
+//! `GET /api/chats/:id/turn-changes` read back, with no table of its own.
+
+use crate::diffs::{self, FileDiff};
+use crate::error::{AppError, AppResult};
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+/// A folder with more files than this is listed as far as the cap and marked
+/// truncated: a turn must never stall on a home directory.
+const MAX_FILES: usize = 20_000;
+const WALK_BUDGET: Duration = Duration::from_secs(2);
+/// Per turn. An agent that generated ten thousand files gets the first 500.
+const MAX_LISTED: usize = 500;
+/// Line counts are only worked out for files up to this size.
+const COUNT_LINES_MAX: u64 = 1024 * 1024;
+pub const EVENT_KIND: &str = "files_changed";
+
+/// Size and mtime (ns), or `None` when nothing is there.
+type Fp = Option<(u64, i128)>;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Entry {
+    fp: Fp,
+    /// Untracked or newly added in git — not in HEAD, so absent from the
+    /// state before means it did not exist then. Always true for a snapshot.
+    new: bool,
+}
+
+#[derive(Clone, Debug)]
+enum Kind {
+    /// `prefix` is the folder's path inside its repo (`git rev-parse --show-prefix`).
+    Git { prefix: String },
+    Snap,
+}
+
+#[derive(Clone, Debug)]
+struct Root {
+    dir: PathBuf,
+    kind: Kind,
+}
+
+/// One folder at one moment. Keys are paths relative to the folder, with `/`.
+/// For git only the dirty paths are held: a path missing from the map is clean.
+#[derive(Clone, Debug, Default)]
+struct State {
+    files: HashMap<String, Entry>,
+    head: Option<String>,
+    truncated: bool,
+}
+
+/// One file a turn changed, as the transcript lists it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    /// Absolute.
+    pub path: String,
+    /// Relative to the chat folder it is in.
+    pub display_path: String,
+    /// `created` · `changed` · `deleted` — the words checkpoints use.
+    pub change: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<usize>,
+    /// The tool call after which the change first showed, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    /// The commit that holds the pre-turn contents (the file was clean then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+// ── Scanning (blocking) ─────────────────────────────────────────────────────
+
+fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .args(args)
+        // Never take index.lock: the user's own git must not trip on us.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
+    git(dir, args).map(|o| String::from_utf8_lossy(&o).trim().to_string())
+}
+
+fn fingerprint(path: &Path) -> Fp {
+    let m = std::fs::symlink_metadata(path).ok()?;
+    let mtime = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i128)
+        .unwrap_or(0);
+    Some((m.len(), mtime))
+}
+
+fn root_for(dir: &Path) -> Root {
+    let kind = match git_line(dir, &["rev-parse", "--show-prefix"]) {
+        Some(prefix) => Kind::Git { prefix },
+        None => Kind::Snap,
+    };
+    Root { dir: dir.to_path_buf(), kind }
+}
+
+/// Every file under `dir/rel`, skipping dependency and VCS folders. Returns
+/// whether it stopped early.
+fn walk(dir: &Path, rel: &str, out: &mut HashMap<String, Entry>, deadline: Instant) -> bool {
+    let mut stack = vec![rel.trim_end_matches('/').to_string()];
+    while let Some(sub) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(if sub.is_empty() { dir.to_path_buf() } else { dir.join(&sub) }) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            if out.len() >= MAX_FILES || Instant::now() > deadline {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let rel = if sub.is_empty() { name.clone() } else { format!("{sub}/{name}") };
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if !crate::tools::filesystem::SKIP_DIRS.contains(&name.as_str()) {
+                    stack.push(rel);
+                }
+            } else {
+                out.insert(rel, Entry { fp: fingerprint(&entry.path()), new: true });
+            }
+        }
+    }
+    false
+}
+
+fn scan(root: &Root) -> State {
+    let deadline = Instant::now() + WALK_BUDGET;
+    let mut state = State::default();
+    match &root.kind {
+        Kind::Snap => state.truncated = walk(&root.dir, "", &mut state.files, deadline),
+        Kind::Git { prefix } => {
+            state.head = git_line(&root.dir, &["rev-parse", "--verify", "-q", "HEAD"]);
+            let out = git(
+                &root.dir,
+                &["status", "--porcelain=v1", "-z", "-uall", "--no-renames", "--ignore-submodules=all", "--", "."],
+            )
+            .unwrap_or_default();
+            for rec in out.split(|b| *b == 0).filter(|r| r.len() > 3) {
+                let code = &rec[..2];
+                let Some(rel) = String::from_utf8_lossy(&rec[3..]).strip_prefix(prefix.as_str()).map(str::to_string)
+                else {
+                    continue;
+                };
+                if rel.ends_with('/') {
+                    // An untracked repo inside this one (`cargo new` makes one):
+                    // git lists only the folder, so list its files ourselves.
+                    state.truncated |= walk(&root.dir, &rel, &mut state.files, deadline);
+                } else {
+                    let new = code == b"??" || code[0] == b'A';
+                    let fp = fingerprint(&root.dir.join(&rel));
+                    state.files.insert(rel, Entry { fp, new });
+                }
+                if state.files.len() >= MAX_FILES {
+                    state.truncated = true;
+                    break;
+                }
+            }
+        }
+    }
+    state
+}
+
+/// Paths a commit made during the turn changed, with git's A/M/D letter.
+fn committed(root: &Root, a: &State, b: &State) -> HashMap<String, char> {
+    let (Kind::Git { .. }, Some(h0), Some(h1)) = (&root.kind, &a.head, &b.head) else {
+        return HashMap::new();
+    };
+    if h0 == h1 {
+        return HashMap::new();
+    }
+    let out = git(&root.dir, &["diff", "--name-status", "-z", "--no-renames", "--relative", h0, h1, "--", "."])
+        .unwrap_or_default();
+    let parts: Vec<String> =
+        out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).to_string()).collect();
+    parts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[1].clone(), c[0].chars().next().unwrap_or('M'))).collect()
+}
+
+/// What changed between two states of one folder: `(relative path, change)`.
+fn diff(root: &Root, a: &State, b: &State) -> Vec<(String, &'static str)> {
+    let git = matches!(root.kind, Kind::Git { .. });
+    let commits = committed(root, a, b);
+    let mut paths: Vec<&String> = a.files.keys().chain(b.files.keys()).chain(commits.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let mut out = Vec::new();
+    for p in paths {
+        let (before, after) = (a.files.get(p), b.files.get(p));
+        if before == after && !commits.contains_key(p) {
+            continue;
+        }
+        // shortcut: a capped snapshot can't tell "deleted" from "past the cap",
+        // so a truncated scan reports no deletions; raise MAX_FILES if that bites.
+        if !git && after.is_none() && b.truncated {
+            continue;
+        }
+        let existed = match before {
+            Some(e) => e.fp.is_some(),
+            // Clean at the start: it existed if HEAD had it.
+            None => git && !after.is_some_and(|e| e.new) && commits.get(p) != Some(&'A'),
+        };
+        let exists = match after {
+            Some(e) => e.fp.is_some(),
+            None => git && commits.get(p) != Some(&'D') && root.dir.join(p).exists(),
+        };
+        let change = match (existed, exists) {
+            (false, true) => "created",
+            (true, false) => "deleted",
+            (true, true) => "changed",
+            (false, false) => continue,
+        };
+        out.push((p.clone(), change));
+    }
+    out
+}
+
+fn text_lines(bytes: &[u8]) -> Option<usize> {
+    (!bytes.contains(&0)).then(|| String::from_utf8_lossy(bytes).lines().count())
+}
+
+fn slash(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+/// `git diff --numstat` against the turn's starting commit, for files that were
+/// clean then — the commit is exactly their pre-turn contents.
+fn numstat(root: &Root, head: &str, rels: &[String]) -> HashMap<String, (usize, usize)> {
+    let mut out = HashMap::new();
+    for batch in rels.chunks(100) {
+        let mut args = vec!["diff", "--numstat", "-z", "--no-renames", "--relative", head, "--"];
+        args.extend(batch.iter().map(String::as_str));
+        let raw = git(&root.dir, &args).unwrap_or_default();
+        for rec in raw.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+            let s = String::from_utf8_lossy(rec);
+            let mut it = s.splitn(3, '\t');
+            if let (Some(a), Some(r), Some(p)) = (it.next(), it.next(), it.next()) {
+                if let (Ok(a), Ok(r)) = (a.parse(), r.parse()) {
+                    out.insert(p.to_string(), (a, r));
+                }
+            }
+        }
+    }
+    out
+}
+
+// ── The per-turn tracker ────────────────────────────────────────────────────
+
+struct Tracker {
+    roots: Vec<Root>,
+    baseline: Vec<State>,
+    last: Vec<State>,
+    /// Absolute path → the tool call after which it first changed.
+    by_call: HashMap<String, String>,
+}
+
+struct Turn {
+    /// Locked while the baseline scan runs, so a tool waits for it.
+    tracker: Arc<tokio::sync::Mutex<Option<Tracker>>>,
+    message_id: Mutex<Option<String>>,
+}
+
+static TURNS: LazyLock<Mutex<HashMap<String, Arc<Turn>>>> = LazyLock::new(Default::default);
+
+fn turn(turn_id: &str) -> Option<Arc<Turn>> {
+    TURNS.lock().ok()?.get(turn_id).cloned()
+}
+
+/// The folders worth diffing: no home directory or filesystem root (a turn
+/// must not walk a whole disk), and no folder inside another one listed.
+fn usable_roots(dirs: Vec<String>) -> Vec<PathBuf> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut cands: Vec<PathBuf> = dirs
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir() && p.parent().is_some() && Some(p) != home.as_ref())
+        .collect();
+    cands.sort_by_key(|p| p.components().count());
+    for c in cands {
+        if !out.iter().any(|o| c.starts_with(o)) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Start tracking a turn: the baseline is taken in the background, so the
+/// model's request is not held up by it; [`before_tool`] waits for it.
+pub fn begin(turn_id: &str, dirs: Vec<String>) {
+    let roots = usable_roots(dirs);
+    if roots.is_empty() {
+        return;
+    }
+    let tracker = Arc::new(tokio::sync::Mutex::new(None));
+    let Ok(guard) = tracker.clone().try_lock_owned() else { return };
+    if let Ok(mut map) = TURNS.lock() {
+        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, message_id: Mutex::new(None) }));
+    }
+    tokio::spawn(async move {
+        let mut guard = guard;
+        let scanned = tokio::task::spawn_blocking(move || {
+            let roots: Vec<Root> = roots.iter().map(|d| root_for(d)).collect();
+            let states: Vec<State> = roots.iter().map(scan).collect();
+            (roots, states)
+        })
+        .await;
+        if let Ok((roots, states)) = scanned {
+            *guard = Some(Tracker { roots, baseline: states.clone(), last: states, by_call: HashMap::new() });
+        }
+    });
+}
+
+/// The first assistant message of the turn: where the transcript shows it.
+pub fn note_message(turn_id: &str, message_id: &str) {
+    if let Some(t) = turn(turn_id) {
+        if let Ok(mut m) = t.message_id.lock() {
+            m.get_or_insert_with(|| message_id.to_string());
+        }
+    }
+}
+
+/// Wait for the baseline before a tool that can write runs.
+pub async fn before_tool(turn_id: &str) {
+    if let Some(t) = turn(turn_id) {
+        drop(t.tracker.lock().await);
+    }
+}
+
+/// Rescan after a tool that can write, crediting what changed to `call_id`.
+pub async fn after_tool(turn_id: &str, call_id: &str) {
+    let Some(t) = turn(turn_id) else { return };
+    let mut guard = t.tracker.lock().await;
+    let Some(tr) = guard.as_mut() else { return };
+    let roots = tr.roots.clone();
+    let last = std::mem::take(&mut tr.last);
+    let scanned = tokio::task::spawn_blocking(move || {
+        let now: Vec<State> = roots.iter().map(scan).collect();
+        let changed: Vec<String> = roots
+            .iter()
+            .zip(last.iter().zip(now.iter()))
+            .flat_map(|(r, (a, b))| diff(r, a, b).into_iter().map(|(p, _)| slash(&r.dir.join(p))).collect::<Vec<_>>())
+            .collect();
+        (now, changed)
+    })
+    .await;
+    let Ok((now, changed)) = scanned else { return };
+    tr.last = now;
+    for p in changed {
+        tr.by_call.entry(p).or_insert_with(|| call_id.to_string());
+    }
+}
+
+/// End the turn: the final diff against the baseline, recorded as the turn's
+/// `files_changed` event. Returns what it recorded.
+pub async fn finish(
+    db: &SqlitePool,
+    chat_id: &str,
+    turn_id: &str,
+    zone_id: Option<&str>,
+) -> Vec<ChangedFile> {
+    let Some(t) = TURNS.lock().ok().and_then(|mut m| m.remove(turn_id)) else {
+        return Vec::new();
+    };
+    let message_id = t.message_id.lock().ok().and_then(|m| m.clone());
+    let Some(tr) = t.tracker.lock().await.take() else { return Vec::new() };
+    let Ok((mut files, truncated)) = tokio::task::spawn_blocking(move || final_changes(tr)).await else {
+        return Vec::new();
+    };
+    // Files a file tool changed but no line count could come from git or the
+    // file itself: the checkpoint holds their pre-turn bytes.
+    for f in files.iter_mut().filter(|f| f.added.is_none() && f.change != "created") {
+        if let Some(before) = crate::checkpoints::pre_turn_bytes(db, turn_id, &f.path).await {
+            let after = if f.change == "deleted" { None } else { std::fs::read(&f.path).ok() };
+            if let Some((a, r)) = line_delta(before.as_deref(), after.as_deref()) {
+                f.added = Some(a);
+                f.removed = Some(r);
+            }
+        }
+    }
+    if files.is_empty() {
+        return files;
+    }
+    let n = files.len();
+    crate::events::record(
+        db,
+        chat_id,
+        Some(turn_id),
+        zone_id,
+        EVENT_KIND,
+        format!("Changed {n} file{}", if n == 1 { "" } else { "s" }),
+        Some(serde_json::json!({ "messageId": message_id, "files": files, "truncated": truncated })),
+    )
+    .await;
+    files
+}
+
+fn line_delta(before: Option<&[u8]>, after: Option<&[u8]>) -> Option<(usize, usize)> {
+    let text = |b: Option<&[u8]>| -> Option<String> {
+        match b {
+            None => Some(String::new()),
+            Some(b) if b.len() as u64 <= COUNT_LINES_MAX && !b.contains(&0) => Some(String::from_utf8_lossy(b).into()),
+            Some(_) => None,
+        }
+    };
+    let d = diffs::file_diff("", "", Some(&text(before)?), &text(after)?);
+    Some((d.added, d.removed))
+}
+
+fn final_changes(tr: Tracker) -> (Vec<ChangedFile>, bool) {
+    let mut files = Vec::new();
+    let mut truncated = false;
+    for (i, root) in tr.roots.iter().enumerate() {
+        let a = &tr.baseline[i];
+        let b = scan(root);
+        truncated |= a.truncated || b.truncated;
+        let changes = diff(root, a, &b);
+        // Clean at the start, so the starting commit is the pre-turn content.
+        let from_head: Vec<String> = match &a.head {
+            Some(_) => changes
+                .iter()
+                .filter(|(p, c)| *c != "created" && !a.files.contains_key(p))
+                .map(|(p, _)| p.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+        let stats = a.head.as_deref().map(|h| numstat(root, h, &from_head)).unwrap_or_default();
+        for (rel, change) in changes {
+            let abs = root.dir.join(&rel);
+            let path = slash(&abs);
+            let (mut added, mut removed) = stats.get(&rel).map(|(a, r)| (Some(*a), Some(*r))).unwrap_or((None, None));
+            if change == "created" {
+                let small = std::fs::metadata(&abs).is_ok_and(|m| m.len() <= COUNT_LINES_MAX);
+                if let Some(n) = small.then(|| std::fs::read(&abs).ok()).flatten().and_then(|b| text_lines(&b)) {
+                    (added, removed) = (Some(n), Some(0));
+                }
+            }
+            files.push(ChangedFile {
+                tool_call_id: tr.by_call.get(&path).cloned(),
+                base: from_head.contains(&rel).then(|| a.head.clone()).flatten(),
+                path,
+                display_path: rel,
+                change: change.to_string(),
+                added,
+                removed,
+            });
+        }
+    }
+    files.sort_by(|a, b| a.display_path.cmp(&b.display_path));
+    if files.len() > MAX_LISTED {
+        files.truncate(MAX_LISTED);
+        truncated = true;
+    }
+    (files, truncated)
+}
+
+// ── Reading it back ─────────────────────────────────────────────────────────
+
+/// One turn's changed files, addressed by the message the transcript shows it on.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnChanges {
+    pub turn_id: String,
+    pub message_id: Option<String>,
+    pub zone_id: Option<String>,
+    pub created_at: i64,
+    pub files: Vec<ChangedFile>,
+    /// A folder was too big to scan whole, or the turn changed more than 500 files.
+    pub truncated: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Detail {
+    message_id: Option<String>,
+    #[serde(default)]
+    files: Vec<ChangedFile>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+/// Every turn in the chat that changed files, newest first.
+pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<TurnChanges>> {
+    let rows: Vec<(Option<String>, Option<String>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT turn_id, zone_id, detail, created_at FROM session_events
+          WHERE chat_id = ?1 AND kind = ?2 ORDER BY created_at DESC, rowid DESC",
+    )
+    .bind(chat_id)
+    .bind(EVENT_KIND)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(turn_id, zone_id, detail, created_at)| {
+            let d: Detail = serde_json::from_str(detail.as_deref()?).ok()?;
+            Some(TurnChanges {
+                turn_id: turn_id?,
+                message_id: d.message_id,
+                zone_id,
+                created_at,
+                files: d.files,
+                truncated: d.truncated,
+            })
+        })
+        .collect())
+}
+
+/// The diff of one file a turn changed, against what it held before the turn:
+/// the checkpoint's copy when a file tool touched it, else the starting commit
+/// for a file that was clean in git, else nothing (a created file shows whole).
+/// Only files the turn recorded can be read here.
+pub async fn file_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, path: &str) -> AppResult<FileDiff> {
+    let file = list(db, chat_id)
+        .await?
+        .into_iter()
+        .filter(|t| t.turn_id == turn_id)
+        .flat_map(|t| t.files)
+        .find(|f| f.path == path)
+        .ok_or_else(|| AppError::NotFound(format!("{path} is not a file that turn changed")))?;
+    let before: Option<Vec<u8>> = match crate::checkpoints::pre_turn_bytes(db, turn_id, path).await {
+        Some(b) => b,
+        None => match &file.base {
+            Some(sha) => {
+                let p = PathBuf::from(path);
+                let (dir, name) = (p.parent().map(Path::to_path_buf), p.file_name());
+                let (Some(dir), Some(name)) = (dir, name) else { return Err(AppError::NotFound(path.into())) };
+                let spec = format!("{sha}:./{}", name.to_string_lossy());
+                tokio::task::spawn_blocking(move || git(&dir, &["show", &spec])).await.ok().flatten()
+            }
+            None if file.change == "created" => None,
+            None => {
+                return Ok(diffs::summary_diff(
+                    path,
+                    &file.display_path,
+                    &file.change,
+                    "the earlier version wasn't kept — it changed outside the file tools, in a folder without git",
+                ))
+            }
+        },
+    };
+    let after = if file.change == "deleted" { None } else { tokio::fs::read(path).await.ok() };
+    let as_text = |b: &Vec<u8>| (!b.contains(&0)).then(|| String::from_utf8_lossy(b).into_owned());
+    let before_text = match &before {
+        Some(b) => match as_text(b) {
+            Some(t) => Some(t),
+            None => return Ok(diffs::binary_diff(path, &file.display_path, &file.change)),
+        },
+        None => None,
+    };
+    let after_text = match &after {
+        Some(b) => match as_text(b) {
+            Some(t) => t,
+            None => return Ok(diffs::binary_diff(path, &file.display_path, &file.change)),
+        },
+        None => String::new(),
+    };
+    let mut d = diffs::file_diff(path, &file.display_path, before_text.as_deref(), &after_text);
+    if file.change == "deleted" {
+        d.change = "delete".into();
+    }
+    Ok(d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &Path, rel: &str, body: &str) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn changes(root: &Root, a: &State) -> Vec<(String, &'static str)> {
+        diff(root, a, &scan(root))
+    }
+
+    /// Without git: a snapshot sees created, changed and deleted files, and
+    /// never walks into `node_modules` or `target`.
+    #[test]
+    fn a_snapshot_folder_sees_every_kind_of_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        write(d, "keep.txt", "same");
+        write(d, "edit.txt", "one\n");
+        write(d, "gone.txt", "x");
+        let root = Root { dir: d.to_path_buf(), kind: Kind::Snap };
+        let a = scan(&root);
+        write(d, "edit.txt", "one\ntwo\n");
+        std::fs::remove_file(d.join("gone.txt")).unwrap();
+        write(d, "hello/src/main.rs", "fn main() {}\n");
+        write(d, "hello/target/debug/x", "bin");
+        write(d, "node_modules/a/index.js", "x");
+        assert_eq!(
+            changes(&root, &a),
+            vec![
+                ("edit.txt".to_string(), "changed"),
+                ("gone.txt".to_string(), "deleted"),
+                ("hello/src/main.rs".to_string(), "created"),
+            ]
+        );
+    }
+
+    /// In a git repo: a file dirty before the turn and untouched by it is not
+    /// listed; a nested repo `cargo new` made has its files listed; a commit
+    /// made during the turn still counts; ignored files never do.
+    #[test]
+    fn a_git_folder_is_diffed_against_the_turn_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        sh(d, &["init", "-q"]);
+        sh(d, &["config", "user.email", "t@t"]);
+        sh(d, &["config", "user.name", "t"]);
+        write(d, ".gitignore", "out/\n");
+        write(d, "a.txt", "a\n");
+        write(d, "b.txt", "b\n");
+        write(d, "c.txt", "c\n");
+        sh(d, &["add", "-A"]);
+        sh(d, &["commit", "-qm", "init"]);
+        write(d, "dirty.txt", "already here\n"); // untracked before the turn
+        write(d, "b.txt", "b edited before the turn\n");
+
+        let root = root_for(d);
+        assert!(matches!(root.kind, Kind::Git { .. }));
+        let a = scan(&root);
+
+        write(d, "a.txt", "a\nmore\n");
+        std::fs::remove_file(d.join("c.txt")).unwrap();
+        write(d, "hello/Cargo.toml", "[package]\n");
+        write(d, "hello/src/main.rs", "fn main() {}\n");
+        sh(&d.join("hello"), &["init", "-q"]);
+        write(d, "out/build.log", "ignored");
+        write(d, "committed.txt", "new\n");
+        sh(d, &["add", "committed.txt"]);
+        sh(d, &["commit", "-qm", "during the turn"]);
+
+        let got = changes(&root, &a);
+        assert_eq!(
+            got,
+            vec![
+                ("a.txt".to_string(), "changed"),
+                ("c.txt".to_string(), "deleted"),
+                ("committed.txt".to_string(), "created"),
+                ("hello/Cargo.toml".to_string(), "created"),
+                ("hello/src/main.rs".to_string(), "created"),
+            ]
+        );
+
+        // Line counts come from the starting commit for files clean then.
+        let stats = numstat(&root, a.head.as_deref().unwrap(), &["a.txt".to_string(), "c.txt".to_string()]);
+        assert_eq!(stats.get("a.txt"), Some(&(1, 0)));
+        assert_eq!(stats.get("c.txt"), Some(&(0, 1)));
+    }
+
+    /// A folder inside another listed one is not scanned twice, and a home
+    /// directory is never scanned at all.
+    #[test]
+    fn nested_and_home_roots_are_dropped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap();
+        let got = usable_roots(vec![slash(&d.join("sub")), slash(d), home, "/does/not/exist".into()]);
+        assert_eq!(got, vec![PathBuf::from(slash(d))]);
+    }
+
+    /// The tracker end to end: a change made by a "tool" is credited to it,
+    /// the finished turn is one event, and it reads back over `list`.
+    #[tokio::test]
+    async fn a_turn_records_its_changes_with_the_call_that_made_them() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
+        write(&d, "old.txt", "x\n");
+
+        begin("t1", vec![slash(&d)]);
+        note_message("t1", "m1");
+        note_message("t1", "m2");
+        before_tool("t1").await;
+        write(&d, "proj/main.rs", "a\nb\n");
+        after_tool("t1", "call_1").await;
+        let files = finish(&db, "c1", "t1", None).await;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!((files[0].added, files[0].removed), (Some(2), Some(0)));
+
+        let back = list(&db, "c1").await.unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].message_id.as_deref(), Some("m1"));
+        assert_eq!(back[0].files, files);
+
+        let d = file_diff(&db, "c1", "t1", &files[0].path).await.unwrap();
+        assert_eq!((d.change.as_str(), d.added), ("create", 2));
+        assert!(file_diff(&db, "c1", "t1", "/etc/passwd").await.is_err());
+    }
+}

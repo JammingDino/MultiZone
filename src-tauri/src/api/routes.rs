@@ -186,6 +186,8 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Reversible work
     r("GET", "/api/chats/:id/checkpoints", "Turns in this chat that changed files"),
+    r("GET", "/api/chats/:id/turn-changes", "Each turn's changed files, found by diffing the chat's folders before and after it (git status, else a snapshot), so files a command created count too: newest first, with messageId, per-file change, +/- lines and the toolCallId that made it"),
+    r("GET", "/api/chats/:id/turn-changes/diff", "One changed file's diff against its pre-turn contents (?turnId=&path=, path as listed)"),
     r("GET", "/api/chats/:id/checkpoints/since/:messageId", "Turns that changed files after a message"),
     r("POST", "/api/chats/:id/restore-to/:messageId", "Rewind the tree to how it stood at a message"),
     r("POST", "/api/chats/:id/rewind-to/:messageId", "Rewind the tree to a message, reversibly"),
@@ -259,7 +261,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks)"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks)"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -457,6 +459,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("diagram::fix_diagram", Route("POST /api/chats/:id/fix-diagram")),
 
     ("checkpoints::list_checkpoints", Route("GET /api/chats/:id/checkpoints")),
+    ("checkpoints::list_turn_changes", Route("GET /api/chats/:id/turn-changes")),
+    ("checkpoints::turn_change_diff", Route("GET /api/chats/:id/turn-changes/diff")),
     ("checkpoints::checkpoints_since_message", Route("GET /api/chats/:id/checkpoints/since/:messageId")),
     ("checkpoints::restore_to_message", Route("POST /api/chats/:id/restore-to/:messageId")),
     ("checkpoints::rewind_to_message", Route("POST /api/chats/:id/rewind-to/:messageId")),
@@ -1522,6 +1526,23 @@ pub async fn list_checkpoints(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     Ok(Json(commands::checkpoints::list_checkpoints(app_state(&st), id).await?).into_response())
+}
+
+pub async fn list_turn_changes(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::checkpoints::list_turn_changes(app_state(&st), id).await?).into_response())
+}
+
+pub async fn turn_change_diff(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let get = |k: &str| q.get(k).cloned().unwrap_or_default();
+    Ok(Json(commands::checkpoints::turn_change_diff(app_state(&st), id, get("turnId"), get("path")).await?)
+        .into_response())
 }
 
 pub async fn checkpoints_since(
