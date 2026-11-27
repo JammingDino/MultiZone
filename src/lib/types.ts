@@ -1167,6 +1167,17 @@ export interface AppSettings {
   chatLockIdleMinutes: number;
   maxToolSteps: number;
   /**
+   * Repair a malformed tool call against its schema before it runs (0.22.0):
+   * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
+   * or argument name. What was fixed shows on the tool result and in Replay.
+   */
+  repairToolCalls: boolean;
+  /**
+   * After a step whose tool calls failed, tell the model once what failed and
+   * what the tool takes (0.22.0). Each note is listed in Replay.
+   */
+  correctiveNudge: boolean;
+  /**
    * Ceiling on the billed tokens one session — a chat plus every sub-agent
    * under it — may spend before the run is stopped and made to report (0.14.1).
    *
@@ -1575,6 +1586,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   openIn: "window",
   chatLockIdleMinutes: 15,
   maxToolSteps: 30,
+  repairToolCalls: true,
+  correctiveNudge: true,
   maxSessionTokens: 0,
   rollingContextTokens: 0,
   smartCompact: { outputChars: 1500, inputChars: 300, dedupe: true, stripThinking: true },
@@ -2240,4 +2253,21 @@ export interface ThinkingProfile {
   levels: string[];
   canDisable: boolean;
   note: string;
+}
+
+/** A run the app did not finish: it closed mid-run, or the provider went away (0.22.0). */
+export interface InterruptedRun {
+  chatId: string;
+  chatTitle: string;
+  turnId: string;
+  reason: "crash" | "outage";
+  error: string | null;
+  at: number;
+}
+
+/** What a chat's last run left behind (`chat_turn_state`, 0.22.0). */
+export interface TurnState {
+  running: boolean;
+  interrupted: InterruptedRun | null;
+  runaway: { id: string; label: string; zoneId: string | null; at: number }[];
 }

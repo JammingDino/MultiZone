@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{mpsc, oneshot, RwLock};
 
 mod context;
+pub mod resume;
 pub use context::*;
 
 /// Per-turn tool-step budget, from the user's `maxToolSteps` setting. Falls back
@@ -54,6 +55,21 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
     raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.get("projectInstructions").and_then(Value::as_bool))
         .unwrap_or(true)
+}
+
+/// A boolean from `app_settings`, `default` when unset — the agent loop's
+/// switches (0.22.0: `repairToolCalls`, `correctiveNudge`).
+async fn app_flag(db: &SqlitePool, key: &str, default: bool) -> bool {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get(key).and_then(Value::as_bool))
+        .unwrap_or(default)
 }
 
 /// Whether the planning offer is the full block or one line (0.18.1). See
@@ -183,6 +199,9 @@ pub struct TurnOverride {
     /// Defaults to false, so the seam is opt-in: the subchat tools set it, and
     /// every user-facing path gets the honest answer by doing nothing.
     pub agent_driven: bool,
+    /// A note appended to this turn's request and never stored — what a
+    /// resumed run is told about the interruption (0.22.0).
+    pub note: Option<String>,
 }
 
 impl TurnOverride {
@@ -911,6 +930,27 @@ pub async fn run_regenerate_participant_entry(
     result
 }
 
+/// What a chat's last run left behind: whether it is running, an interrupted
+/// run to resume, and its loop-guard stops (0.22.0).
+#[tauri::command]
+pub async fn chat_turn_state(state: State<'_, AppState>, chat_id: String) -> AppResult<resume::TurnState> {
+    Ok(resume::turn_state(&EngineCtx::from_state(&state), &chat_id).await)
+}
+
+/// Every recently interrupted run, newest first (0.22.0).
+#[tauri::command]
+pub async fn list_interrupted_runs(state: State<'_, AppState>) -> AppResult<Vec<resume::Interrupted>> {
+    Ok(resume::list_interrupted(&EngineCtx::from_state(&state)).await)
+}
+
+/// Pick up the chat's interrupted run from its last completed step (0.22.0).
+#[tauri::command]
+pub async fn resume_run(app: AppHandle, state: State<'_, AppState>, chat_id: String) -> AppResult<()> {
+    let ctx = EngineCtx::from_state(&state);
+    let sink = StreamSink::tauri(app);
+    resume::run_resume_entry(&ctx, &sink, &chat_id).await
+}
+
 #[tauri::command]
 pub async fn send_message(
     app: AppHandle,
@@ -928,6 +968,7 @@ pub async fn send_message(
         // A person is on the other end of this one, including when they send
         // into a subchat a leader started.
         agent_driven: false,
+        note: None,
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
@@ -1738,7 +1779,7 @@ async fn run_agentic_loop(
         persp_zone_id: None,
         allow_zone_switch: !ov.is_active() && is_zone_mode,
         agent_driven: ov.agent_driven,
-        consult_note: None,
+        consult_note: ov.note.clone(),
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
 }
@@ -1774,6 +1815,50 @@ fn last_user_text(api_messages: &[ChatMessage]) -> Option<String> {
             (!joined.trim().is_empty()).then_some(joined)
         }
     }
+}
+
+/// Mark a tool result as coming from a repaired call (0.22.0). An object gets a
+/// `repaired` field; text gets a first line; a content-parts array (an image)
+/// is left alone — the event log still has it.
+fn annotate_repair(result: String, fixes: &[String]) -> String {
+    let what = fixes.join("; ");
+    match serde_json::from_str::<Value>(&result) {
+        Ok(Value::Object(mut o)) => {
+            o.insert("repaired".into(), Value::String(format!("MultiZone fixed this call before running it: {what}")));
+            Value::Object(o).to_string()
+        }
+        Ok(Value::Array(_)) => result,
+        _ => format!("[MultiZone fixed this call before running it: {what}]\n{result}"),
+    }
+}
+
+/// The note sent after a step whose tool calls failed (0.22.0): each failure,
+/// short, with what the tool takes. `None` when there is nothing new to say.
+fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<String> {
+    if failures.is_empty() {
+        return None;
+    }
+    let mut lines = vec!["Your last step did not work:".to_string()];
+    let mut hinted: Vec<&str> = Vec::new();
+    for (name, err) in failures {
+        let text = serde_json::from_str::<Value>(err)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| err.clone());
+        lines.push(format!("- `{name}` failed: {}", crate::llm::repair::clip(text.trim(), 300)));
+        // The schema line, once per tool, unless the error already carries it.
+        if !hinted.contains(&name.as_str()) && !text.contains("expects {") {
+            if let Some(t) = tools.iter().find(|t| &t.function.name == name) {
+                lines.push(format!("  {}", crate::llm::repair::schema_hint(name, &t.function.parameters)));
+            }
+            hinted.push(name);
+        }
+    }
+    lines.push(
+        "Read the error, then fix the call or take a different approach. Do not repeat the same call unchanged."
+            .into(),
+    );
+    Some(lines.join("\n"))
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
@@ -1879,12 +1964,48 @@ async fn deliver_steers(
 /// The shared agentic loop run by both the primary zone and each perspective
 /// zone. Streams tokens/tools, executes tool calls (with per-participant
 /// approval), and persists messages tagged for the right participant.
+/// One participant's turn, and the line in the event log that says how it
+/// ended (0.22.0). The loop records its own ending on the ordinary path; every
+/// early return — a stop mid-stream, a provider error — is caught here, so a
+/// turn with no ending in the log is one the app itself did not finish: a crash
+/// or a forced quit, which is what makes it resumable (see `resume`).
 async fn run_participant_turn(
     ctx: &EngineCtx,
     sink: &StreamSink,
     chat_id: &str,
     participant: TurnParticipant,
     cancel: Arc<AtomicBool>,
+) -> AppResult<()> {
+    let turn_id = new_id();
+    let persp = participant.persp_zone_id.clone();
+    let result =
+        run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
+    if !resume::turn_ended(&ctx.db, &turn_id).await {
+        let (kind, label, detail) = match &result {
+            Err(e) => {
+                let error = e.to_string();
+                let transient = resume::is_transient(e);
+                (
+                    "turn_error",
+                    format!("The turn failed: {}", crate::llm::repair::clip(first_line(&error), 160)),
+                    Some(serde_json::json!({ "error": error, "transient": transient })),
+                )
+            }
+            Ok(()) if cancel.load(Ordering::Relaxed) => ("cancelled", "You stopped the turn".to_string(), None),
+            Ok(()) => ("turn_end", "Turn finished".to_string(), None),
+        };
+        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
+    }
+    result
+}
+
+async fn run_participant_turn_inner(
+    ctx: &EngineCtx,
+    sink: &StreamSink,
+    chat_id: &str,
+    participant: TurnParticipant,
+    cancel: Arc<AtomicBool>,
+    turn_id: &str,
 ) -> AppResult<()> {
     let TurnParticipant {
         mut zone,
@@ -2060,6 +2181,11 @@ async fn run_participant_turn(
     // Loop detection (0.14.1), per turn — a call repeated across two turns is
     // the user asking twice, not an agent stuck.
     let mut loop_guard = crate::llm::runaway::LoopGuard::new();
+    // The loop manager (0.22.0): malformed calls repaired against their
+    // schema, and one corrective note per distinct failure. Both on by default.
+    let repair_calls = app_flag(&ctx.db, "repairToolCalls", true).await;
+    let corrective_nudge = app_flag(&ctx.db, "correctiveNudge", true).await;
+    let mut nudged_failures: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Whether this turn has already spent its one fallback zone (0.14.1).
     let mut used_fallback = false;
     // Overflow recovery (0.18): a provider refusing the request as too long is
@@ -2080,7 +2206,7 @@ async fn run_participant_turn(
     // turn's first file change is the one every later change extends (0.10.0).
     // Per turn rather than per step: the user reverts "what the assistant just
     // did", which spans the whole agentic loop, not one iteration of it.
-    let turn_id = new_id();
+    let turn_id = turn_id.to_string();
 
     // The session event log (0.12.2). Written alongside the turn rather than
     // derived from it afterwards, because the things worth replaying — an
@@ -2443,6 +2569,63 @@ async fn run_participant_turn(
                 tc.function.name = canon.to_string();
             }
         }
+        // Tool-call repair (0.22.0), before the call is persisted: what is
+        // stored and replayed to the provider is the call that actually ran.
+        // A call that cannot be repaired is answered with the schema problem
+        // instead of being run with `null` arguments.
+        let mut repaired_calls: HashMap<String, Vec<String>> = HashMap::new();
+        let mut invalid_calls: HashMap<String, String> = HashMap::new();
+        if repair_calls {
+            use crate::llm::repair::{clip, repair, Outcome};
+            for tc in &mut agg.tool_calls {
+                match repair(&tc.function.name, &tc.function.arguments, &tools) {
+                    Outcome::Unchanged => {}
+                    Outcome::Repaired { name, arguments, fixes } => {
+                        crate::events::record(
+                            &ctx.db,
+                            chat_id,
+                            Some(&turn_id),
+                            persp,
+                            "tool_repair",
+                            format!("Repaired a malformed call to `{name}`: {}", fixes.join("; ")),
+                            Some(serde_json::json!({
+                                "tool": name,
+                                "sentName": tc.function.name,
+                                "sentArguments": clip(&tc.function.arguments, 2000),
+                                "fixes": fixes,
+                            })),
+                        )
+                        .await;
+                        tc.function.name = name;
+                        tc.function.arguments = arguments;
+                        repaired_calls.insert(tc.id.clone(), fixes);
+                    }
+                    Outcome::Invalid(why) => {
+                        crate::events::record(
+                            &ctx.db,
+                            chat_id,
+                            Some(&turn_id),
+                            persp,
+                            "tool_invalid",
+                            format!("`{}` was sent arguments that do not fit its schema", tc.function.name),
+                            Some(serde_json::json!({
+                                "tool": tc.function.name,
+                                "sentArguments": clip(&tc.function.arguments, 2000),
+                                "error": why,
+                            })),
+                        )
+                        .await;
+                        // Unparseable arguments are not replayed: strict
+                        // gateways reject the whole request over them. The
+                        // original is in the event above.
+                        if serde_json::from_str::<Value>(&tc.function.arguments).is_err() {
+                            tc.function.arguments = "{}".into();
+                        }
+                        invalid_calls.insert(tc.id.clone(), why);
+                    }
+                }
+            }
+        }
 
         // Book the request against the chat before anything else can return
         // early. Every step of the turn re-sends the whole context, so this is
@@ -2713,6 +2896,22 @@ async fn run_participant_turn(
             tracing::debug!(
                 "turn stalled ({stall:?}) at step {step}/{max_steps}; nudge {nudges_used}"
             );
+            // Visible since 0.22.0: a nudge is the app speaking for the user,
+            // and the replay should say so.
+            crate::events::record(
+                &ctx.db,
+                chat_id,
+                Some(&turn_id),
+                persp,
+                "nudge",
+                if stall == Stall::Empty {
+                    "The model sent an empty reply; asked it to continue".to_string()
+                } else {
+                    "The model said what it would do but did not; asked it to do it".to_string()
+                },
+                Some(serde_json::json!({ "stall": format!("{stall:?}"), "note": continuity::stall_nudge(stall) })),
+            )
+            .await;
             push_system_note(&mut api_messages, continuity::stall_nudge(stall).to_string());
             continue;
         }
@@ -2751,10 +2950,26 @@ async fn run_participant_turn(
         // step rather than inside it, so the call that tripped it is still
         // persisted and shown — the evidence is the point.
         let mut runaway = crate::llm::runaway::Runaway::None;
+        // What failed this step, for the corrective note after it (0.22.0).
+        // A declined approval is not in here: the user said no, nothing broke.
+        let mut step_failures: Vec<(String, String)> = Vec::new();
         for tc in &agg.tool_calls {
             if cancel.load(Ordering::Relaxed) {
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
                 return Ok(());
+            }
+
+            // A call repair could not save (0.22.0) is answered with what is
+            // wrong with it — on the refusal path below, so it is never run
+            // with arguments it did not mean and never asks for approval.
+            let invalid = invalid_calls.get(&tc.id).map(|why| {
+                serde_json::json!({ "error": why, "error_kind": "invalid_arguments" }).to_string()
+            });
+            if let Some(err) = &invalid {
+                step_failures.push((tc.function.name.clone(), err.clone()));
+                if runaway == crate::llm::runaway::Runaway::None {
+                    runaway = loop_guard.observe(&tc.function.name, &tc.function.arguments, err, true);
+                }
             }
 
             // Plan mode's second lock (0.12.0). The tool was withheld from the
@@ -2765,7 +2980,9 @@ async fn run_participant_turn(
             // rather than an unexplained failure.
             // A read-only zone's lock (0.20.0), the same shape: withheld from
             // the request in `build_tools_for_zone`, refused here if named anyway.
-            let refused = if planning && !crate::plans::allowed_in_plan_mode(&tc.function.name) {
+            let refused = if invalid.is_some() {
+                invalid
+            } else if planning && !crate::plans::allowed_in_plan_mode(&tc.function.name) {
                 Some(crate::plans::refusal(&tc.function.name))
             } else if crate::tools::presets::is_read_only(&zone.tool_config)
                 && !crate::tools::presets::read_only_allows(&tc.function.name)
@@ -3013,7 +3230,16 @@ async fn run_participant_turn(
                 .to_string()
             };
 
+            // A repaired call says so in its result, where the user reading the
+            // tool card and the model reading the result both see it.
+            let result = match repaired_calls.get(&tc.id) {
+                Some(fixes) => annotate_repair(result, fixes),
+                None => result,
+            };
             let failed = crate::commands::tool_usage::result_is_error(&result);
+            if approved && failed {
+                step_failures.push((tc.function.name.clone(), result.clone()));
+            }
 
             // Loop detection (0.14.1). A denied call is not evidence of a stuck
             // agent — the user is the one saying no, and three refusals in a row
@@ -3085,16 +3311,11 @@ async fn run_participant_turn(
 
             // Usage counters (0.9.3), so the zone editor can show which tools a
             // zone actually reaches for and which keep failing. Best-effort: a
-            // failed counter write never affects the turn. A denied approval
-            // counts as an error, which is the honest reading — the call didn't
-            // do what the model asked for.
-            crate::commands::tool_usage::record(
-                &ctx.db,
-                &zone.id,
-                &tc.function.name,
-                crate::commands::tool_usage::result_is_error(&result),
-            )
-            .await;
+            // failed counter write never affects the turn. A declined approval
+            // is not an error (0.22.0): the tool did nothing wrong, the user
+            // said no, and counting it made a careful user's tools look broken.
+            crate::commands::tool_usage::record(&ctx.db, &zone.id, &tc.function.name, approved && failed)
+                .await;
 
             // The tag tool mutates tags/chat_tags — tell the UI to refresh.
             if tc.function.name == "tag_chat" {
@@ -3259,6 +3480,31 @@ async fn run_participant_turn(
             }
             push_system_note(&mut api_messages, runaway.note());
             stop_after_step = true;
+        }
+
+        // One corrective note after a failed step (0.22.0): what failed and
+        // what the tool takes, once per distinct failure. Not after a runaway —
+        // that note already says why the tools are gone — and not again for a
+        // failure the model was already told about; the loop guard owns that.
+        if corrective_nudge && !runaway.is_some() && !asked_user && !filed_plan {
+            let fresh: Vec<&(String, String)> = step_failures
+                .iter()
+                .filter(|(name, err)| nudged_failures.insert(format!("{name}\u{0}{}", crate::llm::repair::clip(err, 200))))
+                .collect();
+            if let Some(note) = corrective_note(&fresh, &tools) {
+                let names: Vec<&str> = fresh.iter().map(|(n, _)| n.as_str()).collect();
+                crate::events::record(
+                    &ctx.db,
+                    chat_id,
+                    Some(&turn_id),
+                    persp,
+                    "nudge",
+                    format!("Told the model what went wrong with `{}`", names.join("`, `")),
+                    Some(serde_json::json!({ "tools": names, "note": note })),
+                )
+                .await;
+                push_system_note(&mut api_messages, note);
+            }
         }
 
         if asked_user || filed_plan {
@@ -3781,6 +4027,62 @@ mod tests {
             ["m2", "m3", "m4"],
             "only the tool result with no surviving caller should be dropped",
         );
+    }
+
+    /// A crash or a stop while a tool ran leaves calls with no result, which
+    /// every provider refuses. Each gets a stand-in, right after its siblings.
+    #[test]
+    fn unfinished_tool_calls_get_a_stand_in_result() {
+        let calls = r#"[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"}},
+                        {"id":"b","type":"function","function":{"name":"bash","arguments":"{}"}}]"#;
+        let mut rows = vec![
+            msg("u", "user", None, None),
+            msg("m", "assistant", Some(calls), None),
+            msg("ta", "tool", None, Some("a")),
+            msg("u2", "user", None, None),
+        ];
+        answer_unfinished_tool_calls(&mut rows);
+        let ids: Vec<&str> = rows.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["u", "m", "ta", "unfinished-b", "u2"]);
+        assert_eq!(rows[3].tool_call_id.as_deref(), Some("b"));
+        assert!(rows[3].content.contains("did not finish"));
+
+        // Already complete: untouched.
+        let before = rows.len();
+        answer_unfinished_tool_calls(&mut rows);
+        assert_eq!(rows.len(), before);
+    }
+
+    fn schema_tool(name: &str, parameters: Value) -> Tool {
+        Tool {
+            tool_type: "function".into(),
+            function: crate::llm::types::ToolFunction { name: name.into(), description: String::new(), parameters },
+        }
+    }
+
+    #[test]
+    fn a_repaired_result_says_so() {
+        let fixes = vec!["tool name `Read` → `read`".to_string()];
+        let obj: Value = serde_json::from_str(&annotate_repair(r#"{"ok":true}"#.into(), &fixes)).unwrap();
+        assert!(obj["repaired"].as_str().unwrap().contains("`Read` → `read`"));
+        assert!(annotate_repair("plain text".into(), &fixes).starts_with("[MultiZone fixed this call"));
+        let parts = r#"[{"type":"text","text":"x"}]"#;
+        assert_eq!(annotate_repair(parts.into(), &fixes), parts);
+    }
+
+    #[test]
+    fn the_corrective_note_names_the_failure_and_the_schema_once() {
+        let tools = vec![schema_tool(
+            "read",
+            serde_json::json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+        )];
+        let a = ("read".to_string(), r#"{"error":"no such file: a.txt"}"#.to_string());
+        let b = ("read".to_string(), r#"{"error":"no such file: b.txt"}"#.to_string());
+        let note = corrective_note(&[&a, &b], &tools).unwrap();
+        assert!(note.contains("`read` failed: no such file: a.txt"), "{note}");
+        assert!(note.contains("no such file: b.txt"), "{note}");
+        assert_eq!(note.matches("`read` expects {path: string}").count(), 1, "{note}");
+        assert!(corrective_note(&[], &tools).is_none());
     }
 
     // ── Reaching plan mode at all (0.14.6) ───────────────────────────────────

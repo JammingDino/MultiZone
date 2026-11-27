@@ -342,6 +342,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/subchats", get(h::subchat_tree))
         .route("/api/chats/:id/branch", post(h::branch_chat))
         .route("/api/chats/:id/regenerate", post(regenerate))
+        .route("/api/chats/:id/resume", post(resume))
+        .route("/api/chats/:id/turn-state", get(h::chat_turn_state))
+        .route("/api/interrupted", get(h::list_interrupted_runs))
         .route("/api/chats/:id/regenerate-participant", post(h::regenerate_participant))
         .route("/api/chats/:id/cancel", post(cancel))
         .route("/api/chats/:id/approval", post(h::respond_approval))
@@ -1067,6 +1070,53 @@ async fn regenerate(
     let sink = StreamSink::api(st.app.clone(), tx);
     tokio::spawn(crate::chat_lock::carry(async move {
         let _ = run_regenerate_entry(&ctx, &sink, &chat_id).await;
+    }));
+
+    let stream = UnboundedReceiverStream::new(rx)
+        .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
+}
+
+/// `POST /api/chats/:id/resume` (0.22.0): the same two shapes as regenerate.
+async fn resume(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
+    Query(q): Query<SendQuery>,
+) -> ApiResult<Response> {
+    let ctx = st.engine();
+    // Refused before the stream opens, so a caller hears why rather than
+    // reading an empty event stream.
+    if crate::commands::messages::resume::interrupted_turn(&st.db, &chat_id).await.is_none() {
+        return Err(ApiError(AppError::Invalid("Nothing to resume: this chat's last run finished.".into())));
+    }
+
+    if q.wait {
+        let start = now_ts();
+        let sink = StreamSink::tauri(st.app.clone());
+        // Spawned for the same reason as a send's `wait`.
+        let id = chat_id.clone();
+        tokio::spawn(crate::chat_lock::carry(async move {
+            crate::commands::messages::resume::run_resume_entry(&ctx, &sink, &id).await
+        }))
+        .await
+        .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
+        let rows = sqlx::query_as::<_, Message>(&format!(
+            "SELECT {MSG_COLS} FROM messages
+             WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2
+             ORDER BY created_at ASC"
+        ))
+        .bind(&chat_id)
+        .bind(start)
+        .fetch_all(&st.db)
+        .await
+        .map_err(AppError::from)?;
+        return Ok(Json(json!({ "messages": rows })).into_response());
+    }
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let sink = StreamSink::api(st.app.clone(), tx);
+    tokio::spawn(crate::chat_lock::carry(async move {
+        let _ = crate::commands::messages::resume::run_resume_entry(&ctx, &sink, &chat_id).await;
     }));
 
     let stream = UnboundedReceiverStream::new(rx)
