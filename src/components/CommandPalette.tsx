@@ -139,7 +139,7 @@ function Palette() {
       { id: "act:keys", label: "Keyboard shortcuts", group: "Actions", icon: <Keyboard size={14} />, run: go(s.openShortcutsHelp) },
       // Brings a closed workspace tab back, or forward if it is behind another.
       ...WORKSPACE_TABS.filter((t) => t.id !== "study").map((t) => ({
-        id: `act:show:${t.id}`, label: `Show ${t.name}`, detail: t.title, group: "Actions", icon: t.icon,
+        id: `act:show:${t.id}`, label: `Show ${t.name[0].toLowerCase()}${t.name.slice(1)}`, detail: t.title, group: "Actions", icon: t.icon,
         run: go(() => s.focusWorkspace(t.id)),
       })),
     );
