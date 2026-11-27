@@ -13,6 +13,7 @@ import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
+import { FallbackNotice } from "./FallbackNotice";
 import { ZonePicker } from "./ZonePicker";
 import { WorkspaceToggle } from "@/components/Workspace/WorkspaceToggle";
 import { ConversationIndicator } from "./ConversationIndicator";
@@ -561,6 +562,7 @@ function ChatPane({ chatId }: { chatId: string }) {
           persists), so without this a reused instance could carry the old
           chat's view state — collapsed rails, edit drafts, scroll position,
           and (before the `useThrottledStreaming` fix) the old answer text. */}
+      <FallbackNotice zoneId={activeChat.zoneId} />
       <MessageThread key={activeChat.id} chatId={activeChat.id} bottomInset={composerHeight} />
       {showElsewhere && (
         <div className="border-t border-amber-500/40 bg-amber-500/10 px-4 py-2">

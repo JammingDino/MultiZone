@@ -72,6 +72,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/zones", "Create or update a zone"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
+    r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
+    r("POST", "/api/zones/:id/probe", "Ask a down zone's provider now rather than at the next scheduled probe → {zoneId, back}"),
+    r("POST", "/api/zones/:id/return", "Stop answering with a zone's fallback without asking its provider first; its next turn tries it again → {zoneId, wasDown}"),
     r("GET", "/api/zone-library", "Zone library entries, curated and saved"),
     r("POST", "/api/zone-library", "Create or update a library entry"),
     r("DELETE", "/api/zone-library/:id", "Delete a library entry"),
@@ -338,6 +341,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("zones::list_zones", Route("GET /api/zones")),
     ("zones::upsert_zone", Route("POST /api/zones")),
     ("zones::delete_zone", Route("DELETE /api/zones/:id")),
+    ("zones::list_zone_fallbacks", Route("GET /api/zone-fallbacks")),
+    ("zones::probe_zone", Route("POST /api/zones/:id/probe -> back")),
+    ("zones::return_zone", Route("POST /api/zones/:id/return -> wasDown")),
     ("zones::thinking_profile", Route("GET /api/thinking-profile")),
     ("library::list_library_entries", Route("GET /api/zone-library")),
     ("library::upsert_library_entry", Route("POST /api/zone-library")),
@@ -673,6 +679,20 @@ pub async fn delete_zone(
 ) -> ApiResult<StatusCode> {
     commands::zones::delete_zone(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_zone_fallbacks() -> ApiResult<Response> {
+    Ok(Json(commands::zones::list_zone_fallbacks()).into_response())
+}
+
+pub async fn probe_zone(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let back = commands::zones::probe_zone(st.app.clone(), app_state(&st), id.clone()).await?;
+    Ok(Json(serde_json::json!({ "zoneId": id, "back": back })).into_response())
+}
+
+pub async fn return_zone(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let was_down = commands::zones::return_zone(st.app.clone(), id.clone());
+    Ok(Json(serde_json::json!({ "zoneId": id, "wasDown": was_down })).into_response())
 }
 
 pub async fn thinking_profile(

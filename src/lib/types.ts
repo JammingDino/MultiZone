@@ -849,6 +849,21 @@ export interface ApprovalPolicy {
 
 export type PlanEntry = "auto" | "ask" | "manual";
 
+/** A zone whose provider stopped answering, and the zone answering for it
+ *  until a background probe finds it back (0.22, `fallback.rs`). */
+export interface ZoneFallback {
+  zoneId: string;
+  zoneName: string;
+  fallbackZoneId: string;
+  fallbackName: string;
+  since: number;
+  error: string;
+  probes: number;
+  lastProbeAt: number | null;
+  lastProbeError: string | null;
+  nextProbeAt: number;
+}
+
 /** Stream event payloads emitted by the backend over the `stream` event. */
 export type StreamEvent =
   | { type: "user_message_saved"; message: Message }

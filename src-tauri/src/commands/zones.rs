@@ -167,3 +167,25 @@ pub async fn thinking_profile(
     let hint = crate::commands::messages::thinking_hint(&state.db, &model).await;
     Ok(crate::llm::thinking::profile_with(&model, base_url.as_deref().unwrap_or(""), hint))
 }
+
+// ── Fallback zones coming back (0.22) ────────────────────────────────────────
+
+/// Every zone standing down behind its fallback, with its probe's progress.
+#[tauri::command]
+pub fn list_zone_fallbacks() -> Vec<crate::fallback::Down> {
+    crate::fallback::list()
+}
+
+/// Ask a down zone's provider now instead of waiting for the next probe.
+/// True when it answered — the zone is back and the next turn is its own.
+#[tauri::command]
+pub async fn probe_zone(app: tauri::AppHandle, state: State<'_, AppState>, zone_id: String) -> AppResult<bool> {
+    Ok(crate::fallback::probe_now(&app, &state.db, &state.http, &zone_id).await)
+}
+
+/// Stop standing in for a zone without asking it first: its next turn tries
+/// it, and fails over again if it is still down. False when it was not down.
+#[tauri::command]
+pub fn return_zone(app: tauri::AppHandle, zone_id: String) -> bool {
+    crate::fallback::return_now(&app, &zone_id)
+}
