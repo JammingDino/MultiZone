@@ -381,6 +381,9 @@ function transcriptEntries(messages: Message[]): ReplayEntry[] {
       } else {
         // A tool. The call is already in the log; what was missing is what came
         // back, so the entry is placed at the moment the result landed.
+        // A declined approval is already its own "declined" line in the log
+        // (0.22.0); listing its "denied" result too counted it twice, as a failure.
+        if (item.status === "declined") continue;
         const name = item.call.function.name;
         const at = item.timestamp + (item.durationMs ?? 0);
         const outcome =
@@ -487,15 +490,20 @@ function kindLabel(kind: string): string {
     instructions: "directory rules",
     checks_passed: "checks passed",
     checks_failed: "checks failed",
+    tool_repair: "repaired call",
+    tool_invalid: "bad call",
+    nudge: "nudge",
+    turn_error: "turn failed",
+    resumed: "resumed",
   };
   return map[kind] ?? kind;
 }
 
 function KindIcon({ kind }: { kind: string }) {
   const cls = "mt-0.5 h-3 w-3 shrink-0";
-  if (kind === "tool_error" || kind === "error" || kind === "tool_failed")
+  if (kind === "tool_error" || kind === "error" || kind === "tool_failed" || kind === "turn_error" || kind === "tool_invalid")
     return <AlertTriangle className={`${cls} text-[var(--color-danger)]`} />;
-  if (kind === "denial" || kind === "cancelled" || kind === "runaway")
+  if (kind === "denial" || kind === "cancelled" || kind === "runaway" || kind === "nudge" || kind === "tool_repair")
     return <Ban className={`${cls} text-amber-400`} />;
   if (kind === "file_change") return <FileText className={`${cls} text-[var(--color-accent)]`} />;
   if (kind === "instructions")

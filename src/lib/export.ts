@@ -1052,7 +1052,7 @@ function renderToolCard(
   if (!visual && !NO_PREVIEW.has(name)) visual = renderPreview(item);
 
   const statusClass =
-    item.status === "error" ? "s-error" : item.status === "no-result" ? "s-idle" : "s-ok";
+    item.status === "error" ? "s-error" : item.status === "no-result" || item.status === "declined" ? "s-idle" : "s-ok";
   const timing = [
     item.durationMs !== null ? formatDuration(item.durationMs) : null,
     fmtTime(item.timestamp),
@@ -1079,6 +1079,7 @@ function renderToolCard(
         }
         ${item.status === "error" ? `<span class="tfailed">failed</span>` : ""}
         ${item.status === "no-result" ? `<span class="toutcome">no result recorded</span>` : ""}
+        ${item.status === "declined" ? `<span class="toutcome">you declined it</span>` : ""}
       </div>
       ${visual}
     </div>`;

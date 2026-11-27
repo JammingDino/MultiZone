@@ -163,7 +163,9 @@ export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   const errorKind: string | null = isError
     ? ((parsed.error_kind as string | undefined) ?? null)
     : null;
+  // A declined approval (0.22.0) is a warning of its own, not a failure.
   const isSetupIssue =
+    errorKind === "denied" ||
     errorKind === "environment" ||
     errorKind === "configuration" ||
     errorKind === "timeout";

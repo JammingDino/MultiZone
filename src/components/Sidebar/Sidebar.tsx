@@ -118,6 +118,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     refreshProviders();
     refreshZones();
     refreshChats();
+    // Runs a crash or an outage interrupted, marked in the list (0.22.0).
+    void useApp.getState().loadInterruptedRuns();
     refreshProjects();
     refreshTags();
     refreshSkills();

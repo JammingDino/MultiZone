@@ -1847,9 +1847,12 @@ fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<Str
             .unwrap_or_else(|| err.clone());
         lines.push(format!("- `{name}` failed: {}", crate::llm::repair::clip(text.trim(), 300)));
         // The schema line, once per tool, unless the error already carries it.
-        if !hinted.contains(&name.as_str()) && !text.contains("expects {") {
+        if !hinted.contains(&name.as_str()) {
             if let Some(t) = tools.iter().find(|t| &t.function.name == name) {
-                lines.push(format!("  {}", crate::llm::repair::schema_hint(name, &t.function.parameters)));
+                let hint = crate::llm::repair::schema_hint(name, &t.function.parameters);
+                if !text.contains(&hint) {
+                    lines.push(format!("  {hint}"));
+                }
             }
             hinted.push(name);
         }
