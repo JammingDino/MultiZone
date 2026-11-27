@@ -66,7 +66,8 @@ pub async fn read_mode(db: &sqlx::SqlitePool) -> bool {
     let on = raw
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.get("openIn").and_then(Value::as_str).map(|s| s == "browser"))
-        .unwrap_or(false);
+        // A test profile with no say of its own runs headless: no window on screen.
+        .unwrap_or(crate::util::profile().is_some());
     BROWSER_MODE.store(on, Ordering::Relaxed);
     on
 }

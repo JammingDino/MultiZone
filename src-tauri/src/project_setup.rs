@@ -193,9 +193,7 @@ async fn projects_root(db: &SqlitePool, app: &tauri::AppHandle) -> AppResult<Pat
     let base = match saved {
         Some(d) => PathBuf::from(d),
         None => {
-            use tauri::Manager;
-            app.path()
-                .app_data_dir()
+            crate::util::data_dir(app)
                 .map_err(|e| AppError::Invalid(format!("no save directory: {e}")))?
         }
     };

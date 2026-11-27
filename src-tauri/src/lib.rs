@@ -199,25 +199,33 @@ pub fn run() {
     // can hand this launch to a running copy, which then reads it itself.
     launch::capture_cold_start();
 
-    tauri::Builder::default()
+    // A test profile (MULTIZONE_PROFILE) runs beside the normal app on its own
+    // data, so it must not hand itself over to whichever copy started first.
+    let builder = tauri::Builder::default();
+    let builder = if util::profile().is_some() {
+        builder
+    } else {
         // First, so a second launch is handed over before it initialises
         // anything of its own.
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            // A failed start has hidden its window on purpose (see
-            // `startup_failure`); showing it would show a UI with no state.
-            if app.try_state::<AppState>().is_none() {
-                return;
-            }
-            // Double-clicking the app again means "show me MultiZone", which
-            // in browser mode is a tab rather than the window.
-            if remote::local::browser_mode() {
-                remote::local::open_in_browser(app);
-            } else {
-                tray::show_main(app);
-            }
-            // `multizone <path>` while already running opens a chat on it.
-            launch::on_second_instance(app, &args, &cwd);
-        }))
+        builder
+            .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+                // A failed start has hidden its window on purpose (see
+                // `startup_failure`); showing it would show a UI with no state.
+                if app.try_state::<AppState>().is_none() {
+                    return;
+                }
+                // Double-clicking the app again means "show me MultiZone", which
+                // in browser mode is a tab rather than the window.
+                if remote::local::browser_mode() {
+                    remote::local::open_in_browser(app);
+                } else {
+                    tray::show_main(app);
+                }
+                // `multizone <path>` while already running opens a chat on it.
+                launch::on_second_instance(app, &args, &cwd);
+            }))
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         // Auto-update from GitHub Releases (1.0). `process` is what lets the app

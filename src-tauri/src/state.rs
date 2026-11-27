@@ -37,9 +37,7 @@ pub struct AppState {
 
 impl AppState {
     pub async fn init(app: &AppHandle) -> AppResult<Self> {
-        let app_data_dir = app
-            .path()
-            .app_data_dir()
+        let app_data_dir = crate::util::data_dir(app)
             .map_err(|e| crate::error::AppError::Other(format!("app data dir: {e}")))?;
 
         std::fs::create_dir_all(&app_data_dir)?;
