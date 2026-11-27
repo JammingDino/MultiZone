@@ -22,6 +22,8 @@ mod checkpoints;
 #[cfg(desktop)]
 mod checks;
 #[cfg(desktop)]
+mod turn_changes;
+#[cfg(desktop)]
 mod db;
 #[cfg(desktop)]
 mod claude_import;
@@ -485,6 +487,8 @@ pub fn run() {
             commands::tool_usage::get_tool_usage,
             commands::tool_usage::reset_tool_usage,
             commands::checkpoints::list_checkpoints,
+            commands::checkpoints::list_turn_changes,
+            commands::checkpoints::turn_change_diff,
             commands::checkpoints::restore_checkpoint,
             commands::checkpoints::checkpoints_since_message,
             commands::checkpoints::restore_to_message,

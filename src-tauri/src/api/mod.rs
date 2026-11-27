@@ -370,6 +370,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/usage", get(h::chat_usage))
         // Reversible work
         .route("/api/chats/:id/checkpoints", get(h::list_checkpoints))
+        .route("/api/chats/:id/turn-changes", get(h::list_turn_changes))
+        .route("/api/chats/:id/turn-changes/diff", get(h::turn_change_diff))
         .route("/api/chats/:id/checkpoints/since/:messageId", get(h::checkpoints_since))
         .route("/api/chats/:id/restore-to/:messageId", post(h::restore_to_message))
         .route("/api/chats/:id/rewind-to/:messageId", post(h::rewind_to_message))

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanEntry, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
+import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type TurnChangeSet, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { pruneChatMaps } from "@/lib/chatMaps";
@@ -543,6 +543,8 @@ interface AppStore {
    *  Refreshed when a chat opens and when a turn finishes, because whether a
    *  path has diverged is a fact about the disk now, not when it was written. */
   checkpointsByChat: Record<string, Checkpoint[]>;
+  /** Each turn's changed files by diff (0.22.1), read with the checkpoints. */
+  turnChangesByChat: Record<string, TurnChangeSet[]>;
   loadCheckpoints: (chatId: string) => Promise<void>;
   /** Put a checkpoint's paths back. Returns what actually happened to each. */
   revertCheckpoint: (
@@ -1339,6 +1341,7 @@ export const useApp = create<AppStore>((set, get) => ({
   pendingImport: null,
   statsByMessage: {},
   checkpointsByChat: {},
+  turnChangesByChat: {},
   rewindByChat: {},
   theme: DEFAULT_THEME,
   themeLoaded: false,
@@ -1494,12 +1497,14 @@ export const useApp = create<AppStore>((set, get) => ({
   },
 
   async loadCheckpoints(chatId) {
-    const [checkpoints, rewind] = await Promise.all([
+    const [checkpoints, rewind, turnChanges] = await Promise.all([
       api.listCheckpoints(chatId),
       api.rewindStatus(chatId),
+      api.listTurnChanges(chatId).catch(() => [] as TurnChangeSet[]),
     ]);
     set((s) => ({
       checkpointsByChat: { ...s.checkpointsByChat, [chatId]: checkpoints },
+      turnChangesByChat: { ...s.turnChangesByChat, [chatId]: turnChanges },
       rewindByChat: { ...s.rewindByChat, [chatId]: rewind },
     }));
   },
@@ -2045,7 +2050,7 @@ export const useApp = create<AppStore>((set, get) => ({
     // A finished turn may have changed files. Re-read what is revertible
     // rather than inferring it: whether a path has diverged is a fact about
     // the disk, and the tool results alone don't say.
-    if (event.type === "done") {
+    if (event.type === "done" || event.type === "files_changed") {
       get().loadCheckpoints(chatId).catch(console.error);
     }
 

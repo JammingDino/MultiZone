@@ -321,6 +321,27 @@ pub async fn link_message(
     Ok(done.rows_affected() > 0)
 }
 
+/// What `path` held before `turn_id` first changed it, from the turn's
+/// checkpoint (0.22.1, for changed-file diffs): `None` when the checkpoint
+/// doesn't cover it or its bytes weren't stored, `Some(None)` when nothing was there.
+pub async fn pre_turn_bytes(db: &SqlitePool, turn_id: &str, path: &str) -> Option<Option<Vec<u8>>> {
+    let key = norm_path(path, None);
+    let (existed, hash): (i64, Option<String>) = sqlx::query_as(
+        "SELECT f.existed, f.before_hash FROM checkpoint_files f
+           JOIN checkpoints c ON c.id = f.checkpoint_id
+          WHERE c.turn_id = ?1 AND f.path = ?2 LIMIT 1",
+    )
+    .bind(turn_id)
+    .bind(&key)
+    .fetch_optional(db)
+    .await
+    .ok()??;
+    if existed == 0 {
+        return Some(None);
+    }
+    std::fs::read(blob_path(&hash?)?).ok().map(Some)
+}
+
 /// One path a checkpoint covers, as the transcript lists it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

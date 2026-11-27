@@ -601,6 +601,7 @@ function kindLabel(kind: string): string {
     approval: "approved",
     zone_switch: "zone",
     file_change: "file",
+    files_changed: "files",
     plan_mode: "plan mode",
     plan_filed: "plan",
     plan_approved: "approved plan",
@@ -634,7 +635,7 @@ function KindIcon({ kind }: { kind: string }) {
     return <AlertTriangle className={`${cls} text-[var(--color-danger)]`} />;
   if (kind === "denial" || kind === "cancelled" || kind === "runaway" || kind === "nudge" || kind === "tool_repair")
     return <Ban className={`${cls} text-amber-400`} />;
-  if (kind === "file_change") return <FileText className={`${cls} text-[var(--color-accent)]`} />;
+  if (kind === "file_change" || kind === "files_changed") return <FileText className={`${cls} text-[var(--color-accent)]`} />;
   if (kind === "instructions")
     return <BookOpen className={`${cls} text-[var(--color-text-muted)]`} />;
   if (kind === "checks_passed") return <CheckCircle2 className={`${cls} text-green-500`} />;

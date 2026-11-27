@@ -302,6 +302,9 @@ pub enum StreamPayload<'a> {
     /// specific new limit rather than a text box.
     SpendLimit { spent: i64, cap: i64, mid_turn: bool },
     Done,
+    /// The finished turn's changed files were recorded (0.22.1) — sent after
+    /// `Done`, so the window re-reads them rather than racing the diff.
+    FilesChanged { count: usize },
     Error { message: String },
 }
 
@@ -2028,6 +2031,12 @@ async fn run_participant_turn(
     let persp = participant.persp_zone_id.clone();
     let result =
         run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
+    // Every ending, a stop or an error included, gets its changed files (0.22.1).
+    // After `Done`, so the window is told separately to re-read them.
+    let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
+    if !changed.is_empty() {
+        sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });
+    }
     if !resume::turn_ended(&ctx.db, &turn_id).await {
         let (kind, label, detail) = match &result {
             Err(e) => {
@@ -2145,6 +2154,14 @@ async fn run_participant_turn_inner(
     // context above, so the descriptions the model sees and the roots the tools
     // enforce can't disagree about which directory a path resolves against.
     let project_dir: Option<String> = tool_ctx.project_dir.clone();
+
+    // Diff the chat's folders across the turn (0.22.1), so files a command
+    // created are listed too, not only the file tools' writes.
+    {
+        let mut dirs: Vec<String> = project_dir.iter().cloned().collect();
+        dirs.extend(crate::grants::roots(&ctx.db, chat_id).await);
+        crate::turn_changes::begin(turn_id, dirs);
+    }
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
@@ -2793,6 +2810,7 @@ async fn run_participant_turn_inner(
             // Keyed by the zone the tools ran under, as `tools::dispatch` captured
             // it — not `persp`, which is None for the primary answer, so its
             // checkpoint never linked and its turns offered no revert.
+            crate::turn_changes::note_message(&turn_id, &assistant_msg_id);
             match crate::checkpoints::link_message(
                 &ctx.db,
                 chat_id,
@@ -3261,6 +3279,12 @@ async fn run_participant_turn_inner(
                         name: tc.function.name.clone(),
                     },
                 );
+                // A tool that can write waits for the turn's baseline scan,
+                // and is credited with what it changed (0.22.1).
+                let may_write = !crate::plans::allowed_in_plan_mode(&tc.function.name);
+                if may_write {
+                    crate::turn_changes::before_tool(&turn_id).await;
+                }
                 let out = tools::dispatch(
                     &tc.function.name,
                     &call_arguments,
@@ -3278,6 +3302,9 @@ async fn run_participant_turn_inner(
                 .unwrap_or_else(|e| {
                     serde_json::json!({ "error": e.to_string() }).to_string()
                 });
+                if may_write {
+                    crate::turn_changes::after_tool(&turn_id, &tc.id).await;
+                }
                 // Continue this turn's citation numbering. A no-op for every
                 // tool that doesn't return refs.
                 tools::citations::renumber_refs(out, &mut next_citation_ref)
