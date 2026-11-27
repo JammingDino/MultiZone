@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deltas, describe, expectedText, token, verifySequence } from "./token-sequence.mjs";
-import { createMockProvider, scriptStep } from "./mock-provider.mjs";
+import { createMockProvider, scriptStep, stepFails } from "./mock-provider.mjs";
 
 test("the expected text is the padded sequence, space separated", () => {
   assert.equal(expectedText(3), "0001 0002 0003");
@@ -266,4 +266,25 @@ test("a {tools: true} step answers with the tool names this round offers", () =>
     messages: [{ role: "user", content: 'go script=[{"tools":true}]' }],
   };
   assert.equal(scriptStep(body).text, "tools: read,write");
+});
+
+test("a scripted outage fails its first `count` requests, then plays the step", () => {
+  const step = { status: 503, count: 2, text: "back" };
+  assert.deepEqual([1, 2, 3, 4].map(() => stepFails(step, "k")), [true, true, false, false]);
+  assert.equal(stepFails({ text: "fine" }, "k2"), false, "no status, no failure");
+  assert.equal(stepFails({ status: 500 }, "k3") && stepFails({ status: 500 }, "k3"), true, "no count: every request");
+});
+
+test("rawArgs is streamed verbatim, so a malformed call can be scripted", async () => {
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "mock-stream", stream: true, tools: [{ type: "function", function: { name: "read" } }],
+        messages: [{ role: "user", content: `script=[{"tool":"Read","rawArgs":"{'path': 'a.txt',}"}]` }] }),
+    });
+    const frames = (await res.text()).split("\n\n").filter((f) => f.startsWith("data: {")).map((f) => JSON.parse(f.slice(6)));
+    const args = frames.flatMap((f) => f.choices.flatMap((c) => c.delta?.tool_calls ?? [])).map((t) => t.function?.arguments ?? "").join("");
+    assert.equal(args, "{'path': 'a.txt',}");
+  });
 });

@@ -3,6 +3,7 @@ pub mod client;
 pub mod context_window;
 pub mod continuity;
 pub mod responses;
+pub mod repair;
 pub mod runaway;
 pub mod types;
 pub mod streaming;

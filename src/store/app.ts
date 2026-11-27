@@ -87,6 +87,12 @@ function readStudyTitles(): Record<string, string> {
  */
 const autoTitledChats = new Set<string>();
 
+/** Loop-guard stops (event ids) already shown in this window, so a dismissed
+ *  one does not return each time its chat is opened — only after a reload. */
+const seededRunaway = new Set<string>();
+/** Interrupted turns the user dismissed in this window. */
+const dismissedInterrupted = new Set<string>();
+
 // Sidebar open/closed persists across sessions under the same `ui.sidebarOpen`
 // localStorage key the sidebar used before this moved into the store, so an
 // existing install keeps its layout.
@@ -500,6 +506,19 @@ interface AppStore {
   spendLimitByChat: Record<string, { spent: number; cap: number; midTurn: boolean; at: number }>;
   /** Raise (or remove, with 0) the session limit and resume the stopped chat. */
   raiseSpendLimit: (chatId: string, newCap: number) => Promise<void>;
+
+  /**
+   * Runs the app did not finish (0.22.0): it closed mid-run, or the provider
+   * went away. Read for every chat on launch and again when one is opened or
+   * fails; each offers Resume.
+   */
+  interruptedByChat: Record<string, import("@/lib/types").InterruptedRun>;
+  loadInterruptedRuns: () => Promise<void>;
+  /** Re-read one chat's interrupted run and seed its loop-guard notices. */
+  refreshTurnState: (chatId: string) => Promise<void>;
+  /** Pick the chat's interrupted run up from its last completed step. */
+  resumeRun: (chatId: string) => Promise<void>;
+  dismissInterrupted: (chatId: string) => void;
 
   /**
    * Messages the user sent while a turn was still running, per chat, waiting to
@@ -1314,6 +1333,7 @@ export const useApp = create<AppStore>((set, get) => ({
   routingByChat: {},
   errorsByChat: {},
   spendLimitByChat: {},
+  interruptedByChat: {},
   pendingImport: null,
   statsByMessage: {},
   checkpointsByChat: {},
@@ -1468,6 +1488,7 @@ export const useApp = create<AppStore>((set, get) => ({
     set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
     // Opening a chat is also when its revertible turns are read.
     get().loadCheckpoints(chatId).catch(console.error);
+    void get().refreshTurnState(chatId);
   },
 
   async loadCheckpoints(chatId) {
@@ -1522,6 +1543,9 @@ export const useApp = create<AppStore>((set, get) => ({
   },
 
   applyStreamEvent(chatId, event, perspectiveZoneId) {
+    // A failed turn may be resumable (a provider outage): ask once it has
+    // been recorded, which is before this event is sent.
+    if (event.type === "error" && !perspectiveZoneId) void get().refreshTurnState(chatId);
     // Tell the user when a run is blocked on *them* (0.14.3, 0.18.1): it needs
     // an answer, or it has ended. Done before the reducers and outside them,
     // because a notification is a side effect and the reducers must stay pure.
@@ -2207,6 +2231,62 @@ export const useApp = create<AppStore>((set, get) => ({
         return { regeneratingTitles: next };
       });
     }
+  },
+  async loadInterruptedRuns() {
+    const runs = await api.listInterruptedRuns().catch(() => []);
+    set({ interruptedByChat: Object.fromEntries(runs.map((r) => [r.chatId, r])) });
+  },
+  async refreshTurnState(chatId) {
+    const st = await api.chatTurnState(chatId).catch(() => null);
+    if (!st) return;
+    set((s) => {
+      const interruptedByChat = { ...s.interruptedByChat };
+      if (st.interrupted && !dismissedInterrupted.has(st.interrupted.turnId)) interruptedByChat[chatId] = st.interrupted;
+      else delete interruptedByChat[chatId];
+      // The loop-guard notice outlives a reload (0.22.0): seeded once per
+      // window from the log, unless this window already shows it live.
+      const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
+      fresh.forEach((r) => seededRunaway.add(r.id));
+      const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
+      if (st.running || shown || fresh.length === 0) return { interruptedByChat };
+      return {
+        interruptedByChat,
+        errorsByChat: {
+          ...s.errorsByChat,
+          [chatId]: [
+            ...(s.errorsByChat[chatId] ?? []),
+            ...fresh.map((r) => ({ message: r.label, at: r.at, zoneId: r.zoneId ?? undefined, kind: "runaway" as const })),
+          ],
+        },
+      };
+    });
+  },
+  async resumeRun(chatId) {
+    get().dismissChatErrors(chatId);
+    set((s) => {
+      const interruptedByChat = { ...s.interruptedByChat };
+      delete interruptedByChat[chatId];
+      return { interruptedByChat };
+    });
+    try {
+      await api.resumeRun(chatId);
+    } catch (e) {
+      // Refused before it started (already running, nothing left to resume):
+      // said where the card was, as a failed turn would be.
+      set((s) => ({
+        errorsByChat: { ...s.errorsByChat, [chatId]: [...(s.errorsByChat[chatId] ?? []), { message: String(e), at: Date.now() }] },
+      }));
+    }
+  },
+  dismissInterrupted(chatId) {
+    set((s) => {
+      const run = s.interruptedByChat[chatId];
+      if (!run) return {};
+      dismissedInterrupted.add(run.turnId);
+      const interruptedByChat = { ...s.interruptedByChat };
+      delete interruptedByChat[chatId];
+      return { interruptedByChat };
+    });
   },
   async raiseSpendLimit(chatId, newCap) {
     // This chat's session, not everyone's (0.14.4). Lifting a ceiling to let

@@ -6,6 +6,8 @@ import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transpor
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
+  InterruptedRun,
+  TurnState,
   DirEntry,
   ChatPath,
   ChatPathSource,
@@ -585,6 +587,13 @@ export const sendMessage = (
   });
 export const regenerateResponse = (chatId: string) =>
   invoke<void>("regenerate_response", { chatId });
+/** A chat's interrupted run, its loop-guard stops, and whether it is running (0.22.0). */
+export const chatTurnState = (chatId: string) =>
+  invoke<TurnState>("chat_turn_state", { chatId });
+/** Runs a crash, forced quit or provider outage interrupted in the last week (0.22.0). */
+export const listInterruptedRuns = () => invoke<InterruptedRun[]>("list_interrupted_runs");
+/** Pick the chat's interrupted run up from its last completed step; streams like a send. */
+export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId });
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
 export const regenerateParticipant = (chatId: string, zoneId: string | null) =>
   invoke<void>("regenerate_participant", { chatId, zoneId });

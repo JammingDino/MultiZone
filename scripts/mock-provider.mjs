@@ -33,6 +33,11 @@
 //                  normally; once a scripted turn's tools are withdrawn (the
 //                  loop guard), it answers "mock: tools withdrawn…". A
 //                  {"tools": true} step answers with the tool names offered.
+//                  A step's "rawArgs": "..." is sent as the arguments verbatim
+//                  (a malformed call); "delay": ms waits before answering (time
+//                  to kill the app mid-turn); "status": 503 answers that HTTP
+//                  error (Retry-After: 0) for the step's first "count" requests
+//                  (default: every one), then plays the step — an outage.
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
 //
 // e.g. sending "tokens=100000 delay=0" streams 100k tokens as fast as the
@@ -82,13 +87,31 @@ export function scriptStep(body) {
   return null;
 }
 
-async function streamStep(res, step) {
+/** Requests already failed per scripted step, for `status` + `count`. */
+const failedSoFar = new Map();
+
+/** Whether this request for `step` should get its HTTP error instead (counts it). */
+export function stepFails(step, key) {
+  if (!step?.status) return false;
+  const n = failedSoFar.get(key) ?? 0;
+  if (step.count !== undefined && n >= step.count) return false;
+  failedSoFar.set(key, n + 1);
+  return true;
+}
+
+async function streamStep(res, step, key = "") {
+  if (step.delay) await sleep(step.delay);
+  if (stepFails(step, key)) {
+    res.writeHead(step.status, { "Content-Type": "application/json", "Retry-After": "0" });
+    res.end(JSON.stringify({ error: { message: `mock: scripted ${step.status}` } }));
+    return;
+  }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   sse(res, chunk({ role: "assistant", content: "" }));
   if (step.text) sse(res, chunk({ content: step.text }));
   if (step.tool) {
     // Arguments split across two deltas, as real providers split them.
-    const args = JSON.stringify(step.args ?? {});
+    const args = step.rawArgs ?? JSON.stringify(step.args ?? {});
     const cut = Math.floor(args.length / 2);
     const id = `call_mock_${step.round}`;
     sse(res, chunk({ tool_calls: [{ index: 0, id, type: "function", function: { name: step.tool, arguments: args.slice(0, cut) } }] }));
@@ -265,7 +288,7 @@ export function createMockProvider() {
       // MOCK_DUMP=<file> appends each request body as a line, to see what the app sent.
       if (process.env.MOCK_DUMP) appendFileSync(process.env.MOCK_DUMP, JSON.stringify(body) + "\n");
       const step = body.stream !== false && scriptStep(body);
-      if (step) return void streamStep(res, step).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
+      if (step) return void streamStep(res, step, `${step.round}:${JSON.stringify(step)}`).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
 
       if (body.stream === false) {
         if (opts.mix) {

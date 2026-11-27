@@ -1030,6 +1030,7 @@ pub(crate) async fn build_message_history(
     // the guard lives here, at the one point every request is assembled, rather
     // than next to any single cause.
     drop_orphan_tool_messages(&mut rows);
+    answer_unfinished_tool_calls(&mut rows);
 
     // Images are sent at full detail for the whole conversation.
     //
@@ -1396,6 +1397,54 @@ pub(super) fn drop_orphan_tool_messages(rows: &mut Vec<Message>) {
         }
         kept
     });
+}
+
+/// The result a tool call gets when it has none (0.22.0).
+pub(super) const UNFINISHED_TOOL_RESULT: &str = "{\"error\":\"This call did not finish: the run was interrupted (stopped, or MultiZone closed) before it returned. It may or may not have taken effect; check before repeating it.\",\"error_kind\":\"interrupted\"}";
+
+/// Give every tool call that has no result a stand-in one, in this request only.
+///
+/// The mirror of [`drop_orphan_tool_messages`]: an assistant message whose
+/// calls were never answered — a crash or a stop while a tool ran — makes every
+/// provider refuse the next request ("assistant message with 'tool_calls' must
+/// be followed by tool messages"), which wedged the chat. Nothing is stored:
+/// the transcript keeps showing exactly what happened.
+pub(super) fn answer_unfinished_tool_calls(rows: &mut Vec<Message>) {
+    let mut i = 0;
+    while i < rows.len() {
+        let Some(calls) = rows[i]
+            .tool_calls
+            .as_deref()
+            .filter(|_| rows[i].role == "assistant")
+            .and_then(|raw| serde_json::from_str::<Vec<ToolCall>>(raw).ok())
+        else {
+            i += 1;
+            continue;
+        };
+        let mut end = i + 1;
+        while end < rows.len() && rows[end].role == "tool" {
+            end += 1;
+        }
+        let answered: std::collections::HashSet<&str> =
+            rows[i + 1..end].iter().filter_map(|m| m.tool_call_id.as_deref()).collect();
+        let missing: Vec<Message> = calls
+            .iter()
+            .filter(|c| !answered.contains(c.id.as_str()))
+            .map(|c| Message {
+                id: format!("unfinished-{}", c.id),
+                role: "tool".into(),
+                content: serde_json::to_string(&vec![ContentPart::Text { text: UNFINISHED_TOOL_RESULT.into() }])
+                    .unwrap_or_default(),
+                tool_calls: None,
+                tool_call_id: Some(c.id.clone()),
+                reasoning: None,
+                ..rows[i].clone()
+            })
+            .collect();
+        let n = missing.len();
+        rows.splice(end..end, missing);
+        i = end + n;
+    }
 }
 
 /// Builds a shared, multi-model transcript for perspective chats and appends it

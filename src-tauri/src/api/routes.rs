@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 17;
+pub const ROUTE_SET_VERSION: u32 = 18;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -160,6 +160,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this)"),
     r("POST", "/api/chats/:id/regenerate", "Re-run the last turn; streams SSE unless ?wait=true"),
     r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer"),
+    r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), and its latest turn's loop-guard stops"),
+    r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
+    r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval; `hunks` narrows a file change"),
     r("POST", "/api/chats/:id/queue", "Queue a message to reach the model at the next step boundary"),
@@ -421,6 +424,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("messages::send_message", Route("POST /api/chats/:id/messages")),
     ("messages::regenerate_response", Route("POST /api/chats/:id/regenerate")),
     ("messages::regenerate_participant", Route("POST /api/chats/:id/regenerate-participant")),
+    ("messages::chat_turn_state", Route("GET /api/chats/:id/turn-state")),
+    ("messages::list_interrupted_runs", Route("GET /api/interrupted")),
+    ("messages::resume_run", Route("POST /api/chats/:id/resume")),
     ("messages::cancel_stream", Route("POST /api/chats/:id/cancel")),
     ("messages::respond_tool_approval", Route("POST /api/chats/:id/approval")),
     ("messages::update_message", Route("PATCH /api/chats/:id/messages/:messageId")),
@@ -1100,6 +1106,15 @@ pub async fn plan_tree(
 ) -> ApiResult<Response> {
     let plans = commands::plans::plan_tree(app_state(&st), id).await?;
     Ok(Json(plans).into_response())
+}
+
+pub async fn chat_turn_state(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let state = commands::messages::resume::turn_state(&st.engine(), &id).await;
+    Ok(Json(state).into_response())
+}
+
+pub async fn list_interrupted_runs(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::messages::resume::list_interrupted(&st.engine()).await).into_response())
 }
 
 pub async fn list_session_events(

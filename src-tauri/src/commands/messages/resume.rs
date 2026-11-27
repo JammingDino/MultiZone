@@ -1,0 +1,369 @@
+//! Resuming a run the app did not finish (0.22.0).
+//!
+//! Every completed step of a turn is already in the database the moment it
+//! completes — the assistant message with its tool calls, then each result — so
+//! "resume from the last completed step" needs no checkpoint of its own: the
+//! transcript *is* the checkpoint. What was missing is knowing that a turn did
+//! not finish, and a way to start it again without the user retyping anything.
+//!
+//! The session event log carries both halves. Every turn opens with
+//! `turn_start` and, since 0.22.0, always closes with one of [`ENDINGS`]
+//! (`run_participant_turn` writes the ending on every early return). So:
+//!
+//! - **Crash**: the latest turn has no ending at all — the app quit, crashed or
+//!   was killed while it ran. Only offered while the transcript itself says the
+//!   work was mid-flight (it ends on the user, a tool result, or a tool call);
+//!   a turn whose answer was saved and only the ending line was lost is done.
+//! - **Outage**: the turn ended in `turn_error` that [`is_transient`] judged a
+//!   provider being down or busy, not a bad key or an unknown model.
+//!
+//! Resume runs the primary again with a note saying what happened. A tool call
+//! that never got its result is answered by the history builder with a
+//! stand-in, so the provider accepts the request and the model knows to check.
+
+use super::{
+    first_line, flush_pending_after, run_agentic_loop, EngineCtx, StreamPayload, StreamSink,
+    TurnOverride,
+};
+use crate::commands::now_ts;
+use crate::error::{AppError, AppResult};
+use serde::Serialize;
+use sqlx::SqlitePool;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+/// The events that end a turn. `resumed` is written on the interrupted turn
+/// when it is picked up again, so it is not offered twice.
+const ENDINGS: &[&str] = &["turn_end", "cancelled", "spend_limit", "turn_error", "resumed"];
+
+/// How far back the startup scan looks. A run interrupted last month is not
+/// one anybody is waiting on; it can still be resumed from its own chat.
+const SCAN_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Interrupted {
+    pub chat_id: String,
+    pub chat_title: String,
+    pub turn_id: String,
+    /// `"crash"` or `"outage"`.
+    pub reason: &'static str,
+    /// The provider's error, for an outage.
+    pub error: Option<String>,
+    pub at: i64,
+}
+
+/// A loop-guard stop in the chat's latest turn, kept across a reload.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunawayNotice {
+    pub id: String,
+    pub label: String,
+    pub zone_id: Option<String>,
+    pub at: i64,
+}
+
+/// What a chat's last run left for the user to see when it is opened.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnState {
+    pub running: bool,
+    pub interrupted: Option<Interrupted>,
+    pub runaway: Vec<RunawayNotice>,
+}
+
+/// Has this turn written its ending?
+pub async fn turn_ended(db: &SqlitePool, turn_id: &str) -> bool {
+    let kinds = ENDINGS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(",");
+    sqlx::query_scalar::<_, i64>(&format!(
+        "SELECT COUNT(*) FROM session_events WHERE turn_id = ?1 AND kind IN ({kinds})"
+    ))
+    .bind(turn_id)
+    .fetch_one(db)
+    .await
+    .map(|n| n > 0)
+    // A log that cannot be read must not add a second ending.
+    .unwrap_or(true)
+}
+
+/// A provider that is down or busy, as opposed to one refusing the request.
+pub fn is_transient(e: &AppError) -> bool {
+    match e {
+        AppError::Http(_) => true,
+        AppError::Provider(m) | AppError::Other(m) => transient_message(m),
+        _ => false,
+    }
+}
+
+/// The text form of [`is_transient`]: an HTTP status if the message carries
+/// one (408, 429 and 5xx are transient), else the wording of a dead socket.
+pub fn transient_message(m: &str) -> bool {
+    for word in m.split(|c: char| !c.is_ascii_digit()) {
+        if word.len() == 3 {
+            if let Ok(code) = word.parse::<u16>() {
+                if (400..600).contains(&code) {
+                    return code == 408 || code == 429 || code >= 500;
+                }
+            }
+        }
+    }
+    let m = m.to_lowercase();
+    ["dropped", "timed out", "timeout", "connection", "error sending request", "unreachable", "overloaded", "rate limit"]
+        .iter()
+        .any(|w| m.contains(w))
+}
+
+/// The decision, on plain data so it can be tested: the latest turn's events
+/// in order (`kind`, `detail`), and the chat's last primary message
+/// (`role`, has tool calls).
+fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> Option<(&'static str, Option<String>)> {
+    let ending = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str()));
+    match ending {
+        None => {
+            let mid_flight = match last {
+                Some(("assistant", has_calls)) => has_calls,
+                Some(_) => true,
+                None => false,
+            };
+            mid_flight.then_some(("crash", None))
+        }
+        Some((k, detail)) if k == "turn_error" => {
+            let d: serde_json::Value = detail.as_deref().and_then(|d| serde_json::from_str(d).ok())?;
+            if d.get("transient").and_then(|t| t.as_bool()) != Some(true) {
+                return None;
+            }
+            Some(("outage", d.get("error").and_then(|e| e.as_str()).map(str::to_string)))
+        }
+        Some(_) => None,
+    }
+}
+
+/// The chat's latest primary turn, if the app did not finish it.
+pub async fn interrupted_turn(db: &SqlitePool, chat_id: &str) -> Option<Interrupted> {
+    let (turn_id, at): (String, i64) = sqlx::query_as(
+        "SELECT turn_id, created_at FROM session_events
+         WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()??;
+    let events: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT kind, detail FROM session_events WHERE turn_id = ?1 ORDER BY created_at, rowid",
+    )
+    .bind(&turn_id)
+    .fetch_all(db)
+    .await
+    .ok()?;
+    let last: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT role, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()?;
+    let last = last.as_ref().map(|(role, calls)| {
+        (role.as_str(), calls.as_deref().is_some_and(|c| c.trim() != "[]" && !c.trim().is_empty()))
+    });
+    let (reason, error) = classify(&events, last)?;
+    let chat_title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await
+        .ok()??;
+    Some(Interrupted { chat_id: chat_id.to_string(), chat_title, turn_id, reason, error, at })
+}
+
+/// Every recently interrupted run that is not running now — what the window
+/// shows on launch, and `GET /api/interrupted`.
+pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
+    let chats: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT e.chat_id FROM session_events e JOIN chats c ON c.id = e.chat_id
+         WHERE e.kind = 'turn_start' AND e.zone_id IS NULL AND e.created_at > ?1",
+    )
+    .bind(now_ts() - SCAN_WINDOW_MS)
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default();
+    let running = ctx.active_streams.read().await;
+    let mut out = Vec::new();
+    for id in chats.into_iter().filter(|id| !running.contains_key(id)) {
+        if let Some(i) = interrupted_turn(&ctx.db, &id).await {
+            out.push(i);
+        }
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out
+}
+
+/// One chat's state for the window: running, interrupted, and the loop-guard
+/// stops of its latest turn (including a sub-agent's, raised to this chat).
+pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
+    let running = ctx.active_streams.read().await.contains_key(chat_id);
+    let interrupted = if running { None } else { interrupted_turn(&ctx.db, chat_id).await };
+    let runaway = sqlx::query_as::<_, (String, String, Option<String>, i64)>(
+        "SELECT id, label, zone_id, created_at FROM session_events
+         WHERE chat_id = ?1 AND kind = 'runaway' AND created_at >= COALESCE(
+             (SELECT MAX(created_at) FROM session_events
+              WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL), 0)
+         ORDER BY created_at",
+    )
+    .bind(chat_id)
+    .fetch_all(&ctx.db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(id, label, zone_id, at)| RunawayNotice { id, label, zone_id, at })
+    .collect();
+    TurnState { running, interrupted, runaway }
+}
+
+/// Why the chat's latest turn stopped short, if it did — for a leader reading
+/// its sub-agent's reply (0.22.0). A loop-guard stop, a failure, the spend
+/// limit or a cancel each ends a sub-agent's turn with a plausible-looking
+/// last message, and the leader used to read that as a finished answer.
+pub async fn stop_reason(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, label FROM session_events
+         WHERE turn_id = (SELECT turn_id FROM session_events
+                          WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
+                          ORDER BY created_at DESC, rowid DESC LIMIT 1)
+           AND kind IN ('runaway', 'turn_error', 'spend_limit', 'cancelled')
+         ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .ok()?;
+    stop_reason_of(&rows)
+}
+
+fn stop_reason_of(rows: &[(String, String)]) -> Option<String> {
+    let (kind, label) = rows.first()?;
+    Some(match kind.as_str() {
+        "runaway" => format!("Loop detection stopped it ({label}); its reply is its own account of a run that went nowhere"),
+        "cancelled" => "It was stopped before it finished; the reply may be partial".to_string(),
+        _ => label.clone(),
+    })
+}
+
+/// What the resumed run is told. Not stored: it lives in this turn's request.
+fn resume_note(i: &Interrupted) -> String {
+    let why = match (i.reason, &i.error) {
+        ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
+        ("outage", None) => "the provider could not be reached".to_string(),
+        _ => "MultiZone closed while it was running".to_string(),
+    };
+    format!(
+        "This run was interrupted before it finished: {why}. You are now resuming it. The \
+         messages above are every step that completed. Carry on with the task from where it \
+         stopped and do not redo steps that already succeeded. A tool call whose result says it \
+         did not finish may or may not have taken effect: check before repeating it."
+    )
+}
+
+/// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
+pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let i = {
+        // Checked and claimed under one lock: two resumes must not both run.
+        let mut streams = ctx.active_streams.write().await;
+        if streams.contains_key(chat_id) {
+            return Err(AppError::Invalid("This chat is already running.".into()));
+        }
+        let Some(i) = interrupted_turn(&ctx.db, chat_id).await else {
+            return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
+        };
+        streams.insert(chat_id.to_string(), cancel.clone());
+        i
+    };
+    crate::events::record(
+        &ctx.db,
+        chat_id,
+        Some(&i.turn_id),
+        None,
+        "resumed",
+        if i.reason == "outage" {
+            "Resumed the run the provider outage stopped"
+        } else {
+            "Resumed the run that was interrupted when MultiZone closed"
+        },
+        None,
+    )
+    .await;
+    let ov = TurnOverride { note: Some(resume_note(&i)), ..Default::default() };
+    let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel).await;
+    ctx.active_streams.write().await.remove(chat_id);
+    if let Err(e) = &result {
+        sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
+    }
+    crate::commands::mirror::mirror_chat_best_effort(&ctx.db, chat_id).await;
+    flush_pending_after(ctx, sink, chat_id).await;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(kinds: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+        kinds.iter().map(|(k, d)| (k.to_string(), d.map(str::to_string))).collect()
+    }
+
+    #[test]
+    fn a_turn_with_no_ending_mid_flight_is_a_crash() {
+        let e = ev(&[("turn_start", None), ("tool_call", None)]);
+        assert_eq!(classify(&e, Some(("tool", false))), Some(("crash", None)));
+        assert_eq!(classify(&e, Some(("assistant", true))), Some(("crash", None)));
+        assert_eq!(classify(&e, Some(("user", false))), Some(("crash", None)));
+        // The answer was saved; only the ending line was lost.
+        assert_eq!(classify(&e, Some(("assistant", false))), None);
+    }
+
+    #[test]
+    fn an_ended_turn_is_not_offered() {
+        for k in ["turn_end", "cancelled", "spend_limit", "resumed"] {
+            let e = ev(&[("turn_start", None), (k, None)]);
+            assert_eq!(classify(&e, Some(("tool", false))), None, "{k}");
+        }
+    }
+
+    #[test]
+    fn only_a_transient_error_is_an_outage() {
+        let busy = r#"{"error":"chat/completions 503 Service Unavailable","transient":true}"#;
+        let e = ev(&[("turn_start", None), ("turn_error", Some(busy))]);
+        assert_eq!(
+            classify(&e, Some(("user", false))),
+            Some(("outage", Some("chat/completions 503 Service Unavailable".into())))
+        );
+        let key = r#"{"error":"401 Unauthorized","transient":false}"#;
+        let e = ev(&[("turn_start", None), ("turn_error", Some(key))]);
+        assert_eq!(classify(&e, Some(("user", false))), None);
+    }
+
+    #[test]
+    fn a_stopped_turn_names_why_first() {
+        let rows = vec![
+            ("runaway".to_string(), "Stopped: `read` failed 3 times in a row".to_string()),
+            ("turn_error".to_string(), "The turn failed: x".to_string()),
+        ];
+        let why = stop_reason_of(&rows).unwrap();
+        assert!(why.starts_with("Loop detection stopped it (Stopped: `read` failed"), "{why}");
+        assert_eq!(stop_reason_of(&rows[1..]).as_deref(), Some("The turn failed: x"));
+        assert_eq!(stop_reason_of(&[]), None);
+    }
+
+    #[test]
+    fn transient_reads_the_status_first() {
+        assert!(transient_message("chat/completions 503 Service Unavailable: overloaded"));
+        assert!(transient_message("chat/completions 429 Too Many Requests"));
+        assert!(!transient_message("chat/completions 401 Unauthorized: bad key"));
+        assert!(!transient_message("chat/completions 404 Not Found: model gpt-9 does not exist"));
+        assert!(transient_message("The connection to Coder dropped part-way through its answer"));
+        assert!(transient_message("error sending request for url (http://localhost:8801/v1)"));
+        assert!(!transient_message("The model returned an empty response — no text and no tool calls."));
+    }
+}

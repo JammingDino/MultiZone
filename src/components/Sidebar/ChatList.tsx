@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen } from "lucide-react";
+import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -63,6 +63,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
   const zones = useApp((s) => s.zones);
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
+  const interruptedByChat = useApp((s) => s.interruptedByChat);
   const chatTagLinks = useApp((s) => s.chatTagLinks);
   const [movingTo, setMovingTo] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -248,6 +249,17 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
         {awaitingApproval && (
           <span title="Waiting for your approval" className="shrink-0">
             <ShieldAlert size={13} className="animate-pulse text-amber-500" />
+          </span>
+        )}
+        {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
+        {interruptedByChat[chat.id] && !awaitingApproval && (
+          <span
+            title={interruptedByChat[chat.id].reason === "outage"
+              ? "Stopped when the provider went away — open to resume"
+              : "Interrupted when MultiZone closed — open to resume"}
+            className="shrink-0"
+          >
+            <PauseCircle size={13} className="text-amber-500" />
           </span>
         )}
         {kids.length > 0 && (

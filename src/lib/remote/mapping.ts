@@ -24,7 +24,7 @@ export interface RouteBinding {
 }
 
 /** Commands whose route answers with a stream rather than a value. */
-export const STREAMING: ReadonlySet<string> = new Set(["send_message", "regenerate_response"]);
+export const STREAMING: ReadonlySet<string> = new Set(["send_message", "regenerate_response", "resume_run"]);
 
 /**
  * Fill `:param` placeholders from the call's own arguments.

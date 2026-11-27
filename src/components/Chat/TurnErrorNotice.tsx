@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { friendlyError } from "@/lib/errors";
@@ -31,12 +31,13 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const zones = useApp((s) => s.zones);
   const dismiss = useApp((s) => s.dismissChatErrors);
   const openSettings = useApp((s) => s.openSettings);
+  const interrupted = useApp((s) => s.interruptedByChat[chatId]);
 
-  if (!errors || errors.length === 0) return null;
+  if ((!errors || errors.length === 0) && !interrupted) return null;
 
   return (
     <div className="flex flex-col gap-2">
-      {errors.map((e, i) =>
+      {(errors ?? []).map((e, i) =>
         e.kind === "runaway" ? (
           <RunawayCard
             key={i}
@@ -54,6 +55,49 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           />
         ),
       )}
+      {interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} error={interrupted.error} />}
+    </div>
+  );
+}
+
+/**
+ * A run the app did not finish (0.22.0): MultiZone closed while it ran, or
+ * the provider stopped answering. Every step that completed is in the
+ * transcript above; Resume carries on from there.
+ */
+function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: "crash" | "outage"; error: string | null }) {
+  const resume = useApp((s) => s.resumeRun);
+  const dismiss = useApp((s) => s.dismissInterrupted);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="interrupted-run">
+      <div className="flex items-start gap-2.5">
+        <PauseCircle size={16} className="mt-px shrink-0 text-amber-400" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-amber-400">
+            {reason === "outage" ? "The run stopped when the provider went away" : "This run was interrupted when MultiZone closed"}
+          </div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            Every step that finished is above. Resume carries on from the last one{reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.
+          </div>
+          <div className="mt-2">
+            <button
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void resume(chatId).finally(() => setBusy(false));
+              }}
+              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+            >
+              <Play size={12} />
+              Resume
+            </button>
+          </div>
+        </div>
+        <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}>
+          <X size={13} />
+        </button>
+      </div>
     </div>
   );
 }

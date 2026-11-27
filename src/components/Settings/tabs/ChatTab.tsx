@@ -293,6 +293,21 @@ export function AgentsTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>
+        <ToggleRow
+          label="Repair malformed tool calls"
+          description="Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result."
+          checked={appSettings.repairToolCalls}
+          onChange={(v) => setAppSettings({ repairToolCalls: v })}
+        />
+        <ToggleRow
+          label="Tell the model what failed"
+          description="After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay."
+          checked={appSettings.correctiveNudge}
+          onChange={(v) => setAppSettings({ correctiveNudge: v })}
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Rolling context</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Forgets the oldest messages past this size, keeping what the model marks important. 0 is off.

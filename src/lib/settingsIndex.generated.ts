@@ -308,6 +308,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "When a step goes wrong",
+    "description": "",
+    "keywords": [
+      "Repair malformed tool calls",
+      "Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result.",
+      "Tell the model what failed",
+      "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Rolling context",
     "description": "Forgets the oldest messages past this size, keeping what the model marks important. 0 is off.",
     "keywords": [

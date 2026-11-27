@@ -78,7 +78,8 @@ export interface TraceToolItem {
   status: ToolStatus;
 }
 
-export type ToolStatus = "ok" | "error" | "no-result";
+/** `declined`: the user said no to an approval (0.22.0) — not a failure. */
+export type ToolStatus = "ok" | "error" | "no-result" | "declined";
 
 export type TraceItem =
   | TraceTextItem
@@ -248,7 +249,7 @@ function applyResult(item: TraceToolItem, m: Message): void {
   item.resultText = text || null;
   item.result = text ? parseJson(text) : null;
   const body = asRecord(item.result);
-  item.status = body && "error" in body ? "error" : "ok";
+  item.status = body && "error" in body ? (body.error_kind === "denied" ? "declined" : "error") : "ok";
   const elapsed = m.createdAt - item.timestamp;
   // Clock skew and resumed sessions produce nonsense; only report a plausible one.
   item.durationMs = elapsed >= 0 && elapsed < 60 * 60 * 1000 ? elapsed : null;
