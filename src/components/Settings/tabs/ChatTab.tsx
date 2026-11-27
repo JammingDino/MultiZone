@@ -244,6 +244,14 @@ export function ApprovalsTab() {
             }
           />
         </div>
+        <div className="mt-3">
+          <ToggleRow
+            label="Protect .git folders"
+            description="File edits inside any .git are refused; git commands still work."
+            checked={appSettings.protectGit !== false}
+            onChange={(v) => setAppSettings({ protectGit: v })}
+          />
+        </div>
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Review file edits before they land</h3>

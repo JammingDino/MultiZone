@@ -154,6 +154,11 @@ pub struct Policy {
     shell_deny: Vec<String>,
     edit_allow: Vec<String>,
     edit_deny: Vec<String>,
+    /// Refuse edits inside any `.git` (0.22): app setting `protectGit`, on
+    /// unless set to false. Built in rather than a default `editDeny` entry,
+    /// which would miss every install whose list was saved before, and every
+    /// chat with no project directory for `{project}` to resolve against.
+    protect_git: bool,
     /// Whether the model may enter plan mode by itself. Decided here rather
     /// than by the State category so "Ask first" holds even where the user
     /// auto-approves everything else.
@@ -306,6 +311,7 @@ impl Policy {
             shell_deny: [global.shell_deny, project.shell_deny, zone.shell_deny].concat(),
             edit_allow: [global.edit_allow, project.edit_allow, zone.edit_allow].concat(),
             edit_deny: [global.edit_deny, project.edit_deny, zone.edit_deny].concat(),
+            protect_git: settings.get("protectGit").and_then(Value::as_bool).unwrap_or(true),
             plan_entry,
         }
     }
@@ -380,6 +386,16 @@ impl Policy {
                         rule: "editDeny",
                     }
                 }
+                PathRule::GitDir(path) => {
+                    return Decision::Deny {
+                        reason: format!(
+                            "Refused: `{path}` is inside a `.git` folder, which this app protects \
+                             from file edits. Change the repository through git commands instead, \
+                             or tell the user if you need its own files changed."
+                        ),
+                        rule: "editDeny",
+                    }
+                }
                 PathRule::Outside(_) => return Decision::Ask,
                 PathRule::Silent => {}
             }
@@ -406,6 +422,16 @@ impl Policy {
     /// allowed area is exactly as much an escape as writing to it directly. The
     /// strictest answer across them wins.
     fn path_verdict(&self, arguments: &str, project_dir: Option<&str>) -> PathRule {
+        if self.protect_git {
+            let in_git = |raw: &&String| {
+                path_key(&crate::tools::filesystem::resolve_path(raw, project_dir))
+                    .split('/')
+                    .any(|c| c.eq_ignore_ascii_case(".git"))
+            };
+            if let Some(raw) = call_paths(arguments).iter().find(in_git) {
+                return PathRule::GitDir(raw.clone());
+            }
+        }
         let allow = rule_keys(&self.edit_allow, project_dir);
         let deny = rule_keys(&self.edit_deny, project_dir);
         if allow.is_empty() && deny.is_empty() {
@@ -462,6 +488,8 @@ enum PathRule {
     Denied(String),
     /// Rules exist and this path is outside all of them.
     Outside(String),
+    /// A path is inside a `.git` folder and `protectGit` is on.
+    GitDir(String),
 }
 
 impl PathRule {
@@ -471,7 +499,7 @@ impl PathRule {
             Self::Allowed => 0,
             Self::Silent => 1,
             Self::Outside(_) => 2,
-            Self::Denied(_) => 3,
+            Self::Denied(_) | Self::GitDir(_) => 3,
         }
     }
 }
@@ -678,6 +706,7 @@ mod tests {
             shell_deny: deny.iter().map(|s| s.to_string()).collect(),
             edit_allow: Vec::new(),
             edit_deny: Vec::new(),
+            protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
         }
     }
@@ -880,6 +909,27 @@ mod tests {
             p.decide("edit", &edit(".git/config"), 1, Some(&dir)),
             Decision::Deny { rule: "editDeny", .. }
         ));
+    }
+
+    /// `.git` is refused with no rule written, even where the project is
+    /// allowed and in a chat with no project, and only while protectGit is on.
+    #[test]
+    fn git_folders_are_protected_unless_switched_off() {
+        let mut p = path_policy(&[("edit", true)], &["{project}"], &[]);
+        p.protect_git = true;
+        let dir = root();
+        let refused = |p: &Policy, path: &str, dir: Option<&str>| {
+            matches!(p.decide("write", &edit(path), 1, dir), Decision::Deny { rule: "editDeny", .. })
+        };
+        assert!(refused(&p, ".git/config", Some(&dir)));
+        assert!(refused(&p, "sub/.GIT/hooks/pre-commit", Some(&dir)));
+        assert!(refused(&p, &abs(".git/HEAD"), None));
+        let mv = json!({ "from": "a.txt", "to": ".git/a.txt" }).to_string();
+        assert!(matches!(p.decide("move_file", &mv, 1, Some(&dir)), Decision::Deny { .. }));
+        assert_eq!(p.decide("write", &edit(".gitignore"), 1, Some(&dir)), Decision::Auto);
+        assert_eq!(p.decide("write", &edit("src/.github/x.yml"), 1, Some(&dir)), Decision::Auto);
+        p.protect_git = false;
+        assert_eq!(p.decide("write", &edit(".git/config"), 1, Some(&dir)), Decision::Auto);
     }
 
     /// Longest match wins, so "the project, except its `.git`" reads correctly —

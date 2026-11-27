@@ -459,7 +459,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Edit without asking",
       "{project} C:\\Users\\me\\scratch",
       "Never edit",
-      "{project}/.git {project}/node_modules"
+      "{project}/.git {project}/node_modules",
+      "Protect.git folders",
+      "File edits inside any.git are refused; git commands still work."
     ]
   },
   {

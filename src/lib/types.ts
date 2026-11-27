@@ -1120,6 +1120,11 @@ export interface AppSettings {
    */
   approvals: ApprovalPolicy;
   /**
+   * Refuse file edits inside any `.git` folder (0.22), whatever the path lists
+   * say and with or without a project. Anything but false reads as on.
+   */
+  protectGit: boolean;
+  /**
    * Notify when a run stops and waits for you — a tool approval or an
    * `ask_user` (0.14.3). The taskbar entry is highlighted, and an OS
    * notification is posted if the window is in the background.
@@ -1571,6 +1576,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   apiDiscovery: true,
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
+  protectGit: true,
   notifyWhenWaiting: true,
   notifyWhenFinished: true,
   notifyPreview: true,
