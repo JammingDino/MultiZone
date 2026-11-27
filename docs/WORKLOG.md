@@ -5,6 +5,29 @@ alone. Newest first. Detail belongs in the linked docs; this is the thread.
 
 ---
 
+## 2026-11-28 (0.22) — Parallel workers, and a lighter thread
+
+**Workflow.** Test agents now run their own app instances beside the user's
+(`MULTIZONE_PROFILE`, 37afd5a) from their own worktrees, with Vite per worker
+and a mock provider each; the harness (`mzh`, `mzmem`, Playwright scripts)
+lives machine-wide in `~/.claude/skills/multizone-harness`. Two workers ran
+beside the coordinator: the agent loop manager (repair, nudge, resume) and the
+small review fixes; both merged into feat/0.21 with the gate green.
+
+**Memory.** Measured on a release build installed to /Applications, in the
+real window: the empty app is ~136 MB (app, GPU, WebContent, networking);
+opening a 500-message chat added ~225 MB, all of it the mounted thread. Every
+turn stayed mounted (content-visibility skips paint, not memory), so the
+thread now mounts its latest 40 turns and grows as you scroll up: ~361 →
+~195 MB. Settings, plots and the pairing QR load on first use; the startup
+chunk went from 2,015 to 1,561 KB.
+
+**Found on the way.** Closing a dialog could take the browser tab off the app
+(and close the Android app): a history push landing before a pending back()
+resolved. Fixed (0eff83a). Settings as a tab through `POST /api/layout/show`
+does not open in browser mode: the page's store and its Trellis layout
+disagree. Pre-existing, handed to a worker.
+
 ## 2026-11-28 (0.21) — Overnight runtime-test pass on the Mac mini
 
 **Why.** A long list of release-plan items were built and unit-tested but had
