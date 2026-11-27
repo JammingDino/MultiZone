@@ -517,7 +517,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 - [ ] **Memory manager** (~240 min): a built-in memory that is fast and token-efficient, instead of MCP or skill add-ons
 - [ ] **Quick assistant** (~180 min): a global shortcut opens a small window on the base zone; quick chats are saved as normal chats, marked Quick
 - [ ] **Deep research with one agent** (~180 min): one agent with a search budget, so it works on a small API budget; faster multi-agent setups stay the user's own
-- [ ] **Glass on macOS** (~90 min): `macOSPrivateApi` and the feature on, reviewed in the real window (MZ Helper screenshots)
+- [ ] **Glass on macOS** (~90 min): `macOSPrivateApi` and the feature on, reviewed in the real window (MZ Helper screenshots) — *2026-11-28: see-through works (d32560b, checked in the real window); the blur does not show yet: `setEffects` succeeds but the screen is pixel-identical with blur, mica and none. Awaiting the user (review AR)*
 
 ### 0.22.x — Smaller fixes from the 0.21 review
 

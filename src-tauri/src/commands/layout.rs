@@ -47,6 +47,14 @@ pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
     Ok(())
 }
 
+/// A tab id as the window names them; anything else would open as a file that
+/// does not exist (a bare chat id did, 0.22).
+fn is_tab_id(tab: &str) -> bool {
+    let t = tab.trim();
+    ["chat:", "@", "study:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
+        || std::path::Path::new(t).is_absolute()
+}
+
 /// Open, float or close one tab: `tab` (beside what is open), `beside` (a
 /// pane of its own), `window` (floating over everything) or `close`.
 #[tauri::command]
@@ -55,9 +63,22 @@ pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppR
     if !matches!(show.as_str(), "tab" | "beside" | "window" | "close") {
         return Err(AppError::Invalid(format!("show must be tab, beside, window or close, not {show}")));
     }
-    if tab.trim().is_empty() {
-        return Err(AppError::Invalid(format!("tab is required. {TABS}")));
+    if !is_tab_id(&tab) {
+        return Err(AppError::Invalid(format!("`{tab}` is not a tab. {TABS}")));
     }
     let _ = app.emit("show-tab", json!({ "tab": tab, "show": show }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_bare_id_is_not_a_tab() {
+        for ok in ["chat:abc", "@settings", "@ws:files", "study:set:1", "/Users/a/b.md"] {
+            assert!(super::is_tab_id(ok), "{ok}");
+        }
+        for bad in ["", "6be3e7ff-1984", "chat:", "notes.md"] {
+            assert!(!super::is_tab_id(bad), "{bad}");
+        }
+    }
 }
