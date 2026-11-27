@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
 import { useTts, zoneVoice } from "@/store/tts";
@@ -10,6 +10,7 @@ import { groupMessages } from "@/lib/grouping";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, showJump, type ScrollGeom } from "@/lib/stickToBottom";
+import { mountStart, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -61,6 +62,40 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   units.forEach((u, i) => {
     if (u.type === "bot") lastBotIdx = i;
   });
+
+  // Only the latest turns are mounted (lib/threadWindow.ts). The window is
+  // frozen once the messages load, grows a page at a time as the reader nears
+  // the top, and keeps their place while it does.
+  const [frozenStart, setFrozenStart] = useState<number | null>(null);
+  const start = mountStart(units.length, frozenStart);
+  useEffect(() => {
+    if (messagesLoaded && frozenStart === null) setFrozenStart(start);
+  }, [messagesLoaded, frozenStart, start]);
+  const topRef = useRef<HTMLDivElement>(null);
+  const keepFromBottomRef = useRef<number | null>(null);
+  const showEarlier = useCallback(() => {
+    const c = containerRef.current;
+    if (c) keepFromBottomRef.current = c.scrollHeight - c.scrollTop;
+    setFrozenStart(Math.max(0, start - THREAD_PAGE));
+  }, [start]);
+  useLayoutEffect(() => {
+    const c = containerRef.current;
+    if (c && keepFromBottomRef.current !== null) c.scrollTop = c.scrollHeight - keepFromBottomRef.current;
+    keepFromBottomRef.current = null;
+  }, [start]);
+  // A new observer per window size: its first callback reports the current
+  // state, so a page that still leaves the top in view loads the next one.
+  useEffect(() => {
+    const c = containerRef.current;
+    const top = topRef.current;
+    if (!c || !top || start === 0) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && showEarlier(), {
+      root: c,
+      rootMargin: "800px 0px 0px 0px",
+    });
+    io.observe(top);
+    return () => io.disconnect();
+  }, [start, showEarlier]);
 
   // In side-by-side columns mode, the thread widens so each column can grow up
   // to the normal single-chat width (max-w-3xl) — on a wide/fullscreen display
@@ -247,6 +282,15 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const clearPendingJump = useApp((s) => s.clearPendingJump);
   useEffect(() => {
     if (!pendingJumpMessageId || !messagesLoaded) return;
+    // A hit older than the mounted window: open the window down to it first;
+    // this effect runs again once it is mounted.
+    const idx = units.findIndex((u) =>
+      u.type === "user" ? u.message.id === pendingJumpMessageId : u.messageIds.includes(pendingJumpMessageId),
+    );
+    if (idx >= 0 && idx < start) {
+      setFrozenStart(startToReach(start, idx));
+      return;
+    }
     const id = window.requestAnimationFrame(() => {
       const el = innerRef.current?.querySelector(`[data-msg~="${CSS.escape(pendingJumpMessageId)}"]`);
       // The unit wrapper is `display: contents` outside columns mode, which has
@@ -268,7 +312,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       clearPendingJump();
     });
     return () => window.cancelAnimationFrame(id);
-  }, [pendingJumpMessageId, messagesLoaded, clearPendingJump]);
+  }, [pendingJumpMessageId, messagesLoaded, clearPendingJump, units, start]);
 
   const scrollToBottom = useCallback(() => {
     const c = containerRef.current;
@@ -294,7 +338,19 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           style={columnsMode ? { maxWidth: columnsMaxWidth } : undefined}
           ref={innerRef}
         >
-          {units.map((unit, i) => {
+          {start > 0 && (
+            <div ref={topRef} className="flex justify-center">
+              <button
+                type="button"
+                onClick={showEarlier}
+                className="rounded-full border border-[var(--color-border)] px-3 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              >
+                Show earlier messages ({start})
+              </button>
+            </div>
+          )}
+          {units.slice(start).map((unit, j) => {
+            const i = start + j;
             // A bot turn with perspectives spans the full (widened) frame so its
             // columns can spread; everything else stays at the normal width.
             const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
