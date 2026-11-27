@@ -148,6 +148,10 @@ pub struct LlmClient<'a> {
     /// providers ignore an unknown header, so it goes out unconditionally rather
     /// than being guessed at from the base URL.
     pub session: String,
+    /// Give up at once when the host refuses the connection (0.22): set when
+    /// the zone has a fallback to hand the turn to, so a dead local server
+    /// costs nothing instead of the whole retry budget.
+    pub fail_fast: bool,
 }
 
 /// The fallback session id for work that belongs to no chat — listing models,
@@ -165,6 +169,28 @@ impl<'a> LlmClient<'a> {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key: api_key.map(|s| s.to_string()),
             session: process_session().to_string(),
+            fail_fast: false,
+        }
+    }
+
+    /// See [`LlmClient::fail_fast`].
+    pub fn fail_fast(mut self, on: bool) -> Self {
+        self.fail_fast = on;
+        self
+    }
+
+    /// Is the provider answering at all? A model list, the cheapest request
+    /// every OpenAI-compatible server takes (0.22, `fallback`). A CLI provider
+    /// is a local program, so it always is.
+    pub async fn probe(&self, timeout: Duration) -> Result<(), String> {
+        if self.cli().is_some() {
+            return Ok(());
+        }
+        let req = self.auth(self.http.get(self.url("/models")).timeout(timeout));
+        match req.send().await {
+            Ok(res) if crate::fallback::answered(Some(res.status().as_u16())) => Ok(()),
+            Ok(res) => Err(format!("models endpoint {}", res.status())),
+            Err(e) => Err(e.to_string()),
         }
     }
 
@@ -325,6 +351,11 @@ impl<'a> LlmClient<'a> {
                     // malformed body. It will fail identically next time, and
                     // retrying only delays the message that says so.
                     if !is_transient(status) {
+                        return Err(e);
+                    }
+                    // A refused or unresolvable host, with a fallback waiting:
+                    // no retry changes that in the next few seconds (0.22).
+                    if self.fail_fast && matches!(&e, AppError::Http(re) if re.is_connect()) {
                         return Err(e);
                     }
                     attempt += 1;

@@ -1226,7 +1226,7 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
 
 /// Load a zone and its provider by zone id. Shared by the agentic loop (initial
 /// load + reload after a mid-turn zone switch).
-async fn load_zone_and_provider(
+pub(crate) async fn load_zone_and_provider(
     db: &SqlitePool,
     zone_id: &str,
 ) -> AppResult<(Zone, Provider)> {
@@ -2064,6 +2064,27 @@ async fn run_participant_turn_inner(
         consult_note,
     } = participant;
     let persp = persp_zone_id.as_deref();
+    // The zone failed over on an earlier turn and its provider has not
+    // answered a probe since (0.22, `fallback`): start on the fallback rather
+    // than pay the dead provider's failure again. The probe brings it back.
+    let mut routed_to_fallback = false;
+    if let Some(fid) = crate::fallback::standing_in(&zone.id) {
+        if let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fid).await {
+            crate::events::record(
+                &ctx.db,
+                chat_id,
+                Some(turn_id),
+                persp,
+                "zone_fallback",
+                format!("{} is still not answering — {} is answering for it", zone.name, fz.name),
+                Some(serde_json::json!({ "from": zone.name, "to": fz.name, "standing": true })),
+            )
+            .await;
+            zone = fz;
+            provider = fp;
+            routed_to_fallback = true;
+        }
+    }
     // A lane is a zone id, or `<zone id>~<consult id>` for a zone answering
     // another's `ask_zone` beside its own reply. Rows store the two apart.
     let (store_zone, consult_id) = match persp.map(|l| l.split_once('~')) {
@@ -2182,8 +2203,11 @@ async fn run_participant_turn_inner(
         }
     }
 
+    // With a fallback still to hand the turn to, a refused connection fails
+    // over at once instead of spending the retry budget on a dead host.
     let mut client = LlmClient::new(&ctx.http, &provider.base_url, provider.api_key.as_deref())
-        .for_chat(chat_id);
+        .for_chat(chat_id)
+        .fail_fast(!routed_to_fallback && zone.fallback_zone_id.is_some());
 
     // Agentic loop. The budget is a user setting rather than a constant, and its
     // last two steps are spent finishing: one warned step, then a final step with
@@ -2243,7 +2267,7 @@ async fn run_participant_turn_inner(
     let corrective_nudge = app_flag(&ctx.db, "correctiveNudge", true).await;
     let mut nudged_failures: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Whether this turn has already spent its one fallback zone (0.14.1).
-    let mut used_fallback = false;
+    let mut used_fallback = routed_to_fallback;
     // Overflow recovery (0.18): a provider refusing the request as too long is
     // compacted and retried once per turn, whatever the configured window says.
     let mut compacted_for_overflow = false;
@@ -2542,6 +2566,14 @@ async fn run_participant_turn_inner(
                     return Err(e);
                 };
                 tracing::info!("{} failed ({e}); falling back to {}", zone.name, fz.name);
+                crate::fallback::mark_down(
+                    sink.app(),
+                    &ctx.db,
+                    &ctx.http,
+                    (&zone.id, &zone.name),
+                    (&fz.id, &fz.name),
+                    &e.to_string(),
+                );
                 crate::events::record(
                     &ctx.db,
                     chat_id,

@@ -39,6 +39,8 @@ mod instructions;
 mod knowledge;
 #[cfg(desktop)]
 mod llm;
+// Fallback zones coming back on their own (0.22).
+mod fallback;
 #[cfg(desktop)]
 mod local_stt;
 #[cfg(desktop)]
@@ -354,6 +356,9 @@ pub fn run() {
             commands::zones::list_zones,
             commands::zones::upsert_zone,
             commands::zones::delete_zone,
+            commands::zones::list_zone_fallbacks,
+            commands::zones::probe_zone,
+            commands::zones::return_zone,
             commands::zones::thinking_profile,
             commands::chats::list_chats,
             commands::search::search_messages,

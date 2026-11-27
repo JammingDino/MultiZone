@@ -60,6 +60,7 @@ import type {
   Plan,
   PlanStep,
   PlanEntry,
+  ZoneFallback,
   SessionEvent,
   Message,
   PendingMode,
@@ -98,6 +99,13 @@ export const listZones = () => invoke<Zone[]>("list_zones");
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
   invoke<Zone>("upsert_zone", { zone });
 export const deleteZone = (id: string) => invoke<void>("delete_zone", { id });
+/** Zones standing down behind their fallback, and their probes (0.22). */
+export const listZoneFallbacks = () => invoke<ZoneFallback[]>("list_zone_fallbacks");
+export const probeZone = (zoneId: string) => invoke<boolean>("probe_zone", { zoneId });
+export const returnZone = (zoneId: string) => invoke<boolean>("return_zone", { zoneId });
+export function onZoneFallbackChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("zone-fallback-changed", () => handler());
+}
 /** What the thinking switch will do for `model` on `providerId` (0.17.9). */
 export const thinkingProfile = (providerId: string | null, model: string) =>
   invoke<ThinkingProfile>("thinking_profile", { providerId, model });

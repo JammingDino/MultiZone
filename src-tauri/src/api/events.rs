@@ -50,6 +50,8 @@ pub const FORWARDED: &[&str] = &[
     "chat-title-updated",
     "chat-tags-updated",
     "chat-zone-updated",
+    // A zone failed over to its fallback, or came back (0.22).
+    "zone-fallback-changed",
     "chat-file-synced",
     "memory-updated",
     "knowledge-updated",
