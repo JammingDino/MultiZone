@@ -934,9 +934,10 @@ pub async fn create_probe(
 
 /// A Teach next check question, added to its level check under the topic it
 /// checks (see [`CHECK_DIFFICULTY`]). Returns that question.
-pub async fn add_check(db: &SqlitePool, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
+pub async fn add_check(db: &SqlitePool, project_id: &str, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
     let set = get_set(db, set_id).await?;
-    if set.kind != "probe" {
+    // Only a level check of the chat's own project.
+    if set.kind != "probe" || set.project_id != project_id {
         return Err(AppError::Invalid(format!("check_for: {set_id} is not a level check")));
     }
     let topics: Vec<String> = sqlx::query_scalar(
@@ -1777,9 +1778,10 @@ mod tests {
         assert!(probe_state(&db, &quiz.set.id).await.is_err(), "a quiz is not a level check");
 
         // Teach next's check question, stored in the level check under its topic.
-        assert!(add_check(&db, &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
-        assert!(add_check(&db, &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
-        let check = add_check(&db, &probe.set.id, &q("A", 2)).await.unwrap();
+        assert!(add_check(&db, "p", &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
+        assert!(add_check(&db, "p", &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
+        assert!(add_check(&db, "other", &probe.set.id, &q("A", 2)).await.is_err(), "only into the chat's own project's");
+        let check = add_check(&db, "p", &probe.set.id, &q("A", 2)).await.unwrap();
         assert_eq!((check.ordinal, check.difficulty), (3, Some(CHECK_DIFFICULTY)));
         answer_question(&db, &check.id, 0).await.unwrap();
         let st = probe_state(&db, &probe.set.id).await.unwrap();

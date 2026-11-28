@@ -197,7 +197,7 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
         let [q] = questions.as_slice() else {
             return Ok(invalid("a check question is exactly one question"));
         };
-        return Ok(match study::add_check(db, set_id, q).await {
+        return Ok(match study::add_check(db, &project_id, set_id, q).await {
             Ok(q) => json!({
                 "set_id": set_id,
                 "kind": "quiz",
