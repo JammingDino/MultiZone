@@ -974,6 +974,18 @@ pub async fn generate_title(
     // phrase, useless as a row in a list where every such chat gets the same
     // one. Naming what is *in* the picture is the whole value.
     let wordless_image = !whole_conversation && is_image_only(&convo);
+    // A wordless image the title model cannot see (no vision, or a provider
+    // that sends text only): all it has is the stand-in, so all it can name is
+    // the medium — "Attached Image With No Text". The image fallback says the
+    // same in one word, without the call.
+    if !whole_conversation && only_stand_ins(&convo) {
+        let title = fallback_title(&state.db, &chat_id).await;
+        if set_title(&state.db, &chat_id, &title, true).await? {
+            let _ = app.emit("chat-title-updated", serde_json::json!({ "chatId": chat_id, "title": title }));
+            crate::commands::mirror::mirror_chat_best_effort(&state.db, &chat_id).await;
+        }
+        return Ok(title);
+    }
     let subject = if whole_conversation {
         "the conversation above. Weigh what the conversation actually turned out to be about, not only how it opened"
     } else if wordless_image {
@@ -1330,7 +1342,7 @@ async fn build_title_context(
                 // No vision (or the one image is already spent) — name the
                 // attachment so the model knows the turn wasn't empty.
                 parts.push(crate::llm::types::ContentPart::Text {
-                    text: "[image attachment]".to_string(),
+                    text: IMAGE_STAND_IN.to_string(),
                 });
             }
         }
@@ -1391,6 +1403,19 @@ fn count_images_in_content_json(content_json: &str) -> usize {
 
 /// Whether the title context is a picture and nothing else — no words for the
 /// model to work from, so it has to be told to describe what it sees.
+/// What a model that cannot see an image gets in its place.
+const IMAGE_STAND_IN: &str = "[image attachment]";
+
+/// Every message is nothing but image stand-ins: there is nothing to title.
+fn only_stand_ins(convo: &[ChatMessage]) -> bool {
+    !convo.is_empty()
+        && convo.iter().all(|m| {
+            let t = crate::llm::responses::text_of(&m.content);
+            let rest = t.replace(IMAGE_STAND_IN, "");
+            t.contains(IMAGE_STAND_IN) && rest.trim().is_empty()
+        })
+}
+
 fn is_image_only(convo: &[ChatMessage]) -> bool {
     let mut saw_image = false;
     for m in convo {
@@ -1586,6 +1611,22 @@ mod title_tests {
     #[test]
     fn an_image_with_no_words_asks_the_model_to_describe_it() {
         assert!(is_image_only(&[parts_message(vec![image_part()])]));
+    }
+
+    #[test]
+    fn an_image_the_model_cannot_see_is_not_sent_for_a_title() {
+        let stand_in = |t: &str| ChatMessage {
+            role: "user".into(),
+            content: Some(MessageContent::Text(t.into())),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        };
+        assert!(only_stand_ins(&[stand_in(IMAGE_STAND_IN)]));
+        assert!(only_stand_ins(&[stand_in(&format!("{IMAGE_STAND_IN}\n{IMAGE_STAND_IN}"))]));
+        assert!(!only_stand_ins(&[stand_in(&format!("{IMAGE_STAND_IN} what is this?"))]));
+        assert!(!only_stand_ins(&[parts_message(vec![image_part()])]), "a model that sees it gets it");
+        assert!(!only_stand_ins(&[]));
     }
 
     #[test]
