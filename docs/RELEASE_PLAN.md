@@ -514,7 +514,7 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 
 ### 0.22.2 — Small, and remembered
 
-- [ ] **Memory manager** (~240 min): a built-in memory that is fast and token-efficient, instead of MCP or skill add-ons
+- [x] **Memory manager** (~240 min): a built-in memory that is fast and token-efficient, instead of MCP or skill add-ons — *pinned memories are the system-prompt block; the rest are recalled per message by IDF-weighted word overlap (user-stated ×1.5, chat-scope always eligible), within `memoryBudgetTokens` (400) and sent as a note before the message so the prefix cache holds. `save_memory` dedupes within its scope (rewording → unchanged, superset → update, `id` rewrites), takes `user_stated`; `read_memory` searches. A save is a "Remembered: …" line with Undo; Settings → Memory pins, edits, searches, and has `memoryAutoSave` and the budget. API: `GET /api/memories?q=`, `POST /api/memories/:id/pin`, `GET /api/chats/:id/memories/recall`. The meter lists pinned and recalled memories with their cost. Migration 058. No embeddings (none exist to reuse)*
 - [ ] **Quick assistant** (~180 min): a global shortcut opens a small window on the base zone; quick chats are saved as normal chats, marked Quick
 - [ ] **Deep research with one agent** (~180 min): one agent with a search budget, so it works on a small API budget; faster multi-agent setups stay the user's own
 - [ ] **Glass on macOS** (~90 min): `macOSPrivateApi` and the feature on, reviewed in the real window (MZ Helper screenshots)

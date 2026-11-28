@@ -100,7 +100,7 @@ export function MemoryTab() {
 
       <section>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-medium">Stored memories ({memories.length})</h3>
+          <h3 className="text-sm font-medium">Stored memories ({found ? `${found.length} of ${memories.length}` : memories.length})</h3>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
