@@ -215,9 +215,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/skills/commands", "Every enabled skill a prompt can invoke as /name; `name` is the word to type (spaces in a skill's name become hyphens)"),
     r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name})"),
     r("GET", "/api/skill-packs/root", "The managed folder installers should write to"),
-    r("GET", "/api/memories", "All memory entries across every scope"),
-    r("POST", "/api/memories", "Create or update a memory entry"),
+    r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps those sharing a word with it, best match first"),
+    r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?}); written as the user's own"),
     r("DELETE", "/api/memories/:id", "Delete a memory entry"),
+    r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
+    r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
     r("GET", "/api/mcp/servers", "MCP servers with their tools and live status"),
     r("POST", "/api/mcp/servers", "Create or update an MCP server"),
     r("DELETE", "/api/mcp/servers/:id", "Delete an MCP server"),
@@ -502,6 +504,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("memory::list_memories", Route("GET /api/memories")),
     ("memory::upsert_memory", Route("POST /api/memories")),
     ("memory::delete_memory", Route("DELETE /api/memories/:id")),
+    ("memory::pin_memory", Route("POST /api/memories/:id/pin")),
+    ("memory::recall_memories", Route("GET /api/chats/:id/memories/recall")),
     ("mcp::list_mcp_servers", Route("GET /api/mcp/servers")),
     ("mcp::upsert_mcp_server", Route("POST /api/mcp/servers")),
     ("mcp::delete_mcp_server", Route("DELETE /api/mcp/servers/:id")),
@@ -1760,8 +1764,28 @@ pub async fn skill_packs_root() -> ApiResult<Response> {
     Ok(Json(json!({ "root": commands::skills::skill_packs_root().await? })).into_response())
 }
 
-pub async fn list_memories(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::memory::list_memories(app_state(&st)).await?).into_response())
+pub async fn list_memories(
+    State(st): State<ApiState>,
+    Query(q): Query<SearchQuery>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::memory::list_memories(app_state(&st), Some(q.q)).await?).into_response())
+}
+
+pub async fn pin_memory(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let pinned = b(&body, "pinned").unwrap_or(true);
+    Ok(Json(commands::memory::pin_memory(app_state(&st), id, pinned).await?).into_response())
+}
+
+pub async fn recall_memories(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Query(q): Query<SearchQuery>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::memory::recall_memories(app_state(&st), id, Some(q.q)).await?).into_response())
 }
 
 pub async fn upsert_memory(

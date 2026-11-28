@@ -490,6 +490,8 @@ pub fn run() {
             commands::memory::list_memories,
             commands::memory::upsert_memory,
             commands::memory::delete_memory,
+            commands::memory::pin_memory,
+            commands::memory::recall_memories,
             commands::library::list_library_entries,
             commands::library::upsert_library_entry,
             commands::library::delete_library_entry,

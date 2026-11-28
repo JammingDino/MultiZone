@@ -299,6 +299,28 @@ async fn chat_overhead(
             None => parts.push(OverheadPart { label: kind.label().to_string(), tokens, parts: Vec::new() }),
         }
     }
+    // Memory, entry by entry: the pinned ones inside the system prompt's
+    // "Memories" part, and the ones the latest message recalled as their own
+    // part — sent as a note after the message, but paid on every step the
+    // same way.
+    if let Some(r) = &overhead.recall {
+        let entries = |v: &[(crate::db::models::Memory, i64)]| -> Vec<OverheadPart> {
+            v.iter()
+                .map(|(m, t)| OverheadPart { label: clip_label(&m.content), tokens: *t, parts: Vec::new() })
+                .collect()
+        };
+        if let Some(p) = parts.iter_mut().find(|p| p.label == crate::commands::messages::SnippetKind::Memory.label()) {
+            p.parts = entries(&r.pinned);
+        }
+        if r.recalled_tokens > 0 {
+            system_tokens += r.recalled_tokens;
+            parts.push(OverheadPart {
+                label: format!("Recalled memories ({} of budget {})", r.recalled.len(), r.budget),
+                tokens: r.recalled_tokens,
+                parts: entries(&r.recalled),
+            });
+        }
+    }
     // Largest first, so the reason a chat is expensive is the first line of the
     // breakdown rather than something to hunt for.
     parts.sort_by(|a, b| b.tokens.cmp(&a.tokens));
@@ -322,6 +344,15 @@ async fn chat_overhead(
 
     let tools_tokens = estimate_tokens(overhead.tools_json.chars().count() as i64);
     Ok((system_tokens, tools_tokens, overhead.tool_count as i64, parts, tool_parts))
+}
+
+/// A memory as a meter line: its first 60 characters.
+fn clip_label(s: &str) -> String {
+    let s = s.trim();
+    match s.char_indices().nth(60) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
 }
 
 /// Every request the app has ever made, added up.
@@ -582,8 +613,8 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at)
-             VALUES ('m1', 'global', NULL, ?1, 1, 1)",
+            "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned)
+             VALUES ('m1', 'global', NULL, ?1, 1, 1, 1)",
         )
         .bind("The test suite is run with `cargo test`. ".repeat(10))
         .execute(&db)

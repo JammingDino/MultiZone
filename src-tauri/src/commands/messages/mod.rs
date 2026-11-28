@@ -1655,6 +1655,21 @@ fn first_number(s: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
+/// The text of a chat's latest user message — what memory recall ranks
+/// against outside a turn (the meter, the recall route).
+pub(crate) async fn latest_user_text(db: &SqlitePool, chat_id: &str) -> String {
+    sqlx::query_scalar::<_, String>(
+        "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .map(|c| extract_text_parts(&c))
+    .unwrap_or_default()
+}
+
 /// Join the text parts of a stored message's content JSON.
 fn extract_text_parts(content_json: &str) -> String {
     let parts: Vec<ContentPart> = serde_json::from_str(content_json).unwrap_or_default();
@@ -2186,6 +2201,26 @@ async fn run_participant_turn_inner(
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
+    // Memories relevant to this message, within `memoryBudgetTokens` (pinned
+    // ones are already in the system prompt and count first). A note, not a
+    // snippet: it changes with every message, and in the system prompt that
+    // would cost the cache for the whole conversation behind it. Here it costs
+    // re-reading the last turn at most. Placed just before the message, so
+    // the message stays the last thing the model reads. Same switch as the
+    // pinned block.
+    if api_messages.last().is_some_and(|m| m.role == "user")
+        && !sections_off(&ctx.db, &zone.tool_config).await.contains("memory")
+    {
+        let query = last_user_text(&api_messages).unwrap_or_default();
+        if let Ok(r) = crate::tools::memory::recall(&ctx.db, chat_id, &query).await {
+            if let Some(note) = crate::tools::memory::recall_note(&r) {
+                push_system_note(&mut api_messages, note);
+                let n = api_messages.len();
+                api_messages.swap(n - 1, n - 2);
+            }
+        }
+    }
+
     if let Some(note) = consult_note {
         push_system_note(&mut api_messages, note);
     }

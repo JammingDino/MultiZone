@@ -21,6 +21,7 @@ const VISUAL_TOOLS = new Set([
   "make_flashcards",
   "make_quiz",
   "make_cheatsheet",
+  "save_memory",
 ]);
 
 /**
