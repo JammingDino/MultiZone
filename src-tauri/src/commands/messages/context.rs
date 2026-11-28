@@ -528,9 +528,10 @@ pub async fn build_system_snippets(
         }
     }
 
-    // Long-term memory (global → project → chat), injected each turn. Late,
-    // because the agent can write a memory mid-session and everything after this
-    // point loses its cache when it does.
+    // Pinned memories (global → project → chat). The rest are recalled per
+    // turn by relevance and sent as a note after the message (see
+    // `tools::memory`), so this block changes only when a pin or a pinned
+    // entry does. Still late, for that occasional change.
     if let Some(block) = crate::tools::memory::build_memory_block(db, chat_id).await? {
         snippets.push((SnippetKind::Memory, block));
     }
@@ -562,6 +563,10 @@ pub struct TurnOverhead {
     /// the prompt, and a total says nothing about where to trim (0.18.1).
     /// `(group, function name, chars)`.
     pub tool_parts: Vec<(String, String, usize)>,
+    /// What memory the latest message brought in: the pinned entries (in the
+    /// snippets above) and the recalled ones (a note after the message, so in
+    /// no snippet). `None` with the memory section switched off.
+    pub recall: Option<crate::tools::memory::Recall>,
 }
 
 /// Measure a chat's fixed per-turn cost without running anything.
@@ -576,6 +581,7 @@ pub async fn turn_overhead(db: &SqlitePool, chat_id: &str) -> AppResult<TurnOver
             tools_json: String::new(),
             tool_count: 0,
             tool_parts: Vec::new(),
+            recall: None,
         });
     };
 
@@ -593,12 +599,19 @@ pub async fn turn_overhead(db: &SqlitePool, chat_id: &str) -> AppResult<TurnOver
     let extras = turn_extras(db, chat_id, &zone).await;
     let (tools, _) = turn_toolset(db, chat_id, &zone, &tool_ctx, &extras, false).await;
     let tool_parts = tool_groups(&zone, &tool_ctx, &tools);
+    let recall = if sections_off(db, &zone.tool_config).await.contains("memory") {
+        None
+    } else {
+        let query = super::latest_user_text(db, chat_id).await;
+        crate::tools::memory::recall(db, chat_id, &query).await.ok()
+    };
 
     Ok(TurnOverhead {
         tools_json: serde_json::to_string(&tools).unwrap_or_default(),
         tool_count: tools.len(),
         tool_parts,
         snippets,
+        recall,
     })
 }
 
@@ -703,6 +716,11 @@ pub(super) async fn turn_toolset(
         strip_ask_user(&mut tools);
     }
     crate::study::apply(db, chat_id, &mut tools).await;
+    // Auto-save off (`memoryAutoSave`): the model can still read and forget,
+    // but only the user adds memories.
+    if !super::app_flag(db, "memoryAutoSave", true).await {
+        tools.retain(|t| t.function.name != "save_memory");
+    }
     let planning = apply_plan_mode(db, chat_id, &mut tools, is_perspective).await;
     (tools, planning)
 }
@@ -1800,8 +1818,8 @@ mod section_tests {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at)
-             VALUES ('m1', 'global', NULL, 'The user prefers metric units.', 0, 0)",
+            "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned)
+             VALUES ('m1', 'global', NULL, 'The user prefers metric units.', 0, 0, 1)",
         )
         .execute(&pool)
         .await

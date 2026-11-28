@@ -276,6 +276,10 @@ pub struct Memory {
     pub content: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Shown every turn rather than recalled by relevance (058).
+    pub pinned: bool,
+    /// 'user' | 'model'; NULL on rows from before 058 (read as 'model').
+    pub source: Option<String>,
 }
 
 /// Per-zone, per-tool call counters (0.9.3). Surfaced in the zone editor so a
