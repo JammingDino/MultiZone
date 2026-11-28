@@ -109,7 +109,12 @@ pub async fn sync(app: &AppHandle, db: &SqlitePool) {
         (None, None)
     } else {
         match s.shortcut.parse::<Shortcut>() {
-            Err(e) => (None, Some(format!("\"{}\" is not a shortcut this app can use: {e}", s.shortcut))),
+            Err(e) => {
+                // The parser's message ends by asking the user to report it upstream; drop that part.
+                let e = e.to_string();
+                let why = e.split(", if you feel").next().unwrap_or(&e);
+                (None, Some(format!("\"{}\" is not a shortcut this app can use: {why}", s.shortcut)))
+            }
             Ok(sc) => match gs.register(sc) {
                 Ok(()) => (Some(s.shortcut.clone()), None),
                 Err(e) => (
