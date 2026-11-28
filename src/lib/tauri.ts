@@ -31,6 +31,7 @@ import type {
   PendingApproval,
   RemoteStatus,
   Checkpoint,
+  QuickStatus,
   TurnChangeSet,
   FileDiff,
   CheckpointUsage,
@@ -916,6 +917,17 @@ export const getAttachmentImages = (attachmentId: string) =>
   invoke<string[]>("get_attachment_images", { attachmentId });
 
 // Events
+/** The quick assistant (0.22.2): settings, whether its shortcut is held, and its window. */
+export const quickStatus = () => invoke<QuickStatus>("quick_status");
+export const quickWindow = (action: "show" | "hide" | "toggle") => invoke<QuickStatus>("quick_window", { action });
+/** The chat the quick window types into: an empty Quick chat, or a new one on the base zone. */
+export const quickChat = () => invoke<Chat>("quick_chat");
+/** Continue a quick chat in the main window, and put the quick one away. */
+export const quickOpenInMain = (chatId: string) => invoke<void>("quick_open_in_main", { chatId });
+/** The quick window was shown — its page puts the caret back in the composer. */
+export function onQuickShown(handler: () => void): Promise<UnlistenFn> {
+  return listen("quick-shown", () => handler());
+}
 export function onStream(handler: (env: StreamEnvelope) => void): Promise<UnlistenFn> {
   return listen<StreamEnvelope>("stream", (e) => handler(e.payload));
 }

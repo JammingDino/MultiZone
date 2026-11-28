@@ -135,6 +135,7 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         // have changed).
         crate::commands::mirror::resync().await;
         crate::tray::sync(&state.db).await;
+        crate::quick::sync(app, &state.db).await;
         crate::chat_lock::sync_idle(&state.db).await;
     }
     // Mirror user-facing preferences to the installer-safe backup so they survive

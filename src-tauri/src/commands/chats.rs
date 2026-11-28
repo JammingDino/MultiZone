@@ -46,11 +46,17 @@ pub async fn create_chat(
     zone_id: Option<String>,
     project_id: Option<String>,
 ) -> AppResult<Chat> {
+    insert_chat(&state.db, zone_id, project_id).await
+}
+
+/// `create_chat` without the Tauri state, for callers that hold only the pool
+/// (the quick assistant, 0.22.2).
+pub async fn insert_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project_id: Option<String>) -> AppResult<Chat> {
     let id = new_id();
     let now = now_ts();
 
     // Global default for whether new chats start with knowledge enabled.
-    let global_knowledge_default = knowledge_default_setting(&state.db).await;
+    let global_knowledge_default = knowledge_default_setting(db).await;
 
     // Inherit default zone, default_context_enabled, and the knowledge default
     // from the project when set (the project's override beats the global setting).
@@ -60,7 +66,7 @@ pub async fn create_chat(
                 "SELECT default_zone_id, default_context_enabled, kb_default_enabled FROM projects WHERE id = ?1",
             )
             .bind(pid)
-            .fetch_optional(&state.db)
+            .fetch_optional(db)
             .await?;
             let (proj_zone, proj_ctx, proj_kb) = row.unwrap_or((None, false, None));
             let effective_zone = zone_id.clone().or(proj_zone);
@@ -80,14 +86,14 @@ pub async fn create_chat(
     .bind(knowledge_enabled)
     .bind(now)
     .bind(UNTITLED)
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     let chat = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
     Ok(chat)
 }

@@ -117,3 +117,13 @@ export function rovingKeyDown(
 export function rovingTab(chosen: boolean, index: number, anyChosen: boolean): 0 | -1 {
   return chosen || (!anyChosen && index === 0) ? 0 : -1;
 }
+
+/** A key press as a global-shortcut accelerator for the quick assistant (0.22.2) (`Alt+Space`, `Cmd+Shift+K`), or null for a bare modifier. */
+export function acceleratorOf(e: { key: string; code: string; altKey: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean }, mac: boolean): string | null {
+  if (["Alt", "Control", "Shift", "Meta", "OS"].includes(e.key)) return null;
+  const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.code;
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && (mac ? "Cmd" : "Super")].filter(Boolean);
+  // A shortcut with no modifier would swallow that key in every app.
+  if (mods.length === 0) return null;
+  return [...mods, key].join("+");
+}

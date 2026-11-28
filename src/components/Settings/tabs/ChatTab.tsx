@@ -6,6 +6,7 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { ApprovalCategoryGrid, OptionCards, PrefixList, SettingSelect } from "../controls";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
+import { QuickAssistantSection } from "../QuickAssistant";
 
 export function ChatTab() {
   const zoneModel = useZoneModel();
@@ -45,6 +46,7 @@ export function ChatTab() {
           </p>
         )}
       </section>
+      <QuickAssistantSection />
       <section>
         <h3 className="mb-3 text-sm font-medium">Send key</h3>
         <OptionCards

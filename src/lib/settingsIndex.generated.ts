@@ -192,6 +192,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "chat",
     "tabLabel": "Chat",
+    "heading": "Quick assistant",
+    "description": "A shortcut that works in any app, even with MultiZone in the tray, opens a small window on the base zone. Each one is saved as a chat tagged Quick.",
+    "keywords": [
+      "Open it with a shortcut",
+      "Off frees the shortcut for other apps.",
+      "Shortcut",
+      "Alt+Space",
+      "Reset"
+    ]
+  },
+  {
+    "tab": "chat",
+    "tabLabel": "Chat",
     "heading": "Send key",
     "description": "",
     "keywords": [

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen } from "lucide-react";
+import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -235,10 +235,16 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
             {lockOpen ? <LockOpen size={12} /> : <Lock size={12} />}
           </span>
         )}
+        {/* A chat the quick assistant started (0.22.2): its tag shows as a bolt, not a dot. */}
+        {!editing && tagLinks.some((t) => t.name.toLowerCase() === "quick") && (
+          <span title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
+            <Zap size={11} className="text-amber-500" />
+          </span>
+        )}
         {/* Tags as dots, inline, so every row is the same height. */}
-        {!editing && tagLinks.length > 0 && (
+        {!editing && tagLinks.some((t) => t.name.toLowerCase() !== "quick") && (
           <span className="flex shrink-0 gap-0.5" title={tagLinks.map((t) => t.name).join(", ")}>
-            {tagLinks.slice(0, 3).map((t) => (
+            {tagLinks.filter((t) => t.name.toLowerCase() !== "quick").slice(0, 3).map((t) => (
               <span key={t.tagId} className="h-1.5 w-1.5 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
             ))}
           </span>

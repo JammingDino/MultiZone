@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rovingIndex, rovingTab, shortcutFires, typeaheadIndex } from "../src/lib/keyboard.ts";
+import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -68,4 +68,15 @@ test("typing jumps to the next item starting with it", () => {
   assert.equal(typeaheadIndex(labels, 3, "cl"), 3, "and keeps a match it already has");
   assert.equal(typeaheadIndex(labels, 1, "ss"), 4, "a repeated letter steps on");
   assert.equal(typeaheadIndex(labels, 0, "z"), -1);
+});
+
+test("a recorded quick-assistant shortcut is an accelerator the backend parses", () => {
+  const k = (key, code, m = {}) => ({ key, code, altKey: false, ctrlKey: false, shiftKey: false, metaKey: false, ...m });
+  assert.equal(acceleratorOf(k(" ", "Space", { altKey: true }), true), "Alt+Space");
+  assert.equal(acceleratorOf(k("K", "KeyK", { metaKey: true, shiftKey: true }), true), "Shift+Cmd+K");
+  assert.equal(acceleratorOf(k("1", "Digit1", { ctrlKey: true }), false), "Ctrl+1");
+  assert.equal(acceleratorOf(k("k", "KeyK", { metaKey: true }), false), "Super+K");
+  // A bare modifier is still being pressed; a bare key would take that key from every app.
+  assert.equal(acceleratorOf(k("Alt", "AltLeft", { altKey: true }), true), null);
+  assert.equal(acceleratorOf(k("k", "KeyK"), true), null);
 });
