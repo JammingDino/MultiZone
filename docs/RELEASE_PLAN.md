@@ -360,7 +360,7 @@ A folder dropped on a chat, a path pasted into it, one picked with "Add folder",
 - [x] `<env>` names the extra paths (`Also granted: …`); the scope error lists them among the allowed roots
 - [x] Tests: refused before, readable after, refused after revoking; a sub-agent inherits; a projectless chat's working directory; cascade on delete; a drive refused; a granted file readable and its sibling not
 - [x] Five routes (`/api/chats/:id/paths`, `/api/fs/stat`, `/api/fs/context`) and `chat-paths-changed` forwarded to remotes
-- [ ] Edit approval rules: an allow list of `{project}` still asks about edits in a granted folder outside it — kept as the safer reading; see the `{granted}` backlog item
+- [x] Edit approval rules: an allow list of `{project}` still asks about edits in a granted folder outside it — kept as the safer reading; `{granted}` (d876728) makes a granted folder as quiet as the project for whoever adds it — *seen 2026-11-28 (`w2-grantedrule.mjs`, Haiku, edits set to ask): a write into a granted folder was asked about under `["{project}"]` and went through without asking under `["{project}", "{granted}"]`*
 
 **Handing one over**
 - [x] Drop a folder on a chat: granted at once, shown on an **Access** strip above the composer (✕ takes it back) and under Files → **Granted** (re-root the tree on it, show it in Explorer, revoke; stale ones marked, inherited ones locked)
@@ -577,10 +577,10 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 
 - [x] **A `/command` whose name has spaces never gets the command look** — in the composer and in the sent message it reads as plain text. Raised 2026-11-28; not a priority — *fixed 2026-11-28: a skill's command is its name with each run of spaces (or other characters a command cannot hold) turned into a hyphen, so "Release notes" is `/Release-notes`. The menu inserts that, it is drawn as a command in the composer and the sent message, and it loads the skill on send — before, such a skill could not be invoked by `/` at all. A skill really named `release-notes` still wins that name*
 - [ ] **From 0.19.3, folders handed to a chat.** Each small, each built on `chat_paths`:
-  - Reference a large dropped file by path instead of inlining it — a 40 MB log does not need to be in context once the agent can open it
-  - Files panel right-click: copy path, reveal in Explorer, grant to another chat
-  - A `{granted}` placeholder for edit approval rules beside `{project}`, so editing a granted folder can be made as quiet as editing the project
-  - Recent folders on the Home screen
+  - [x] Reference a large dropped file by path instead of inlining it — a 40 MB log does not need to be in context once the agent can open it — *c11aa9a: a dropped text file over 256 KB whose path the drop bridge reports is granted as a file and attached as a note with its path and size; smaller files, settings exports and drops without paths are inlined as before. Seen 2026-11-28 (`w2-bigdrop.mjs`): Haiku, given a 3.3 MB, 60,001-line log that way, read line 1, then line 60,001, and quoted its last line; the request was 17K tokens. Not seen through a real drop: the bridge is WebView2-only, so on the Mac every drop inlines (checked in the Vite UI with a synthetic 300 KB drop, `w2-dropfallback.mjs`); needs a Windows check*
+  - [x] Files panel right-click: copy path, reveal in Explorer, grant to another chat — *8449a9c: Copy path, Reveal in Finder / Explorer, Give to another chat (the eight most recent top-level chats); seen 2026-11-28 (`w2-filesmenu.mjs`): the copied path read back from the clipboard, and the file picked was listed in the other chat's `GET /api/chats/:id/paths`. Reveal stays GUI-only, like opening a path*
+  - [x] A `{granted}` placeholder for edit approval rules beside `{project}`, so editing a granted folder can be made as quiet as editing the project — *d876728, see 0.19.3*
+  - [x] Recent folders on the Home screen — *fed50da: the last folders granted to any chat, above the Home composer while none is chosen; a click stages it as Add folder does; `GET /api/fs/recent-folders`. Seen 2026-11-28 (`w2-recentdirs.mjs`)*
   - Windows 11's compact right-click menu: an `IExplorerCommand` handler, which needs a packaged (sparse MSIX) identity — a distribution question as much as an engineering one
   - A Settings toggle for the Explorer verbs
 
