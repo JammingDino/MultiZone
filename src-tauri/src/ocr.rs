@@ -102,6 +102,11 @@ pub fn is_vision_capable(model: &str) -> bool {
     if MARKERS.iter().any(|marker| m.contains(marker)) {
         return true;
     }
+    // The Claude Code provider's model aliases (`llm::cli`), as whole names
+    // only: "sonnet" is a Claude, "magnum-opus-7b" is not.
+    if ["haiku", "sonnet", "opus", "fable"].contains(&m.as_str()) {
+        return true;
+    }
 
     // Token-level "vl" (vision-language): catches "qwen3-vl-8b", "deepseek-vl",
     // "Qwen2.5-VL-7B-Instruct-4bit" and the separator-free Ollama spelling
@@ -304,6 +309,8 @@ mod tests {
             "llama3.2-vision:11b",
             "claude-fable-5",
             "claude-3-5-sonnet-20241022",
+            "haiku", // the Claude Code provider's aliases
+            "Sonnet",
             "gpt-4o-mini",
             "gemini-2.0-flash",
             "qwen3-omni-30b",
@@ -327,6 +334,7 @@ mod tests {
             // Fine-tune names that hide the base family — stay text-only under
             // the heuristic; the visionOverrides setting is the escape hatch.
             "RavenX-CyberAgent-Qwen3.6-35B-A3B-mlx-4bit",
+            "magnum-opus-7b", // an alias only counts as the whole name
         ] {
             assert!(!is_vision_capable(name), "{name} should be text-only");
         }

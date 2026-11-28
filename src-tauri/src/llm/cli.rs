@@ -95,7 +95,11 @@ fn flatten(messages: &[ChatMessage]) -> (String, String) {
                 }
                 _ => "User".to_string(),
             };
-            let body = text(m);
+            let mut body = text(m);
+            let n = image_blocks(m).len();
+            if n > 0 {
+                body.push_str(&format!("\n[{n} image{} from this message, attached at the end]", if n == 1 { "" } else { "s" }));
+            }
             if !body.trim().is_empty() || m.tool_calls.is_none() {
                 out.push_str(&format!("\n[{who}]\n{body}\n"));
             }
@@ -491,7 +495,7 @@ fn user_hashes(messages: &[ChatMessage]) -> Vec<u64> {
     messages
         .iter()
         .filter(|m| m.role == "user")
-        .map(|m| hash(crate::llm::responses::text_of(&m.content)))
+        .map(|m| hash((crate::llm::responses::text_of(&m.content), image_blocks(m).iter().map(Value::to_string).collect::<Vec<_>>())))
         .collect()
 }
 
@@ -505,8 +509,8 @@ enum Resume {
     /// Results for the pending calls, by id. Any system notes the app added
     /// since (step-budget nudges) ride on the last one.
     Results(Vec<(String, String)>),
-    /// The next user message, for a Claude run idle between turns.
-    User(String),
+    /// The next user message and its images, for a Claude run idle between turns.
+    User(String, Vec<Value>),
 }
 
 fn resume_plan(users: &[u64], pending: &[String], has_stdin: bool, req: &ChatRequest) -> Option<Resume> {
@@ -549,12 +553,36 @@ fn resume_plan(users: &[u64], pending: &[String], has_stdin: bool, req: &ChatReq
     if !has_stdin || req.messages[last].role != "user" || now.len() != users.len() + 1 || now[..users.len()] != *users {
         return None;
     }
-    Some(Resume::User(text(&req.messages[last])))
+    Some(Resume::User(text(&req.messages[last]), image_blocks(&req.messages[last])))
 }
 
-/// One user message in Claude's stream-json input.
-fn user_line(text: &str) -> String {
-    format!("{}\n", json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }))
+/// A message's images as Claude content blocks: a data URL as base64, any
+/// other URL by reference. Codex is sent none (its print mode takes text).
+fn image_blocks(m: &ChatMessage) -> Vec<Value> {
+    let Some(MessageContent::Parts(parts)) = &m.content else { return Vec::new() };
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            ContentPart::ImageUrl { image_url } | ContentPart::HiddenImage { image_url } => Some(&image_url.url),
+            _ => None,
+        })
+        .map(|url| match url.strip_prefix("data:").and_then(|r| r.split_once(";base64,")) {
+            Some((media_type, data)) => json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } }),
+            None => json!({ "type": "image", "source": { "type": "url", "url": url } }),
+        })
+        .collect()
+}
+
+/// Every image the user messages of a request carry, in order.
+fn user_images(messages: &[ChatMessage]) -> Vec<Value> {
+    messages.iter().filter(|m| m.role == "user").flat_map(image_blocks).collect()
+}
+
+/// One user message in Claude's stream-json input: the text, then its images.
+fn user_line(text: &str, images: &[Value]) -> String {
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    content.extend(images.iter().cloned());
+    format!("{}\n", json!({ "type": "user", "message": { "role": "user", "content": content } }))
 }
 
 /// Take a parked run this request continues, and hand it its input.
@@ -576,8 +604,8 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
             }
             list.retain(|c| c.tx.is_some() || c.rx.is_some());
         }
-        Resume::User(text) => {
-            run.stdin.as_mut()?.write_all(user_line(&text).as_bytes()).await.ok()?;
+        Resume::User(text, images) => {
+            run.stdin.as_mut()?.write_all(user_line(&text, &images).as_bytes()).await.ok()?;
             run.stdin.as_mut()?.flush().await.ok()?;
         }
     }
@@ -609,7 +637,7 @@ fn park(key: String, mut run: Run, req: &ChatRequest) {
 }
 
 /// Start a CLI on this request's whole conversation.
-async fn spawn(cli: Cli, req: &ChatRequest) -> AppResult<Run> {
+async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<Run> {
     let model = safe_model(&req.model)?;
     let (system, mut prompt) = flatten(&req.messages);
     let dir = std::env::temp_dir();
@@ -685,9 +713,15 @@ async fn spawn(cli: Cli, req: &ChatRequest) -> AppResult<Run> {
         }
     }
 
-    // A scratch directory, so neither CLI picks up a CLAUDE.md, AGENTS.md or
-    // git state from wherever the app happened to be launched.
-    cmd.current_dir(&dir)
+    // The chat's project folder when it has one, so the environment note the
+    // CLI adds to every prompt (working directory, "Is a git repository")
+    // describes the project the model is working on rather than a scratch
+    // folder. Nothing else comes in from it: no tools, no settings
+    // (`--setting-sources ""`, which also keeps CLAUDE.md out), no MCP config
+    // but ours (`--strict-mcp-config`). Without one, a scratch directory, so
+    // neither CLI picks up anything from wherever the app happened to start.
+    let cwd = workdir.map(std::path::Path::new).filter(|d| d.is_dir()).map(|d| d.to_path_buf()).unwrap_or_else(|| dir.clone());
+    cmd.current_dir(&cwd)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -709,7 +743,7 @@ async fn spawn(cli: Cli, req: &ChatRequest) -> AppResult<Run> {
     let stdin = match cli {
         // Kept open: the next turn is written to the same process.
         Cli::Claude => {
-            stdin.write_all(user_line(&prompt).as_bytes()).await?;
+            stdin.write_all(user_line(&prompt, &user_images(&req.messages)).as_bytes()).await?;
             stdin.flush().await?;
             Some(stdin)
         }
@@ -746,11 +780,14 @@ async fn spawn(cli: Cli, req: &ChatRequest) -> AppResult<Run> {
 
 /// The CLI's reply to this request as an SSE response: from the chat's parked
 /// run when the request continues it, otherwise from a new one.
-pub async fn stream(cli: Cli, req: &ChatRequest, session: &str) -> AppResult<reqwest::Response> {
+pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<&str>) -> AppResult<reqwest::Response> {
+    // shortcut: the folder is not in the key, so a chat whose project folder
+    // changes keeps its running process (and its old environment note) until
+    // the run ends; a new run picks the new folder up.
     let key = run_key(session, cli, req);
     let run = match resume(&key, cli, req).await {
         Some(run) => run,
-        None => spawn(cli, req).await?,
+        None => spawn(cli, req, workdir).await?,
     };
     // Only a request with tools is a chat's own turn; a title or a summary
     // asked of the same chat is answered and let go.
@@ -838,8 +875,8 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str) -> AppResult<req
 }
 
 /// The whole reply at once, for the callers that do not stream.
-pub async fn complete(cli: Cli, req: &ChatRequest, session: &str) -> AppResult<ChatResponse> {
-    let res = stream(cli, req, session).await?;
+pub async fn complete(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<&str>) -> AppResult<ChatResponse> {
+    let res = stream(cli, req, session, workdir).await?;
     let mut events = eventsource_stream::Eventsource::eventsource(res.bytes_stream());
     let (mut content, mut usage) = (String::new(), None);
     while let Some(ev) = events.next().await {
@@ -900,6 +937,36 @@ mod tests {
         assert_eq!(safe_model("default").unwrap(), None);
         assert_eq!(safe_model("claude-opus-5-5[1m]").unwrap(), Some("claude-opus-5-5[1m]"));
         assert!(safe_model("sonnet & calc").is_err(), "cmd.exe metacharacters");
+    }
+
+    fn with_image(role: &str, text: &str, url: &str) -> ChatMessage {
+        let mut parts = vec![ContentPart::ImageUrl { image_url: ImageUrl { url: url.into(), detail: Some("low".into()) } }];
+        if !text.is_empty() {
+            parts.insert(0, ContentPart::Text { text: text.into() });
+        }
+        ChatMessage { role: role.into(), content: Some(MessageContent::Parts(parts)), tool_calls: None, tool_call_id: None, name: None }
+    }
+
+    #[test]
+    fn images_go_to_claude_as_content_blocks() {
+        // No images: the line is byte for byte what it always was.
+        assert_eq!(
+            user_line("hi", &user_images(&[msg("user", "hi")])),
+            "{\"message\":{\"content\":[{\"text\":\"hi\",\"type\":\"text\"}],\"role\":\"user\"},\"type\":\"user\"}\n"
+        );
+        let shot = with_image("user", "", "data:image/png;base64,iVBORw0");
+        let linked = with_image("user", "and this?", "https://example.com/a.jpg");
+        let line: Value = serde_json::from_str(&user_line("what is this?", &user_images(&[shot.clone(), linked.clone()]))).unwrap();
+        let content = line["message"]["content"].as_array().unwrap();
+        assert_eq!(content[0]["text"], "what is this?", "the text first");
+        assert_eq!(content[1], json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0"}}));
+        assert_eq!(content[2], json!({"type": "image", "source": {"type": "url", "url": "https://example.com/a.jpg"}}));
+        assert!(user_images(&[msg("assistant", "x"), with_image("tool", "", "data:image/png;base64,AA")]).is_empty(), "only the user's");
+        // An earlier message says its image went to the end; the prompt text is unchanged otherwise.
+        let (_, p) = flatten(&[shot.clone(), msg("assistant", "a cat"), msg("user", "name it")]);
+        assert!(p.contains("[User]\n\n[1 image from this message, attached at the end]"), "{p}");
+        // Two image-only messages are two different messages to the resume check.
+        assert_ne!(user_hashes(&[shot]), user_hashes(&[with_image("user", "", "data:image/png;base64,BB")]));
     }
 
     #[test]
@@ -1066,7 +1133,7 @@ mod tests {
         let done = [base.clone(), vec![called, result, msg("assistant", "A says hi")]].concat();
         let users = user_hashes(&done);
         let next = [done.clone(), vec![msg("user", "thanks")]].concat();
-        assert_eq!(resume_plan(&users, &[], true, &req(next.clone())), Some(Resume::User("thanks".into())));
+        assert_eq!(resume_plan(&users, &[], true, &req(next.clone())), Some(Resume::User("thanks".into(), vec![])));
         assert_eq!(resume_plan(&users, &[], false, &req(next)), None, "Codex cannot take another turn");
         assert_eq!(resume_plan(&users, &[], true, &req(base)), None, "a regenerated reply");
     }
@@ -1099,7 +1166,7 @@ mod tests {
             thinking_ask: None, stream_options: None, stream: true,
         };
         let session = "live-tool-test";
-        let response = stream(Cli::Claude, &req, session).await.unwrap();
+        let response = stream(Cli::Claude, &req, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
@@ -1118,7 +1185,7 @@ mod tests {
         let mut result = msg("tool", "Oslo: -3°C, snowing");
         result.tool_call_id = Some(agg.tool_calls[0].id.clone());
         next.messages.extend([called, result]);
-        let response = stream(Cli::Claude, &next, session).await.unwrap();
+        let response = stream(Cli::Claude, &next, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
@@ -1135,7 +1202,7 @@ mod tests {
         let mut answered = next.clone();
         answered.messages.push(msg("assistant", &agg.content));
         answered.messages.push(msg("user", "And in Bergen? Use the tool."));
-        let response = stream(Cli::Claude, &answered, session).await.unwrap();
+        let response = stream(Cli::Claude, &answered, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
@@ -1159,13 +1226,13 @@ mod tests {
             reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(),
             thinking_ask: None, stream_options: None, stream: true,
         };
-        let response = stream(Cli::Claude, &req, "live-test").await.unwrap();
+        let response = stream(Cli::Claude, &req, "live-test", None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.content.contains("Paris"), "{}", agg.content);
         assert!(agg.usage.is_some());
-        assert!(complete(Cli::Claude, &req, "live-test").await.unwrap().choices[0].message.content.is_some());
+        assert!(complete(Cli::Claude, &req, "live-test", None).await.unwrap().choices[0].message.content.is_some());
     }
 }

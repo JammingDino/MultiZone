@@ -2279,6 +2279,7 @@ async fn run_participant_turn_inner(
     // over at once instead of spending the retry budget on a dead host.
     let mut client = LlmClient::new(&ctx.http, &provider.base_url, provider.api_key.as_deref())
         .for_chat(chat_id)
+        .in_dir(project_dir.as_deref())
         .fail_fast(!routed_to_fallback && zone.fallback_zone_id.is_some());
 
     // Agentic loop. The budget is a user setting rather than a constant, and its
