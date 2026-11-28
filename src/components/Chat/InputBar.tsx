@@ -711,6 +711,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             }}
             ref={taRef}
             rows={1}
+            data-composer={chatId}
             placeholder={
               disabled
                 ? "Configure a zone for this chat first"

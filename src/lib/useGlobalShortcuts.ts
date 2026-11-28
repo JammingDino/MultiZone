@@ -3,6 +3,7 @@ import { useApp } from "@/store/app";
 import { GLOBAL_SHORTCUTS, type GlobalShortcut, type ShortcutAction } from "@/lib/shortcuts";
 import { shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
+import { chatOf, focusedGroup } from "@/lib/tabLayout";
 
 /** True when focus is in a text-entry surface, where plain keys are content. */
 function isTyping(target: EventTarget | null): boolean {
@@ -48,9 +49,25 @@ export function useGlobalShortcuts() {
         case "openProjects":
           s.projectsPanelOpen ? s.closeProjectsPanel() : s.openProjectsPanel();
           break;
-        case "focusComposer":
-          s.focusComposer();
+        case "focusComposer": {
+          // Settings or a file may be the tab in front of the chat, so its
+          // composer is not mounted: bring the chat forward, and the composer
+          // takes the caret as it mounts (it reads the nonce on mount).
+          // A tab behind another stays mounted, hidden: ask for real visibility.
+          const shown = [...document.querySelectorAll<HTMLElement>("textarea[data-composer]")].some((t) =>
+            t.checkVisibility ? t.checkVisibility({ checkVisibilityCSS: true } as CheckVisibilityOptions) : t.offsetParent !== null,
+          );
+          // A Settings tab in front clears activeChatId, so fall back on the
+          // last chat in the focused pane's strip.
+          const back = s.activeChatId ?? focusedGroup(s.tabLayout).tabs.map(chatOf).filter(Boolean).at(-1);
+          if (!shown && back) {
+            void s.setActiveChat(back, "tab");
+            // Once the pane it was hidden in is on screen; a hidden field
+            // can't take the caret.
+            window.setTimeout(() => useApp.getState().focusComposer(), 50);
+          } else s.focusComposer();
           break;
+        }
         case "openCommandPalette":
           s.commandPaletteOpen ? s.closeCommandPalette() : s.openCommandPalette();
           break;
