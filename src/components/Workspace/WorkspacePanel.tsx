@@ -264,7 +264,11 @@ function PlanSection({ chatId }: { chatId: string }) {
         <span className="min-w-0">
           <span className="font-medium text-[var(--color-text)]">Plan mode</span>
           <span className="ml-1.5 text-[11px] text-[var(--color-text-muted)]">
-            {planMode ? "read-only until you approve a plan" : "off · or type /plan"}
+            {planMode
+              ? "read-only until you approve a plan"
+              : livePlans.some((p) => p.status === "approved" || p.status === "executing")
+                ? "your approved plan is running"
+                : "off · or type /plan"}
           </span>
         </span>
         <Toggle checked={planMode} onChange={(on) => setChatPlanMode(chatId, on).catch(reportError("Couldn't switch plan mode"))} />

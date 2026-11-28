@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import type { Step } from "@/lib/grouping";
-import { stepLabel, summarizeRun } from "@/lib/stepSummary";
+import { stepLabel, pastTense, summarizeRun } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
 
 /**
@@ -36,7 +36,7 @@ export function ActivityRail({
   const label = active
     ? stepLabel(current)
     : steps.length === 1
-      ? stepLabel(current)
+      ? pastTense(stepLabel(current))
       : `Worked through ${steps.length} steps`;
 
   /**

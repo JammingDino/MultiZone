@@ -225,6 +225,19 @@ export function toolTarget(args: any): string | null {
   return null;
 }
 
+const IRREGULAR_PAST: Record<string, string> = {
+  Reading: "Read", Writing: "Wrote", Running: "Ran", Making: "Made", Drawing: "Drew",
+  Finding: "Found", Forgetting: "Forgot", Thinking: "Thought", Copying: "Copied",
+};
+
+/** A finished step's label: "Proposing a plan" → "Proposed a plan". The labels
+ *  all lead with a participle; stem + "ed" covers the rest (Updated, Trimmed). */
+export function pastTense(label: string): string {
+  const [first, ...rest] = label.split(" ");
+  if (!first.endsWith("ing")) return label;
+  return [IRREGULAR_PAST[first] ?? `${first.slice(0, -3)}ed`, ...rest].join(" ");
+}
+
 /** The label the rail shows for a single step, e.g. `Reading file · notes.md`. */
 export function stepLabel(step: Step): string {
   if (step.kind === "thinking") return "Thinking";

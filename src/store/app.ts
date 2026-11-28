@@ -2223,6 +2223,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       pendingPlanByChat: { ...s.pendingPlanByChat, [chatId]: null },
       chats: s.chats.map((c) => (c.id === chatId ? { ...c, planMode: false } : c)),
     }));
+    // The strip and the Plan panel show the running plan from the tree; without this
+    // they show nothing until the run's first tool result lands.
+    void get().loadPlanTree(chatId);
   },
   async rejectPlan(chatId, planId) {
     await api.rejectPlan(planId);
