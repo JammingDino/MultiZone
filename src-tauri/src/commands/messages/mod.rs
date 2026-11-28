@@ -4410,6 +4410,9 @@ mod tests {
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
         assert!(apply_plan_mode(&pool, "c1", &mut tools, false, None).await);
         assert!(names(&tools).contains(&"exit_plan_mode"));
+        // Filing names what the run will have, the write the planner cannot use yet included.
+        let exit = tools.iter().find(|t| t.function.name == "exit_plan_mode").unwrap();
+        assert!(exit.function.description.contains("these tools and no others: smart_search, write."));
     }
 
     /// Inside the mode: the mutating tools are gone from the request itself, and

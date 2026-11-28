@@ -1046,6 +1046,9 @@ pub fn plan_mode_preamble() -> String {
      - **`context`**: a few lines at most — a key decision or assumption, and open questions \
        only if they are real. Leave it out if there is nothing to say.\n\
      - Set `risk` above low only when it is.\n\n\
+     Plan only what the run can do: `exit_plan_mode` lists the tools it will have. A check \
+     those tools cannot run (a build or tests with no tool that runs commands) goes in \
+     `context` for the user, not in the steps.\n\n\
      ### Filing it\n\n\
      Pass the whole plan to `exit_plan_mode` in one call (use `draft_plan_step` only for a long \
      plan you want to build up). That call is the request for approval: do not also ask in \

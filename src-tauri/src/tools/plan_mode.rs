@@ -208,7 +208,10 @@ pub fn read_plan_definition() -> Tool {
 }
 
 /// Offered only while the chat *is* in plan mode.
-pub fn exit_definition() -> Tool {
+/// `run_tools`: the tools the run will have once the plan is approved, so the
+/// plan holds only steps they can carry out (a Haiku zone with no shell planned
+/// "run npm test" three times out of three, and failed that step each time).
+pub fn exit_definition(run_tools: &[String]) -> Tool {
     Tool {
         tool_type: "function".into(),
         function: ToolFunction {
@@ -221,7 +224,14 @@ pub fn exit_definition() -> Tool {
                  `draft_plan_step`, call this with no arguments instead. Use it once you have \
                  looked into the work. The turn ends here; execution begins when the user \
                  approves."
-                    .into(),
+                    .to_string()
+                    + &format!(
+                        "\n\nOnce approved, the run has these tools and no others: {}. Plan only steps \
+                         they can carry out. Something they cannot do (running a build or tests with \
+                         no tool that runs commands, say) is not a step: name it in `context` as \
+                         something for the user to run.",
+                        run_tools.join(", ")
+                    ),
             parameters: json!({
                 "type": "object",
                 "properties": {
