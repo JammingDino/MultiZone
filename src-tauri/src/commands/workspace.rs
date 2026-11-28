@@ -72,6 +72,12 @@ pub async fn revoke_chat_path(
     Ok(out)
 }
 
+/// Folders handed to chats lately, newest first, for the Home screen.
+#[tauri::command]
+pub async fn recent_folders(state: State<'_, AppState>, limit: Option<usize>) -> AppResult<Vec<String>> {
+    crate::grants::recent_folders(&state.db, limit.unwrap_or(6).clamp(1, 50)).await
+}
+
 /// Everything the chat may reach beyond its working directory, inherited
 /// grants included and marked.
 #[tauri::command]

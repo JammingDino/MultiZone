@@ -691,6 +691,7 @@ export function HomeScreen() {
           <AudioModeRow tray={tray} />
           <AttachmentRow tray={tray} />
           <PendingPaths items={pendingPaths} onChange={setPendingPaths} canChooseProject={canChooseProject} />
+          {pendingPaths.length === 0 && <RecentFolders onPick={(p) => addPendingPaths([p])} />}
           <PathOffers
             offers={pasteOffers.offers}
             actions={() => [{
@@ -1502,6 +1503,29 @@ function SubagentPicker({
             </div>
         </div>
       </Popover>
+    </div>
+  );
+}
+
+/**
+ * Folders handed to chats lately (0.19.3 backlog), one click from being handed
+ * to the chat this message starts. Hidden once a folder is chosen, and when
+ * there are none.
+ */
+function RecentFolders({ onPick }: { onPick: (path: string) => void }) {
+  const [folders, setFolders] = useState<string[]>([]);
+  useEffect(() => { api.recentFolders(4).then(setFolders).catch(() => setFolders([])); }, []);
+  if (folders.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1 px-1 pb-1 text-[11px] text-[var(--color-text-muted)]">
+      <span className="mr-0.5">Recent folders</span>
+      {folders.map((f) => (
+        <button key={f} type="button" title={`Give this chat ${f}`} onClick={() => onPick(f)}
+          className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]">
+          <Folder size={11} className="shrink-0" />
+          <span className="max-w-[160px] truncate">{baseName(f)}</span>
+        </button>
+      ))}
     </div>
   );
 }

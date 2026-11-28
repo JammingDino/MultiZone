@@ -180,6 +180,19 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<ChatPath>> {
     Ok(out)
 }
 
+/// Folders handed to any chat, most recently granted first, that still exist:
+/// the Home screen's "recent folders". Only what live chats hold, since a
+/// deleted chat takes its grants with it.
+pub async fn recent_folders(db: &SqlitePool, limit: usize) -> AppResult<Vec<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT path FROM chat_paths WHERE is_dir = 1 GROUP BY path ORDER BY MAX(created_at) DESC, path LIMIT ?1",
+    )
+    .bind((limit * 2) as i64)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(p,)| p).filter(|p| Path::new(p).is_dir()).take(limit).collect())
+}
+
 /// Just the paths, for the tools and the prompt. Stale ones are left out: a
 /// root that no longer exists cannot be reached anyway, and naming it to the
 /// model invites a scope error.
@@ -380,6 +393,28 @@ mod tests {
 
     fn refused(v: &serde_json::Value) -> bool {
         v.get("error").map(|e| e.to_string().contains("outside")).unwrap_or(false)
+    }
+
+    #[tokio::test]
+    async fn recent_folders_are_newest_first_once_each_and_only_folders_that_exist() {
+        let db = pool().await;
+        let (a, b, gone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = a.path().join("f.txt");
+        std::fs::write(&file, "x").unwrap();
+        for (chat, path, at) in [("top", s(a.path()), 1), ("sub", s(b.path()), 2), ("top", s(gone.path()), 3), ("sub", s(a.path()), 4), ("top", s(&file), 5)] {
+            let p = grant(&db, chat, &path, "drop").await.unwrap().path;
+            sqlx::query("UPDATE chat_paths SET created_at = ?1 WHERE chat_id = ?2 AND path = ?3").bind(at).bind(chat).bind(&p).execute(&db).await.unwrap();
+        }
+        drop(gone);
+        let recent = recent_folders(&db, 5).await.unwrap();
+        let canon = |p: &Path| grants_path(p);
+        assert_eq!(recent, vec![canon(a.path()), canon(b.path())], "a (granted again last), then b; the file and the deleted folder left out");
+        assert_eq!(recent_folders(&db, 1).await.unwrap().len(), 1);
+    }
+
+    /// A path the way `grant` stores it.
+    fn grants_path(p: &Path) -> String {
+        s(&strip_verbatim(&std::fs::canonicalize(p).unwrap()))
     }
 
     #[tokio::test]
