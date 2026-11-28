@@ -36,7 +36,7 @@ pub async fn list_skill_packs(state: State<'_, AppState>) -> AppResult<Vec<crate
 /// composer asks for it whenever its menu opens.
 #[tauri::command]
 pub async fn list_skill_commands(state: State<'_, AppState>) -> AppResult<Vec<serde_json::Value>> {
-    Ok(crate::tools::skills::catalog_entries(&state.db)
+    Ok(crate::tools::skills::catalog_entries(&state.db, None)
         .await
         .into_iter()
         // The name as typed after the slash, so one with spaces is still one word.
@@ -51,7 +51,7 @@ pub async fn list_skill_commands(state: State<'_, AppState>) -> AppResult<Vec<se
 /// itself read the same. `status` is `loaded` when the name is a skill.
 #[tauri::command]
 pub async fn invoke_skill(state: State<'_, AppState>, name: String) -> AppResult<String> {
-    crate::tools::skills::run(&serde_json::json!({ "name": name }), &state.db).await
+    crate::tools::skills::run(&serde_json::json!({ "name": name }), &state.db, None).await
 }
 
 /// The managed skills folder — where the app tells the user to install packs.

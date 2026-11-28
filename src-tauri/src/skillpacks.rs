@@ -170,12 +170,26 @@ fn home_harness_dirs() -> Vec<PathBuf> {
 /// root that provides a name wins, so the managed folder shadows a stale copy
 /// in a project checkout rather than the catalog listing the same skill twice.
 pub async fn discover(db: &SqlitePool) -> Vec<SkillPack> {
+    discover_in(db, None).await
+}
+
+/// The catalog as one chat sees it: every root, then the chat's project folder
+/// (its `.claude/skills`, `.agents/skills`, … and `skills/`). Built per call, as
+/// the app-wide catalog always was, so one project's skills reach only the
+/// chats in that project. The project comes last: an installed pack of the
+/// same name wins.
+pub async fn discover_in(db: &SqlitePool, project: Option<&Path>) -> Vec<SkillPack> {
     let settings = app_settings(db).await;
     let disabled: Vec<String> = string_list(&settings, "disabledSkillPacks")
         .into_iter()
         .map(|s| s.to_lowercase())
         .collect();
-    let roots = roots(db).await;
+    let mut roots = roots(db).await;
+    if let Some(p) = project.filter(|p| p.is_dir()) {
+        if !roots.iter().any(|r| r == p) {
+            roots.push(p.to_path_buf());
+        }
+    }
 
     // Off the async runtime: this is real filesystem work on the path that
     // builds every system prompt.
@@ -197,9 +211,9 @@ pub async fn discover(db: &SqlitePool) -> Vec<SkillPack> {
     .unwrap_or_default()
 }
 
-/// One enabled pack by name, for `load_skill`.
-pub async fn find_enabled(db: &SqlitePool, name: &str) -> Option<SkillPack> {
-    discover(db)
+/// One enabled pack by name, for `load_skill`, as the chat in `project` sees the catalog.
+pub async fn find_enabled(db: &SqlitePool, name: &str, project: Option<&Path>) -> Option<SkillPack> {
+    discover_in(db, project)
         .await
         .into_iter()
         .find(|p| p.enabled && p.name.eq_ignore_ascii_case(name))

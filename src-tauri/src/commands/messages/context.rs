@@ -426,7 +426,9 @@ pub async fn build_system_snippets(
     // knows what it can load on demand via `load_skill`. The full content is not
     // injected — the agent requests it only when a request matches.
     if zone_tool_ids.iter().any(|t| t == "skills") {
-        if let Some(catalog) = crate::tools::skills::build_catalog(db).await? {
+        // The chat's project folder is a skill root too, for this chat only.
+        let dir = resolve_working_dir(db, chat_id).await.ok().flatten();
+        if let Some(catalog) = crate::tools::skills::build_catalog(db, dir.as_deref().map(std::path::Path::new)).await? {
             snippets.push((SnippetKind::Skills, catalog));
         }
     }

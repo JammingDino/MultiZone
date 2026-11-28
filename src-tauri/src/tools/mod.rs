@@ -670,7 +670,7 @@ async fn dispatch_inner(
         "save_memory" => memory::save(args, db, chat_id).await,
         "read_memory" => memory::read(args, db, chat_id).await,
         "delete_memory" => memory::delete(args, db).await,
-        "load_skill" => skills::run(args, db).await,
+        "load_skill" => skills::run(args, db, project_dir.map(std::path::Path::new)).await,
         "create_skill" => skills::create(args, db, caller_zone_id).await,
         "update_skill" => skills::update(args, db).await,
         // `search_knowledge` is the pre-0.9.0 name; kept so a zone or a replayed
