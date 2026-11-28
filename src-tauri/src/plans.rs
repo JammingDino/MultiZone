@@ -1026,7 +1026,9 @@ pub fn plan_mode_preamble() -> String {
      The user wants to agree the work before it happens. Tools that change anything are \
      withheld this turn; every read-only tool is still there. Use them: read the files and \
      search before you plan. If the request is ambiguous in a way that changes the plan, ask \
-     with `ask_user` first, several questions in one call.\n\n\
+     with `ask_user` first, several questions in one call. A choice the request leaves open and \
+     the user would want a say in (which service, API or library, which approach) is such an \
+     ambiguity: ask it now rather than writing \"decide X\" into the plan as a step.\n\n\
      ### Keep the plan short and scannable\n\n\
      The user should be able to read it in under a minute.\n\n\
      - **3–7 steps** for most work. Each `step` is a few words naming the change.\n\
