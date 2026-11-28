@@ -148,6 +148,9 @@ tauri-plugin-process = "2"
 # database is two schedulers firing every run twice. This hands the second
 # launch to the first, which shows its window.
 tauri-plugin-single-instance = "2"
+# The quick assistant (0.22.2): a system-wide shortcut opens a small window on
+# the base zone, even while the main window is hidden in the tray.
+tauri-plugin-global-shortcut = "2"
 similar = { version = "3.1.2", default-features = false, features = ["text"] }
 
 # Remote access (0.17.0) — a phone as a second window onto this desktop.

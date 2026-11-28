@@ -97,6 +97,8 @@ mod background;
 #[cfg(desktop)]
 mod tray;
 #[cfg(desktop)]
+mod quick;
+#[cfg(desktop)]
 mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
@@ -252,6 +254,8 @@ pub fn run() {
         // likely to happen while the user is in another window, since the whole
         // point of a long agentic run is not watching it.
         .plugin(tauri_plugin_notification::init())
+        // The quick assistant's system-wide shortcut (0.22.2) — see `quick`.
+        .plugin(quick::plugin())
         // Local files by URL, for the workspace viewer's HTML preview (0.17.9)
         // — see `preview`.
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, request| preview::serve(request))
@@ -273,6 +277,7 @@ pub fn run() {
                 };
                 handle.manage(state);
                 tray::sync(&handle.state::<AppState>().db).await;
+                quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
                 let browser = remote::local::read_mode(&handle.state::<AppState>().db).await;
                 let tray_ok = match tray::init(&handle) {
@@ -340,6 +345,15 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            // The quick window is only ever put away, never closed: the
+            // shortcut brings the same one back.
+            if window.label() == quick::LABEL {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::hide_on_close() {
                     api.prevent_close();
@@ -489,6 +503,10 @@ pub fn run() {
             commands::layout::get_layout,
             commands::layout::set_layout,
             commands::layout::show_tab,
+            commands::quick::quick_status,
+            commands::quick::quick_window,
+            commands::quick::quick_chat,
+            commands::quick::quick_open_in_main,
             commands::tool_usage::get_tool_usage,
             commands::tool_usage::reset_tool_usage,
             commands::checkpoints::list_checkpoints,

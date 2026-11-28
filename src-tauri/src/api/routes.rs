@@ -257,6 +257,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/first-request", "Dry run, never sent: the request a chat or zone would send next ({chatId?, zoneId?, draft?}) — each system-prompt section with its id and tokens, each tool with its size, the totals, and the exact JSON body. The section ids in `switchable` are what a zone's tool_config `prompt_sections` and the app setting `promptSections` (PATCH /api/settings/app_settings) switch off: {\"memory\": false}; `tool_descriptions: false` sends one-sentence tool descriptions"),
     r("GET", "/api/layout", "What is open in the window's main column: panes, tabs and floating windows, and what a tab id names"),
     r("PUT", "/api/layout", "Replace the main column's layout ({layout}, the shape GET returns)"),
+    r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"Alt+Space\"}"),
+    r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
+    r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick"),
+    r("POST", "/api/quick/open-in-main", "Continue a quick chat in the main window ({chatId}): shows the main window on that chat and hides the quick one"),
     r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|close}); `@settings` is Settings as a tab"),
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
@@ -265,7 +269,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks)"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"Alt+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks)"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -446,6 +450,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::get_layout", Route("GET /api/layout")),
     ("layout::set_layout", Route("PUT /api/layout")),
     ("layout::show_tab", Route("POST /api/layout/show")),
+    ("quick::quick_status", Route("GET /api/quick")),
+    ("quick::quick_window", Route("POST /api/quick/window")),
+    ("quick::quick_chat", Route("POST /api/quick/chat")),
+    ("quick::quick_open_in_main", Route("POST /api/quick/open-in-main")),
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
     ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
@@ -2030,6 +2038,25 @@ pub async fn show_tab(State(st): State<ApiState>, Json(body): Json<Value>) -> Ap
     let tab = body.get("tab").and_then(Value::as_str).unwrap_or("").to_string();
     let show = body.get("show").and_then(Value::as_str).map(str::to_string);
     commands::layout::show_tab(st.app.clone(), tab, show).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn quick_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::quick::quick_status(st.app.clone(), app_state(&st)).await?).into_response())
+}
+
+pub async fn quick_window(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let action = required(&body, "action")?;
+    Ok(Json(commands::quick::quick_window(st.app.clone(), app_state(&st), action).await?).into_response())
+}
+
+pub async fn quick_chat(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::quick::quick_chat(st.app.clone(), app_state(&st)).await?).into_response())
+}
+
+pub async fn quick_open_in_main(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let chat_id = required(&body, "chatId")?;
+    commands::quick::quick_open_in_main(st.app.clone(), chat_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

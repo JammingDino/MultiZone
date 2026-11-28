@@ -1057,6 +1057,13 @@ export interface AppSettings {
    * Anything else reads as "dropdown".
    */
   changedFilesShow: "dropdown" | "tool";
+  /**
+   * The quick assistant (0.22.2): a system-wide shortcut opens a small window
+   * on the base zone. On by default; `quickShortcut` is the accelerator
+   * (`Alt+Space`, `CmdOrCtrl+Shift+K`, …), applied as soon as it is saved.
+   */
+  quickAssistant: boolean;
+  quickShortcut: string;
   /** Automatically generate a chat title after the first assistant response. */
   autoTitle: boolean;
   /** Start thinking/reasoning blocks expanded instead of collapsed. */
@@ -1604,6 +1611,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
   changedFilesShow: "dropdown",
+  quickAssistant: true,
+  quickShortcut: "Alt+Space",
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,
@@ -1794,6 +1803,15 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+}
+
+/** `GET /api/quick` (0.22.2). `registered` is false when another app holds the shortcut. */
+export interface QuickStatus {
+  enabled: boolean;
+  shortcut: string;
+  registered: boolean;
+  error: string | null;
+  visible: boolean;
 }
 
 /** One file a turn changed, found by diffing its folders before and after (0.22.1). */
