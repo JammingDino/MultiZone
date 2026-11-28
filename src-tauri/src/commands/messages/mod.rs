@@ -390,11 +390,14 @@ pub struct PendingApprovalView {
 pub struct ApprovalAnswer {
     pub approved: bool,
     pub hunks: Option<Vec<usize>>,
+    /// Nobody answered within APPROVAL_TIMEOUT_SECS: not run, and not the
+    /// user's "no" either, so the chat and the model are told which.
+    pub unanswered: bool,
 }
 
 impl ApprovalAnswer {
     fn denied() -> Self {
-        Self { approved: false, hunks: None }
+        Self { approved: false, hunks: None, unanswered: false }
     }
 }
 
@@ -592,6 +595,14 @@ fn approval_key(chat_id: &str, persp_zone_id: Option<&str>) -> String {
 
 /// True when an approval key targets the given chat (primary or any of its
 /// perspective zones).
+/// A turn is over: its stream entry goes, and so does any approval it left in
+/// the queue. Dropping the answer channel denies a call that is somehow still
+/// waiting, the way Stop does in `cancel_chat`.
+pub(crate) async fn end_turn(ctx: &EngineCtx, chat_id: &str) {
+    ctx.active_streams.write().await.remove(chat_id);
+    ctx.tool_approvals.lock().await.retain(|k, _| !approval_key_belongs_to_chat(k, chat_id));
+}
+
 fn approval_key_belongs_to_chat(key: &str, chat_id: &str) -> bool {
     key == chat_id || key.starts_with(&format!("{chat_id}::"))
 }
@@ -613,7 +624,7 @@ pub async fn respond_tool_approval(
     let key = approval_key(&chat_id, zone_id.as_deref());
     let mut map = state.tool_approvals.lock().await;
     if let Some(pending) = map.remove(&key) {
-        let _ = pending.responder.send(ApprovalAnswer { approved, hunks });
+        let _ = pending.responder.send(ApprovalAnswer { approved, hunks, unanswered: false });
     }
     Ok(())
 }
@@ -629,8 +640,15 @@ pub async fn respond_tool_approval(
 pub async fn pending_approvals(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PendingApprovalView>> {
-    let map = state.tool_approvals.lock().await;
-    let now = now_ts();
+    Ok(live_approvals(&mut *state.tool_approvals.lock().await, now_ts()))
+}
+
+/// The queue as it may be shown: a call is dropped once its five minutes are
+/// up or once nothing awaits its answer (its turn ended without taking it out),
+/// so a banner cannot outlive the question it asks.
+fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<PendingApprovalView> {
+    let deadline = |p: &PendingApproval| p.requested_at + APPROVAL_TIMEOUT_SECS as i64 * 1000;
+    map.retain(|_, p| !p.responder.is_closed() && now < deadline(p));
     let mut out: Vec<PendingApprovalView> = map
         .iter()
         .map(|(key, p)| PendingApprovalView {
@@ -645,7 +663,7 @@ pub async fn pending_approvals(
         })
         .collect();
     out.sort_by_key(|v| v.requested_at);
-    Ok(out)
+    out
 }
 
 /// Replace a message's text content in place and flag it as user-edited.
@@ -870,7 +888,7 @@ pub async fn run_regenerate_entry(
 
     let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
 
-    ctx.active_streams.write().await.remove(chat_id);
+    end_turn(ctx, chat_id).await;
 
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -925,7 +943,7 @@ pub async fn run_regenerate_participant_entry(
         None => run_agentic_loop(ctx, sink, chat_id, &TurnOverride::default(), cancel.clone()).await,
     };
 
-    ctx.active_streams.write().await.remove(chat_id);
+    end_turn(ctx, chat_id).await;
 
     if let Err(e) = &result {
         sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::Error { message: e.to_string() });
@@ -1057,7 +1075,7 @@ pub async fn run_send_entry(
 
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
 
-        ctx.active_streams.write().await.remove(chat_id);
+        end_turn(ctx, chat_id).await;
 
         if let Err(e) = &result {
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -3139,9 +3157,9 @@ async fn run_participant_turn_inner(
             zone.approvals.as_deref(),
         )
         .await;
-        // The chat's own planEntry (0.22.1) beats the project's; one reader
+        // The chat's own planEntry (0.22.1) beats the zone's and the project's; one reader
         // for it, so the tool's offer and its approval cannot disagree.
-        policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id).await;
+        policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id, zone.approvals.as_deref()).await;
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
@@ -3358,18 +3376,20 @@ async fn run_participant_turn_inner(
                     diff,
                 });
 
-                let result = tokio::time::timeout(
+                let result = match tokio::time::timeout(
                     tokio::time::Duration::from_secs(APPROVAL_TIMEOUT_SECS),
                     rx,
                 )
                 .await
-                .unwrap_or(Ok(ApprovalAnswer::denied()))
-                .unwrap_or(ApprovalAnswer::denied());
+                {
+                    Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
+                    Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
+                };
 
                 ctx.tool_approvals.lock().await.remove(&approval_key);
                 result
             } else {
-                ApprovalAnswer { approved: true, hunks: None }
+                ApprovalAnswer { approved: true, hunks: None, unanswered: false }
             };
             let approved = answer.approved;
 
@@ -3443,6 +3463,20 @@ async fn run_participant_turn_inner(
                 // tool that doesn't return refs.
                 tools::citations::renumber_refs(out, &mut next_citation_ref)
                 }
+            } else if answer.unanswered {
+                // Asking again only waits another five minutes for nobody (seen:
+                // enter_plan_mode asked twice, ten minutes, no plan).
+                serde_json::json!({
+                    "error": format!(
+                        "Nobody answered the approval for `{}` within {} minutes, so it did not run. \
+                         Do not call it again this turn: say in one line that it waited for approval, \
+                         and stop.",
+                        tc.function.name,
+                        APPROVAL_TIMEOUT_SECS / 60
+                    ),
+                    "error_kind": "unanswered"
+                })
+                .to_string()
             } else {
                 serde_json::json!({
                     "error": "Tool execution denied by user.",
@@ -3481,7 +3515,9 @@ async fn run_participant_turn_inner(
                 } else {
                     "tool_call"
                 },
-                if !approved {
+                if answer.unanswered {
+                    format!("No answer to `{}` in {} minutes, so it did not run", tc.function.name, APPROVAL_TIMEOUT_SECS / 60)
+                } else if !approved {
                     format!("You declined `{}`", tc.function.name)
                 } else if failed {
                     format!("`{}` failed", tc.function.name)
@@ -4215,6 +4251,29 @@ mod inherit_tests {
 }
 
 #[cfg(test)]
+mod approval_queue_tests {
+    #[test]
+    fn the_approval_queue_drops_calls_that_expired_or_that_nothing_awaits() {
+        use super::*;
+        let now = 1_000_000_000;
+        let mut map = HashMap::new();
+        let mut keep = Vec::new();
+        for (key, age_secs, awaited) in [("live", 10, true), ("orphan", 10, false), ("expired", 301, true)] {
+            let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
+            if awaited { keep.push(rx) } else { drop(rx) }
+            map.insert(key.to_string(), PendingApproval {
+                chat_id: key.into(), zone_id: None, tool: "enter_plan_mode".into(), arguments: "{}".into(),
+                diff: None, requested_at: now - age_secs * 1000, responder: tx,
+            });
+        }
+        let shown = live_approvals(&mut map, now);
+        assert_eq!(shown.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(), ["live"]);
+        assert_eq!(shown[0].expires_in_secs, 290);
+        assert_eq!(map.len(), 1, "and they leave the map, not just the view");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -4339,7 +4398,7 @@ mod tests {
     async fn a_read_only_zone_can_still_reach_plan_mode() {
         let pool = pool_with_long_chat().await;
         let mut tools = vec![tool_named("smart_search"), tool_named("read")];
-        let planning = apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        let planning = apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(!planning);
         assert!(names(&tools).contains(&"enter_plan_mode"));
     }
@@ -4351,7 +4410,7 @@ mod tests {
     async fn a_perspective_zone_cannot_seize_the_mode() {
         let pool = pool_with_long_chat().await;
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        apply_plan_mode(&pool, "c1", &mut tools, true).await;
+        apply_plan_mode(&pool, "c1", &mut tools, true, None).await;
         assert!(!names(&tools).contains(&"enter_plan_mode"));
     }
 
@@ -4361,7 +4420,7 @@ mod tests {
     async fn a_zone_with_no_tools_is_left_alone() {
         let pool = pool_with_long_chat().await;
         let mut tools: Vec<Tool> = Vec::new();
-        apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(tools.is_empty());
     }
 
@@ -4377,15 +4436,18 @@ mod tests {
         .await
         .unwrap();
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(!names(&tools).contains(&"enter_plan_mode"));
         let prompt = system_prompt_for(&pool, &zone_with_compact_tool()).await;
         assert!(!prompt.contains("enter_plan_mode` is how"), "no offer for a tool not offered");
 
         crate::plans::set_plan_mode(&pool, "c1", true).await.unwrap();
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        assert!(apply_plan_mode(&pool, "c1", &mut tools, false).await);
+        assert!(apply_plan_mode(&pool, "c1", &mut tools, false, None).await);
         assert!(names(&tools).contains(&"exit_plan_mode"));
+        // Filing names what the run will have, the write the planner cannot use yet included.
+        let exit = tools.iter().find(|t| t.function.name == "exit_plan_mode").unwrap();
+        assert!(exit.function.description.contains("these tools and no others: smart_search, write."));
     }
 
     /// Inside the mode: the mutating tools are gone from the request itself, and
@@ -4395,7 +4457,7 @@ mod tests {
         let pool = pool_with_long_chat().await;
         crate::plans::set_plan_mode(&pool, "c1", true).await.unwrap();
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        let planning = apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        let planning = apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(planning);
         let n = names(&tools);
         assert!(!n.contains(&"write"), "mutating tools are withheld, not discouraged");

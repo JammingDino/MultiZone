@@ -428,10 +428,11 @@ impl PlanEntry {
             .unwrap_or_default()
     }
 
-    /// The chat's own `plan_entry` (0.22.1), else its project's
-    /// `approvals.planEntry` (0.20.0), else the app setting. The agentic loop
+    /// The chat's own `plan_entry` (0.22.1), else the zone's `approvals.planEntry`,
+    /// else its project's (0.20.0), else the app setting. Zone over project, as
+    /// every other approval setting layers in `approvals::Policy::load`. The agentic loop
     /// hands this to `approvals::Policy` too, so the offer and the call agree.
-    pub async fn load(db: &SqlitePool, chat_id: &str) -> Self {
+    pub async fn load(db: &SqlitePool, chat_id: &str, zone_approvals: Option<&str>) -> Self {
         let own: Option<String> = sqlx::query_scalar("SELECT plan_entry FROM chats WHERE id = ?1")
             .bind(chat_id)
             .fetch_optional(db)
@@ -441,6 +442,12 @@ impl PlanEntry {
             .flatten();
         if let Some(e) = own.as_deref().and_then(Self::from_key) {
             return e;
+        }
+        let zone = zone_approvals
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .and_then(|v| v.get("planEntry").and_then(Value::as_str).and_then(Self::from_key));
+        if let Some(z) = zone {
+            return z;
         }
         let project = crate::commands::projects::approvals_for_chat(db, chat_id)
             .await
@@ -1039,6 +1046,9 @@ pub fn plan_mode_preamble() -> String {
      - **`context`**: a few lines at most — a key decision or assumption, and open questions \
        only if they are real. Leave it out if there is nothing to say.\n\
      - Set `risk` above low only when it is.\n\n\
+     Plan only what the run can do: `exit_plan_mode` lists the tools it will have. A check \
+     those tools cannot run (a build or tests with no tool that runs commands) goes in \
+     `context` for the user, not in the steps.\n\n\
      ### Filing it\n\n\
      Pass the whole plan to `exit_plan_mode` in one call (use `draft_plan_step` only for a long \
      plan you want to build up). That call is the request for approval: do not also ask in \

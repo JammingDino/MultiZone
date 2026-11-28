@@ -48,6 +48,11 @@ export function ApprovalQueue() {
   // announced by its stream event below; the poll is only for expiry and for
   // answers given elsewhere, so it runs while there is something to expire.
   const anyLive = useApp((s) => Object.keys(s.streamingByChat).length > 0);
+  // Over another chat, the bar says whose question it is.
+  const activeChatId = useApp((s) => s.activeChatId);
+  const chats = useApp((s) => s.chats);
+  const where = (item: PendingApproval) =>
+    item.chatId === activeChatId ? "" : ` in “${chats.find((c) => c.id === item.chatId)?.title ?? "another chat"}”`;
   const polling = anyLive || queue.length > 0;
 
   useEffect(() => {
@@ -96,7 +101,7 @@ export function ApprovalQueue() {
         <div className="min-w-0 flex-1 text-sm">
           {queue.length === 1 ? (
             <>
-              <span className="font-mono">{first.tool}</span> is waiting for you
+              <span className="font-mono">{first.tool}</span> is waiting for you{where(first)}
             </>
           ) : (
             <>{queue.length} tool calls are waiting for you</>
@@ -128,7 +133,7 @@ export function ApprovalQueue() {
               <div className="min-w-0 flex-1">
                 <div className="truncate font-mono text-xs">{item.tool}</div>
                 <div className="truncate text-[11px] text-[var(--color-text-muted)]">
-                  {summarize(item)} · {formatRemaining(item.expiresInSecs)}
+                  {summarize(item)}{where(item)} · {formatRemaining(item.expiresInSecs)}
                 </div>
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />

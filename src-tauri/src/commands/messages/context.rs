@@ -230,8 +230,9 @@ pub const DEFAULT_RULES: &str = "# Working in a codebase\n\
   before assuming one is available.\n\
 - Prefer editing existing files to creating new ones. No documentation or README files \
   unless asked.\n\
-- Verify with the project's own test, build and lint commands when they exist, and report \
-  the real output, including failures.\n\
+- Verify with the project's own test, build and lint commands when they exist and you have \
+  a tool that runs commands, and report the real output, including failures. Without one, \
+  say which to run instead of claiming they pass.\n\
 - Never commit, push or open a pull request unless asked.\n\
 - Be concise. Refer to code as `path:line`.";
 
@@ -403,7 +404,7 @@ pub async fn build_system_snippets(
         snippets.push((SnippetKind::TaskList, crate::plans::task_list_block(&plan)));
     } else if !zone_tool_ids.is_empty()
         && !is_perspective
-        && crate::plans::PlanEntry::load(db, chat_id).await != crate::plans::PlanEntry::Manual
+        && crate::plans::PlanEntry::load(db, chat_id, zone.approvals.as_deref()).await != crate::plans::PlanEntry::Manual
     {
         // Planning is available and off (0.14.6). Saying so is the fix for the
         // mode's real failure — not misuse but disuse. It lived entirely in one
@@ -729,7 +730,7 @@ pub(super) async fn turn_toolset(
     if !super::app_flag(db, "memoryAutoSave", true).await {
         tools.retain(|t| t.function.name != "save_memory");
     }
-    let planning = apply_plan_mode(db, chat_id, &mut tools, is_perspective).await;
+    let planning = apply_plan_mode(db, chat_id, &mut tools, is_perspective, zone.approvals.as_deref()).await;
     (tools, planning)
 }
 
@@ -1711,6 +1712,7 @@ pub(super) async fn apply_plan_mode(
     chat_id: &str,
     tools: &mut Vec<Tool>,
     is_perspective: bool,
+    zone_approvals: Option<&str>,
 ) -> bool {
     let planning = crate::plans::in_plan_mode(db, chat_id).await;
     // A zone with no tools at all is left alone: handing it `enter_plan_mode`
@@ -1719,12 +1721,13 @@ pub(super) async fn apply_plan_mode(
     let has_tools = !tools.is_empty();
 
     if planning {
+        let run_tools: Vec<String> = tools.iter().map(|t| t.function.name.clone()).collect();
         tools.retain(|t| crate::plans::allowed_in_plan_mode(&t.function.name));
         // Drafting the plan a step at a time, filing it, and reading one back:
         // always offered while planning, whatever the zone has enabled, because
         // they *are* the mode. A zone with no plan tool ticked can still plan.
         tools.push(crate::tools::plan_mode::draft_step_definition());
-        tools.push(crate::tools::plan_mode::exit_definition());
+        tools.push(crate::tools::plan_mode::exit_definition(&run_tools));
         if !tools.iter().any(|t| t.function.name == "read_plan") {
             tools.push(crate::tools::plan_mode::read_plan_definition());
         }
@@ -1742,7 +1745,7 @@ pub(super) async fn apply_plan_mode(
         // the shared controls belong to the primary.
         if has_tools
             && !is_perspective
-            && crate::plans::PlanEntry::load(db, chat_id).await != crate::plans::PlanEntry::Manual
+            && crate::plans::PlanEntry::load(db, chat_id, zone_approvals).await != crate::plans::PlanEntry::Manual
         {
             tools.push(crate::tools::plan_mode::enter_definition());
         }

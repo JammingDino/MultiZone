@@ -296,7 +296,7 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
     .await;
     let ov = TurnOverride { note: Some(resume_note(&i)), ..Default::default() };
     let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel).await;
-    ctx.active_streams.write().await.remove(chat_id);
+    super::end_turn(ctx, chat_id).await;
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }

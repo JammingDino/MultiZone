@@ -32,7 +32,9 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
   const headerLabel =
     used.length > 0
       ? `${used.length} source${used.length === 1 ? "" : "s"} cited`
-      : `${all.length} source${all.length === 1 ? "" : "s"} retrieved`;
+      : all.every((c) => c.kind === "file" || c.read)
+        ? `${all.length} file${all.length === 1 ? "" : "s"} read`
+        : `${all.length} source${all.length === 1 ? "" : "s"} retrieved`;
 
   return (
     <div className="mt-2 border-t border-[var(--color-border)] pt-1.5">

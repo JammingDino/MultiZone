@@ -19,6 +19,8 @@ export interface Citation {
    */
   refs: number[];
   kind: "web" | "file" | "knowledge";
+  /** A file the model opened with `read`, rather than a search hit. */
+  read?: boolean;
   title: string;
   /** Web source URL (absent for file/knowledge citations). */
   url?: string;
@@ -172,10 +174,12 @@ class CitationSink {
     title: string | undefined,
     ref: number | undefined,
     absPath?: string,
+    read?: boolean,
   ) {
     if (!path) return;
     this.push(`kb:${path}`, ref, {
       kind: "knowledge",
+      read,
       title: title || basename(path),
       path,
       absPath,
@@ -241,7 +245,7 @@ class CitationSink {
       // hit. Image and error results have no source path and are skipped.
       // read's `source` is already absolute, so it is both.
       const source = typeof data?.source === "string" ? data.source : "";
-      this.pushPath(source, undefined, refOf(data), source || undefined);
+      this.pushPath(source, undefined, refOf(data), source || undefined, true);
     }
   }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, Wrench, Cog, Brain } from "lucide-react";
+import { Loader2, Wrench, Cog, Brain, ShieldQuestion } from "lucide-react";
 import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } from "@/store/app";
 import { formatTokens } from "@/lib/format";
 import { laneZone } from "@/lib/grouping";
@@ -20,11 +20,14 @@ function ZoneStatusLine({
   streaming,
   turn,
   zoneId,
+  approving,
 }: {
   streaming: StreamingState;
   /** This participant's whole-turn totals; undefined only on a first-paint race. */
   turn: TurnAggregate | undefined;
   zoneId: string | null;
+  /** The tool waiting on the user's approval, if one is. */
+  approving?: string;
 }) {
   // Prefer the turn-level aggregate so timer + token count survive across
   // iterations of the agentic loop; fall back to the per-iteration streaming
@@ -45,7 +48,12 @@ function ZoneStatusLine({
 
   let icon = <Loader2 size={12} className="animate-spin" />;
   let label = "Generating…";
-  if (firstTokenAt === null) {
+  if (approving) {
+    // Nothing moves until the user answers; a spinner reading "Waiting for
+    // first token…" here sent people looking for a slow model.
+    icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
+    label = `Waiting for you to approve ${approving}`;
+  } else if (firstTokenAt === null) {
     icon = <Loader2 size={12} className="animate-spin" />;
     label = "Waiting for first token…";
   } else if (prefillStartedAt !== null) {
@@ -156,7 +164,8 @@ export function PrimaryStatusLine({
   zoneId: string | null;
 }) {
   const turn = useApp((s) => s.turnByChat[chatId]);
-  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} />;
+  const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => !a.zoneId)?.name);
+  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} approving={approving} />;
 }
 
 /** A perspective zone's status line, reading that zone's own turn aggregate. */
@@ -171,7 +180,8 @@ export function PerspectiveStatusLine({
 }) {
   // `zoneId` is the stream lane, which is `zone~consult` for an ask_zone answer.
   const turn = useApp((s) => s.perspectiveTurnByChat[chatId]?.[zoneId]);
-  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={laneZone(zoneId)} />;
+  const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => a.zoneId === zoneId)?.name);
+  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={laneZone(zoneId)} approving={approving} />;
 }
 
 /**

@@ -25,3 +25,11 @@ test("a page smart_fetch read is a source under its ref; a re-read or a skipped 
   ]);
   assert.deepEqual(list.map((c) => [c.refs, c.url]), [[[1], "https://a.example"], [[2], "https://b.example"], [[3], "https://d.example"]]);
 });
+
+test("a read is marked as a read, a local search hit is not, so Sources can say \"files read\"", () => {
+  const list = collectCitations([
+    step("read", { source: "/repo/src/cli.ts", ref: 1 }),
+    step("search_local_files", { results: [{ ref: 2, source: "docs/a.md" }] }),
+  ]);
+  assert.deepEqual(list.map((c) => [c.path, c.read]), [["/repo/src/cli.ts", true], ["docs/a.md", undefined]]);
+});
