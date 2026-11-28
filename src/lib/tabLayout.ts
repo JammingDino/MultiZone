@@ -247,9 +247,26 @@ export function parseLayout(raw: unknown): TabLayout | null {
     f?.group?.kind === "group" && node(f.group) && num(f.z) && (f.layer === "stage" || f.layer === "overlay") &&
     num(f.rect?.x) && num(f.rect?.y) && num(f.rect?.w) && num(f.rect?.h);
   const l = raw as TabLayout;
-  return l && typeof l.focused === "string" && node(l.root) && (l.floating === undefined || (Array.isArray(l.floating) && l.floating.every(float)))
-    ? l
-    : null;
+  if (!(l && typeof l.focused === "string" && node(l.root) && (l.floating === undefined || (Array.isArray(l.floating) && l.floating.every(float))))) {
+    return null;
+  }
+  if (allGroups(l).every((g) => g.tabs.every(isTabId))) return l;
+  // A bare chat id (stored by 0.22's API) is that chat's tab; a chat that is gone
+  // closes when the chat list loads. Anything else that is not a tab id goes.
+  const fix = (t: string) => (CHAT_ID.test(t) ? chatTab(t) : t);
+  const named = withGroups(l, (g) => ({
+    ...g,
+    tabs: g.tabs.map(fix).filter((t, i, all) => all.indexOf(t) === i),
+    active: fix(g.active),
+  }));
+  return closeWhere(named, (t) => !isTabId(t));
+}
+
+const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A tab id as the window names them: the rule `is_tab_id` in commands/layout.rs keeps for the API. */
+export function isTabId(t: string): boolean {
+  return /^(chat:|@|study:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
 /**
