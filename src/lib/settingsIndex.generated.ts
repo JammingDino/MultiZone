@@ -502,10 +502,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "approvals",
     "tabLabel": "Approvals",
     "heading": "Where edits may land",
-    "description": "One folder per line; {project} is the chat's project. Longest match wins.",
+    "description": "One folder per line; {project} is the chat's project, {granted} each folder or file handed to it. Longest match wins.",
     "keywords": [
       "Edit without asking",
-      "{project} C:\\Users\\me\\scratch",
+      "{project} {granted} C:\\Users\\me\\scratch",
       "Never edit",
       "{project}/.git {project}/node_modules",
       "Protect.git folders",

@@ -163,6 +163,9 @@ pub struct Policy {
     /// than by the State category so "Ask first" holds even where the user
     /// auto-approves everything else.
     pub(crate) plan_entry: crate::plans::PlanEntry,
+    /// The chat's granted folders and files (0.19.3), which `{granted}` in a
+    /// path rule stands for. Set by the caller, which knows the chat.
+    pub(crate) granted: Vec<String>,
 }
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
@@ -313,6 +316,7 @@ impl Policy {
             edit_deny: [global.edit_deny, project.edit_deny, zone.edit_deny].concat(),
             protect_git: settings.get("protectGit").and_then(Value::as_bool).unwrap_or(true),
             plan_entry,
+            granted: Vec::new(),
         }
     }
 
@@ -432,8 +436,8 @@ impl Policy {
                 return PathRule::GitDir(raw.clone());
             }
         }
-        let allow = rule_keys(&self.edit_allow, project_dir);
-        let deny = rule_keys(&self.edit_deny, project_dir);
+        let allow = rule_keys(&self.edit_allow, project_dir, &self.granted);
+        let deny = rule_keys(&self.edit_deny, project_dir, &self.granted);
         if allow.is_empty() && deny.is_empty() {
             return PathRule::Silent;
         }
@@ -525,19 +529,28 @@ fn call_paths(arguments: &str) -> Vec<String> {
 /// in a chat with no project directory, or a bare relative path with nothing to
 /// resolve it against, would otherwise become a rule about the filesystem root.
 /// Dropping an allow rule costs a prompt; keeping it could cost a repository.
-fn rule_keys(rules: &[String], project_dir: Option<&str>) -> Vec<String> {
+fn rule_keys(rules: &[String], project_dir: Option<&str>, granted: &[String]) -> Vec<String> {
     let project = project_dir.map(str::trim).filter(|d| !d.is_empty());
     rules
         .iter()
         .map(|r| r.trim())
         .filter(|r| !r.is_empty())
+        // `{granted}` is one rule per granted path; with none it is dropped,
+        // like `{project}` without a project.
+        .flat_map(|r| -> Vec<String> {
+            if r.contains("{granted}") {
+                granted.iter().map(|g| r.replace("{granted}", g.trim_end_matches(['/', '\\']))).collect()
+            } else {
+                vec![r.to_string()]
+            }
+        })
         .filter_map(|r| {
             let expanded = match project {
                 Some(dir) => r.replace("{project}", dir),
                 // Unexpanded, the token would be matched as a literal directory
                 // name, which is worse than not matching at all.
                 None if r.contains("{project}") => return None,
-                None => r.to_string(),
+                None => r,
             };
             let p = PathBuf::from(&expanded);
             if p.is_absolute() {
@@ -708,6 +721,7 @@ mod tests {
             edit_deny: Vec::new(),
             protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
+            granted: Vec::new(),
         }
     }
 
@@ -994,6 +1008,27 @@ mod tests {
         assert_eq!(plain.decide("edit", "not json", 1, Some(&dir)), Decision::Auto);
     }
 
+    /// `{granted}` stands for each folder or file handed to the chat, so an
+    /// allow list of `{project}` and `{granted}` makes both quiet, while an
+    /// edit outside both is still asked about.
+    #[test]
+    fn granted_paths_can_be_allowed_like_the_project() {
+        let project = abs("proj");
+        let mut p = path_policy(&[("edit", true)], &["{project}", "{granted}"], &["{granted}/secret"]);
+        p.granted = vec![abs("logs") + "/", abs("notes.md")];
+        let at = |rel: &str| edit(&abs(rel));
+        assert_eq!(p.decide("edit", &at("proj/a.rs"), 1, Some(&project)), Decision::Auto);
+        assert_eq!(p.decide("edit", &at("logs/today.log"), 1, Some(&project)), Decision::Auto, "inside a granted folder");
+        assert_eq!(p.decide("edit", &at("notes.md"), 1, Some(&project)), Decision::Auto, "a granted file");
+        assert_eq!(p.decide("edit", &at("notes.md.bak"), 1, Some(&project)), Decision::Ask, "beside a granted file");
+        assert_eq!(p.decide("edit", &at("elsewhere/x"), 1, Some(&project)), Decision::Ask, "outside both");
+        assert!(matches!(p.decide("edit", &at("logs/secret/k"), 1, Some(&project)), Decision::Deny { .. }), "{{granted}} in a deny rule");
+        // Nothing granted: the rule is dropped, the project alone is allowed.
+        p.granted.clear();
+        assert_eq!(p.decide("edit", &at("logs/today.log"), 1, Some(&project)), Decision::Ask);
+        assert_eq!(rule_keys(&["{granted}".to_string()], None, &[abs("a"), abs("b")]).len(), 2);
+    }
+
     /// A rule that cannot be anchored is dropped rather than widened. An
     /// unexpanded `{project}` matching nothing costs a prompt; the same rule
     /// read as a literal directory name, or as the filesystem root, could cost
@@ -1005,8 +1040,9 @@ mod tests {
         // and the category decides — it does not become a boundary that nothing
         // can satisfy, and it does not become a rule about everything.
         assert_eq!(p.decide("edit", &edit(&abs("a.rs")), 1, None), Decision::Auto);
-        assert!(rule_keys(&["{project}/src".to_string()], None).is_empty());
-        assert!(rule_keys(&["src".to_string()], None).is_empty());
+        assert!(rule_keys(&["{project}/src".to_string()], None, &[]).is_empty());
+        assert!(rule_keys(&["src".to_string()], None, &[]).is_empty());
+        assert!(rule_keys(&["{granted}".to_string()], None, &[]).is_empty());
     }
 
     /// The path lists only speak about edits. A shell command that happens to

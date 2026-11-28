@@ -371,6 +371,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/fs/stat", get(h::stat_path))
         .route("/api/fs/context", get(h::path_context))
         .route("/api/fs/list", get(h::list_dir))
+        .route("/api/fs/recent-folders", get(h::recent_folders))
         .route("/api/fs/file", get(h::read_workspace_file).put(h::write_workspace_file))
         .route("/api/chats/:id/fix-diagram", post(h::fix_diagram))
         .route("/api/chats/:id/usage", get(h::chat_usage))

@@ -145,6 +145,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   read_terminal: { method: "GET", path: "/api/chats/:id/terminals/:terminalId" },
   read_workspace_file: { method: "GET", path: "/api/fs/file" },
   recall_memories: { method: "GET", path: "/api/chats/:id/memories/recall" },
+  recent_folders: { method: "GET", path: "/api/fs/recent-folders" },
   regenerate_participant: { method: "POST", path: "/api/chats/:id/regenerate-participant" },
   regenerate_response: { method: "POST", path: "/api/chats/:id/regenerate" },
   reject_plan: { method: "POST", path: "/api/plans/:id/reject" },

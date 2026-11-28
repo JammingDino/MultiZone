@@ -182,6 +182,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/paths", "Take a granted path back (`path`)"),
     r("GET", "/api/fs/stat", "Whether `path` exists and is a folder, and its canonical form"),
     r("GET", "/api/fs/context", "Which project `path` belongs to, or whether it looks like one"),
+    r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`)"),
@@ -478,6 +479,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("workspace::stat_path", Route("GET /api/fs/stat")),
     ("workspace::path_context", Route("GET /api/fs/context")),
     ("workspace::list_dir", Route("GET /api/fs/list")),
+    ("workspace::recent_folders", Route("GET /api/fs/recent-folders")),
     ("workspace::watch_dir", GuiOnly("the window watching the folder its explorer shows; the API lists with GET /api/fs/list")),
     ("workspace::read_workspace_file", Route("GET /api/fs/file")),
     ("workspace::write_workspace_file", Route("PUT /api/fs/file")),
@@ -1527,6 +1529,14 @@ pub async fn list_dir(
 ) -> ApiResult<Response> {
     let path = q.get("path").cloned().unwrap_or_default();
     Ok(Json(commands::workspace::list_dir(path).await?).into_response())
+}
+
+pub async fn recent_folders(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let limit = q.get("limit").and_then(|l| l.parse().ok());
+    Ok(Json(commands::workspace::recent_folders(app_state(&st), limit).await?).into_response())
 }
 
 pub async fn read_workspace_file(

@@ -22,7 +22,9 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { isShowing } from "@/lib/tabLayout";
 import { useChatPaths } from "@/components/Chat/GrantChip";
 import { reportError } from "@/lib/reportError";
-import { Lock, X } from "lucide-react";
+import { Copy, Lock, MessageSquareShare, X } from "lucide-react";
+import { Popover, pointRect } from "@/components/common/Popover";
+import { IS_MAC } from "@/lib/shortcuts";
 
 /**
  * The chat's working directory as a tree (0.17.9, reworked 0.18).
@@ -258,12 +260,16 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
   const openFile = useApp((s) => s.openWorkspaceFile);
   const indent = { paddingLeft: `${depth * 14 + 6}px` };
   const hidden = entry.name.startsWith(".");
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const onContextMenu = (e: React.MouseEvent) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); };
+  const fileMenu = menu && <FileMenu path={entry.path} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />;
 
   if (entry.isDir) {
     return (
       <li>
         <button
           onClick={() => setOpen((v) => !v)}
+          onContextMenu={onContextMenu}
           className={`relative flex h-[22px] w-full items-center gap-1 pr-2 text-left hover:bg-[var(--color-panel-hover)] ${hidden ? "opacity-60" : ""}`}
           style={indent}
         >
@@ -279,6 +285,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
           <span className="truncate">{entry.name}</span>
         </button>
         <Dir path={entry.path} depth={depth + 1} open={open} />
+        {fileMenu}
       </li>
     );
   }
@@ -293,6 +300,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
         // is the event a non-primary button actually completes on.
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={(e) => { if (e.button === 1) openFile(entry.path, true); }}
+        onContextMenu={onContextMenu}
         title={`${entry.path}
 Middle-click to open in a background tab`}
         className={`group relative flex h-[22px] w-full items-center gap-1 pr-2 text-left ${
@@ -313,7 +321,56 @@ Middle-click to open in a background tab`}
           </span>
         )}
       </button>
+      {fileMenu}
     </li>
+  );
+}
+
+/** The platform's name for its file manager, as its own menus say it. */
+const FILE_MANAGER = IS_MAC ? "Finder" : /Win/.test(navigator.userAgent) ? "Explorer" : "the file manager";
+
+/**
+ * A file or folder's right-click menu: copy its path, show it in the file
+ * manager, or hand it to another recent chat (the same grant a drop makes,
+ * `POST /api/chats/:id/paths`). The chat it is handed from is not offered.
+ */
+function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number; onClose: () => void }) {
+  const here = useApp((s) => s.activeChatId);
+  const allChats = useApp((s) => s.chats);
+  const [giving, setGiving] = useState(false);
+  const recent = allChats
+    .filter((c) => c.id !== here && !c.initiatedByZoneId)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 8);
+  const act = (f: () => Promise<unknown>, failed: string) => () => { onClose(); void f().catch(reportError(failed)); };
+  const item = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]";
+  return (
+    <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
+      className="min-w-[200px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
+      <div role="menu">
+        <button role="menuitem" className={item} onClick={act(() => navigator.clipboard.writeText(path), "Couldn't copy the path")}>
+          <Copy size={14} /> Copy path
+        </button>
+        <button role="menuitem" className={item} onClick={act(() => api.revealPath(path), "Couldn't show it")}>
+          <ExternalLink size={14} /> {`Reveal in ${FILE_MANAGER}`}
+        </button>
+        <button role="menuitem" className={item} aria-expanded={giving} onClick={() => setGiving((v) => !v)} disabled={recent.length === 0}>
+          <MessageSquareShare size={14} /> Give to another chat
+          <ChevronRight size={12} className={`ml-auto transition-transform ${giving ? "rotate-90" : ""}`} />
+        </button>
+        {giving && (
+          <div className="border-t border-[var(--color-border)] py-0.5">
+            {recent.map((c) => (
+              <button key={c.id} role="menuitem"
+                className="flex w-full items-center px-5 py-1.5 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+                onClick={act(() => api.grantChatPath(c.id, path, "picker"), `Couldn't give ${c.title} access`)}>
+                <span className="truncate">{c.title}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </Popover>
   );
 }
 

@@ -3128,6 +3128,7 @@ async fn run_participant_turn_inner(
         // The chat's own planEntry (0.22.1) beats the project's; one reader
         // for it, so the tool's offer and its approval cannot disagree.
         policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id).await;
+        policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still

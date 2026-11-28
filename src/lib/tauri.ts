@@ -671,6 +671,8 @@ export const revokeChatPath = (chatId: string, path: string) =>
   invoke<boolean>("revoke_chat_path", { chatId, path });
 export const statPath = (path: string) => invoke<PathStat>("stat_path", { path });
 export const pathContext = (path: string) => invoke<PathContext>("path_context", { path });
+/** Folders handed to chats lately, newest first, that still exist. */
+export const recentFolders = (limit?: number) => invoke<string[]>("recent_folders", { limit });
 /** The path this window was launched on (0.19.3), taken once. Desktop only. */
 export const takePendingLaunch = () => invoke<string | null>("take_pending_launch");
 /** A second launch parked a path; call `takePendingLaunch`. */
