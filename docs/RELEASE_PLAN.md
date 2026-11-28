@@ -301,7 +301,7 @@ The first slices of the [study mode backlog entry](#backlog--unscheduled): a pro
 - [x] Maths in study sets survives JSON: LaTeX commands eaten by string escapes (`\frac` arriving as a form feed) are put back, and bare LaTeX in short fields is wrapped
 - [x] Exports draw decks and quizzes; six routes under `/api/projects/:id/study` and `/api/study/*`, and `study-changed` forwarded to remotes
 - [x] Seen in the app: a study project refusing a question its sources don't cover, and citing one they do
-- [ ] Seen in the app: a review session through a deck, with "Again" cards coming back
+- [x] Seen in the app: a review session through a deck, with "Again" cards coming back — *2026-11-28 (`w2-again.mjs`, w2 instance, Vite UI): Haiku made a 3-card "Capitals" deck from a source file in a study project; in the project's review session the first card ("What is the capital of France?") was graded Again at "3 left", the count stayed at 3, the other two were graded Good, and the France card came back last ("1 left"); Good on it ended the session with "Done for now — 4 reviews this session"*
 - [x] Seen in the app: a cheat sheet edited by hand, then revised by the model
 
 **Projects the model sets up**
@@ -341,8 +341,8 @@ Claude Code and Codex, already installed and signed in, as providers: no key, bi
 - [x] Claude Code is told to allow the bridge's tools (`--allowedTools=mcp__multizone`): the app asks for approval itself, and print mode would otherwise refuse every call
 - [x] A failure inside a stream arrives as an `{"error": …}` frame and is shown in its own words. The two "connection dropped — error decoding response body" failures in that chat were the CLI reporting an error the stream could not carry; any OpenAI-compatible server that reports errors this way benefits too
 - [x] Live test: one process across a tool call, its result and the next user turn; 2,038 of 2,805 prompt tokens cached on the continued step, 1,451 of 1,513 on the next turn (`live_claude_tool_call`)
-- [ ] Seen in the app: the same kind of long agentic chat, with `chat_usage` showing most input cached
-- [ ] A system prompt that changes between turns (memory, skills) reaches a parked Claude run only when a fresh run starts
+- [x] Seen in the app: the same kind of long agentic chat, with `chat_usage` showing most input cached — *2026-11-28 (`w2-cache.mjs`, Haiku, six tool-using turns in a project): first 76% cached (119.7k input, 90.8k cached), because every turn after one whose opening carried a recalled-memory note started a fresh CLI — the note is sent once and not stored, so the next request's user messages no longer matched the parked run. Fixed (d61e18c): user messages are compared per turn, and the last turn may lose its notes. The same six turns afterwards: 11 requests, 100.4k of 105.5k input cached (95%), every request after the first continuing the same process; the context panel shows "Input · 100.4k cached (95%)"*
+- [x] A system prompt that changes between turns (memory, skills) starts a fresh Claude run — *d61e18c: the run key carries a hash of the system prompt and the working folder, so a parked run is only continued with the prompt and folder it was started with. Seen: pinning a memory between two turns of the cached chat above started a fresh run, and Haiku quoted the newly pinned memory; recalled memories are notes, not system text, so the prompt is stable within a day and the cache figures above are with this key*
 
 ### 0.19.3 — Folders you hand a chat
 
