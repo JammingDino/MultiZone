@@ -1,0 +1,734 @@
+//! Deep research with one agent (0.22.x).
+//!
+//! One agent, a fixed budget of searches and page reads, and a cited answer at
+//! the end. It is the cheap end of research: a multi-agent panel can do the
+//! same thing faster, and that stays the user's own to set up. Nothing here
+//! orchestrates more than the one turn.
+//!
+//! A run is armed for a chat (`/research <question>` in the composer, or
+//! `POST /api/chats/:id/research`) and taken by that chat's next turn. For that
+//! turn the model is offered only `smart_search`, `smart_fetch` and
+//! `research_note`, and those calls are served here rather than by the plain
+//! tools:
+//!
+//! - **The budget is charged here.** Each search costs one; each *new* page
+//!   costs one. A page already read is never fetched again: the call gets back
+//!   the source number it was read as.
+//! - **Pages are cut down before they reach the context.** A page is reranked
+//!   against the question (or the call's own `query`) and capped at
+//!   `researchExcerptChars`. That is an extractive summary: the sentences most
+//!   relevant to what is being asked. It costs no model request, and model
+//!   requests are what a small budget is short of.
+//! - **Sources are numbered in the order they were read.** Search hits carry no
+//!   number (a snippet is a lead, not a source), so `[n]` in the answer means
+//!   page n, and the list appended under the answer is exactly the pages read.
+//!
+//! The stop rule: the run stops when the page budget is spent (there is nothing
+//! left to learn from) or when the model asks for a search the budget no longer
+//! has. Either way the next step has no tools and must answer. A model that
+//! decides it knows enough simply answers first.
+
+use crate::commands::{new_id, now_ts};
+use crate::error::{AppError, AppResult};
+use crate::llm::types::{Tool, ToolFunction};
+use serde::{Serialize, Serializer};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+pub const DEFAULT_SEARCHES: i64 = 8;
+pub const DEFAULT_FETCHES: i64 = 6;
+pub const DEFAULT_EXCERPT_CHARS: usize = 1500;
+/// A budget past this is not "a small budget" any more, and a typo of 500
+/// should not become 500 requests.
+pub const MAX_BUDGET: i64 = 50;
+
+/// The tools a research turn is limited to.
+pub const TOOLS: [&str; 3] = ["smart_search", "smart_fetch", "research_note"];
+
+fn as_json<S: Serializer>(raw: &str, s: S) -> Result<S::Ok, S::Error> {
+    serde_json::from_str::<Value>(raw).unwrap_or(Value::Array(vec![])).serialize(s)
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchRun {
+    pub id: String,
+    pub chat_id: String,
+    pub turn_id: Option<String>,
+    pub question: String,
+    /// queued | running | done | stopped
+    pub status: String,
+    pub max_searches: i64,
+    pub max_fetches: i64,
+    pub searches: i64,
+    pub fetches: i64,
+    #[serde(serialize_with = "as_json")]
+    pub queries: String,
+    /// `[{n, url, title}]`, n from 1 in reading order.
+    #[serde(serialize_with = "as_json")]
+    pub sources: String,
+    #[serde(serialize_with = "as_json")]
+    pub sub_questions: String,
+    /// `[{text, sources: [n]}]`
+    #[serde(serialize_with = "as_json")]
+    pub notes: String,
+    /// `budget` (spent, or a search past it was refused), `answered`, `ended`
+    /// (the turn stopped without an answer), `replaced` (re-armed before it ran).
+    pub stop_reason: Option<String>,
+    pub answer_message_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+const COLS: &str = "id, chat_id, turn_id, question, status, max_searches, max_fetches, searches, fetches, \
+                    queries, sources, sub_questions, notes, stop_reason, answer_message_id, created_at, updated_at";
+
+// ── Budget accounting ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub searches: i64,
+    pub fetches: i64,
+    pub max_searches: i64,
+    pub max_fetches: i64,
+}
+
+impl Budget {
+    /// Spend one search, if there is one left.
+    pub fn charge_search(&mut self) -> bool {
+        if self.searches >= self.max_searches {
+            return false;
+        }
+        self.searches += 1;
+        true
+    }
+
+    /// Spend up to `wanted` page reads; returns how many were granted.
+    pub fn charge_fetches(&mut self, wanted: usize) -> usize {
+        let granted = (self.max_fetches - self.fetches).clamp(0, wanted as i64);
+        self.fetches += granted;
+        granted as usize
+    }
+
+    /// The stop rule. Every page has been read, or the model asked for a search
+    /// the budget did not have (`refused`).
+    pub fn should_stop(&self, refused: bool) -> bool {
+        refused || self.fetches >= self.max_fetches
+    }
+
+    /// "searches 3/8 · pages 2/6", the line the strip and every result show.
+    pub fn line(&self) -> String {
+        format!(
+            "searches {}/{} · pages {}/{}",
+            self.searches, self.max_searches, self.fetches, self.max_fetches
+        )
+    }
+}
+
+impl ResearchRun {
+    pub fn budget(&self) -> Budget {
+        Budget {
+            searches: self.searches,
+            fetches: self.fetches,
+            max_searches: self.max_searches,
+            max_fetches: self.max_fetches,
+        }
+    }
+    fn list(raw: &str) -> Vec<Value> {
+        serde_json::from_str(raw).unwrap_or_default()
+    }
+}
+
+/// Same page, ignoring a fragment and a trailing slash.
+fn same_page(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).trim_end_matches('/').to_string()
+}
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+
+async fn app_settings(db: &SqlitePool) -> Value {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten();
+    raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+}
+
+/// `researchSearches`, `researchFetches`, `researchExcerptChars`, with defaults.
+pub fn defaults_from(settings: &Value) -> (i64, i64, usize) {
+    let n = |k: &str, d: i64| settings.get(k).and_then(Value::as_i64).filter(|n| *n > 0).unwrap_or(d);
+    (
+        n("researchSearches", DEFAULT_SEARCHES).min(MAX_BUDGET),
+        n("researchFetches", DEFAULT_FETCHES).min(MAX_BUDGET),
+        n("researchExcerptChars", DEFAULT_EXCERPT_CHARS as i64).clamp(300, 8000) as usize,
+    )
+}
+
+// ── Lifecycle ─────────────────────────────────────────────────────────────────
+
+pub async fn get(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
+    sqlx::query_as::<_, ResearchRun>(&format!("SELECT {COLS} FROM research_runs WHERE id = ?1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("research run {id}")))
+}
+
+/// A chat's runs, newest first.
+pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<ResearchRun>> {
+    Ok(sqlx::query_as::<_, ResearchRun>(&format!(
+        "SELECT {COLS} FROM research_runs WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC"
+    ))
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// The run this chat's turn is working on, if any.
+pub async fn running(db: &SqlitePool, chat_id: &str) -> Option<ResearchRun> {
+    sqlx::query_as::<_, ResearchRun>(&format!(
+        "SELECT {COLS} FROM research_runs WHERE chat_id = ?1 AND status = 'running' ORDER BY created_at DESC LIMIT 1"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Arm a run for the chat's next turn. Budgets left out come from settings.
+pub async fn start(
+    db: &SqlitePool,
+    chat_id: &str,
+    question: &str,
+    max_searches: Option<i64>,
+    max_fetches: Option<i64>,
+) -> AppResult<ResearchRun> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(AppError::Invalid("a research run needs a question".into()));
+    }
+    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("chat {chat_id}")));
+    }
+    if crate::study::study_project_for_chat(db, chat_id).await.is_some() {
+        return Err(AppError::Invalid("a study project answers from its own sources, so it cannot research the web".into()));
+    }
+    if running(db, chat_id).await.is_some() {
+        return Err(AppError::Invalid("this chat is already researching; wait for it to answer or stop it".into()));
+    }
+    let (ds, df, _) = defaults_from(&app_settings(db).await);
+    let budget = |v: Option<i64>, d: i64, what: &str| -> AppResult<i64> {
+        match v {
+            None => Ok(d),
+            Some(n) if (1..=MAX_BUDGET).contains(&n) => Ok(n),
+            Some(n) => Err(AppError::Invalid(format!("{what} must be 1-{MAX_BUDGET}, not {n}"))),
+        }
+    };
+    let (ms, mf) = (budget(max_searches, ds, "searches")?, budget(max_fetches, df, "fetches")?);
+    let now = now_ts();
+    // Armed twice before a turn took it: the newer question wins.
+    sqlx::query("UPDATE research_runs SET status = 'stopped', stop_reason = 'replaced', updated_at = ?2 WHERE chat_id = ?1 AND status = 'queued'")
+        .bind(chat_id)
+        .bind(now)
+        .execute(db)
+        .await?;
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+    )
+    .bind(&id)
+    .bind(chat_id)
+    .bind(question)
+    .bind(ms)
+    .bind(mf)
+    .bind(now)
+    .execute(db)
+    .await?;
+    get(db, &id).await
+}
+
+/// The turn about to run takes the chat's armed run, if it has one.
+pub async fn begin(db: &SqlitePool, chat_id: &str, turn_id: &str) -> Option<ResearchRun> {
+    let id: Option<String> = sqlx::query_scalar(
+        "UPDATE research_runs SET status = 'running', turn_id = ?2, updated_at = ?3
+         WHERE id = (SELECT id FROM research_runs WHERE chat_id = ?1 AND status = 'queued' ORDER BY created_at DESC LIMIT 1)
+         RETURNING id",
+    )
+    .bind(chat_id)
+    .bind(turn_id)
+    .bind(now_ts())
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    get(db, &id?).await.ok()
+}
+
+/// A turn ended without answering (stopped, failed): its run ends with it.
+pub async fn end_turn(db: &SqlitePool, turn_id: &str) -> Option<ResearchRun> {
+    let id: Option<String> = sqlx::query_scalar(
+        "UPDATE research_runs SET status = 'stopped', stop_reason = COALESCE(stop_reason, 'ended'), updated_at = ?2
+         WHERE turn_id = ?1 AND status = 'running' RETURNING id",
+    )
+    .bind(turn_id)
+    .bind(now_ts())
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    get(db, &id?).await.ok()
+}
+
+/// The user (or an agent) stops a run. A queued one never starts; a running
+/// one has its budget closed, so the turn's next step writes the answer.
+pub async fn stop(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
+    let run = get(db, id).await?;
+    match run.status.as_str() {
+        "queued" => {
+            sqlx::query("UPDATE research_runs SET status = 'stopped', stop_reason = 'cancelled', updated_at = ?2 WHERE id = ?1")
+                .bind(id)
+                .bind(now_ts())
+                .execute(db)
+                .await?;
+        }
+        "running" => set_stop(db, id, "budget").await?,
+        _ => {}
+    }
+    get(db, id).await
+}
+
+async fn set_stop(db: &SqlitePool, id: &str, reason: &str) -> AppResult<()> {
+    sqlx::query("UPDATE research_runs SET stop_reason = ?2, updated_at = ?3 WHERE id = ?1 AND stop_reason IS NULL")
+        .bind(id)
+        .bind(reason)
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+// ── The turn ──────────────────────────────────────────────────────────────────
+
+/// A research turn's tools: search, read, and the notebook. Replaces whatever
+/// the zone offers, so the budget is the only way to the web and nothing else
+/// spends steps.
+pub fn apply(tools: &mut Vec<Tool>) {
+    tools.clear();
+    tools.push(crate::tools::smart_search::definition());
+    tools.push(crate::tools::smart_fetch::definition());
+    tools.push(note_definition());
+}
+
+fn note_definition() -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: ToolFunction {
+            name: "research_note".into(),
+            description: "Your research notebook. First call it with `sub_questions`: the 2-5 things the \
+                answer depends on. After reading a page, call it with a `note` of what the page \
+                establishes and the `sources` (page numbers) it came from. Notes cost nothing from \
+                the budget and are what you write the answer from."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "sub_questions": { "type": "array", "items": { "type": "string" }, "description": "Replaces the plan." },
+                    "note": { "type": "string", "description": "One finding, in your own words." },
+                    "sources": { "type": "array", "items": { "type": "integer" }, "description": "The page numbers the note rests on." }
+                }
+            }),
+        },
+    }
+}
+
+/// The instructions a research turn starts with.
+pub fn brief(run: &ResearchRun) -> String {
+    format!(
+        "This is a research run on the question in the user's message, on a fixed budget: {s} \
+         searches and {f} page reads.\n\nWork like this:\n\
+         1. Call research_note with the sub_questions the answer depends on.\n\
+         2. For each, smart_search, then smart_fetch the one or two most promising pages. Each page \
+         you read is one of your {f}; a page already read is never read again. Search snippets are \
+         leads, not sources: read a page before you rely on it.\n\
+         3. After each page, research_note what it establishes, with its page number.\n\
+         4. Stop as soon as your notes answer the question, or when the budget runs out, and write \
+         the answer. Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
+         list of the pages you read is added under your answer for you, so do not write one.",
+        s = run.max_searches,
+        f = run.max_fetches,
+    )
+}
+
+/// Serve a research turn's call. `None` when the chat has no running run or
+/// the tool is not one of its three: the plain tool then runs as usual.
+pub async fn handle(db: &SqlitePool, chat_id: &str, name: &str, args: &Value) -> Option<(String, ResearchRun)> {
+    if !TOOLS.contains(&name) {
+        return None;
+    }
+    let run = running(db, chat_id).await?;
+    let out = match name {
+        "smart_search" => search(db, &run, args).await,
+        "smart_fetch" => fetch(db, &run, args).await,
+        _ => note(db, &run, args).await,
+    };
+    let out = out.unwrap_or_else(|e| json!({ "error": e.to_string() }).to_string());
+    let run = get(db, &run.id).await.unwrap_or(run);
+    Some((out, run))
+}
+
+async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+    let mut b = run.budget();
+    if !b.charge_search() {
+        set_stop(db, &run.id, "budget").await?;
+        return Ok(json!({
+            "error": format!("The search budget is used up ({}). Read pages you have already found, or write the answer.", b.line())
+        })
+        .to_string());
+    }
+    let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let raw = crate::tools::smart_search::run(args).await?;
+    let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    let read: Vec<Value> = ResearchRun::list(&run.sources);
+    let hits: Vec<Value> = v
+        .get("results")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|r| {
+                    let url = r.get("url").and_then(Value::as_str).unwrap_or("");
+                    let mut hit = json!({ "title": r["title"], "url": url, "snippet": r["snippet"] });
+                    if let Some(s) = read.iter().find(|s| same_page(s["url"].as_str().unwrap_or("")) == same_page(url)) {
+                        hit["read_as"] = s["n"].clone();
+                    }
+                    hit
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut queries = ResearchRun::list(&run.queries);
+    queries.push(json!(query));
+    sqlx::query("UPDATE research_runs SET searches = ?2, queries = ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(&run.id)
+        .bind(b.searches)
+        .bind(Value::Array(queries).to_string())
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    // `hits`, not `results`: these carry no citation number, and the window's
+    // citation list reads `results`.
+    let mut out = json!({ "query": query, "hits": hits, "budget": b.line() });
+    if let Some(e) = v.get("error") {
+        out["error"] = e.clone();
+    }
+    Ok(out.to_string())
+}
+
+async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+    let mut urls: Vec<String> = args
+        .get("urls")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect())
+        .unwrap_or_default();
+    if urls.is_empty() {
+        urls.extend(args.get("url").and_then(Value::as_str).map(|s| s.trim().to_string()));
+    }
+    urls.retain(|u| u.starts_with("http://") || u.starts_with("https://"));
+    if urls.is_empty() {
+        return Ok(json!({ "error": "No valid URL supplied. Pass `urls` (array) or `url` (string) with absolute http(s) links." }).to_string());
+    }
+    let mut sources = ResearchRun::list(&run.sources);
+    let mut results: Vec<Value> = Vec::new();
+    let mut fresh: Vec<String> = Vec::new();
+    for u in urls {
+        if let Some(s) = sources.iter().find(|s| same_page(s["url"].as_str().unwrap_or("")) == same_page(&u)) {
+            results.push(json!({ "url": u, "already_read_as": s["n"], "note": "Already read: cite it by that number. Not fetched again, not charged." }));
+        } else if !fresh.iter().any(|f| same_page(f) == same_page(&u)) {
+            fresh.push(u);
+        }
+    }
+    let mut b = run.budget();
+    let granted = b.charge_fetches(fresh.len());
+    for u in fresh.split_off(granted) {
+        results.push(json!({ "url": u, "skipped": "The page budget is used up." }));
+    }
+    let (_, _, cap) = defaults_from(&app_settings(db).await);
+    let cap = args.get("max_chars").and_then(Value::as_u64).map(|n| (n as usize).clamp(300, cap)).unwrap_or(cap);
+    let focus = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&run.question)
+        .to_string();
+    let pages = futures_util::future::join_all(
+        fresh.iter().map(|u| crate::tools::web_util::fetch_and_render(u, Some(&focus), cap, false, false)),
+    )
+    .await;
+    for (u, page) in fresh.into_iter().zip(pages) {
+        match page {
+            Ok(p) => {
+                let n = sources.len() + 1;
+                let title = if p.title.trim().is_empty() { u.clone() } else { p.title.clone() };
+                sources.push(json!({ "n": n, "url": u, "title": title }));
+                results.push(json!({ "ref": n, "url": u, "title": title, "excerpt": p.content, "truncated": p.truncated }));
+            }
+            Err(e) => results.push(json!({ "url": u, "error": e })),
+        }
+    }
+    sqlx::query("UPDATE research_runs SET fetches = ?2, sources = ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(&run.id)
+        .bind(b.fetches)
+        .bind(Value::Array(sources).to_string())
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    if b.should_stop(false) {
+        set_stop(db, &run.id, "budget").await?;
+    }
+    Ok(json!({
+        "results": results,
+        "budget": b.line(),
+        "citation_instructions": "Each page read has a `ref` number for good: cite a claim it supports with that number in square brackets, e.g. [2]."
+    })
+    .to_string())
+}
+
+async fn note(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+    let mut subs = ResearchRun::list(&run.sub_questions);
+    let mut notes = ResearchRun::list(&run.notes);
+    if let Some(list) = args.get("sub_questions").and_then(Value::as_array) {
+        subs = list.iter().filter(|q| q.as_str().is_some_and(|s| !s.trim().is_empty())).cloned().collect();
+    }
+    if let Some(text) = args.get("note").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        let read = ResearchRun::list(&run.sources).len() as i64;
+        let cited: Vec<i64> = args
+            .get("sources")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_i64).filter(|n| (1..=read).contains(n)).collect())
+            .unwrap_or_default();
+        notes.push(json!({ "text": text.trim(), "sources": cited }));
+    }
+    sqlx::query("UPDATE research_runs SET sub_questions = ?2, notes = ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(&run.id)
+        .bind(Value::Array(subs.clone()).to_string())
+        .bind(Value::Array(notes.clone()).to_string())
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    Ok(json!({ "ok": true, "sub_questions": subs.len(), "notes": notes.len(), "budget": run.budget().line() }).to_string())
+}
+
+/// After a step: when the budget is spent, the note that turns the next step
+/// into the answer. The caller withholds the tools.
+pub async fn after_step(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let run = running(db, chat_id).await?;
+    (run.stop_reason.as_deref() == Some("budget")).then(|| {
+        format!(
+            "The research budget is spent ({}). Write the answer now from your notes, citing pages by their [n].",
+            run.budget().line()
+        )
+    })
+}
+
+/// The run's answer has been written: close the run and return the source
+/// list to put under it, numbered as the pages were read.
+pub async fn answer(db: &SqlitePool, chat_id: &str, message_id: &str) -> Option<(String, ResearchRun)> {
+    let run = running(db, chat_id).await?;
+    sqlx::query(
+        "UPDATE research_runs SET status = 'done', stop_reason = COALESCE(stop_reason, 'answered'),
+         answer_message_id = ?2, updated_at = ?3 WHERE id = ?1",
+    )
+    .bind(&run.id)
+    .bind(message_id)
+    .bind(now_ts())
+    .execute(db)
+    .await
+    .ok()?;
+    let list = source_list(&ResearchRun::list(&run.sources));
+    Some((list, get(db, &run.id).await.ok()?))
+}
+
+/// The block appended to the answer.
+pub fn source_list(sources: &[Value]) -> String {
+    if sources.is_empty() {
+        return "\n\n*No pages were read, so nothing above is cited.*".into();
+    }
+    let lines: Vec<String> = sources
+        .iter()
+        .map(|s| {
+            let title = s["title"].as_str().unwrap_or("").replace(['[', ']'], "");
+            format!("- [{}] [{}]({})", s["n"], title, s["url"].as_str().unwrap_or(""))
+        })
+        .collect();
+    format!("\n\n**Sources**\n\n{}", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 't', 0, 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    fn budget(s: i64, f: i64) -> Budget {
+        Budget { searches: 0, fetches: 0, max_searches: s, max_fetches: f }
+    }
+
+    #[test]
+    fn searches_are_charged_one_each_until_the_budget_is_used() {
+        let mut b = budget(2, 5);
+        assert!(b.charge_search());
+        assert!(b.charge_search());
+        assert!(!b.charge_search(), "a third search is refused");
+        assert_eq!(b.searches, 2, "and is not charged");
+        assert_eq!(b.line(), "searches 2/2 · pages 0/5");
+    }
+
+    #[test]
+    fn page_reads_are_granted_up_to_what_is_left() {
+        let mut b = budget(5, 3);
+        assert_eq!(b.charge_fetches(2), 2);
+        assert_eq!(b.charge_fetches(4), 1, "only one page was left");
+        assert_eq!(b.charge_fetches(1), 0);
+        assert_eq!(b.fetches, 3);
+    }
+
+    #[test]
+    fn the_run_stops_when_the_pages_are_read_or_a_search_is_refused() {
+        let mut b = budget(1, 2);
+        assert!(!b.should_stop(false));
+        b.charge_search();
+        // Out of searches but with pages left: found pages can still be read.
+        assert!(!b.should_stop(false));
+        assert!(b.should_stop(true), "asking for one more search ends it");
+        b.charge_fetches(2);
+        assert!(b.should_stop(false), "every page read ends it");
+    }
+
+    #[test]
+    fn budgets_come_from_settings_and_are_capped() {
+        assert_eq!(defaults_from(&Value::Null), (DEFAULT_SEARCHES, DEFAULT_FETCHES, DEFAULT_EXCERPT_CHARS));
+        assert_eq!(
+            defaults_from(&json!({ "researchSearches": 500, "researchFetches": 3, "researchExcerptChars": 50 })),
+            (MAX_BUDGET, 3, 300)
+        );
+    }
+
+    #[test]
+    fn the_source_list_numbers_pages_as_they_were_read() {
+        let list = source_list(&[
+            json!({ "n": 1, "url": "https://a.example/x", "title": "A [draft]" }),
+            json!({ "n": 2, "url": "https://b.example/", "title": "B" }),
+        ]);
+        assert_eq!(list, "\n\n**Sources**\n\n- [1] [A draft](https://a.example/x)\n- [2] [B](https://b.example/)");
+        assert_eq!(same_page("https://b.example/#top"), same_page("https://b.example"));
+    }
+
+    #[tokio::test]
+    async fn a_run_is_armed_taken_by_the_next_turn_and_closed_by_its_answer() {
+        let db = pool().await;
+        assert!(start(&db, "c1", "  ", None, None).await.is_err());
+        assert!(start(&db, "c1", "q", Some(0), None).await.is_err());
+        let first = start(&db, "c1", "old question", None, None).await.unwrap();
+        let run = start(&db, "c1", "Why is the sky blue?", Some(3), Some(2)).await.unwrap();
+        assert_eq!(get(&db, &first.id).await.unwrap().stop_reason.as_deref(), Some("replaced"));
+        assert_eq!((run.status.as_str(), run.max_searches, run.max_fetches), ("queued", 3, 2));
+
+        let taken = begin(&db, "c1", "t1").await.unwrap();
+        assert_eq!((taken.id.as_str(), taken.status.as_str()), (run.id.as_str(), "running"));
+        assert!(begin(&db, "c1", "t2").await.is_none(), "a later turn has nothing to take");
+        assert!(start(&db, "c1", "another", None, None).await.is_err(), "one run at a time");
+
+        // Notes and the plan cost nothing.
+        let (out, r) = handle(&db, "c1", "research_note", &json!({ "sub_questions": ["a", "b"] })).await.unwrap();
+        assert!(out.contains("\"sub_questions\":2"));
+        assert_eq!(r.budget().line(), "searches 0/3 · pages 0/2");
+        // A tool outside the three is left to the plain dispatcher.
+        assert!(handle(&db, "c1", "read", &json!({})).await.is_none());
+        assert!(after_step(&db, "c1").await.is_none());
+
+        // A stop request closes the budget: the next step answers.
+        stop(&db, &run.id).await.unwrap();
+        assert!(after_step(&db, "c1").await.unwrap().contains("spent"));
+        let (list, done) = answer(&db, "c1", "m1").await.unwrap();
+        assert!(list.contains("No pages were read"));
+        assert_eq!((done.status.as_str(), done.stop_reason.as_deref(), done.answer_message_id.as_deref()), ("done", Some("budget"), Some("m1")));
+        assert!(end_turn(&db, "t1").await.is_none(), "an answered run is not stopped again");
+    }
+
+    /// A local site: `/p/<name>` is a page titled <name> with a long body.
+    async fn site() -> String {
+        use axum::{extract::Path, response::Html, routing::get, Router};
+        let app = Router::new().route(
+            "/p/:name",
+            get(|Path(name): Path<String>| async move {
+                let body = format!("<p>{name} says the sky scatters blue light.</p>").repeat(200);
+                Html(format!("<html><head><title>{name}</title></head><body><article>{body}</article></body></html>"))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn pages_are_read_once_numbered_in_order_capped_and_charged() {
+        let db = pool().await;
+        let base = site().await;
+        let run = start(&db, "c1", "Why is the sky blue?", Some(4), Some(3)).await.unwrap();
+        begin(&db, "c1", "t1").await.unwrap();
+
+        let (out, r) = handle(&db, "c1", "smart_fetch", &json!({ "urls": [format!("{base}/p/alpha"), format!("{base}/p/beta")] })).await.unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["results"][0]["ref"], 1);
+        assert_eq!(v["results"][1]["ref"], 2);
+        assert_eq!(v["results"][0]["title"], "alpha");
+        assert!(v["results"][0]["excerpt"].as_str().unwrap().len() <= DEFAULT_EXCERPT_CHARS + 50, "the page is cut to the excerpt cap");
+        assert_eq!(r.budget().line(), "searches 0/4 · pages 2/3");
+
+        // The same page again (a trailing slash and a fragment are the same
+        // page) is not fetched or charged; a new one takes the last read, and
+        // the one after it is skipped.
+        let (out, r) = handle(&db, "c1", "smart_fetch", &json!({ "urls": [
+            format!("{base}/p/alpha/#x"), format!("{base}/p/gamma"), format!("{base}/p/delta")
+        ] })).await.unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["results"][0]["already_read_as"], 1);
+        assert!(v["results"][1]["skipped"].is_string(), "{out}");
+        assert_eq!(v["results"][2]["ref"], 3);
+        assert_eq!(r.fetches, 3);
+        assert_eq!(r.stop_reason.as_deref(), Some("budget"), "every page read: the run stops");
+        assert!(after_step(&db, "c1").await.is_some());
+
+        let (list, _) = answer(&db, "c1", "m1").await.unwrap();
+        assert!(list.contains(&format!("- [1] [alpha]({base}/p/alpha)")), "{list}");
+        assert!(list.contains(&format!("- [3] [gamma]({base}/p/gamma)")), "{list}");
+        assert!(!list.contains("delta"));
+        assert_eq!(get(&db, &run.id).await.unwrap().status, "done");
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_ends_without_answering_stops_its_run() {
+        let db = pool().await;
+        start(&db, "c1", "q", None, None).await.unwrap();
+        begin(&db, "c1", "t1").await.unwrap();
+        let r = end_turn(&db, "t1").await.unwrap();
+        assert_eq!((r.status.as_str(), r.stop_reason.as_deref()), ("stopped", Some("ended")));
+        assert!(running(&db, "c1").await.is_none());
+    }
+}

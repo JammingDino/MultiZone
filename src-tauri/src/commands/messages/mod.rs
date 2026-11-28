@@ -305,6 +305,9 @@ pub enum StreamPayload<'a> {
     /// The finished turn's changed files were recorded (0.22.1) — sent after
     /// `Done`, so the window re-reads them rather than racing the diff.
     FilesChanged { count: usize },
+    /// A research run moved (0.22.x): taken by the turn, charged, noted,
+    /// answered or stopped. The whole run travels, so the strip needs no fetch.
+    Research { run: &'a crate::research::ResearchRun },
     Error { message: String },
 }
 
@@ -2044,10 +2047,20 @@ async fn run_participant_turn(
 ) -> AppResult<()> {
     let turn_id = new_id();
     let persp = participant.persp_zone_id.clone();
+    // An armed research run (0.22.x) belongs to the chat's own answer, never a
+    // perspective's.
+    if persp.is_none() {
+        if let Some(run) = crate::research::begin(&ctx.db, chat_id, &turn_id).await {
+            sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
+        }
+    }
     let result =
         run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
     // Every ending, a stop or an error included, gets its changed files (0.22.1).
     // After `Done`, so the window is told separately to re-read them.
+    if let Some(run) = crate::research::end_turn(&ctx.db, &turn_id).await {
+        sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
+    }
     let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
     if !changed.is_empty() {
         sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });
@@ -2175,6 +2188,10 @@ async fn run_participant_turn_inner(
     // model can move the chat in or out of it mid-turn.
     let (mut tools, mut planning) =
         turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
+    // This turn is a research run (0.22.x); `turn_toolset` has already cut
+    // the tools down to the run's three.
+    let research_run = if persp.is_none() { crate::research::running(&ctx.db, chat_id).await } else { None };
+    let researching = research_run.is_some();
     // Per-zone MCP tool danger levels, refreshed on zone switch, consulted by the
     // approval gate alongside built-in `tool_safety_by_name`.
     let mut mcp_danger = {
@@ -2223,6 +2240,9 @@ async fn run_participant_turn_inner(
 
     if let Some(note) = consult_note {
         push_system_note(&mut api_messages, note);
+    }
+    if let Some(run) = &research_run {
+        push_system_note(&mut api_messages, crate::research::brief(run));
     }
 
     // "Plan this out first" should reach the tool without the user having to
@@ -2816,6 +2836,22 @@ async fn run_participant_turn_inner(
             cancelled_turn = true;
         }
 
+        // A research run's answer gets the pages it read listed under it, as
+        // they were numbered (0.22.x): the list matches the run, whatever the
+        // model would have written.
+        if researching
+            && stall == Stall::None
+            && agg.tool_calls.is_empty()
+            && !agg.cancelled
+            && agg.error.is_none()
+            && !agg.content.trim().is_empty()
+        {
+            if let Some((list, run)) = crate::research::answer(&ctx.db, chat_id, &assistant_msg_id).await {
+                agg.content.push_str(&list);
+                sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
+            }
+        }
+
         // Persist whatever the model produced before cancellation.
         let assistant_content_json = if agg.content.is_empty() {
             "[]".to_string()
@@ -3352,6 +3388,19 @@ async fn run_participant_turn_inner(
                 if may_write {
                     crate::turn_changes::before_tool(&turn_id).await;
                 }
+                // A research run's search, reads and notes are served by the run
+                // (0.22.x): charged to its budget, numbered as sources by it, so
+                // they skip the turn-wide renumbering below.
+                let served = if researching {
+                    let args: Value = serde_json::from_str(&call_arguments).unwrap_or(Value::Null);
+                    crate::research::handle(&ctx.db, chat_id, &tc.function.name, &args).await
+                } else {
+                    None
+                };
+                if let Some((out, run)) = served {
+                    sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
+                    out
+                } else {
                 let out = tools::dispatch(
                     &tc.function.name,
                     &call_arguments,
@@ -3375,6 +3424,7 @@ async fn run_participant_turn_inner(
                 // Continue this turn's citation numbering. A no-op for every
                 // tool that doesn't return refs.
                 tools::citations::renumber_refs(out, &mut next_citation_ref)
+                }
             } else {
                 serde_json::json!({
                     "error": "Tool execution denied by user.",
@@ -3662,6 +3712,14 @@ async fn run_participant_turn_inner(
 
         if asked_user || filed_plan {
             break;
+        }
+
+        // A research run whose budget is spent answers next step, tools withheld.
+        if researching {
+            if let Some(note) = crate::research::after_step(&ctx.db, chat_id).await {
+                push_system_note(&mut api_messages, note);
+                stop_after_step = true;
+            }
         }
 
         // "Finish this step, then stop" (0.12.1). Honoured here, at the step

@@ -68,6 +68,8 @@ mod search;
 mod chat_lock;
 #[cfg(desktop)]
 mod study;
+// Deep research with one agent (0.22.x): a search budget and a cited answer.
+mod research;
 #[cfg(desktop)]
 mod review;
 #[cfg(desktop)]
@@ -509,6 +511,9 @@ pub fn run() {
             commands::quick::quick_window,
             commands::quick::quick_chat,
             commands::quick::quick_open_in_main,
+            commands::research::start_research,
+            commands::research::list_research,
+            commands::research::stop_research,
             commands::tool_usage::get_tool_usage,
             commands::tool_usage::reset_tool_usage,
             commands::checkpoints::list_checkpoints,

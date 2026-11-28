@@ -32,6 +32,7 @@ import type {
   RemoteStatus,
   Checkpoint,
   QuickStatus,
+  ResearchRun,
   TurnChangeSet,
   FileDiff,
   CheckpointUsage,
@@ -922,6 +923,15 @@ export const getAttachmentImages = (attachmentId: string) =>
   invoke<string[]>("get_attachment_images", { attachmentId });
 
 // Events
+/**
+ * Deep research (0.22.x): arm a run for the chat's next message. The window
+ * sends the question itself, so `send` is false here; the API's default starts
+ * the turn.
+ */
+export const startResearch = (chatId: string, question: string, budget: { searches?: number; fetches?: number } = {}) =>
+  invoke<ResearchRun>("start_research", { chatId, question, ...budget, send: false });
+export const listResearch = (chatId: string) => invoke<ResearchRun[]>("list_research", { chatId });
+export const stopResearch = (id: string) => invoke<ResearchRun>("stop_research", { id });
 /** The quick assistant (0.22.2): settings, whether its shortcut is held, and its window. */
 export const quickStatus = () => invoke<QuickStatus>("quick_status");
 export const quickWindow = (action: "show" | "hide" | "toggle") => invoke<QuickStatus>("quick_window", { action });

@@ -240,6 +240,8 @@ test("script= steps through one round per assistant reply, and repeats or finish
   assert.equal(once(1).text, "script finished");
   assert.equal(scriptStep({ messages: [{ role: "user", content: script }] }), null, "no tools offered: not scripted");
   assert.match(scriptStep({ messages: [{ role: "user", content: script }, round, result] }).text, /tools withdrawn/, "tools taken away mid-script");
+  const withFinal = 'script=[{"tool":"read_file","args":{}},{"final":"the answer [1]"}]';
+  assert.equal(scriptStep({ messages: [{ role: "user", content: withFinal }, round, result] }).text, "the answer [1]", "a final step answers once the tools are gone");
   assert.equal(scriptStep({ tools, messages: [{ role: "user", content: "tokens=5" }] }), null);
   assert.match(scriptStep({ tools, messages: [{ role: "user", content: "script=[nope]" }] }).text, /not valid JSON/);
 });
@@ -286,5 +288,16 @@ test("rawArgs is streamed verbatim, so a malformed call can be scripted", async 
     const frames = (await res.text()).split("\n\n").filter((f) => f.startsWith("data: {")).map((f) => JSON.parse(f.slice(6)));
     const args = frames.flatMap((f) => f.choices.flatMap((c) => c.delta?.tool_calls ?? [])).map((t) => t.function?.arguments ?? "").join("");
     assert.equal(args, "{'path': 'a.txt',}");
+  });
+});
+
+test("the stand-in web: /search answers hits on this server, /page/<name> a titled page", async () => {
+  await withServer(async (base) => {
+    const origin = base.replace(/\/v1$/, "");
+    const hits = await (await fetch(`${origin}/search?q=Why%20blue`)).json();
+    assert.equal(hits.results.length, 3);
+    assert.equal(hits.results[0].url, `${origin}/page/why-blue-1`);
+    const page = await (await fetch(hits.results[0].url)).text();
+    assert.match(page, /<title>why-blue-1<\/title>/);
   });
 });

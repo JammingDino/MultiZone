@@ -31,6 +31,7 @@ pub mod study;
 pub mod remote;
 pub mod layout;
 pub mod quick;
+pub mod research;
 
 pub fn now_ts() -> i64 {
     chrono::Utc::now().timestamp_millis()
