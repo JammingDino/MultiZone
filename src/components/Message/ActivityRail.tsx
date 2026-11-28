@@ -27,7 +27,7 @@ export function ActivityRail({
   chatId: string;
 }) {
   const [open, setOpen] = useState(false);
-  const { current, errors, warnings, toolCount, active, visualSteps } = useMemo(
+  const { current, errors, warnings, unanswered, toolCount, active, visualSteps } = useMemo(
     () => summarizeRun(steps),
     [steps],
   );
@@ -54,7 +54,9 @@ export function ActivityRail({
   const issueText =
     errors > 0
       ? `${errors}/${steps.length} steps failed`
-      : `${warnings}/${steps.length} steps needed setup`;
+      : unanswered.length > 0
+        ? `${unanswered[0]} waited for approval and didn't run`
+        : `${warnings}/${steps.length} steps needed setup`;
 
   const icon = active ? (
     <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />

@@ -390,11 +390,14 @@ pub struct PendingApprovalView {
 pub struct ApprovalAnswer {
     pub approved: bool,
     pub hunks: Option<Vec<usize>>,
+    /// Nobody answered within APPROVAL_TIMEOUT_SECS: not run, and not the
+    /// user's "no" either, so the chat and the model are told which.
+    pub unanswered: bool,
 }
 
 impl ApprovalAnswer {
     fn denied() -> Self {
-        Self { approved: false, hunks: None }
+        Self { approved: false, hunks: None, unanswered: false }
     }
 }
 
@@ -621,7 +624,7 @@ pub async fn respond_tool_approval(
     let key = approval_key(&chat_id, zone_id.as_deref());
     let mut map = state.tool_approvals.lock().await;
     if let Some(pending) = map.remove(&key) {
-        let _ = pending.responder.send(ApprovalAnswer { approved, hunks });
+        let _ = pending.responder.send(ApprovalAnswer { approved, hunks, unanswered: false });
     }
     Ok(())
 }
@@ -3359,18 +3362,20 @@ async fn run_participant_turn_inner(
                     diff,
                 });
 
-                let result = tokio::time::timeout(
+                let result = match tokio::time::timeout(
                     tokio::time::Duration::from_secs(APPROVAL_TIMEOUT_SECS),
                     rx,
                 )
                 .await
-                .unwrap_or(Ok(ApprovalAnswer::denied()))
-                .unwrap_or(ApprovalAnswer::denied());
+                {
+                    Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
+                    Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
+                };
 
                 ctx.tool_approvals.lock().await.remove(&approval_key);
                 result
             } else {
-                ApprovalAnswer { approved: true, hunks: None }
+                ApprovalAnswer { approved: true, hunks: None, unanswered: false }
             };
             let approved = answer.approved;
 
@@ -3444,6 +3449,20 @@ async fn run_participant_turn_inner(
                 // tool that doesn't return refs.
                 tools::citations::renumber_refs(out, &mut next_citation_ref)
                 }
+            } else if answer.unanswered {
+                // Asking again only waits another five minutes for nobody (seen:
+                // enter_plan_mode asked twice, ten minutes, no plan).
+                serde_json::json!({
+                    "error": format!(
+                        "Nobody answered the approval for `{}` within {} minutes, so it did not run. \
+                         Do not call it again this turn: say in one line that it waited for approval, \
+                         and stop.",
+                        tc.function.name,
+                        APPROVAL_TIMEOUT_SECS / 60
+                    ),
+                    "error_kind": "unanswered"
+                })
+                .to_string()
             } else {
                 serde_json::json!({
                     "error": "Tool execution denied by user.",
@@ -3482,7 +3501,9 @@ async fn run_participant_turn_inner(
                 } else {
                     "tool_call"
                 },
-                if !approved {
+                if answer.unanswered {
+                    format!("No answer to `{}` in {} minutes, so it did not run", tc.function.name, APPROVAL_TIMEOUT_SECS / 60)
+                } else if !approved {
                     format!("You declined `{}`", tc.function.name)
                 } else if failed {
                     format!("`{}` failed", tc.function.name)

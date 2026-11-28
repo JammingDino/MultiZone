@@ -168,6 +168,7 @@ export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   // A declined approval (0.22.0) is a warning of its own, not a failure.
   const isSetupIssue =
     errorKind === "denied" ||
+    errorKind === "unanswered" ||
     errorKind === "environment" ||
     errorKind === "configuration" ||
     errorKind === "timeout";
@@ -241,6 +242,8 @@ export interface RunSummary {
   errors: number;
   /** Steps that hit a host/setup problem. */
   warnings: number;
+  /** Tools whose approval nobody answered in time, so they never ran. */
+  unanswered: string[];
   /**
    * Tool steps in the run, successful or not. Only used to decide whether
    * *everything* failed (which is what turns the rail red) — the count the rail
@@ -257,6 +260,7 @@ export interface RunSummary {
 export function summarizeRun(steps: Step[]): RunSummary {
   let errors = 0;
   let warnings = 0;
+  const unanswered: string[] = [];
   let toolCount = 0;
   let active = false;
   let current: Step = steps[steps.length - 1];
@@ -274,6 +278,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
     const a = analyzeToolStep(step);
     if (a.status === "error") errors++;
     else if (a.status === "warning") warnings++;
+    if (a.errorKind === "unanswered") unanswered.push(a.name);
     if (a.status === "pending" || a.status === "running") {
       active = true;
       current = step;
@@ -295,5 +300,5 @@ export function summarizeRun(steps: Step[]): RunSummary {
           (s, i) => s.toolCall.function.name !== "update_plan" || i === lastPlanIdx,
         );
 
-  return { current, errors, warnings, toolCount, active, visualSteps: deduped };
+  return { current, errors, warnings, unanswered, toolCount, active, visualSteps: deduped };
 }
