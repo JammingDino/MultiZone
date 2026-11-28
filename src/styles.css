@@ -725,7 +725,11 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 [data-reveal] .mz-tok {
   animation-duration: var(--mz-tok-ms, 250ms);
   animation-timing-function: ease-out;
-  animation-fill-mode: both;
+  /* Not `both`: the base style is already each animation's end state, and a
+     finished animation that fills forwards stays live, so a long paragraph's
+     thousands of spans weighed on every style pass (worst frame 150 → 66 ms
+     with the CPU slowed 4×). */
+  animation-fill-mode: backwards;
 }
 [data-reveal="fade"] .mz-tok { animation-name: mz-tok-fade; }
 /* `top` rather than a transform: it moves an inline span without making it a
