@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap } from "lucide-react";
+import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -77,6 +77,8 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
   const collapsedBranches = usePersistentSet("collapsedBranches");
   const moveRef = useRef<HTMLDivElement>(null);
   const openReplay = useApp((s) => s.openReplay);
+  const openZoneEditor = useApp((s) => s.openZoneEditor);
+  const triggerNewChat = useApp((s) => s.triggerNewChat);
   const setActiveChat = useApp((s) => s.setActiveChat);
   const clickReplaces = useApp((s) => s.appSettings.chatClickOpens === "replace");
   // Set when a press became a drag into the tiles, so the click it ends in
@@ -303,6 +305,10 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
 
   const menuLockRoot = menu ? lockRoot(allChats, menu.chatId) : null;
   const menuLockedNow = menuLockRoot !== null && !unlockedLocks.includes(menuLockRoot);
+  // The zone the chat runs in (a sub-agent's, else the one that started it): its
+  // editor, and a new chat in it (over the API: POST /api/chats {zoneId}).
+  const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
+  const menuZone = menuChat ? zones.find((z) => z.id === (menuChat.zoneId ?? menuChat.initiatedByZoneId)) : undefined;
 
   const shown = limit && !showAll && roots.length > limit + 1 ? roots.slice(0, limit) : roots;
   const hidden = roots.length - shown.length;
@@ -348,6 +354,20 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
               icon: <Columns2 size={14} />,
               onClick: () => { const id = menu.chatId; setMenu(null); void setActiveChat(id, "right"); },
             },
+            ...(menuZone
+              ? [
+                  {
+                    label: `New chat in ${menuZone.name}`,
+                    icon: <MessageSquarePlus size={14} />,
+                    onClick: () => { setMenu(null); triggerNewChat(menuChat?.projectId ?? null, { zoneId: menuZone.id }); void setActiveChat(null); },
+                  },
+                  {
+                    label: `Edit zone ${menuZone.name}`,
+                    icon: <Layers size={14} />,
+                    onClick: () => { setMenu(null); openZoneEditor(menuZone.id); },
+                  },
+                ]
+              : []),
             {
               label: "Rename",
               icon: <Pencil size={14} />,
