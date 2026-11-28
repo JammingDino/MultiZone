@@ -87,6 +87,8 @@ export function scriptStep(body) {
     // {"tools": true} reports what this round was offered, so a test can watch tools come and go.
     // It can ride along with a "tool" step, as text before the call.
     if (step.tools) return { ...step, text: `tools: ${body.tools.map((t) => t?.function?.name).sort().join(",")}`, round };
+    // Reached with the tools still offered, a final step is simply the answer.
+    if (typeof step.final === "string" && !step.text) return { ...step, text: step.final, round };
     return { ...step, round };
   }
   return null;

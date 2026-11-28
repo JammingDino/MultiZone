@@ -205,6 +205,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "chat",
     "tabLabel": "Chat",
+    "heading": "Deep research",
+    "description": "Type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice.",
+    "keywords": [
+      "Searches",
+      "Pages read",
+      "Characters kept per page"
+    ]
+  },
+  {
+    "tab": "chat",
+    "tabLabel": "Chat",
     "heading": "Send key",
     "description": "",
     "keywords": [

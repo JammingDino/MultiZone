@@ -242,6 +242,7 @@ test("script= steps through one round per assistant reply, and repeats or finish
   assert.match(scriptStep({ messages: [{ role: "user", content: script }, round, result] }).text, /tools withdrawn/, "tools taken away mid-script");
   const withFinal = 'script=[{"tool":"read_file","args":{}},{"final":"the answer [1]"}]';
   assert.equal(scriptStep({ messages: [{ role: "user", content: withFinal }, round, result] }).text, "the answer [1]", "a final step answers once the tools are gone");
+  assert.equal(scriptStep({ tools, messages: [{ role: "user", content: withFinal }, round, result] }).text, "the answer [1]", "and when its round comes");
   assert.equal(scriptStep({ tools, messages: [{ role: "user", content: "tokens=5" }] }), null);
   assert.match(scriptStep({ tools, messages: [{ role: "user", content: "script=[nope]" }] }).text, /not valid JSON/);
 });

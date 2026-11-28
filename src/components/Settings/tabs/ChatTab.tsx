@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
 import { resolveBaseProvider } from "@/lib/baseZone";
-import { ApprovalCategoryGrid, OptionCards, PrefixList, SettingSelect } from "../controls";
+import { ApprovalCategoryGrid, NumberField, OptionCards, PrefixList, SettingSelect } from "../controls";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
 import { QuickAssistantSection } from "../QuickAssistant";
@@ -47,6 +47,27 @@ export function ChatTab() {
         )}
       </section>
       <QuickAssistantSection />
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Deep research</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs
+          out, then answers with numbered sources. A page is never read twice.
+        </p>
+        <div className="flex flex-wrap items-start gap-6">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--color-text-muted)]">Searches</span>
+            <NumberField value={appSettings.researchSearches} min={1} max={50} onCommit={(v) => setAppSettings({ researchSearches: v })} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--color-text-muted)]">Pages read</span>
+            <NumberField value={appSettings.researchFetches} min={1} max={50} onCommit={(v) => setAppSettings({ researchFetches: v })} />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-[var(--color-text-muted)]">Characters kept per page</span>
+            <NumberField value={appSettings.researchExcerptChars} min={300} max={8000} onCommit={(v) => setAppSettings({ researchExcerptChars: v })} />
+          </label>
+        </div>
+      </section>
       <section>
         <h3 className="mb-3 text-sm font-medium">Send key</h3>
         <OptionCards

@@ -198,7 +198,10 @@ class CitationSink {
     const isLocalSearch = name === "search_local_files" || name === "search_knowledge";
     // `smart_search` returns the same `{ results: [{ ref, url, title, snippet }] }`
     // shape as `web_search`, so it feeds the citation list identically.
-    const isWebSearch = name === "web_search" || name === "smart_search";
+    // `smart_fetch` (0.22.x) too: a page read is a source, under the `ref` the
+    // turn (or a research run) gave it. Its rows without one (a page already
+    // read, skipped, failed) are not sources and are passed over below.
+    const isWebSearch = name === "web_search" || name === "smart_search" || name === "smart_fetch";
     if (!isWebSearch && !isLocalSearch && name !== "read") return;
 
     let data: any;
@@ -212,7 +215,7 @@ class CitationSink {
       const results = Array.isArray(data?.results) ? data.results : [];
       for (const r of results) {
         const url = typeof r?.url === "string" ? r.url : "";
-        if (!url) continue;
+        if (!url || (name === "smart_fetch" && typeof r?.ref !== "number")) continue;
         this.push(url, refOf(r), {
           kind: "web",
           url,
