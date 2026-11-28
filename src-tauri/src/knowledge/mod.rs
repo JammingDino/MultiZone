@@ -576,8 +576,11 @@ pub async fn index_project(
     Ok(summary)
 }
 
-/// Embed `query` and return the top-`k` chunks for the project by cosine
-/// similarity. Returns an error if the project isn't configured for embeddings.
+/// The top-`k` chunks for `query`: the cosine ranking over embeddings, fused
+/// with a keyword ranking (FTS5, bm25) by reciprocal rank, so a rare exact term
+/// the embeddings miss still comes back. With no keyword hits the order is the
+/// cosine order, as it always was. `score` stays the cosine similarity. Returns
+/// an error if the project isn't configured for embeddings.
 pub async fn search(
     db: &SqlitePool,
     http: &reqwest::Client,
@@ -594,8 +597,8 @@ pub async fn search(
         .next()
         .ok_or_else(|| AppError::Provider("embedding provider returned no vector".into()))?;
 
-    let rows = sqlx::query_as::<_, (String, String, i64, String, Vec<u8>)>(
-        "SELECT d.path, d.title, c.ordinal, c.text, c.embedding
+    let rows = sqlx::query_as::<_, (i64, String, String, i64, String, Vec<u8>)>(
+        "SELECT c.rowid, d.path, d.title, c.ordinal, c.text, c.embedding
          FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
          WHERE c.project_id = ?1",
     )
@@ -612,17 +615,127 @@ pub async fn search(
         .filter(|d| !d.is_empty())
         .map(PathBuf::from);
 
-    let mut scored: Vec<SearchHit> = rows
+    let mut scored: Vec<(i64, SearchHit)> = rows
         .into_iter()
-        .map(|(path, title, ordinal, text, blob)| {
+        .map(|(rowid, path, title, ordinal, text, blob)| {
             let score = cosine(&query_vec, &blob_to_vec(&blob));
             let abs_path = root
                 .as_ref()
                 .map(|r| r.join(&path).to_string_lossy().to_string());
-            SearchHit { path, abs_path, title, ordinal, text, score }
+            (rowid, SearchHit { path, abs_path, title, ordinal, text, score })
         })
         .collect();
-    scored.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    scored.truncate(k);
-    Ok(scored)
+    scored.sort_by(|a, b| b.1.score.partial_cmp(&a.1.score).unwrap_or(std::cmp::Ordering::Equal));
+
+    let keyword: Vec<i64> = match keyword_query(query) {
+        // A query FTS5 still refuses is no keyword hits, not a failed search.
+        Some(q) => sqlx::query_scalar(
+            "SELECT f.rowid FROM kb_chunks_fts f JOIN kb_chunks c ON c.rowid = f.rowid
+             WHERE kb_chunks_fts MATCH ?1 AND c.project_id = ?2
+             ORDER BY bm25(kb_chunks_fts) LIMIT ?3",
+        )
+        .bind(q)
+        .bind(project_id)
+        .bind(KEYWORD_DEPTH as i64)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let order = fuse(&scored.iter().map(|(id, _)| *id).collect::<Vec<_>>(), &keyword);
+    let mut by_id: std::collections::HashMap<i64, SearchHit> = scored.into_iter().collect();
+    Ok(order.into_iter().filter_map(|id| by_id.remove(&id)).take(k).collect())
+}
+
+/// How deep the keyword ranking goes before fusion.
+const KEYWORD_DEPTH: usize = 50;
+/// The usual reciprocal-rank-fusion constant: it damps the head of each list
+/// so one list's first place cannot outvote everything else.
+const RRF_K: f32 = 60.0;
+
+/// Reciprocal rank fusion of the cosine order (every chunk) and the keyword
+/// order (the chunks FTS matched). With no keyword hits the cosine order comes
+/// back unchanged; a tie keeps the cosine order.
+fn fuse(semantic: &[i64], keyword: &[i64]) -> Vec<i64> {
+    if keyword.is_empty() {
+        return semantic.to_vec();
+    }
+    let rank = |list: &[i64]| -> std::collections::HashMap<i64, usize> {
+        list.iter().enumerate().map(|(i, id)| (*id, i)).collect()
+    };
+    let (sem, kw) = (rank(semantic), rank(keyword));
+    let score = |id: &i64| -> f32 {
+        let part = |r: Option<&usize>| r.map_or(0.0, |r| 1.0 / (RRF_K + *r as f32 + 1.0));
+        part(sem.get(id)) + part(kw.get(id))
+    };
+    let mut out = semantic.to_vec();
+    // Keyword hits are always chunks of this project, so normally already in
+    // `semantic`; one that is not (indexed mid-query) is still kept.
+    out.extend(keyword.iter().filter(|id| !sem.contains_key(id)));
+    out.sort_by(|a, b| score(b).partial_cmp(&score(a)).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+/// A question as an FTS5 query that cannot throw: every word quoted (which
+/// strips FTS5's operators of meaning) and OR-ed, since a natural question
+/// shares few of its words with the passage that answers it; bm25 then ranks
+/// the rare ones first. Words of one character carry nothing and are dropped.
+fn keyword_query(query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.')
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| w.chars().count() > 1)
+        .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
+        .collect();
+    if words.is_empty() { None } else { Some(words.join(" OR ")) }
+}
+
+#[cfg(test)]
+mod fusion_tests {
+    use super::*;
+
+    #[test]
+    fn without_keyword_hits_the_cosine_order_stands() {
+        assert_eq!(fuse(&[3, 1, 2], &[]), vec![3, 1, 2]);
+    }
+
+    #[test]
+    fn a_keyword_hit_the_embeddings_ranked_low_comes_up() {
+        // Chunk 9 is last by cosine but the only keyword hit: it beats every
+        // chunk that only one list liked less.
+        let semantic: Vec<i64> = (1..=9).collect();
+        let fused = fuse(&semantic, &[9]);
+        assert_eq!(fused[0], 9);
+        assert_eq!(&fused[1..], &[1, 2, 3, 4, 5, 6, 7, 8], "the rest keep their cosine order");
+        // Agreement wins: first in both beats first in one.
+        assert_eq!(fuse(&[1, 2, 3], &[2, 1])[0], 1);
+        assert_eq!(fuse(&[1, 2, 3], &[3, 2]), vec![3, 2, 1], "liked by both lists beats first in only one");
+    }
+
+    #[test]
+    fn a_question_becomes_a_query_that_cannot_throw() {
+        assert_eq!(keyword_query("What about \"zeolite-7\" AND x?").as_deref(), Some("\"What\" OR \"about\" OR \"zeolite-7\" OR \"AND\""));
+        assert_eq!(keyword_query("? ! a"), None);
+        assert_eq!(keyword_query("max_tokens config.yaml").as_deref(), Some("\"max_tokens\" OR \"config.yaml\""));
+    }
+
+    #[tokio::test]
+    async fn the_keyword_index_follows_the_chunks() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p','p',0,0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('d','p','a.md','a','h',0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES ('c','p','d',0,'the zeolite-7 catalyst',x'',0)").execute(&db).await.unwrap();
+        let hits = |q: &'static str| {
+            let db = db.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT rowid FROM kb_chunks_fts WHERE kb_chunks_fts MATCH ?1")
+                    .bind(keyword_query(q).unwrap()).fetch_all(&db).await.unwrap().len()
+            }
+        };
+        assert_eq!(hits("what about zeolite-7?").await, 1);
+        sqlx::query("DELETE FROM projects WHERE id = 'p'").execute(&db).await.unwrap();
+        assert_eq!(hits("zeolite-7").await, 0, "a cascade delete takes the keyword entry with it");
+    }
 }

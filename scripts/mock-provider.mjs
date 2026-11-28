@@ -271,6 +271,17 @@ function json(res, code, payload) {
   res.end(body);
 }
 
+/** 16 floats from a hash of the text: deterministic, and meaningless. */
+export function meaninglessVector(text) {
+  let h = 2166136261;
+  const out = [];
+  for (let i = 0; i < 16; i++) {
+    for (const ch of `${i}:${text}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    out.push((h % 2000) / 1000 - 1);
+  }
+  return out;
+}
+
 export function createMockProvider() {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -298,6 +309,21 @@ export function createMockProvider() {
       const body = `<p>${name}: the mock page's finding about ${name.replace(/-/g, " ")}.</p>`.repeat(60);
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return void res.end(`<html><head><title>${name}</title></head><body><article>${body}</article></body></html>`);
+    }
+
+    // Embeddings that carry no meaning: each text's vector is a hash of the
+    // whole text, so similar texts are not near each other. What the knowledge
+    // base's keyword half has to rescue a rare term from (0.22.x).
+    if (url.pathname.endsWith("/embeddings")) {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        let input;
+        try { input = JSON.parse(body || "{}").input; } catch { return json(res, 400, { error: "bad json" }); }
+        const texts = Array.isArray(input) ? input : [input ?? ""];
+        json(res, 200, { object: "list", model: MODEL_ID, data: texts.map((t, index) => ({ object: "embedding", index, embedding: meaninglessVector(String(t)) })) });
+      });
+      return;
     }
 
     if (!url.pathname.endsWith("/chat/completions")) return json(res, 404, { error: "not found" });
