@@ -625,6 +625,10 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
     chatZoneId;
   const zone = useApp((s) => s.zones.find((z) => z.id === resolvedZoneId));
   const layout = useApp((s) => s.appSettings.zoneLayout);
+  // A turn written by another zone than the chat's own (a fallback standing
+  // in, or the zone the chat had then) names it, as a zone card does.
+  const otherZone = Boolean(turn.zoneId && chatZoneId && turn.zoneId !== chatZoneId);
+  const zoneModel = useZoneModel();
 
   // Citation sources for the turn (web_search results + the round's file
   // attachments). Shared with every perspective card in this round.
@@ -794,6 +798,14 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
               : "color-mix(in srgb, var(--color-accent) 33%, transparent)",
           }}
         >
+          {otherZone && zone && (
+            <div className="mb-1 flex items-center gap-2 text-xs" data-turn-zone={zone.id}>
+              <span className="font-medium" style={{ color: zoneColor ?? "var(--color-accent)" }}>
+                {zone.name}
+              </span>
+              {zoneModel(zone) && <span className="truncate text-[var(--color-text-muted)]">{zoneModel(zone)}</span>}
+            </div>
+          )}
           {editing ? (
             (() => {
               const idx = lastTextBlockIndex(turn.blocks);
