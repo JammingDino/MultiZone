@@ -60,6 +60,7 @@ pub fn definitions() -> Vec<Tool> {
                     "type": "object",
                     "properties": {
                         "title": { "type": "string" },
+                        "probe": { "type": "boolean", "description": "A level check: the app asks the questions adaptively, one topic at a time, to find where the learner's knowledge ends. Every question then needs `topic` and `difficulty`." },
                         "questions": {
                             "type": "array",
                             "minItems": 1,
@@ -71,7 +72,9 @@ pub fn definitions() -> Vec<Tool> {
                                     "options": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 6, "description": "Math in an option goes in $…$ too — never bare LaTeX." },
                                     "answer_index": { "type": "integer", "description": "0-based index of the correct option." },
                                     "explanation": { "type": "string", "description": "Why it is right, shown after answering." },
-                                    "source": { "type": "string", "description": "The source file it came from." }
+                                    "source": { "type": "string", "description": "The source file it came from." },
+                                    "topic": { "type": "string", "description": "Level checks: the topic's short name, the same on each of its questions." },
+                                    "difficulty": { "type": "integer", "enum": [1, 2, 3], "description": "Level checks: 1 a basic fact, 2 using an idea, 3 connecting or applying ideas." }
                                 },
                                 "required": ["question", "options", "answer_index"]
                             }
@@ -167,10 +170,16 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
         Some(Err(e)) => return Ok(invalid(format!("questions: {e}"))),
         None => return Ok(invalid("questions is required")),
     };
-    match study::create_quiz(db, &project_id, Some(chat_id), title, &questions).await {
+    let probe = args.get("probe").and_then(Value::as_bool).unwrap_or(false);
+    let made = if probe {
+        study::create_probe(db, &project_id, Some(chat_id), title, &questions).await
+    } else {
+        study::create_quiz(db, &project_id, Some(chat_id), title, &questions).await
+    };
+    match made {
         Ok(quiz) => Ok(json!({
             "set_id": quiz.set.id,
-            "kind": "quiz",
+            "kind": quiz.set.kind,
             "title": quiz.set.title,
             "questions": quiz.questions.iter().map(|q| json!({
                 "id": q.id,
@@ -179,9 +188,16 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
                 "answer_index": q.answer_index,
                 "explanation": q.explanation,
                 "source": q.source,
+                "topic": q.topic,
+                "difficulty": q.difficulty,
             })).collect::<Vec<_>>(),
-            "note": "The quiz is shown to the user to answer. Do not reveal or repeat the answers \
-                     in your reply; call `study_progress` later to see how they did.",
+            "note": if probe {
+                "The level check is shown to the user, who answers it one question at a time. Do \
+                 not reveal or repeat the questions or answers in your reply."
+            } else {
+                "The quiz is shown to the user to answer. Do not reveal or repeat the answers \
+                 in your reply; call `study_progress` later to see how they did."
+            },
         })
         .to_string()),
         Err(e) => Ok(invalid(e)),

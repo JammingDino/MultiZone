@@ -24,6 +24,7 @@ import { usePersistentChoice } from "@/lib/uiState";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import {
   Flashcard,
+  ProbeBlock,
   QuestionCard,
   SourceLine,
   StudyMarkdown,
@@ -170,6 +171,12 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
   }
   if (!detail) return <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
   if (detail.set.kind === "quiz") return <QuizTab detail={detail} />;
+  if (detail.set.kind === "probe")
+    return (
+      <div className="mx-auto w-full max-w-2xl overflow-y-auto p-5">
+        <ProbeBlock setId={detail.set.id} title={detail.set.title} large />
+      </div>
+    );
   if (detail.set.kind === "cheatsheet") return <SheetTab detail={detail} />;
   return <DeckTab detail={detail} />;
 }

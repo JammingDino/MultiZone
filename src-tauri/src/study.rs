@@ -180,6 +180,20 @@ const GROUNDED: &str = "Search this project's sources first (`search_local_files
 pub fn study_tools() -> Vec<StudyTool> {
     vec![
         StudyTool {
+            kind: "probe",
+            label: "Find my level",
+            ask: "Find my level in {topic}.",
+            instructions: "Make a level check: call `make_quiz` with `probe: true`. Choose 3 to 5 topics \
+                 the sources cover and write them in teaching order, foundations first, because that \
+                 order becomes the learner's curriculum. For each topic write exactly three \
+                 questions, at difficulty 1 (a basic fact), 2 (using an idea) and 3 (connecting or \
+                 applying ideas), each with `topic` set to the topic's short name, the same for all \
+                 three. Every question and its right answer must come from the sources, with \
+                 `source` set. The app asks them adaptively, harder after a right answer and easier \
+                 after a wrong one, so don't list the questions or answers in your reply: say in one \
+                 line that the level check is ready.",
+        },
+        StudyTool {
             kind: "mind_map",
             label: "Mind map",
             ask: "Make a mind map of {topic}.",
@@ -231,6 +245,221 @@ pub fn study_tool_parts(kind: &str, topic: Option<&str>) -> Option<(String, Stri
     let tool = study_tools().into_iter().find(|t| t.kind == kind)?;
     let topic = topic.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("these sources");
     Some((tool.ask.replace("{topic}", topic), format!("{} {}", tool.instructions, GROUNDED)))
+}
+
+// ─── Probe → Plan → Teach ────────────────────────────────────────────────────
+
+/// One question of a level check, with the learner's first answer to it:
+/// right or not, and its place in the order the answers were given. Only the
+/// first answer counts: the check measures what they knew, not a retry.
+#[derive(Debug, Clone)]
+pub struct ProbeItem {
+    pub id: String,
+    pub question: String,
+    pub options: Vec<String>,
+    pub topic: String,
+    pub difficulty: i64,
+    pub first: Option<(bool, i64)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeTopic {
+    pub name: String,
+    /// known (every answer right), unknown (none right), edge (some of each:
+    /// where what they know ends) or untested.
+    pub status: &'static str,
+    pub asked: usize,
+    pub right: usize,
+}
+
+/// The next question, without its answer: `POST /api/study/questions/:id/answer`
+/// says whether it was right.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeQuestion {
+    pub id: String,
+    pub question: String,
+    pub options: Vec<String>,
+    pub topic: String,
+    pub difficulty: i64,
+}
+
+/// A "Teach next" turn: the message shown, and the instructions sent unseen.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeachStep {
+    pub topic: String,
+    pub text: String,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeState {
+    pub set_id: String,
+    pub title: String,
+    /// In teaching order, foundations first: the order the questions were written in.
+    pub topics: Vec<ProbeTopic>,
+    pub asked: usize,
+    pub next: Option<ProbeQuestion>,
+    pub done: bool,
+    /// The curriculum as a Mermaid flowchart, each topic coloured by its status.
+    pub curriculum: String,
+    /// The first topic not yet known, ready to teach; none while every tested topic is known.
+    pub teach: Option<TeachStep>,
+}
+
+fn topic_order(items: &[ProbeItem]) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    for i in items {
+        if !names.contains(&i.topic.as_str()) {
+            names.push(&i.topic);
+        }
+    }
+    names
+}
+
+fn topic_status(items: &[&ProbeItem]) -> &'static str {
+    let answers: Vec<bool> = items.iter().filter_map(|i| i.first.map(|f| f.0)).collect();
+    match (answers.contains(&true), answers.contains(&false)) {
+        (false, false) => "untested",
+        (true, false) => "known",
+        (false, true) => "unknown",
+        (true, true) => "edge",
+    }
+}
+
+/// The next question in one topic. It starts nearest the middle level; after a
+/// right answer it goes a level up, after a wrong one a level down. When there
+/// is no question at that level the topic is settled: right at the top, wrong
+/// at the bottom, or the edge found between two levels.
+fn next_in_topic<'a>(items: &[&'a ProbeItem]) -> Option<&'a ProbeItem> {
+    let mut open = items.iter().copied().filter(|i| i.first.is_none());
+    match items.iter().filter_map(|i| i.first.map(|(ok, seq)| (seq, ok, i.difficulty))).max() {
+        None => open.min_by_key(|i| ((i.difficulty - 2).abs(), i.difficulty)),
+        Some((_, ok, d)) => {
+            let target = if ok { d + 1 } else { d - 1 };
+            open.find(|i| i.difficulty == target)
+        }
+    }
+}
+
+/// Where a level check stands. Topic by topic, in teaching order: each is
+/// probed until it settles, then the next one starts.
+pub fn probe_state_of(set_id: &str, title: &str, items: &[ProbeItem]) -> ProbeState {
+    let mut topics = Vec::new();
+    let mut next = None;
+    for name in topic_order(items) {
+        let of: Vec<&ProbeItem> = items.iter().filter(|i| i.topic == name).collect();
+        if next.is_none() {
+            next = next_in_topic(&of);
+        }
+        topics.push(ProbeTopic {
+            name: name.to_string(),
+            status: topic_status(&of),
+            asked: of.iter().filter(|i| i.first.is_some()).count(),
+            right: of.iter().filter(|i| matches!(i.first, Some((true, _)))).count(),
+        });
+    }
+    let teach = topics
+        .iter()
+        .find(|t| t.status == "unknown" || t.status == "edge")
+        .map(|t| teach_step(&t.name, &topics));
+    ProbeState {
+        set_id: set_id.to_string(),
+        title: title.to_string(),
+        asked: topics.iter().map(|t| t.asked).sum(),
+        curriculum: curriculum_mermaid(&topics, teach.as_ref().map(|t| t.topic.as_str())),
+        done: next.is_none(),
+        next: next.map(|i| ProbeQuestion {
+            id: i.id.clone(),
+            question: i.question.clone(),
+            options: i.options.clone(),
+            topic: i.topic.clone(),
+            difficulty: i.difficulty,
+        }),
+        topics,
+        teach,
+    }
+}
+
+/// The curriculum drawn as a graph: the topics in teaching order, each marked
+/// by what the check found, and the one "Teach next" would take marked "next".
+pub fn curriculum_mermaid(topics: &[ProbeTopic], next: Option<&str>) -> String {
+    let label = |s: &str| s.replace('"', "#quot;").replace('<', "#lt;").replace('>', "#gt;");
+    let mut out = String::from("flowchart TD\n");
+    for (i, t) in topics.iter().enumerate() {
+        let word = match t.status {
+            "known" => "known",
+            "edge" => "partly known",
+            "unknown" => "to learn",
+            _ => "not checked yet",
+        };
+        let mark = if next == Some(t.name.as_str()) { " · next" } else { "" };
+        out += &format!("  t{i}[\"{}. {}<br/><i>{word}{mark}</i>\"]:::{}\n", i + 1, label(&t.name), t.status);
+        if i > 0 {
+            out += &format!("  t{} --> t{i}\n", i - 1);
+        }
+    }
+    out += "  classDef known fill:#16a34a33,stroke:#16a34a\n\
+            \x20 classDef edge fill:#f59e0b33,stroke:#f59e0b\n\
+            \x20 classDef unknown fill:#dc262633,stroke:#dc2626\n\
+            \x20 classDef untested stroke-dasharray:4 3\n";
+    out
+}
+
+/// The turn that teaches one topic, told what the check found so it builds on
+/// what is known and stops before the topics after it.
+pub fn teach_step(topic: &str, topics: &[ProbeTopic]) -> TeachStep {
+    let list = |status: &str| {
+        let names: Vec<&str> = topics.iter().filter(|t| t.status == status).map(|t| t.name.as_str()).collect();
+        if names.is_empty() { "none".to_string() } else { names.join(", ") }
+    };
+    TeachStep {
+        topic: topic.to_string(),
+        text: format!("Teach me {topic}."),
+        instructions: format!(
+            "The learner's level check found these topics known: {}; partly known: {}; still to learn: {}. \
+             Teach \"{topic}\" now, starting from what they already know. One step, not the whole \
+             course: explain its core idea in a few short paragraphs, with a worked example if the \
+             sources have one, and leave the later topics for later. End with exactly one check \
+             question on what you just taught: write the question itself as a full sentence ending \
+             in a question mark, then its options A to D, one per line, and stop there: don't give \
+             the answer until they reply. {GROUNDED}",
+            list("known"),
+            list("edge"),
+            list("unknown"),
+        ),
+    }
+}
+
+pub async fn probe_state(db: &SqlitePool, set_id: &str) -> AppResult<ProbeState> {
+    let set = get_set(db, set_id).await?;
+    if set.kind != "probe" {
+        return Err(AppError::NotFound(format!("level check {set_id}")));
+    }
+    let rows: Vec<(String, String, String, String, i64, Option<bool>, Option<i64>)> = sqlx::query_as(
+        "SELECT q.id, q.question, q.options, COALESCE(q.topic, ''), COALESCE(q.difficulty, 2),
+           (SELECT a.correct FROM study_attempts a WHERE a.question_id = q.id ORDER BY a.rowid LIMIT 1),
+           (SELECT MIN(a.rowid) FROM study_attempts a WHERE a.question_id = q.id)
+         FROM study_questions q WHERE q.set_id = ?1 ORDER BY q.ordinal",
+    )
+    .bind(set_id)
+    .fetch_all(db)
+    .await?;
+    let items: Vec<ProbeItem> = rows
+        .into_iter()
+        .map(|(id, question, options, topic, difficulty, correct, seq)| ProbeItem {
+            id,
+            question,
+            options: serde_json::from_str(&options).unwrap_or_default(),
+            topic,
+            difficulty,
+            first: correct.zip(seq),
+        })
+        .collect();
+    Ok(probe_state_of(&set.id, &set.title, &items))
 }
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -286,6 +515,9 @@ pub struct StudyQuestion {
     pub last_choice: Option<i64>,
     pub attempts: i64,
     pub wrong: i64,
+    /// A probe question's topic and difficulty (1 basic, 2 working, 3 deep).
+    pub topic: Option<String>,
+    pub difficulty: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -343,6 +575,10 @@ pub struct NewQuestion {
     pub answer_index: i64,
     pub explanation: Option<String>,
     pub source: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub difficulty: Option<i64>,
 }
 
 fn clip(s: &str) -> String {
@@ -509,13 +745,15 @@ const CARD_COLS: &str = "id, set_id, ordinal, front, back, source, ease, interva
     repetitions, lapses, due_at, last_reviewed_at";
 
 async fn questions_of(db: &SqlitePool, set_id: &str) -> AppResult<Vec<StudyQuestion>> {
-    let rows: Vec<(String, String, i64, String, String, i64, Option<String>, Option<String>, Option<i64>, i64, i64)> =
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, i64, String, String, i64, Option<String>, Option<String>, Option<i64>, i64, i64, Option<String>, Option<i64>)> =
         sqlx::query_as(
             "SELECT q.id, q.set_id, q.ordinal, q.question, q.options, q.answer_index, q.explanation, q.source,
                (SELECT a.chosen_index FROM study_attempts a WHERE a.question_id = q.id
                   ORDER BY a.answered_at DESC LIMIT 1),
                (SELECT COUNT(*) FROM study_attempts a WHERE a.question_id = q.id),
-               (SELECT COUNT(*) FROM study_attempts a WHERE a.question_id = q.id AND a.correct = 0)
+               (SELECT COUNT(*) FROM study_attempts a WHERE a.question_id = q.id AND a.correct = 0),
+               q.topic, q.difficulty
              FROM study_questions q WHERE q.set_id = ?1 ORDER BY q.ordinal",
         )
         .bind(set_id)
@@ -523,7 +761,7 @@ async fn questions_of(db: &SqlitePool, set_id: &str) -> AppResult<Vec<StudyQuest
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, set_id, ordinal, question, options, answer_index, explanation, source, last_choice, attempts, wrong)| {
+        .map(|(id, set_id, ordinal, question, options, answer_index, explanation, source, last_choice, attempts, wrong, topic, difficulty)| {
             StudyQuestion {
                 id,
                 set_id,
@@ -536,6 +774,8 @@ async fn questions_of(db: &SqlitePool, set_id: &str) -> AppResult<Vec<StudyQuest
                 last_choice,
                 attempts,
                 wrong,
+                topic,
+                difficulty,
             }
         })
         .collect())
@@ -581,6 +821,7 @@ async fn insert_set(
     let id = new_id();
     let title = match title.trim() {
         "" if kind == "quiz" => "Quiz".to_string(),
+        "" if kind == "probe" => "Level check".to_string(),
         "" if kind == "cheatsheet" => "Cheat sheet".to_string(),
         "" => "Flashcards".to_string(),
         t => clip(t),
@@ -645,6 +886,38 @@ pub async fn create_quiz(
     title: &str,
     questions: &[NewQuestion],
 ) -> AppResult<StudySetDetail> {
+    insert_quiz(db, project_id, chat_id, "quiz", title, questions).await
+}
+
+/// A level check: a quiz asked adaptively, every question naming its topic
+/// and a difficulty from 1 to 3. See [`probe_state`].
+pub async fn create_probe(
+    db: &SqlitePool,
+    project_id: &str,
+    chat_id: Option<&str>,
+    title: &str,
+    questions: &[NewQuestion],
+) -> AppResult<StudySetDetail> {
+    if let Some(q) = questions.iter().find(|q| {
+        q.topic.as_deref().map(str::trim).unwrap_or("").is_empty() || !matches!(q.difficulty, Some(1..=3))
+    }) {
+        return Err(AppError::Invalid(format!(
+            "question \"{}\": a level check needs a topic and a difficulty of 1, 2 or 3 on every question",
+            q.question.trim()
+        )));
+    }
+    let title = if title.trim().is_empty() { "Level check" } else { title };
+    insert_quiz(db, project_id, chat_id, "probe", title, questions).await
+}
+
+async fn insert_quiz(
+    db: &SqlitePool,
+    project_id: &str,
+    chat_id: Option<&str>,
+    kind: &str,
+    title: &str,
+    questions: &[NewQuestion],
+) -> AppResult<StudySetDetail> {
     let mut kept = Vec::new();
     for q in questions.iter().take(MAX_ITEMS) {
         let options: Vec<String> = q
@@ -670,12 +943,12 @@ pub async fn create_quiz(
         return Err(AppError::Invalid("a quiz needs at least one question with two or more options".into()));
     }
     let mut tx = db.begin().await?;
-    let set_id = insert_set(&mut *tx, project_id, chat_id, "quiz", title).await?;
+    let set_id = insert_set(&mut *tx, project_id, chat_id, kind, title).await?;
     let now = now_ts();
     for (i, (q, options)) in kept.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO study_questions (id, set_id, project_id, ordinal, question, options, answer_index, explanation, source, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO study_questions (id, set_id, project_id, ordinal, question, options, answer_index, explanation, source, created_at, topic, difficulty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )
         .bind(new_id())
         .bind(&set_id)
@@ -687,6 +960,8 @@ pub async fn create_quiz(
         .bind(opt_clip(q.explanation.as_deref()))
         .bind(opt_clip(q.source.as_deref()))
         .bind(now)
+        .bind(opt_clip(q.topic.as_deref()))
+        .bind(q.difficulty)
         .execute(&mut *tx)
         .await?;
     }
@@ -922,8 +1197,8 @@ pub async fn progress_report(db: &SqlitePool, project_id: &str) -> AppResult<ser
             "title": s.title,
             "kind": s.kind,
             "items": s.item_count,
-            "answered": if s.kind == "quiz" { Some(s.answered) } else { None },
-            "correct": if s.kind == "quiz" { Some(s.correct) } else { None },
+            "answered": if s.kind != "flashcards" && s.kind != "cheatsheet" { Some(s.answered) } else { None },
+            "correct": if s.kind != "flashcards" && s.kind != "cheatsheet" { Some(s.correct) } else { None },
         })).collect::<Vec<_>>(),
         "missed_questions": missed.iter().map(|(q, set, wrong, total)| serde_json::json!({
             "question": q, "set": set, "wrong": wrong, "attempts": total,
@@ -1068,6 +1343,8 @@ mod tests {
                 answer_index: 1,
                 explanation: None,
                 source: None,
+                topic: None,
+                difficulty: None,
             }],
         )
         .await
@@ -1096,6 +1373,8 @@ mod tests {
                 answer_index: 2,
                 explanation: None,
                 source: None,
+                topic: None,
+                difficulty: None,
             }],
         )
         .await;
@@ -1130,6 +1409,8 @@ mod tests {
                 answer_index: 0,
                 explanation: None,
                 source: None,
+                topic: None,
+                difficulty: None,
             }],
         )
         .await
@@ -1156,7 +1437,7 @@ mod tests {
     #[test]
     fn a_study_tool_asks_in_a_line_and_holds_the_model_to_the_sources() {
         let kinds: Vec<&str> = study_tools().iter().map(|t| t.kind).collect();
-        assert_eq!(kinds, ["mind_map", "study_guide", "briefing", "faq", "timeline"]);
+        assert_eq!(kinds, ["probe", "mind_map", "study_guide", "briefing", "faq", "timeline"]);
         for k in kinds {
             let (ask, told) = study_tool_parts(k, Some(" photosynthesis ")).unwrap();
             assert!(ask.contains("photosynthesis") && !ask.contains('{'), "{ask}");
@@ -1166,5 +1447,89 @@ mod tests {
         assert!(study_tool_parts("mind_map", None).unwrap().1.contains("Mermaid `mindmap`"));
         assert!(study_tool_parts("timeline", None).unwrap().1.contains("never infer"));
         assert!(study_tool_parts("essay", None).is_none());
+        assert!(study_tool_parts("probe", None).unwrap().1.contains("`probe: true`"));
+    }
+
+    fn item(id: &str, topic: &str, difficulty: i64) -> ProbeItem {
+        ProbeItem { id: id.into(), question: id.into(), options: vec!["a".into(), "b".into()], topic: topic.into(), difficulty, first: None }
+    }
+
+    /// Answer the question `next` points at, as the nth answer given.
+    fn answer(items: &mut [ProbeItem], id: &str, right: bool, nth: i64) {
+        items.iter_mut().find(|i| i.id == id).unwrap().first = Some((right, nth));
+    }
+
+    #[test]
+    fn a_level_check_goes_up_after_right_and_down_after_wrong_topic_by_topic() {
+        let mut items = vec![
+            item("a1", "Doping", 1), item("a2", "Doping", 2), item("a3", "Doping", 3),
+            item("b1", "BJT", 1), item("b2", "BJT", 2), item("b3", "BJT", 3),
+            item("c1", "MOSFET", 1), item("c2", "MOSFET", 2), item("c3", "MOSFET", 3),
+        ];
+        let next = |items: &[ProbeItem]| probe_state_of("s", "L", items).next.map(|q| q.id);
+        assert_eq!(next(&items).as_deref(), Some("a2"), "it starts in the middle of the first topic");
+        answer(&mut items, "a2", true, 1);
+        assert_eq!(next(&items).as_deref(), Some("a3"), "right: a level up");
+        answer(&mut items, "a3", true, 2);
+        assert_eq!(next(&items).as_deref(), Some("b2"), "right at the top: known, next topic");
+        answer(&mut items, "b2", false, 3);
+        assert_eq!(next(&items).as_deref(), Some("b1"), "wrong: a level down");
+        answer(&mut items, "b1", true, 4);
+        assert_eq!(next(&items).as_deref(), Some("c2"), "right below a wrong: the edge is found");
+        answer(&mut items, "c2", false, 5);
+        answer(&mut items, "c1", false, 6);
+        let st = probe_state_of("s", "L", &items);
+        assert!(st.done && st.next.is_none());
+        assert_eq!(st.asked, 6, "six of nine questions locate three edges");
+        let status: Vec<_> = st.topics.iter().map(|t| (t.name.as_str(), t.status)).collect();
+        assert_eq!(status, [("Doping", "known"), ("BJT", "edge"), ("MOSFET", "unknown")]);
+        let teach = st.teach.expect("something to teach");
+        assert_eq!(teach.topic, "BJT", "the first topic not known, in teaching order");
+        assert_eq!(teach.text, "Teach me BJT.");
+        assert!(teach.instructions.contains("known: Doping") && teach.instructions.contains("still to learn: MOSFET"));
+        assert!(teach.instructions.contains("check question") && teach.instructions.contains("question mark") && teach.instructions.contains("The sources don't cover this."));
+    }
+
+    #[test]
+    fn the_curriculum_marks_each_topic_and_the_next_one() {
+        let mut items = vec![item("a2", "Doping", 2), item("b2", "Say \"hi\" <now>", 2)];
+        answer(&mut items, "a2", true, 1);
+        let st = probe_state_of("s", "L", &items);
+        assert!(!st.done && st.teach.is_none(), "nothing to teach while every checked topic is known");
+        assert!(st.curriculum.starts_with("flowchart TD\n"));
+        assert!(st.curriculum.contains("t0[\"1. Doping<br/><i>known</i>\"]:::known"), "{}", st.curriculum);
+        assert!(st.curriculum.contains("t0 --> t1"));
+        assert!(st.curriculum.contains("Say #quot;hi#quot; #lt;now#gt;"), "labels are escaped: {}", st.curriculum);
+        answer(&mut items, "b2", false, 2);
+        let st = probe_state_of("s", "L", &items);
+        assert!(st.curriculum.contains("to learn · next</i>\"]:::unknown"), "{}", st.curriculum);
+    }
+
+    #[tokio::test]
+    async fn a_level_check_is_stored_and_read_back_from_the_first_answers() {
+        let db = pool().await;
+        let q = |topic: &str, d: i64| NewQuestion {
+            question: format!("{topic} {d}"),
+            options: vec!["right".into(), "wrong".into()],
+            answer_index: 0,
+            explanation: None,
+            source: None,
+            topic: Some(topic.into()),
+            difficulty: Some(d),
+        };
+        let bad = NewQuestion { topic: None, ..q("x", 1) };
+        assert!(create_probe(&db, "p", None, "", &[q("A", 2), bad]).await.is_err(), "every question needs a topic");
+        let probe = create_probe(&db, "p", None, "", &[q("A", 1), q("A", 2), q("A", 3)]).await.unwrap();
+        assert_eq!((probe.set.kind.as_str(), probe.set.title.as_str()), ("probe", "Level check"));
+        let st = probe_state(&db, &probe.set.id).await.unwrap();
+        let first = st.next.unwrap();
+        assert_eq!(first.difficulty, 2);
+        answer_question(&db, &first.id, 1).await.unwrap();
+        answer_question(&db, &first.id, 0).await.unwrap(); // a retry does not change what the check found
+        let st = probe_state(&db, &probe.set.id).await.unwrap();
+        assert_eq!(st.next.unwrap().difficulty, 1, "wrong first time: a level down");
+        assert_eq!(st.topics[0].status, "unknown");
+        let quiz = create_quiz(&db, "p", None, "Q", &[q("A", 1)]).await.unwrap();
+        assert!(probe_state(&db, &quiz.set.id).await.is_err(), "a quiz is not a level check");
     }
 }

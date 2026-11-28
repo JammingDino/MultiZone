@@ -329,6 +329,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/projects/:id/study/due", get(h::due_study_cards))
         .route("/api/study/tools", get(h::list_study_tools))
         .route("/api/chats/:id/study-tools", post(run_study_tool))
+        .route("/api/chats/:id/study-teach", post(run_teach_next))
+        .route("/api/study/sets/:id/probe", get(h::study_probe))
         .route("/api/study/sets/:id", get(h::get_study_set).delete(h::delete_study_set))
         .route("/api/study/sets/:id/sheet", axum::routing::put(h::update_study_cheatsheet))
         .route("/api/study/cards/:id/review", post(h::review_study_card))
@@ -1092,15 +1094,43 @@ async fn run_study_tool(
         return Err(AppError::Invalid(format!("unknown study tool `{kind}`")).into());
     };
     if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
-        let ctx = st.engine();
-        let sink = StreamSink::tauri(st.app.clone());
-        let parts = vec![InputPart::Text { text: text.clone() }, InputPart::HiddenText { text: instructions.clone() }];
-        let id = chat_id.clone();
-        tokio::spawn(crate::chat_lock::carry(async move {
-            let _ = run_send_entry(&ctx, &sink, &id, parts, TurnOverride::default()).await;
-        }));
+        send_with_hidden(&st, &chat_id, &text, &instructions);
     }
     Ok((StatusCode::CREATED, Json(json!({ "kind": kind, "text": text, "instructions": instructions }))).into_response())
+}
+
+/// Send `text` as the message with `instructions` as a hidden part, in the background.
+fn send_with_hidden(st: &ApiState, chat_id: &str, text: &str, instructions: &str) {
+    let ctx = st.engine();
+    let sink = StreamSink::tauri(st.app.clone());
+    let parts = vec![InputPart::Text { text: text.into() }, InputPart::HiddenText { text: instructions.into() }];
+    let id = chat_id.to_string();
+    tokio::spawn(crate::chat_lock::carry(async move {
+        let _ = run_send_entry(&ctx, &sink, &id, parts, TurnOverride::default()).await;
+    }));
+}
+
+/// `POST /api/chats/:id/study-teach`: teach the first topic a level check
+/// found not known ({setId, send?}), as the Study panel's "Teach next" does.
+async fn run_teach_next(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let set_id = body.get("setId").and_then(Value::as_str).unwrap_or("");
+    let probe = crate::study::probe_state(&st.db, set_id).await?;
+    let Some(step) = probe.teach else {
+        return Err(AppError::Invalid(if probe.done {
+            "nothing to teach: the level check found every topic known".into()
+        } else {
+            "nothing to teach yet: every topic checked so far is known; finish the level check".into()
+        })
+        .into());
+    };
+    if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
+        send_with_hidden(&st, &chat_id, &step.text, &step.instructions);
+    }
+    Ok((StatusCode::CREATED, Json(step)).into_response())
 }
 
 async fn regenerate(

@@ -111,8 +111,10 @@ pub const ROUTES: &[RouteDef] = &[
     // Study mode
     r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed"),
     r("GET", "/api/projects/:id/study/due", "Flashcards due for review now, most overdue first (?limit=)"),
-    r("GET", "/api/study/tools", "The study tools: [{kind: mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
+    r("GET", "/api/study/tools", "The study tools: [{kind: probe|mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
     r("POST", "/api/chats/:id/study-tools", "Run a study tool in a chat ({kind, topic?, send?}): sends `ask` (topic filled, default \"these sources\") as the message with the grounding instructions as a hidden part, unless send is false. 201 with {kind, text, instructions}; 400 for an unknown kind"),
+    r("GET", "/api/study/sets/:id/probe", "A level check's state: {topics: [{name, status: known|edge|unknown|untested, asked, right}] in teaching order, next (the question to ask, without its answer; answer it with POST /api/study/questions/:id/answer), done, curriculum (Mermaid flowchart marking each topic), teach ({topic, text, instructions} for the first topic not known, or null)}. Questions go a level up after a right answer and down after a wrong one, topic by topic"),
+    r("POST", "/api/chats/:id/study-teach", "Teach next ({setId, send?}): sends \"Teach me <topic>.\" for the level check's first topic not known, with hidden instructions to teach one step from the sources and end with a check question. 201 with {topic, text, instructions}; 400 when nothing is left to teach"),
     r("GET", "/api/study/sets/:id", "One deck, quiz or cheat sheet with its cards, questions or body and their state"),
     r("DELETE", "/api/study/sets/:id", "Delete a deck, quiz or cheat sheet and its history"),
     r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's Markdown (body) and optionally its title"),
@@ -390,6 +392,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("study::due_study_cards", Route("GET /api/projects/:id/study/due")),
     ("study::get_study_set", Route("GET /api/study/sets/:id")),
     ("study::list_study_tools", Route("GET /api/study/tools")),
+    ("study::study_probe", Route("GET /api/study/sets/:id/probe")),
     ("study::delete_study_set", Route("DELETE /api/study/sets/:id")),
     ("study::update_study_cheatsheet", Route("PUT /api/study/sets/:id/sheet")),
     ("study::review_study_card", Route("POST /api/study/cards/:id/review")),
@@ -1004,6 +1007,10 @@ pub async fn due_study_cards(
 ) -> ApiResult<Response> {
     let limit = q.get("limit").and_then(|v| v.parse().ok());
     Ok(Json(commands::study::due_study_cards(app_state(&st), id, limit).await?).into_response())
+}
+
+pub async fn study_probe(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::study::study_probe(app_state(&st), id).await?).into_response())
 }
 
 pub async fn get_study_set(

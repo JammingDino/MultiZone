@@ -396,6 +396,7 @@ pub fn run() {
             commands::study::study_overview,
             commands::study::list_study_tools,
             commands::study::get_study_set,
+            commands::study::study_probe,
             commands::study::due_study_cards,
             commands::study::review_study_card,
             commands::study::answer_study_question,

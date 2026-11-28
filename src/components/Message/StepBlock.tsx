@@ -21,7 +21,7 @@ import { toChartData } from "@/lib/chart";
 import { MermaidBlock, type MermaidAutoFix } from "@/components/Renderers/MermaidBlock";
 import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
 import { PlanBlock, PlanProposalBlock, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
-import { CheatsheetBlock, FlashcardDeckBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
+import { CheatsheetBlock, FlashcardDeckBlock, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
 import { RememberedLine } from "./visuals/StateVisual";
 import { familyIcon } from "./visuals/familyIcon";
@@ -500,6 +500,7 @@ function renderToolOutput(
   }
   if (name === "make_quiz") {
     const quiz = toQuizData(parsed);
+    if (quiz && parsed.kind === "probe") return <ProbeBlock setId={quiz.setId} title={quiz.title} />;
     return quiz ? <QuizBlock {...quiz} /> : null;
   }
   if (name === "make_cheatsheet") {

@@ -75,6 +75,7 @@ import type {
   StudyCard,
   StudyGrade,
   StudyOverview,
+  StudyProbe,
   StudySetDetail,
   Provider,
   SessionUsage,
@@ -278,6 +279,8 @@ export const studyOverview = (projectId: string) =>
 export const listStudyTools = () =>
   invoke<{ kind: string; label: string; ask: string; instructions: string }[]>("list_study_tools");
 export const getStudySet = (setId: string) => invoke<StudySetDetail>("get_study_set", { setId });
+/** A level check: the next question, each topic's status, the curriculum and what to teach next. */
+export const studyProbe = (setId: string) => invoke<StudyProbe>("study_probe", { setId });
 export const dueStudyCards = (projectId: string, limit?: number) =>
   invoke<StudyCard[]>("due_study_cards", { projectId, limit });
 export const reviewStudyCard = (cardId: string, grade: StudyGrade) =>
