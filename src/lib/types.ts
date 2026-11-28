@@ -1612,7 +1612,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   settingsOpenIn: "dialog",
   changedFilesShow: "dropdown",
   quickAssistant: true,
-  quickShortcut: "Alt+Space",
+  quickShortcut: "CmdOrCtrl+Shift+Space",
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,

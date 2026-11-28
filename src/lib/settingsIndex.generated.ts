@@ -198,7 +198,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Open it with a shortcut",
       "Off frees the shortcut for other apps.",
       "Shortcut",
-      "Alt+Space",
+      "CmdOrCtrl+Shift+Space",
       "Reset"
     ]
   },

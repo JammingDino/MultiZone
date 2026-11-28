@@ -1,6 +1,6 @@
 //! The quick assistant (0.22.2).
 //!
-//! A system-wide shortcut (⌥Space / Alt+Space unless changed) opens a small
+//! A system-wide shortcut (⌘⇧Space / Ctrl+Shift+Space unless changed; not ⌥Space, which types a non-breaking space on macOS and is the window menu on Windows) opens a small
 //! window of its own on the base zone: a composer and the answer, nothing else.
 //! The shortcut lives in the backend, so it works while the main window is
 //! hidden in the tray. What is asked there is an ordinary chat with no zone (so
@@ -22,7 +22,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// The window's label; the page reads it to draw the quick view, not the app.
 pub const LABEL: &str = "quick";
-pub const DEFAULT_SHORTCUT: &str = "Alt+Space";
+pub const DEFAULT_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 /// The tag a quick chat carries. A tag the user already made called "Quick" is
 /// used rather than a second one.
 pub const TAG_ID: &str = "quick";
@@ -36,7 +36,7 @@ pub struct QuickSettings {
     pub shortcut: String,
 }
 
-/// The two settings out of `app_settings`, with their defaults: on, Alt+Space.
+/// The two settings out of `app_settings`, with their defaults: on, CmdOrCtrl+Shift+Space.
 pub fn settings_from(app_settings: &Value) -> QuickSettings {
     QuickSettings {
         enabled: app_settings.get("quickAssistant").and_then(Value::as_bool).unwrap_or(true),
@@ -258,8 +258,8 @@ mod tests {
 
     #[test]
     fn the_settings_default_to_on_and_alt_space() {
-        assert_eq!(settings_from(&Value::Null), QuickSettings { enabled: true, shortcut: "Alt+Space".into() });
-        assert_eq!(settings_from(&json!({ "quickShortcut": "  " })).shortcut, "Alt+Space");
+        assert_eq!(settings_from(&Value::Null), QuickSettings { enabled: true, shortcut: "CmdOrCtrl+Shift+Space".into() });
+        assert_eq!(settings_from(&json!({ "quickShortcut": "  " })).shortcut, "CmdOrCtrl+Shift+Space");
         assert_eq!(
             settings_from(&json!({ "quickAssistant": false, "quickShortcut": "CmdOrCtrl+Shift+K" })),
             QuickSettings { enabled: false, shortcut: "CmdOrCtrl+Shift+K".into() }

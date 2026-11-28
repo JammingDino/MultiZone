@@ -53,8 +53,8 @@ export function QuickAssistantSection() {
             }}
             className="w-44 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 font-mono disabled:opacity-50"
           />
-          {appSettings.quickShortcut !== "Alt+Space" && (
-            <button className="text-[var(--color-text-muted)] underline" onClick={() => save({ quickShortcut: "Alt+Space" })}>
+          {appSettings.quickShortcut !== "CmdOrCtrl+Shift+Space" && (
+            <button className="text-[var(--color-text-muted)] underline" onClick={() => save({ quickShortcut: "CmdOrCtrl+Shift+Space" })}>
               Reset
             </button>
           )}
