@@ -38,6 +38,30 @@ it. Worker 1 made a turn's changed files a before/after diff, so a command's
 files count too. All three are on the review page as non-blocking items; the
 merge only conflicted on one import line.
 
+**Third batch: memory pass 2.** The ~950 MB was streaming. Four chats
+streaming for 10 minutes in the real window took the app from 168 to 758 MB,
+still climbing. There were two causes. The frozen thread window kept every new
+turn while you followed the stream (3893128). Each stream event was its own
+store `set()`, which woke every subscriber, and React keeps its update queue at
+the largest size it ever reached (263f7d4: `batchUpdates` holds notifications
+until a drain ends). On a clean profile, WebContent now peaks around 454 MB
+and falls back to ~344 MB. The Rust process still grows a little, but `heap`
+shows live bytes flat; the growth is SQLite's page cache, capped at about
+18 MB, plus allocator fragmentation. Not a leak. Also: the release build
+would have failed, because the quick assistant's plugin pulled Tauri past the
+JS package (1bad6ce).
+
+**Workers, same batch.** Claude Code zones now see attached images and run in
+the chat's project folder, so the environment line Claude Code adds is true
+(126f0f6). A user-role note (recalled memories) changed the user messages
+every turn, so the parked CLI run was never continued. Prompt caching went
+from 76% to 95% once turns are compared as groups (d61e18c). The run key now
+includes the system prompt and the folder. Research answers list their sources
+once; page excerpts keep the passages that answer, and read tables (1 → 7 of
+10 facts kept on the JWST pages, 15dd1ed). A model that entered plan mode by
+itself never got plan mode's rules, so it never asked first. It does now
+(67505d3), and the whole plan path is ticked.
+
 ## 2026-11-28 (0.21) — Overnight runtime-test pass on the Mac mini
 
 **Why.** A long list of release-plan items were built and unit-tested but had
