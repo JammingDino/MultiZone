@@ -435,13 +435,20 @@ fn render_html(
         .unwrap_or_else(|| doc.root_element());
 
     let block_sel =
-        Selector::parse("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, tr").expect("valid selector");
+        Selector::parse("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, tr, dd").expect("valid selector");
     // A table row is one passage, its cells kept apart: a fact sheet keeps its
     // facts in tables ("Launch Date | December 25, 2021"), and the cells' own
-    // paragraphs would only repeat them.
+    // paragraphs would only repeat them. A definition list's `dd` is the same,
+    // after the `dt` it answers.
     let cell_sel = Selector::parse("th, td").expect("valid selector");
     let in_row = |el: &scraper::ElementRef| {
-        el.ancestors().any(|a| a.value().as_element().is_some_and(|e| e.name() == "tr"))
+        el.ancestors().any(|a| a.value().as_element().is_some_and(|e| e.name() == "tr" || e.name() == "dd"))
+    };
+    let term_of = |el: &scraper::ElementRef| {
+        el.prev_siblings()
+            .filter_map(scraper::ElementRef::wrap)
+            .find(|s| s.value().name() == "dt")
+            .map(|t| collapse_ws(&t.text().collect::<String>()))
     };
 
     let mut paragraphs: Vec<Para> = Vec::new();
@@ -450,7 +457,13 @@ fn render_html(
         if is_in_chrome(&el) || in_row(&el) {
             continue;
         }
-        let text = if el.value().name() == "tr" {
+        let text = if el.value().name() == "dd" {
+            let def = collapse_ws(&el.text().collect::<String>());
+            match term_of(&el) {
+                Some(t) if !t.is_empty() => format!("{t} | {def}"),
+                _ => def,
+            }
+        } else if el.value().name() == "tr" {
             el.select(&cell_sel)
                 .map(|c| collapse_ws(&c.text().collect::<String>()))
                 .filter(|c| !c.is_empty())
@@ -716,6 +729,14 @@ mod tests {
                     <tr><td>Diameter of Primary Mirror</td><td>6.5 m</td></tr></table></main></body></html>";
         let p = render_html(html, "https://x.example/", None, 1000, false, false);
         assert_eq!(p.content, "Launch Date | December 25, 2021\n\nDiameter of Primary Mirror | 6.5 m");
+    }
+
+    #[test]
+    fn a_definition_is_read_with_its_term() {
+        let html = "<html><body><main><dl><dt>Launch date</dt><dd><p>Dec. 25, 2021</p></dd>\
+                    <dt>Mirror</dt><dd>6.5 m</dd><dd>21.3 ft</dd></dl></main></body></html>";
+        let p = render_html(html, "https://x.example/", None, 1000, false, false);
+        assert_eq!(p.content, "Launch date | Dec. 25, 2021\n\nMirror | 6.5 m\n\nMirror | 21.3 ft");
     }
 
     #[test]
