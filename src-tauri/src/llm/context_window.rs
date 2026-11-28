@@ -486,6 +486,10 @@ async fn fetch_catalog(http: &reqwest::Client) -> Option<String> {
 /// pattern is tried first.
 pub fn heuristic(model: &str) -> Option<i64> {
     let m = model.to_lowercase();
+    // The Claude Code provider's aliases; whole names only, so "magnum-opus-7b" isn't one.
+    if ["haiku", "sonnet", "opus", "fable"].contains(&m.as_str()) {
+        return Some(200_000);
+    }
     const TABLE: &[(&str, i64)] = &[
         ("claude", 200_000),
         ("gpt-5", 400_000),
@@ -583,5 +587,7 @@ mod tests {
         assert_eq!(heuristic("my-claude-finetune"), Some(200_000));
         assert_eq!(heuristic("Llama-3.1-8B-Instruct-Q4"), Some(131_072));
         assert_eq!(heuristic("totally-unknown"), None);
+        assert_eq!(heuristic("haiku"), Some(200_000));
+        assert_eq!(heuristic("magnum-opus-7b"), None);
     }
 }
