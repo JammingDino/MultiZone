@@ -31,12 +31,20 @@ pub async fn list_skill_packs(state: State<'_, AppState>) -> AppResult<Vec<crate
         .unwrap_or_default())
 }
 
+/// The project folder a chat's skills come from, if it has one.
+async fn chat_dir(db: &sqlx::SqlitePool, chat_id: Option<&str>) -> Option<std::path::PathBuf> {
+    let id = chat_id.filter(|c| !c.is_empty())?;
+    crate::commands::messages::resolve_working_dir(db, id).await.ok().flatten().map(Into::into)
+}
+
 /// Every enabled skill a prompt can invoke as `/name` (0.20.1): name and
 /// description, DB skills and packs alike. Cheap — no file walk — because the
-/// composer asks for it whenever its menu opens.
+/// composer asks for it whenever its menu opens. With a chat, its project
+/// folder's own skills are in the list too, as they are in its catalog.
 #[tauri::command]
-pub async fn list_skill_commands(state: State<'_, AppState>) -> AppResult<Vec<serde_json::Value>> {
-    Ok(crate::tools::skills::catalog_entries(&state.db, None)
+pub async fn list_skill_commands(state: State<'_, AppState>, chat_id: Option<String>) -> AppResult<Vec<serde_json::Value>> {
+    let dir = chat_dir(&state.db, chat_id.as_deref()).await;
+    Ok(crate::tools::skills::catalog_entries(&state.db, dir.as_deref())
         .await
         .into_iter()
         // The name as typed after the slash, so one with spaces is still one word.
@@ -50,8 +58,9 @@ pub async fn list_skill_commands(state: State<'_, AppState>) -> AppResult<Vec<se
 /// would return for it, so a skill invoked by the user and one the model loads
 /// itself read the same. `status` is `loaded` when the name is a skill.
 #[tauri::command]
-pub async fn invoke_skill(state: State<'_, AppState>, name: String) -> AppResult<String> {
-    crate::tools::skills::run(&serde_json::json!({ "name": name }), &state.db, None).await
+pub async fn invoke_skill(state: State<'_, AppState>, name: String, chat_id: Option<String>) -> AppResult<String> {
+    let dir = chat_dir(&state.db, chat_id.as_deref()).await;
+    crate::tools::skills::run(&serde_json::json!({ "name": name }), &state.db, dir.as_deref()).await
 }
 
 /// The managed skills folder — where the app tells the user to install packs.

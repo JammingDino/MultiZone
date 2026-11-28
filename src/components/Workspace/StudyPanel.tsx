@@ -9,6 +9,7 @@ import {
   Loader2,
   NotebookText,
   Play,
+  Sparkles,
   SquareArrowOutUpRight,
   Trash2,
 } from "lucide-react";
@@ -210,6 +211,8 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         </div>
       )}
 
+      <StudyTools />
+
       <SetList title="Decks" icon={<Layers size={12} />} sets={decks} empty="Ask for flashcards to make one." />
       <SetList title="Quizzes" icon={<GraduationCap size={12} />} sets={quizzes} empty="Ask to be quizzed to make one." />
       <SetList
@@ -218,6 +221,47 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         sets={sheets}
         empty="Ask for a cheat sheet on a topic to make one."
       />
+    </div>
+  );
+}
+
+/**
+ * Mind map, study guide, briefing, FAQ and timeline. Each sends a short ask to
+ * the chat, with the instructions that hold it to the sources sent unseen,
+ * as `POST /api/chats/:id/study-tools` does.
+ */
+function StudyTools() {
+  const chatId = useApp((s) => s.activeChatId);
+  const [tools, setTools] = useState<Awaited<ReturnType<typeof api.listStudyTools>>>([]);
+  useEffect(() => {
+    api.listStudyTools().then(setTools).catch(() => setTools([]));
+  }, []);
+  if (!chatId || tools.length === 0) return null;
+  const run = (t: (typeof tools)[number]) =>
+    api
+      .sendMessage(chatId, [
+        { type: "text", text: t.ask.replace("{topic}", "these sources") },
+        { type: "hidden_text", text: t.instructions },
+      ])
+      .catch(console.error);
+  return (
+    <div>
+      <div className="mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+        <Sparkles size={12} /> From the sources
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {tools.map((t) => (
+          <button
+            key={t.kind}
+            type="button"
+            onClick={() => run(t)}
+            title={`${t.ask.replace("{topic}", "these sources")} Answers only from the sources, cited.`}
+            className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

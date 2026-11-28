@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useRef, useState, type RefObject } from "react";
 import * as api from "@/lib/tauri";
 import { holdsCommandOrPath, replaceRange, segments, slashAt } from "@/lib/promptTokens";
 import { skillPartText } from "@/lib/skillRuns";
+import { usePaneChatId } from "@/lib/paneChat";
 
 /**
  * Everything a composer needs for commands and folders as words (0.20.1): the
@@ -120,36 +121,44 @@ export function hasTokens(text: string, commands: Set<string>, paths: string[], 
   return segments(text, commands, paths, caret).some((s) => s.kind !== "text");
 }
 
-// One list for every composer, refreshed when the window regains focus — a
-// skill installed in Settings or by an installer shows up without a restart.
-let cached: { name: string; description: string }[] = [];
-let inflight: Promise<void> | null = null;
+// One list per chat ("" for no chat: the app-wide one), refreshed when the
+// window regains focus — a skill installed in Settings or by an installer shows
+// up without a restart. A chat's list adds its project folder's own skills.
+type Command = { name: string; description: string };
+const cached = new Map<string, Command[]>();
+const inflight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 // A failed load used to leave the list empty until the window next regained
 // focus, so every skill read as plain text while `/plan` (built in) still
 // lit up. Retry a failure, backing off, until one load succeeds.
-let retryMs = 1000;
-function load() {
-  inflight ??= api.listSkillCommands()
-    .then((l) => { cached = l; retryMs = 1000; })
+const retryMs = new Map<string, number>();
+function load(key: string) {
+  if (inflight.has(key)) return;
+  inflight.set(key, api.listSkillCommands(key || null)
+    .then((l) => { cached.set(key, l); retryMs.delete(key); })
     .catch(() => {
-      setTimeout(load, retryMs);
-      retryMs = Math.min(retryMs * 2, 30_000);
+      const ms = retryMs.get(key) ?? 1000;
+      setTimeout(() => load(key), ms);
+      retryMs.set(key, Math.min(ms * 2, 30_000));
     })
-    .finally(() => { inflight = null; listeners.forEach((f) => f()); });
+    .finally(() => { inflight.delete(key); listeners.forEach((f) => f()); }));
 }
 
-/** The skills a prompt can invoke as `/name`. */
-export function useSkillCommands(): { list: { name: string; description: string }[]; names: Set<string> } {
+/** The skills a prompt can invoke as `/name` in the chat on this pane. */
+export function useSkillCommands(): { list: Command[]; names: Set<string> } {
+  const key = usePaneChatId() ?? "";
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);
+    const reload = () => load(key);
     listeners.add(f);
-    if (cached.length === 0) load();
-    window.addEventListener("focus", load);
-    return () => { listeners.delete(f); window.removeEventListener("focus", load); };
-  }, []);
-  return { list: cached, names: new Set(cached.map((c) => c.name.toLowerCase())) };
+    if (!cached.has(key)) load(key);
+    window.addEventListener("focus", reload);
+    return () => { listeners.delete(f); window.removeEventListener("focus", reload); };
+  }, [key]);
+  // Until the chat's own list arrives, the app-wide one stands in.
+  const list = cached.get(key) ?? cached.get("") ?? [];
+  return { list, names: new Set(list.map((c) => c.name.toLowerCase())) };
 }
 
 /**
@@ -158,11 +167,11 @@ export function useSkillCommands(): { list: { name: string; description: string 
  * and the transcript does not show. A name that turns out not to be a skill is
  * left as the word it is.
  */
-export async function skillParts(names: string[]): Promise<{ type: "hidden_text"; text: string }[]> {
+export async function skillParts(names: string[], chatId?: string | null): Promise<{ type: "hidden_text"; text: string }[]> {
   const out: { type: "hidden_text"; text: string }[] = [];
   for (const name of names) {
     try {
-      const r = JSON.parse(await api.invokeSkill(name));
+      const r = JSON.parse(await api.invokeSkill(name, chatId));
       if (r.status !== "loaded") continue;
       out.push({ type: "hidden_text", text: skillPartText(r.name, r.instructions, Array.isArray(r.files) ? r.files : []) });
     } catch {

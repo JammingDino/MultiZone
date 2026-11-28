@@ -390,7 +390,7 @@ A folder dropped on a chat, a path pasted into it, one picked with "Add folder",
 ### 0.19.x — Still to come (parked)
 
 Parked when 0.20 started: these wait for the study backlog, not for a 0.19 patch. From the backlog entry; each one a tool plus a renderer unless said otherwise.
-- [ ] Mind map and study guide / briefing / FAQ / timeline as study tools — `render_graph` and Markdown already draw them; they need source-grounded prompts
+- [x] Mind map and study guide / briefing / FAQ / timeline as study tools — `render_graph` and Markdown already draw them; they need source-grounded prompts. *Done: the Study panel's "From the sources" row; `GET /api/study/tools`, `POST /api/chats/:id/study-tools`. Haiku on a two-file study project: all five searched and cited the sources, a Mermaid mindmap and timeline (1947–1971), gaps marked "The sources don't cover this."; 13–17 s each.*
 - [ ] Probe → Plan → Teach: a quiz that locates the edge of what the learner knows, a curriculum drawn as a graph, then paced teaching against it
 - [ ] Source coverage in progress: which sources have been studied and which have not
 - [ ] Hybrid retrieval for the knowledge base — keyword search beside embeddings, for "what does it say about *X*"; message search has FTS5, sources do not

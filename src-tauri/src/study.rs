@@ -155,6 +155,84 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
     )
 }
 
+// ─── Study tools: mind map, study guide, briefing, FAQ, timeline ────────────
+
+/// A study tool: a turn asked for in a few words, with the instructions that
+/// hold it to the sources sent to the model unseen. The deck, quiz and sheet
+/// have tools that store what they make. These are answers, drawn by Markdown
+/// and `draw_diagram`, so what they need is the prompt.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyTool {
+    pub kind: &'static str,
+    pub label: &'static str,
+    /// What the message says in the chat, `{topic}` filled in.
+    pub ask: &'static str,
+    /// What the model is told on top, unseen.
+    pub instructions: &'static str,
+}
+
+const GROUNDED: &str = "Search this project's sources first (`search_local_files`), more than once if \
+     the topic is broad, and read a file where a passage needs its surroundings. Use only what the \
+     sources say and cite every point with its `[n]`. Where the sources do not cover part of it, \
+     write \"The sources don't cover this.\" for that part rather than filling it in.";
+
+pub fn study_tools() -> Vec<StudyTool> {
+    vec![
+        StudyTool {
+            kind: "mind_map",
+            label: "Mind map",
+            ask: "Make a mind map of {topic}.",
+            instructions: "Draw it with `draw_diagram` as a Mermaid `mindmap`: the topic at the root, \
+                 3 to 6 main branches, 2 to 4 short leaves on each, every label taken from the \
+                 sources. A diagram cannot carry citations, so under it list each branch with the \
+                 `[n]` it came from.",
+        },
+        StudyTool {
+            kind: "study_guide",
+            label: "Study guide",
+            ask: "Write a study guide for {topic}.",
+            instructions: "Write it in Markdown: the key concepts, each explained in two or three \
+                 sentences; a glossary of the key terms; then five review questions with short \
+                 answers. Every point cited.",
+        },
+        StudyTool {
+            kind: "briefing",
+            label: "Briefing",
+            ask: "Write a briefing on {topic}.",
+            instructions: "Write a briefing document in Markdown: an executive summary of the main \
+                 themes and the most important facts first, then a section for each theme, with a \
+                 short quote from the sources where it says it best. Every point cited.",
+        },
+        StudyTool {
+            kind: "faq",
+            label: "FAQ",
+            ask: "Write an FAQ about {topic}.",
+            instructions: "Write 6 to 10 questions a learner would ask, as Markdown headings, each \
+                 answered from the sources in one to three sentences with its citation. Only \
+                 questions the sources answer, unless one the learner would surely ask is not \
+                 covered: then keep it and say so.",
+        },
+        StudyTool {
+            kind: "timeline",
+            label: "Timeline",
+            ask: "Make a timeline of {topic}.",
+            instructions: "List every dated event the sources give, oldest first, as a Markdown table \
+                 (date | event | source) with each source as its `[n]`. Use only dates the sources \
+                 state; never infer one. With three or more events, also draw them with \
+                 `draw_diagram` as a Mermaid `timeline`.",
+        },
+    ]
+}
+
+/// The two parts a study tool's turn sends: what the chat shows, and the
+/// instructions the model reads. `None` for an unknown kind.
+pub fn study_tool_parts(kind: &str, topic: Option<&str>) -> Option<(String, String)> {
+    let tool = study_tools().into_iter().find(|t| t.kind == kind)?;
+    let topic = topic.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("these sources");
+    Some((tool.ask.replace("{topic}", topic), format!("{} {}", tool.instructions, GROUNDED)))
+}
+
 // ─── State ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -922,5 +1000,20 @@ mod tests {
         assert!(names.contains(&"get_current_datetime"));
         assert!(names.contains(&"make_flashcards") && names.contains(&"make_quiz"));
         assert!(names.contains(&"make_cheatsheet"));
+    }
+
+    #[test]
+    fn a_study_tool_asks_in_a_line_and_holds_the_model_to_the_sources() {
+        let kinds: Vec<&str> = study_tools().iter().map(|t| t.kind).collect();
+        assert_eq!(kinds, ["mind_map", "study_guide", "briefing", "faq", "timeline"]);
+        for k in kinds {
+            let (ask, told) = study_tool_parts(k, Some(" photosynthesis ")).unwrap();
+            assert!(ask.contains("photosynthesis") && !ask.contains('{'), "{ask}");
+            assert!(told.contains("search_local_files") && told.contains("The sources don't cover this."), "{k}: {told}");
+        }
+        assert_eq!(study_tool_parts("faq", None).unwrap().0, "Write an FAQ about these sources.");
+        assert!(study_tool_parts("mind_map", None).unwrap().1.contains("Mermaid `mindmap`"));
+        assert!(study_tool_parts("timeline", None).unwrap().1.contains("never infer"));
+        assert!(study_tool_parts("essay", None).is_none());
     }
 }

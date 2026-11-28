@@ -271,6 +271,18 @@ function json(res, code, payload) {
   res.end(body);
 }
 
+/** A unit vector of hashed word counts: texts sharing words point the same way. */
+export function hashEmbedding(text, dims = 256) {
+  const v = new Array(dims).fill(0);
+  for (const w of text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []) {
+    let h = 2166136261;
+    for (const c of w) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+    v[h % dims] += 1;
+  }
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => x / n);
+}
+
 export function createMockProvider() {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -298,6 +310,22 @@ export function createMockProvider() {
       const body = `<p>${name}: the mock page's finding about ${name.replace(/-/g, " ")}.</p>`.repeat(60);
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return void res.end(`<html><head><title>${name}</title></head><body><article>${body}</article></body></html>`);
+    }
+
+    // Embeddings, so a project's sources can be indexed and searched with no
+    // real embedding model: words hashed into a fixed-size vector, so texts
+    // that share words come out close. Lexical, not semantic, which is enough
+    // to test retrieval end to end.
+    if (url.pathname.endsWith("/embeddings")) {
+      let raw = "";
+      req.on("data", (d) => { raw += d; });
+      req.on("end", () => {
+        let body = {};
+        try { body = JSON.parse(raw || "{}"); } catch { /* answered as no input */ }
+        const inputs = Array.isArray(body.input) ? body.input : [body.input ?? ""];
+        json(res, 200, { object: "list", model: body.model ?? "mock-embed", data: inputs.map((t, index) => ({ object: "embedding", index, embedding: hashEmbedding(String(t)) })) });
+      });
+      return;
     }
 
     if (!url.pathname.endsWith("/chat/completions")) return json(res, 404, { error: "not found" });

@@ -274,6 +274,9 @@ export const addProjectSources = (projectId: string, paths: string[]) =>
 // Study mode — decks, quizzes and their review state, per project.
 export const studyOverview = (projectId: string) =>
   invoke<StudyOverview>("study_overview", { projectId });
+/** Mind map, study guide, briefing, FAQ, timeline: a short ask and the instructions that ground it. */
+export const listStudyTools = () =>
+  invoke<{ kind: string; label: string; ask: string; instructions: string }[]>("list_study_tools");
 export const getStudySet = (setId: string) => invoke<StudySetDetail>("get_study_set", { setId });
 export const dueStudyCards = (projectId: string, limit?: number) =>
   invoke<StudyCard[]>("due_study_cards", { projectId, limit });
@@ -451,9 +454,11 @@ export const deleteSkill = (id: string) => invoke<void>("delete_skill", { id });
 export const listSkillPacks = () => invoke<SkillPack[]>("list_skill_packs");
 export const skillPacksRoot = () => invoke<string>("skill_packs_root");
 /** Enabled skills a prompt can invoke as `/name` (0.20.1). */
-export const listSkillCommands = () => invoke<{ name: string; description: string }[]>("list_skill_commands");
+/** With a chat, its project folder's own skills are listed too. */
+export const listSkillCommands = (chatId?: string | null) =>
+  invoke<{ name: string; description: string }[]>("list_skill_commands", { chatId: chatId ?? null });
 /** The `load_skill` result for `name`, as a JSON string; `status: "loaded"` when it is one. */
-export const invokeSkill = (name: string) => invoke<string>("invoke_skill", { name });
+export const invokeSkill = (name: string, chatId?: string | null) => invoke<string>("invoke_skill", { name, chatId: chatId ?? null });
 
 // MCP (Model Context Protocol) servers + tools
 export const listMcpServers = () => invoke<McpServerView[]>("list_mcp_servers");
