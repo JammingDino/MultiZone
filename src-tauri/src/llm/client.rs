@@ -152,6 +152,8 @@ pub struct LlmClient<'a> {
     /// the zone has a fallback to hand the turn to, so a dead local server
     /// costs nothing instead of the whole retry budget.
     pub fail_fast: bool,
+    /// The chat's project folder, for a CLI provider to run in (see `llm::cli`).
+    pub workdir: Option<String>,
 }
 
 /// The fallback session id for work that belongs to no chat — listing models,
@@ -170,7 +172,14 @@ impl<'a> LlmClient<'a> {
             api_key: api_key.map(|s| s.to_string()),
             session: process_session().to_string(),
             fail_fast: false,
+            workdir: None,
         }
+    }
+
+    /// See [`LlmClient::workdir`]. HTTP providers ignore it.
+    pub fn in_dir(mut self, dir: Option<&str>) -> Self {
+        self.workdir = dir.map(str::to_string);
+        self
     }
 
     /// See [`LlmClient::fail_fast`].
@@ -299,7 +308,7 @@ impl<'a> LlmClient<'a> {
 
     pub async fn chat_completion(&self, req: &ChatRequest) -> AppResult<ChatResponse> {
         if let Some(cli) = self.cli() {
-            return crate::llm::cli::complete(cli, req, &self.session).await;
+            return crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref()).await;
         }
         let (path, body) = self.wire(req);
         let http_req = self.http.post(self.url(path)).json(&body);
@@ -337,7 +346,7 @@ impl<'a> LlmClient<'a> {
         on_retry: RetryHook<'_>,
     ) -> AppResult<LlmStream> {
         if let Some(cli) = self.cli() {
-            let response = crate::llm::cli::stream(cli, req, &self.session).await?;
+            let response = crate::llm::cli::stream(cli, req, &self.session, self.workdir.as_deref()).await?;
             return Ok(LlmStream { response, dialect: Dialect::ChatCompletions });
         }
         let mut attempt = 0;
