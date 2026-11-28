@@ -20,7 +20,13 @@ export function batchUpdates(fn: () => void) {
     if (--depth === 0) {
       const run = [...pending];
       pending.clear();
-      for (const f of run) f();
+      // Every held listener is released even if one throws: one left out would
+      // stay held, and miss every batched write after this one.
+      let failed: { error: unknown } | null = null;
+      for (const f of run) {
+        try { f(); } catch (error) { failed ??= { error }; }
+      }
+      if (failed) throw failed.error;
     }
   }
 }
