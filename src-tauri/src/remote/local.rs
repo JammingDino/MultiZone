@@ -312,6 +312,9 @@ pub async fn invoke(
         "get_attachment_images" => {
             json!(attachments::get_attachment_images(state(), arg(a, "attachmentId")?).await?)
         }
+        // This machine's own Claude Code setup, read for the import dialog:
+        // the browser tab is on the same machine, unlike a paired device.
+        "scan_claude_code" => json!(crate::claude_import::scan_claude_code(state()).await?),
         "add_project_sources" => json!(
             projects::add_project_sources(st.app.clone(), state(), arg(a, "projectId")?, arg(a, "paths")?)
                 .await?
