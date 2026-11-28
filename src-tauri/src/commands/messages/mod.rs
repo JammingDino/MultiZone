@@ -1139,6 +1139,9 @@ async fn run_send(
     if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
         parts.push(InputPart::HiddenText { text: note });
     }
+    // "B" in reply to a Teach next check question answers it, as a click
+    // would; the message still goes to the model.
+    answer_check_from_reply(&ctx.db, sink, chat_id, &parts).await;
 
     // Convert input parts to ContentParts and save user message
     let content_parts: Vec<ContentPart> = parts
@@ -1228,6 +1231,15 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
     )
     .await;
     Some("[MultiZone] The user approved the plan with this message — carry out the plan.".into())
+}
+
+async fn answer_check_from_reply(db: &SqlitePool, sink: &StreamSink, chat_id: &str, parts: &[InputPart]) {
+    let [InputPart::Text { text }] = parts else { return };
+    let Some(chosen) = crate::study::reads_as_letter_answer(text) else { return };
+    let Some((question_id, options)) = crate::study::pending_check(db, chat_id).await else { return };
+    if (chosen as usize) < options && crate::study::answer_question(db, &question_id, chosen).await.is_ok() {
+        let _ = sink.app().emit("study-changed", serde_json::json!({ "chatId": chat_id }));
+    }
 }
 
 /// Load a zone and its provider by zone id. Shared by the agentic loop (initial

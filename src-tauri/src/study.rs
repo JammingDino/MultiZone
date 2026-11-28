@@ -426,6 +426,76 @@ pub fn curriculum_mermaid(topics: &[ProbeTopic], next: Option<&str>) -> String {
 /// check: never asked by the check itself, and only ever moving its topic to known.
 pub const CHECK_DIFFICULTY: i64 = 0;
 
+/// Words that may sit around a typed answer without changing it ("I think C").
+const ANSWER_FILLER: &[&str] = &[
+    "i", "think", "it's", "its", "it", "is", "i'd", "say", "i'll", "go", "with", "pick", "choose",
+    "maybe", "probably", "answer", "my", "the", "option", "choice", "guess", "ok", "okay", "hmm",
+];
+
+/// The option a reply names, when the reply is nothing but a letter answer
+/// ("B", "b)", "I think C"): one letter A–D and only filler around it.
+/// Deliberately narrow, like [`crate::plans::reads_as_approval`]: a reply
+/// with anything more ("B, but why not A?") is a message, not an answer.
+pub fn reads_as_letter_answer(text: &str) -> Option<i64> {
+    let lower = text.to_lowercase().replace(['\u{2019}', '\u{02BC}'], "'");
+    if lower.chars().count() > 30 || lower.contains('?') {
+        return None;
+    }
+    let cleaned: String = lower
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '\'' || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.len() > 6 {
+        return None;
+    }
+    let mut letter = None;
+    for w in words {
+        match w {
+            "a" | "b" | "c" | "d" if letter.is_none() => letter = Some(w.as_bytes()[0] - b'a'),
+            _ if ANSWER_FILLER.contains(&w) => {}
+            _ => return None,
+        }
+    }
+    letter.map(i64::from)
+}
+
+/// The Teach next check question the last turn asked and nobody has answered
+/// yet: a `make_quiz` `check_for` result among the tool results since the
+/// chat's latest stored user message.
+pub async fn pending_check(db: &SqlitePool, chat_id: &str) -> Option<(String, usize)> {
+    let results: Vec<(String,)> = sqlx::query_as(
+        "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'tool' AND created_at >=
+           COALESCE((SELECT MAX(created_at) FROM messages WHERE chat_id = ?1 AND role = 'user'), 0)
+         ORDER BY created_at DESC",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .ok()?;
+    let id = results.iter().find_map(|(content,)| {
+        let parts: Vec<serde_json::Value> = serde_json::from_str(content).ok()?;
+        parts.iter().filter_map(|p| p.get("text")?.as_str()).find_map(|t| {
+            let r: serde_json::Value = serde_json::from_str(t).ok()?;
+            match r.get("questions")?.as_array()?.as_slice() {
+                [q] if r.get("set_id").is_some() => q.get("id")?.as_str().map(String::from),
+                _ => None,
+            }
+        })
+    })?;
+    let (options,): (String,) = sqlx::query_as(
+        "SELECT options FROM study_questions q WHERE id = ?1 AND difficulty = ?2
+           AND NOT EXISTS (SELECT 1 FROM study_attempts a WHERE a.question_id = q.id)",
+    )
+    .bind(&id)
+    .bind(CHECK_DIFFICULTY)
+    .fetch_optional(db)
+    .await
+    .ok()??;
+    let n = serde_json::from_str::<Vec<String>>(&options).map_or(0, |o| o.len());
+    Some((id, n))
+}
+
 /// The turn that teaches one topic, told what the check found so it builds on
 /// what is known and stops before the topics after it. Its check question goes
 /// through `make_quiz` with `check_for`, so the answer is recorded against the topic.
@@ -1787,5 +1857,48 @@ mod tests {
         let st = probe_state(&db, &probe.set.id).await.unwrap();
         assert_eq!(st.topics[0].status, "known", "a right answer to the check marks the topic known");
         assert!(st.teach.is_none());
+    }
+
+    #[test]
+    fn a_letter_answer_is_a_short_reply_naming_one_option() {
+        for (reply, want) in [("B", 1), ("b)", 1), ("I think C", 2), ("(a)", 0), ("D.", 3), ("it's b", 1), ("my answer is d", 3), ("A!", 0)] {
+            assert_eq!(reads_as_letter_answer(reply), Some(want), "{reply}");
+        }
+        for reply in ["E", "B?", "A or B", "b because the base current", "a bit lost", "thanks", "", "BC", "option b, then explain why the others are wrong"] {
+            assert_eq!(reads_as_letter_answer(reply), None, "{reply}");
+        }
+    }
+
+    /// The check the last turn asked, while unanswered; nothing once it has
+    /// been answered, or once the user has written since.
+    #[tokio::test]
+    async fn a_pending_check_is_the_last_turns_unanswered_one() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c','t',0,0)").execute(&db).await.unwrap();
+        let say = |id: &'static str, role: &'static str, content: String, at: i64| {
+            let db = db.clone();
+            async move {
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c', ?2, ?3, ?4)")
+                    .bind(id).bind(role).bind(content).bind(at).execute(&db).await.unwrap();
+            }
+        };
+        let q = |topic: &str, difficulty: i64| NewQuestion {
+            question: "Q".into(), options: vec!["a".into(), "b".into(), "c".into()], answer_index: 1,
+            explanation: None, source: None, topic: Some(topic.into()), difficulty: Some(difficulty),
+        };
+        let probe = create_probe(&db, "p", None, "", &[q("A", 2)]).await.unwrap();
+        let check = add_check(&db, "p", &probe.set.id, &q("A", 2)).await.unwrap();
+        let result = |id: &str| serde_json::json!([{ "type": "text", "text": serde_json::json!({ "set_id": probe.set.id, "kind": "quiz", "questions": [{ "id": id }] }).to_string() }]).to_string();
+        say("u1", "user", "[]".into(), 10).await;
+        assert_eq!(pending_check(&db, "c").await, None, "no check asked");
+        say("t1", "tool", result(&probe.questions[0].id), 11).await;
+        assert_eq!(pending_check(&db, "c").await, None, "a level check's own question is not a Teach next check");
+        say("t2", "tool", result(&check.id), 12).await;
+        assert_eq!(pending_check(&db, "c").await, Some((check.id.clone(), 3)));
+        say("u2", "user", "[]".into(), 13).await;
+        assert_eq!(pending_check(&db, "c").await, None, "asked before the user's latest message");
+        say("t3", "tool", result(&check.id), 14).await;
+        answer_question(&db, &check.id, 1).await.unwrap();
+        assert_eq!(pending_check(&db, "c").await, None, "already answered");
     }
 }
