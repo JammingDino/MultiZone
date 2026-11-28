@@ -319,7 +319,7 @@ The first slices of the [study mode backlog entry](#backlog--unscheduled): a pro
 - [x] The diagram cache keeps the last 64 rather than every diagram of the session
 - [x] Settings → Dictation can delete the GPU engine (670 MB)
 - [x] Seen in the app: Task Manager with the window in the tray for ten minutes — WebView2 CPU and GPU near zero — then restored from the tray, the taskbar and a second launch, never to a blank window
-- [ ] Startup and first paint measured before and after with `perf.ts` (1.0's open performance item)
+- [x] Startup and first paint measured before and after (1.0's open performance item) — *2026-11-28, real window, release builds, fresh profiles, three launches each (`mzmem`, with v0.21.0 given only the profile commit so it can run beside the user's app): API up ~0.24 s both; UI ready (the window reports its layout) 0.64–0.73 s on v0.21.0 and 0.72–0.76 s now, the same within noise. The smaller startup chunk (2,000 → 1,570 KB) doesn't show on this Mac. Idle memory on the same first-run screen: 362 → 144 MB, nearly all of it GPU (244 → 28 MB), from the default look going fully solid. Measured with `mzmem` rather than `perf.ts`: its marks print to the webview console, which the real window doesn't expose*
 
 ### 0.19.1 — A subscription as a provider
 
