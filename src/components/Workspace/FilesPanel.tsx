@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -159,7 +159,9 @@ export function FilesPanel({ chatId }: { chatId: string }) {
           <div className="min-h-0 flex-1 overflow-auto overscroll-contain py-1">
             {/* Keyed by chat and root too: a `Dir` reads its folder once, so without
                 a remount switching chats kept showing the last chat's tree. */}
-            <Dir key={`${chatId}:${treeRoot}`} path={treeRoot} depth={0} open />
+            <PanelChat.Provider value={chatId}>
+              <Dir key={`${chatId}:${treeRoot}`} path={treeRoot} depth={0} open />
+            </PanelChat.Provider>
           </div>
         </>
       ) : (
@@ -326,6 +328,9 @@ Middle-click to open in a background tab`}
   );
 }
 
+/** The chat whose Files panel the tree is in, so its menu leaves that chat out. */
+const PanelChat = createContext<string>("");
+
 /** The platform's name for its file manager, as its own menus say it. */
 const FILE_MANAGER = IS_MAC ? "Finder" : /Win/.test(navigator.userAgent) ? "Explorer" : "the file manager";
 
@@ -335,7 +340,7 @@ const FILE_MANAGER = IS_MAC ? "Finder" : /Win/.test(navigator.userAgent) ? "Expl
  * `POST /api/chats/:id/paths`). The chat it is handed from is not offered.
  */
 function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number; onClose: () => void }) {
-  const here = useApp((s) => s.activeChatId);
+  const here = useContext(PanelChat);
   const allChats = useApp((s) => s.chats);
   const [giving, setGiving] = useState(false);
   const recent = allChats
