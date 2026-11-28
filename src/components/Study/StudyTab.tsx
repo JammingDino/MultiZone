@@ -170,7 +170,8 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
   }
   if (!detail) return <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
   if (detail.set.kind === "quiz") return <QuizTab detail={detail} />;
-  if (detail.set.kind === "cheatsheet") return <SheetTab detail={detail} />;
+  // The scratchpad is a sheet too: Markdown with ```mermaid fences, edited the same way.
+  if (detail.set.kind === "cheatsheet" || detail.set.kind === "scratchpad") return <SheetTab detail={detail} />;
   return <DeckTab detail={detail} />;
 }
 
@@ -627,7 +628,13 @@ type Density = "comfortable" | "compact";
 function SheetTab({ detail }: { detail: StudySetDetail }) {
   const { set } = detail;
   const body = detail.body ?? "";
-  const [cols, setCols] = usePersistentChoice<Cols>("study.sheetCols", "2", ["1", "2", "3"]);
+  // A scratchpad holds diagrams, which want the full width; it keeps its own choice.
+  const pad = set.kind === "scratchpad";
+  const [cols, setCols] = usePersistentChoice<Cols>(pad ? "study.padCols" : "study.sheetCols", pad ? "1" : "2", [
+    "1",
+    "2",
+    "3",
+  ]);
   const [density, setDensity] = usePersistentChoice<Density>("study.sheetDensity", "compact", ["comfortable", "compact"]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
@@ -719,7 +726,11 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
             </ToolButton>
             <ToolButton
               onClick={() =>
-                ask(`Revise the cheat sheet "${set.title}" (set_id ${set.id}) with make_cheatsheet: `)
+                ask(
+                  set.kind === "scratchpad"
+                    ? "Add to the scratchpad with scratchpad_write: "
+                    : `Revise the cheat sheet "${set.title}" (set_id ${set.id}) with make_cheatsheet: `,
+                )
               }
               title="Ask the chat to change the sheet"
             >

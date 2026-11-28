@@ -414,6 +414,7 @@ const LABELS: Record<string, { label: string; icon: ToolIcon }> = {
   make_flashcards: { label: "Flashcards", icon: "checklist" },
   make_quiz: { label: "Quiz", icon: "checklist" },
   make_cheatsheet: { label: "Cheat sheet", icon: "checklist" },
+  scratchpad_write: { label: "Scratchpad", icon: "diagram" },
   study_progress: { label: "Study progress", icon: "checklist" },
   search_local_files: { label: "Knowledge search", icon: "database" },
   save_memory: { label: "Saved memory", icon: "brain" },

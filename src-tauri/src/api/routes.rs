@@ -115,7 +115,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/study-tools", "Run a study tool in a chat ({kind, topic?, send?}): sends `ask` (topic filled, default \"these sources\") as the message with the grounding instructions as a hidden part, unless send is false. 201 with {kind, text, instructions}; 400 for an unknown kind"),
     r("GET", "/api/study/sets/:id", "One deck, quiz or cheat sheet with its cards, questions or body and their state"),
     r("DELETE", "/api/study/sets/:id", "Delete a deck, quiz or cheat sheet and its history"),
-    r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's Markdown (body) and optionally its title"),
+    r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's or the scratchpad's Markdown (body) and optionally its title"),
+    r("GET", "/api/projects/:id/scratchpad", "A study project's scratchpad: the page its diagrams are drawn on (a study set of kind scratchpad, body in Markdown with ```mermaid fences), or null before anything is put on it"),
+    r("PUT", "/api/projects/:id/scratchpad", "Put something on the scratchpad ({content, title?, replace?}): added at the end under `## title`, or the whole page with replace. 400 once it would pass 30000 characters"),
     r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it"),
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
     r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }"),
@@ -392,6 +394,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("study::list_study_tools", Route("GET /api/study/tools")),
     ("study::delete_study_set", Route("DELETE /api/study/sets/:id")),
     ("study::update_study_cheatsheet", Route("PUT /api/study/sets/:id/sheet")),
+    ("study::get_study_scratchpad", Route("GET /api/projects/:id/scratchpad")),
+    ("study::write_study_scratchpad", Route("PUT /api/projects/:id/scratchpad")),
     ("study::review_study_card", Route("POST /api/study/cards/:id/review")),
     ("study::answer_study_question", Route("POST /api/study/questions/:id/answer")),
     ("chats::create_chat", Route("POST /api/chats")),
@@ -1030,6 +1034,26 @@ pub async fn update_study_cheatsheet(
     let text = body.get("body").and_then(Value::as_str).unwrap_or("").to_string();
     let sheet = commands::study::update_study_cheatsheet(st.app.clone(), app_state(&st), id, title, text).await?;
     Ok(Json(sheet).into_response())
+}
+
+pub async fn get_study_scratchpad(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::study::get_study_scratchpad(app_state(&st), id).await?).into_response())
+}
+
+pub async fn write_study_scratchpad(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let title = body.get("title").and_then(Value::as_str).map(str::to_string);
+    let content = body.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    let replace = body.get("replace").and_then(Value::as_bool);
+    let pad =
+        commands::study::write_study_scratchpad(st.app.clone(), app_state(&st), id, title, content, replace).await?;
+    Ok(Json(pad).into_response())
 }
 
 pub async fn review_study_card(

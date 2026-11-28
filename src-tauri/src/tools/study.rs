@@ -1,4 +1,4 @@
-//! `make_flashcards`, `make_quiz`, `make_cheatsheet`, `study_progress` — the
+//! `make_flashcards`, `make_quiz`, `make_cheatsheet`, `scratchpad_write`, `study_progress` — the
 //! study tools. See `crate::study` for the mode they belong to.
 //!
 //! Not a zone tool group: they are offered by the mode, to every chat in a
@@ -108,6 +108,28 @@ pub fn definitions() -> Vec<Tool> {
         Tool {
             tool_type: "function".into(),
             function: ToolFunction {
+                name: "scratchpad_write".into(),
+                description: "Put something on the project's scratchpad: the one page the learner \
+                    keeps beside the chat to draw and work on. A mind map, timeline or other \
+                    diagram goes on it as a ```mermaid fence; notes as Markdown. In a `mindmap`, write \
+                    labels as plain words: brackets, parentheses and quotes read as node shapes \
+                    and stop it drawing. It is added under its heading at the end of the page; \
+                    `replace` makes it the whole page."
+                    .into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "The heading it goes under, e.g. \"Mind map: photosynthesis\"." },
+                        "content": { "type": "string", "description": "Markdown. A diagram as a ```mermaid fenced block." },
+                        "replace": { "type": "boolean", "description": "Replace the whole page instead of adding to it. Only when the learner asks to start it afresh." }
+                    },
+                    "required": ["title", "content"]
+                }),
+            },
+        },
+        Tool {
+            tool_type: "function".into(),
+            function: ToolFunction {
                 name: "study_progress".into(),
                 description: "How the user is doing in this project: decks, cards due, quiz \
                     scores, and the questions and cards they keep getting wrong."
@@ -211,6 +233,29 @@ pub async fn make_cheatsheet(args: &Value, db: &SqlitePool, chat_id: &str) -> Ap
             "revised": set_id.is_some(),
             "note": "The sheet is saved to the project and shown to the user, who can open it in \
                      its own tab. Do not repeat it in your reply.",
+        })
+        .to_string()),
+        Err(e) => Ok(invalid(e)),
+    }
+}
+
+pub async fn scratchpad_write(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    let project_id = match project_or_refusal(db, chat_id).await {
+        Ok(p) => p,
+        Err(refusal) => return Ok(refusal),
+    };
+    let title = args.get("title").and_then(Value::as_str).unwrap_or("");
+    let Some(content) = args.get("content").and_then(Value::as_str) else {
+        return Ok(invalid("content is required"));
+    };
+    let replace = args.get("replace").and_then(Value::as_bool).unwrap_or(false);
+    match study::write_scratchpad(db, &project_id, Some(chat_id), title, content, replace).await {
+        Ok(pad) => Ok(json!({
+            "set_id": pad.set.id,
+            "kind": "scratchpad",
+            "chars": pad.body.as_deref().map_or(0, |b| b.chars().count()),
+            "note": "It is on the scratchpad, which the learner opens from the Study panel. Do not \
+                     repeat it in your reply.",
         })
         .to_string()),
         Err(e) => Ok(invalid(e)),

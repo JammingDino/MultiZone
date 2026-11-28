@@ -369,7 +369,8 @@ export interface StudySet {
   id: string;
   projectId: string;
   chatId: string | null;
-  kind: "flashcards" | "quiz" | "cheatsheet";
+  /** `scratchpad`: the project's one drawing page (see `getStudyScratchpad`). */
+  kind: "flashcards" | "quiz" | "cheatsheet" | "scratchpad";
   title: string;
   createdAt: number;
   /** Cards in a deck, questions in a quiz. */

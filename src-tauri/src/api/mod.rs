@@ -331,6 +331,10 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/study-tools", post(run_study_tool))
         .route("/api/study/sets/:id", get(h::get_study_set).delete(h::delete_study_set))
         .route("/api/study/sets/:id/sheet", axum::routing::put(h::update_study_cheatsheet))
+        .route(
+            "/api/projects/:id/scratchpad",
+            get(h::get_study_scratchpad).put(h::write_study_scratchpad),
+        )
         .route("/api/study/cards/:id/review", post(h::review_study_card))
         .route("/api/study/questions/:id/answer", post(h::answer_study_question))
         .route("/api/chats/:id/rolling-context", post(h::set_chat_rolling_context))

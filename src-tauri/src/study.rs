@@ -143,6 +143,9 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
          making a second.\n\
          - `study_progress` to see what has been missed before deciding what to teach or quiz \
          next.{mind_map}\n\
+         - `scratchpad_write` to put a diagram or working notes on the project's scratchpad, \
+         the page the learner keeps beside the chat: a mind map or timeline goes there as a \
+         ```mermaid fence.\n\
          - A study guide, briefing, FAQ or timeline is a well-structured answer in Markdown, \
          cited like any other.\n\
          Search first, then generate: a card or question you cannot cite does not belong in \
@@ -159,8 +162,9 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
 
 /// A study tool: a turn asked for in a few words, with the instructions that
 /// hold it to the sources sent to the model unseen. The deck, quiz and sheet
-/// have tools that store what they make. These are answers, drawn by Markdown
-/// and `draw_diagram`, so what they need is the prompt.
+/// have tools that store what they make. These are answers in Markdown — the
+/// mind map and timeline also go on the scratchpad — so what they need is the
+/// prompt.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudyTool {
@@ -183,10 +187,13 @@ pub fn study_tools() -> Vec<StudyTool> {
             kind: "mind_map",
             label: "Mind map",
             ask: "Make a mind map of {topic}.",
-            instructions: "Draw it with `draw_diagram` as a Mermaid `mindmap`: the topic at the root, \
-                 3 to 6 main branches, 2 to 4 short leaves on each, every label taken from the \
-                 sources. A diagram cannot carry citations, so under it list each branch with the \
-                 `[n]` it came from.",
+            instructions: "Make it a Mermaid `mindmap`: the topic at the root, 3 to 6 main branches, \
+                 2 to 4 short leaves on each, every label taken from the sources and written as \
+                 plain words (no brackets, parentheses or quotes: a mindmap reads those as node \
+                 shapes and fails to draw). Put it on the project's scratchpad with \
+                 `scratchpad_write`, in a ```mermaid fence; if you have `draw_diagram`, draw the \
+                 same source in the chat too, and if not, don't mention it. A diagram cannot carry \
+                 citations, so in your reply list each branch with the `[n]` it came from.",
         },
         StudyTool {
             kind: "study_guide",
@@ -219,8 +226,10 @@ pub fn study_tools() -> Vec<StudyTool> {
             ask: "Make a timeline of {topic}.",
             instructions: "List every dated event the sources give, oldest first, as a Markdown table \
                  (date | event | source) with each source as its `[n]`. Use only dates the sources \
-                 state; never infer one. With three or more events, also draw them with \
-                 `draw_diagram` as a Mermaid `timeline`.",
+                 state; never infer one. With three or more events, also make them a Mermaid \
+                 `timeline` and put it on the project's scratchpad with `scratchpad_write`, in a \
+                 ```mermaid fence; if you have `draw_diagram`, draw it in the chat too, and if not, \
+                 don't mention it.",
         },
     ]
 }
@@ -736,7 +745,9 @@ pub async fn update_cheatsheet(
     body: &str,
 ) -> AppResult<StudySetDetail> {
     let set = get_set(db, set_id).await?;
-    if set.kind != "cheatsheet" || project_id.is_some_and(|p| p != set.project_id) {
+    if !matches!(set.kind.as_str(), "cheatsheet" | "scratchpad")
+        || project_id.is_some_and(|p| p != set.project_id)
+    {
         return Err(AppError::NotFound(format!("cheat sheet {set_id}")));
     }
     let body = sheet_body(body)?;
@@ -749,6 +760,79 @@ pub async fn update_cheatsheet(
         .execute(db)
         .await?;
     set_detail(db, set_id).await
+}
+
+/// The project's scratchpad: one Markdown page per study project that study
+/// mode draws on. A mind map or timeline lands on it as a ```mermaid fence,
+/// beside whatever the learner writes there. It is a study set of kind
+/// `scratchpad`, made on the first write, and edited like a cheat sheet.
+pub async fn scratchpad(db: &SqlitePool, project_id: &str) -> AppResult<Option<StudySetDetail>> {
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM study_sets WHERE project_id = ?1 AND kind = 'scratchpad'
+         ORDER BY created_at LIMIT 1",
+    )
+    .bind(project_id)
+    .fetch_optional(db)
+    .await?;
+    match id {
+        Some(id) => Ok(Some(set_detail(db, &id).await?)),
+        None => Ok(None),
+    }
+}
+
+/// Put `content` on the scratchpad under a `## heading`: added at the end, or,
+/// with `replace`, as the whole page. An append that would pass the size cap
+/// is refused rather than cutting what is already there.
+pub async fn write_scratchpad(
+    db: &SqlitePool,
+    project_id: &str,
+    chat_id: Option<&str>,
+    heading: &str,
+    content: &str,
+    replace: bool,
+) -> AppResult<StudySetDetail> {
+    let content = content.trim();
+    if content.is_empty() {
+        return Err(AppError::Invalid("there is nothing to put on the scratchpad".into()));
+    }
+    let section = match heading.trim() {
+        "" => content.to_string(),
+        h => format!("## {h}\n\n{content}"),
+    };
+    let existing = scratchpad(db, project_id).await?;
+    let kept = existing.as_ref().and_then(|d| d.body.as_deref()).map(str::trim).filter(|b| !b.is_empty());
+    let body = match kept {
+        Some(old) if !replace => format!("{old}\n\n{section}"),
+        _ => section,
+    };
+    if body.chars().count() > MAX_SHEET_CHARS {
+        return Err(AppError::Invalid(format!(
+            "the scratchpad would pass {MAX_SHEET_CHARS} characters: write it with replace to start \
+             it afresh, or ask the learner to clear some of it"
+        )));
+    }
+    match existing {
+        Some(d) => {
+            sqlx::query("UPDATE study_sets SET body = ?1, updated_at = ?2 WHERE id = ?3")
+                .bind(&body)
+                .bind(now_ts())
+                .bind(&d.set.id)
+                .execute(db)
+                .await?;
+            set_detail(db, &d.set.id).await
+        }
+        None => {
+            let mut tx = db.begin().await?;
+            let set_id = insert_set(&mut *tx, project_id, chat_id, "scratchpad", "Scratchpad").await?;
+            sqlx::query("UPDATE study_sets SET body = ?1, updated_at = created_at WHERE id = ?2")
+                .bind(&body)
+                .bind(&set_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            set_detail(db, &set_id).await
+        }
+    }
 }
 
 pub async fn delete_set(db: &SqlitePool, set_id: &str) -> AppResult<()> {
@@ -963,6 +1047,36 @@ mod tests {
         assert!(lapsed.ease < learnt.ease);
     }
 
+    /// What `review_card` stores, not just what `schedule` computes: Again is
+    /// due again within the sitting, and the Goods after it climb the ladder
+    /// from the start, 1 day, 6 days, then interval × ease.
+    #[tokio::test]
+    async fn a_reviewed_card_is_stored_due_soon_after_again_and_further_out_after_each_good() {
+        let db = pool().await;
+        let deck = create_deck(&db, "p", None, "D", &[NewCard { front: "Q".into(), back: "A".into(), source: None }]).await.unwrap();
+        let id = deck.cards[0].id.clone();
+        let wait = |c: &StudyCard| c.due_at - c.last_reviewed_at.unwrap();
+
+        let again = review_card(&db, &id, Grade::Again).await.unwrap();
+        assert_eq!(wait(&again), RELEARN_MS, "Again comes back within the sitting");
+        assert!(RELEARN_MS < DAY_MS / 24, "within the sitting means minutes, not a day");
+        assert_eq!((again.repetitions, again.lapses), (0, 1));
+        let stored: i64 = sqlx::query_scalar("SELECT due_at FROM study_cards WHERE id = ?1").bind(&id).fetch_one(&db).await.unwrap();
+        assert_eq!(stored, again.due_at, "the due time is written, not only returned");
+
+        let mut waits = Vec::new();
+        for _ in 0..4 {
+            waits.push(wait(&review_card(&db, &id, Grade::Good).await.unwrap()));
+        }
+        assert_eq!(&waits[..2], &[DAY_MS, 6 * DAY_MS]);
+        assert!(waits.windows(2).all(|w| w[1] > w[0]), "each Good waits longer: {waits:?}");
+
+        // A lapse late in the ladder starts it over.
+        let lapsed = review_card(&db, &id, Grade::Again).await.unwrap();
+        assert_eq!(wait(&lapsed), RELEARN_MS);
+        assert_eq!(wait(&review_card(&db, &id, Grade::Good).await.unwrap()), DAY_MS);
+    }
+
     #[test]
     fn ease_never_drops_below_the_floor() {
         let mut s = fresh();
@@ -1135,6 +1249,36 @@ mod tests {
         .await
         .unwrap();
         assert!(update_cheatsheet(&db, &quiz.set.id, None, None, "x").await.is_err(), "a quiz is not a sheet");
+    }
+
+    #[tokio::test]
+    async fn the_scratchpad_is_one_page_per_project_that_diagrams_are_added_to() {
+        let db = pool().await;
+        assert!(scratchpad(&db, "p").await.unwrap().is_none(), "made on the first write");
+        assert!(write_scratchpad(&db, "p", None, "x", "  ", false).await.is_err());
+
+        let map = "```mermaid\nmindmap\n  root((Cells))\n```";
+        let pad = write_scratchpad(&db, "p", None, "Mind map: cells", map, false).await.unwrap();
+        assert_eq!(pad.set.kind, "scratchpad");
+        assert_eq!(pad.set.title, "Scratchpad");
+        assert_eq!(pad.body.as_deref(), Some(format!("## Mind map: cells\n\n{map}").as_str()));
+
+        let pad2 = write_scratchpad(&db, "p", None, "Timeline", "```mermaid\ntimeline\n```", false).await.unwrap();
+        assert_eq!(pad2.set.id, pad.set.id, "one page, added to");
+        let body = pad2.body.unwrap();
+        assert!(body.starts_with("## Mind map: cells") && body.ends_with("## Timeline\n\n```mermaid\ntimeline\n```"));
+        assert!(scratchpad(&db, "other").await.unwrap().is_none(), "per project");
+
+        let fresh = write_scratchpad(&db, "p", None, "", "only this", true).await.unwrap();
+        assert_eq!(fresh.body.as_deref(), Some("only this"));
+
+        // The learner edits it like a sheet; an append past the cap is refused, not cut.
+        let edited = update_cheatsheet(&db, &pad.set.id, None, None, "mine").await.unwrap();
+        assert_eq!(edited.body.as_deref(), Some("mine"));
+        let big = "x".repeat(MAX_SHEET_CHARS);
+        assert!(write_scratchpad(&db, "p", None, "", &big, false).await.is_err());
+        assert_eq!(scratchpad(&db, "p").await.unwrap().unwrap().body.as_deref(), Some("mine"));
+        assert_eq!(overview(&db, "p").await.unwrap().sets.len(), 1);
     }
 
     #[tokio::test]

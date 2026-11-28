@@ -401,6 +401,8 @@ pub fn run() {
             commands::study::answer_study_question,
             commands::study::delete_study_set,
             commands::study::update_study_cheatsheet,
+            commands::study::get_study_scratchpad,
+            commands::study::write_study_scratchpad,
             commands::mcp::list_mcp_resources,
             commands::mcp::read_mcp_resource,
             commands::mcp::list_mcp_prompts,

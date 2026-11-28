@@ -34,6 +34,7 @@ const TOOL_LABELS: Record<string, string> = {
   make_flashcards: "Making flashcards",
   make_quiz: "Making a quiz",
   make_cheatsheet: "Making a cheat sheet",
+  scratchpad_write: "Drawing on the scratchpad",
   study_progress: "Checking study progress",
   draft_plan_step: "Writing a plan step",
   enter_plan_mode: "Switching to plan mode",

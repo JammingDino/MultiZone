@@ -433,7 +433,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "list_scheduled_runs"
         // The study tools write only to the project's own study state, which
         // the user is shown the moment it exists.
-        | "make_flashcards" | "make_quiz" | "make_cheatsheet" | "study_progress"
+        | "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress"
         // A research run's notebook (0.22.x): its own row, nothing else.
         | "research_note"
         // `search_knowledge` is the pre-0.9.0 name for `search_local_files`;
@@ -707,9 +707,10 @@ async fn dispatch_inner(
         "mark_important" => rolling::mark(args, db, chat_id).await,
         "forget_important" => rolling::forget(args, db, chat_id).await,
         "read_context" => context_usage::run(args, db, chat_id, http).await,
-        "make_flashcards" | "make_quiz" | "make_cheatsheet" => {
+        "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" => {
             let out = match name {
                 "make_quiz" => study::make_quiz(args, db, chat_id).await,
+                "scratchpad_write" => study::scratchpad_write(args, db, chat_id).await,
                 "make_cheatsheet" => study::make_cheatsheet(args, db, chat_id).await,
                 _ => study::make_flashcards(args, db, chat_id).await,
             };

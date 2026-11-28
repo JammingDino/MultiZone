@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   NotebookText,
+  PenLine,
   Play,
   Sparkles,
   SquareArrowOutUpRight,
@@ -136,6 +137,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   const decks = overview.sets.filter((s) => s.kind === "flashcards");
   const quizzes = overview.sets.filter((s) => s.kind === "quiz");
   const sheets = overview.sets.filter((s) => s.kind === "cheatsheet");
+  const scratchpad = overview.sets.filter((s) => s.kind === "scratchpad");
 
   return (
     <div className="flex flex-col gap-3">
@@ -224,6 +226,12 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         icon={<NotebookText size={12} />}
         sets={sheets}
         empty="Ask for a cheat sheet on a topic to make one."
+      />
+      <SetList
+        title="Scratchpad"
+        icon={<PenLine size={12} />}
+        sets={scratchpad}
+        empty="Mind maps and timelines are drawn here."
       />
     </div>
   );
@@ -349,7 +357,7 @@ function SetRow({ set }: { set: StudySet }) {
   }, [open, set.id]);
 
   const badge =
-    set.kind === "cheatsheet"
+    set.kind === "cheatsheet" || set.kind === "scratchpad"
       ? ""
       : set.kind === "quiz"
         ? set.answered > 0
@@ -415,8 +423,14 @@ function SetRow({ set }: { set: StudySet }) {
         <div className="border-t border-[var(--color-border)] p-2">
           {set.kind === "flashcards" ? (
             <FlashcardDeckBlock setId={set.id} title={set.title} cards={detail.cards} />
-          ) : set.kind === "cheatsheet" ? (
-            <CheatsheetBlock setId={set.id} title={set.title} markdown={detail.body ?? ""} revised={false} />
+          ) : set.kind === "cheatsheet" || set.kind === "scratchpad" ? (
+            <CheatsheetBlock
+              setId={set.id}
+              title={set.title}
+              markdown={detail.body ?? ""}
+              revised={false}
+              label={set.kind === "scratchpad" ? "Drawing page" : "Cheat sheet"}
+            />
           ) : (
             <QuizBlock setId={set.id} title={set.title} questions={detail.questions} />
           )}
