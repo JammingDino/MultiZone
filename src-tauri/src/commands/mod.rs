@@ -30,6 +30,7 @@ pub mod schedules;
 pub mod study;
 pub mod remote;
 pub mod layout;
+pub mod window;
 pub mod quick;
 pub mod research;
 

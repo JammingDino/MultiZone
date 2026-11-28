@@ -454,6 +454,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/layout/show", post(h::show_tab))
         .route("/api/quick", get(h::quick_status))
         .route("/api/quick/window", post(h::quick_window))
+        .route("/api/window", get(h::get_window).patch(h::set_window))
         .route("/api/quick/chat", post(h::quick_chat))
         .route("/api/quick/open-in-main", post(h::quick_open_in_main))
         .route("/api/tool-usage", get(h::tool_usage).delete(h::reset_tool_usage))
