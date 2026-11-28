@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   HOME_TAB, chatTab, initialLayout, openTab, closeTab, closeWhere, moveTab, navigate,
-  groups, groupOf, isShowing, parseLayout,
+  groups, groupOf, isShowing, parseLayout, isTabId,
   openBeside, studySetTab, studyReviewTab, studyOf, isFileTab, isAuxTab, floatTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, sectionTab, sectionOf, dockPanel, revealSection, ensureHome,
   SETTINGS_TAB, settingsOpensIn,
@@ -103,6 +103,27 @@ test("a stored layout is only trusted when it has the right shape", () => {
   assert.deepEqual(parseLayout(JSON.parse(JSON.stringify(l))), l);
   assert.equal(parseLayout({ root: { kind: "split", dir: "row", children: [], sizes: [] }, focused: "x" }), null);
   assert.equal(parseLayout("nope"), null);
+});
+
+test("a stored layout drops what is not a tab, and a bare chat id becomes its chat's tab", () => {
+  const id = "6be3e7ff-1984-43a8-8c47-370004ef3095";
+  const l = navigate(navigate(initialLayout(), A), "/notes/a.md", "right");
+  const stored = JSON.parse(JSON.stringify(l));
+  const left = groups(stored.root)[0];
+  left.tabs.push(id, "notes.md", chatTab(id));
+  left.active = id;
+  const back = parseLayout(stored);
+  assert.deepEqual(shape(back.root), { row: [[A, chatTab(id)], ["/notes/a.md"]] }, "one chat tab, the junk gone");
+  assert.equal(groups(back.root)[0].active, chatTab(id));
+  // A group of nothing but junk goes, and the rest is untouched.
+  const junk = JSON.parse(JSON.stringify(l));
+  groups(junk.root)[1].tabs = ["notes.md"];
+  groups(junk.root)[1].active = "notes.md";
+  assert.deepEqual(shape(parseLayout(junk).root), [A]);
+  assert.equal(parseLayout(l), l, "a clean layout comes back as it was");
+  // The same rule as is_tab_id (commands/layout.rs).
+  for (const ok of ["chat:abc", "@settings", "@ws:files", "study:set:1", "/Users/a/b.md", "C:\\x\\y.md"]) assert.ok(isTabId(ok), ok);
+  for (const bad of ["", id, "chat:", "notes.md", "@"]) assert.ok(!isTabId(bad), bad);
 });
 
 test("a chat that is not open yet can be dropped into a strip or onto an edge", () => {
