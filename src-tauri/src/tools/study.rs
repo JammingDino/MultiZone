@@ -61,6 +61,7 @@ pub fn definitions() -> Vec<Tool> {
                     "properties": {
                         "title": { "type": "string" },
                         "probe": { "type": "boolean", "description": "A level check: the app asks the questions adaptively, one topic at a time, to find where the learner's knowledge ends. Every question then needs `topic` and `difficulty`." },
+                        "check_for": { "type": "string", "description": "A level check's set id, when ending a Teach next step: one check question, with its `topic`, added to that check. A right answer marks the topic known." },
                         "questions": {
                             "type": "array",
                             "minItems": 1,
@@ -192,6 +193,26 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
         Some(Err(e)) => return Ok(invalid(format!("questions: {e}"))),
         None => return Ok(invalid("questions is required")),
     };
+    if let Some(set_id) = args.get("check_for").and_then(Value::as_str) {
+        let [q] = questions.as_slice() else {
+            return Ok(invalid("a check question is exactly one question"));
+        };
+        return Ok(match study::add_check(db, set_id, q).await {
+            Ok(q) => json!({
+                "set_id": set_id,
+                "kind": "quiz",
+                "title": if title.trim().is_empty() { "Check" } else { title },
+                "questions": [{
+                    "id": q.id, "question": q.question, "options": q.options, "answer_index": q.answer_index,
+                    "explanation": q.explanation, "source": q.source, "topic": q.topic,
+                }],
+                "note": "The check question is shown to the learner as a card to answer; a right answer marks \
+                         the topic known in their curriculum. Do not repeat the question, options or answer.",
+            })
+            .to_string(),
+            Err(e) => invalid(e),
+        });
+    }
     let probe = args.get("probe").and_then(Value::as_bool).unwrap_or(false);
     let made = if probe {
         study::create_probe(db, &project_id, Some(chat_id), title, &questions).await

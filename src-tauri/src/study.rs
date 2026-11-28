@@ -360,13 +360,17 @@ pub fn probe_state_of(set_id: &str, title: &str, items: &[ProbeItem]) -> ProbeSt
     let mut topics = Vec::new();
     let mut next = None;
     for name in topic_order(items) {
-        let of: Vec<&ProbeItem> = items.iter().filter(|i| i.topic == name).collect();
+        let (checks, of): (Vec<&ProbeItem>, Vec<&ProbeItem>) =
+            items.iter().filter(|i| i.topic == name).partition(|i| i.difficulty == CHECK_DIFFICULTY);
         if next.is_none() {
             next = next_in_topic(&of);
         }
+        // The latest answered Teach next check: right, the topic is known now;
+        // wrong, it stays what the level check found.
+        let taught = checks.iter().filter_map(|i| i.first).max_by_key(|f| f.1).map(|f| f.0);
         topics.push(ProbeTopic {
             name: name.to_string(),
-            status: topic_status(&of),
+            status: if taught == Some(true) { "known" } else { topic_status(&of) },
             asked: of.iter().filter(|i| i.first.is_some()).count(),
             right: of.iter().filter(|i| matches!(i.first, Some((true, _)))).count(),
         });
@@ -374,7 +378,7 @@ pub fn probe_state_of(set_id: &str, title: &str, items: &[ProbeItem]) -> ProbeSt
     let teach = topics
         .iter()
         .find(|t| t.status == "unknown" || t.status == "edge")
-        .map(|t| teach_step(&t.name, &topics));
+        .map(|t| teach_step(set_id, &t.name, &topics));
     ProbeState {
         set_id: set_id.to_string(),
         title: title.to_string(),
@@ -418,9 +422,14 @@ pub fn curriculum_mermaid(topics: &[ProbeTopic], next: Option<&str>) -> String {
     out
 }
 
+/// The difficulty a Teach next check question is stored at, in its level
+/// check: never asked by the check itself, and only ever moving its topic to known.
+pub const CHECK_DIFFICULTY: i64 = 0;
+
 /// The turn that teaches one topic, told what the check found so it builds on
-/// what is known and stops before the topics after it.
-pub fn teach_step(topic: &str, topics: &[ProbeTopic]) -> TeachStep {
+/// what is known and stops before the topics after it. Its check question goes
+/// through `make_quiz` with `check_for`, so the answer is recorded against the topic.
+pub fn teach_step(set_id: &str, topic: &str, topics: &[ProbeTopic]) -> TeachStep {
     let list = |status: &str| {
         let names: Vec<&str> = topics.iter().filter(|t| t.status == status).map(|t| t.name.as_str()).collect();
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
@@ -433,9 +442,13 @@ pub fn teach_step(topic: &str, topics: &[ProbeTopic]) -> TeachStep {
              Teach \"{topic}\" now, starting from what they already know. One step, not the whole \
              course: explain its core idea in a few short paragraphs, with a worked example if the \
              sources have one, and leave the later topics for later. End with exactly one check \
-             question on what you just taught: write the question itself as a full sentence ending \
-             in a question mark, then its options A to D, one per line, and stop there: don't give \
-             the answer until they reply. {GROUNDED}",
+             question on what you just taught: call `make_quiz` with `check_for: \"{set_id}\"`, \
+             `title: \"Check: {topic}\"` and one question, a full sentence ending in a question mark, \
+             with four options (A to D), `topic: \"{topic}\"`, its answer, explanation and source. \
+             The learner answers it on the card it shows; a right answer marks the topic known. \
+             Don't write the question, options or answer in your message. This step is not done until \
+             that `make_quiz` call has returned: never say a check question is ready without making \
+             the call in this turn, even if you made one earlier in the chat. {GROUNDED}",
             list("known"),
             list("edge"),
             list("unknown"),
@@ -919,10 +932,49 @@ pub async fn create_probe(
     insert_quiz(db, project_id, chat_id, "probe", title, questions).await
 }
 
+/// A Teach next check question, added to its level check under the topic it
+/// checks (see [`CHECK_DIFFICULTY`]). Returns that question.
+pub async fn add_check(db: &SqlitePool, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
+    let set = get_set(db, set_id).await?;
+    if set.kind != "probe" {
+        return Err(AppError::Invalid(format!("check_for: {set_id} is not a level check")));
+    }
+    let topics: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT topic FROM study_questions WHERE set_id = ?1 AND topic IS NOT NULL ORDER BY ordinal",
+    )
+    .bind(set_id)
+    .fetch_all(db)
+    .await?;
+    let topic = q.topic.as_deref().map(str::trim).unwrap_or("");
+    if !topics.iter().any(|t| t == topic) {
+        return Err(AppError::Invalid(format!(
+            "a check question needs `topic`, one of the level check's: {}",
+            topics.join(", ")
+        )));
+    }
+    let q = NewQuestion { topic: Some(topic.to_string()), difficulty: Some(CHECK_DIFFICULTY), ..q.clone() };
+    let detail =
+        insert_quiz_into(db, &set.project_id, set.chat_id.as_deref(), Some(set_id), "probe", "", std::slice::from_ref(&q)).await?;
+    Ok(detail.questions.into_iter().last().expect("the question just added"))
+}
+
 async fn insert_quiz(
     db: &SqlitePool,
     project_id: &str,
     chat_id: Option<&str>,
+    kind: &str,
+    title: &str,
+    questions: &[NewQuestion],
+) -> AppResult<StudySetDetail> {
+    insert_quiz_into(db, project_id, chat_id, None, kind, title, questions).await
+}
+
+/// `into`: add the questions to that set, after its own, instead of making a new one.
+async fn insert_quiz_into(
+    db: &SqlitePool,
+    project_id: &str,
+    chat_id: Option<&str>,
+    into: Option<&str>,
     kind: &str,
     title: &str,
     questions: &[NewQuestion],
@@ -952,7 +1004,16 @@ async fn insert_quiz(
         return Err(AppError::Invalid("a quiz needs at least one question with two or more options".into()));
     }
     let mut tx = db.begin().await?;
-    let set_id = insert_set(&mut *tx, project_id, chat_id, kind, title).await?;
+    let (set_id, first) = match into {
+        Some(id) => {
+            let after: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(ordinal) + 1, 0) FROM study_questions WHERE set_id = ?1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+            (id.to_string(), after)
+        }
+        None => (insert_set(&mut *tx, project_id, chat_id, kind, title).await?, 0),
+    };
     let now = now_ts();
     for (i, (q, options)) in kept.iter().enumerate() {
         sqlx::query(
@@ -962,7 +1023,7 @@ async fn insert_quiz(
         .bind(new_id())
         .bind(&set_id)
         .bind(project_id)
-        .bind(i as i64)
+        .bind(first + i as i64)
         .bind(clip(&q.question))
         .bind(serde_json::to_string(options)?)
         .bind(q.answer_index)
@@ -1632,6 +1693,18 @@ mod tests {
         assert_eq!(teach.text, "Teach me BJT.");
         assert!(teach.instructions.contains("known: Doping") && teach.instructions.contains("still to learn: MOSFET"));
         assert!(teach.instructions.contains("check question") && teach.instructions.contains("question mark") && teach.instructions.contains("The sources don't cover this."));
+        assert!(teach.instructions.contains("`check_for: \"s\"`") && teach.instructions.contains("`topic: \"BJT\"`"));
+
+        // Teach next's check question: wrong keeps BJT to learn; right makes it known and Teach next moves on.
+        let mut items = [items, vec![item("k1", "BJT", CHECK_DIFFICULTY), item("k2", "BJT", CHECK_DIFFICULTY)]].concat();
+        answer(&mut items, "k1", false, 7);
+        let st = probe_state_of("s", "L", &items);
+        assert_eq!((st.topics[1].status, st.asked, st.teach.unwrap().topic.as_str()), ("edge", 6, "BJT"), "a check is never asked by the level check");
+        answer(&mut items, "k2", true, 8);
+        let st = probe_state_of("s", "L", &items);
+        assert_eq!(st.topics[1].status, "known");
+        assert_eq!(st.teach.unwrap().topic, "MOSFET", "Teach next moves on");
+        assert!(st.curriculum.contains("2. BJT<br/><i>known</i>") && st.curriculum.contains("to learn · next"), "{}", st.curriculum);
     }
 
     #[test]
@@ -1675,5 +1748,15 @@ mod tests {
         assert_eq!(st.topics[0].status, "unknown");
         let quiz = create_quiz(&db, "p", None, "Q", &[q("A", 1)]).await.unwrap();
         assert!(probe_state(&db, &quiz.set.id).await.is_err(), "a quiz is not a level check");
+
+        // Teach next's check question, stored in the level check under its topic.
+        assert!(add_check(&db, &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
+        assert!(add_check(&db, &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
+        let check = add_check(&db, &probe.set.id, &q("A", 2)).await.unwrap();
+        assert_eq!((check.ordinal, check.difficulty), (3, Some(CHECK_DIFFICULTY)));
+        answer_question(&db, &check.id, 0).await.unwrap();
+        let st = probe_state(&db, &probe.set.id).await.unwrap();
+        assert_eq!(st.topics[0].status, "known", "a right answer to the check marks the topic known");
+        assert!(st.teach.is_none());
     }
 }

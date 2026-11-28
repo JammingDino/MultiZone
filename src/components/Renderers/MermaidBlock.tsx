@@ -469,10 +469,11 @@ function MermaidViewport({ svg }: { svg: string }) {
     const v = viewportRef.current;
     const c = contentRef.current;
     if (!v || !c) return;
-    // offsetWidth/Height are layout sizes — the transform we are about to
-    // change doesn't affect them, so this doesn't compound across calls.
-    const cw = c.offsetWidth;
-    const ch = c.offsetHeight;
+    // Layout sizes — the transform we are about to change doesn't affect them,
+    // so this doesn't compound across calls. The SVG's, not the full-width box's.
+    const svgEl = c.querySelector("svg");
+    const cw = svgEl?.clientWidth || c.offsetWidth;
+    const ch = svgEl?.clientHeight || c.offsetHeight;
     if (cw <= 0 || ch <= 0) return;
 
     if (fullscreen) {
@@ -646,7 +647,7 @@ function MermaidViewport({ svg }: { svg: string }) {
     >
       <div
         ref={viewportRef}
-        className={`flex justify-center overflow-hidden p-3 select-none [&_svg]:max-w-full [&_svg]:!bg-transparent ${
+        className={`flex justify-center overflow-hidden p-3 select-none [&_svg]:mx-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:!bg-transparent ${
           framed ? "items-center" : ""
         } ${fullscreen ? "min-h-0 flex-1" : ""}`}
         style={{
@@ -665,8 +666,12 @@ function MermaidViewport({ svg }: { svg: string }) {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
+        {/* Full width: Mermaid's SVG is width="100%" with a max-width of its own
+            size, and in a shrink-to-fit box that percentage has nothing to
+            resolve against, so every diagram drew at the 300px default. */}
         <div
           ref={contentRef}
+          className="w-full"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             transformOrigin: "center center",
