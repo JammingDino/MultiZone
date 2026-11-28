@@ -19,7 +19,12 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     as a tab; one at most, and while it is open, opening Settings goes to it), \
                     `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study>` \
                     (a workspace section), `study:set:<set id>`, \
-                    `study:review:<project id>`, or a file's absolute path. `root` is a tree of \
+                    `study:review:<project id>`, or a file's absolute path. Three ids are overlays, \
+                    not tabs, opened by any `show` but close: `@replay:<chat id>` (a chat's \
+                    session replay), `@projects` or `@projects:<project id>` (the projects \
+                    panel), and `@settings:<page>` (Settings on providers, zones, appearance, \
+                    chat, notifications, agents, approvals, schedules, savedRuns, voice, speech, \
+                    skills, mcp, knowledge, memory, remote, api or data). `root` is a tree of \
                     groups (a tab strip: `tabs`, `active`) and splits (`dir` row|col, `sizes` \
                     summing to 1); `floating` holds windows over it, `rect` in fractions of the \
                     column. `focused` is a group id.";

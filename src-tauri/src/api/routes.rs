@@ -266,6 +266,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/first-request", "Dry run, never sent: the request a chat or zone would send next ({chatId?, zoneId?, draft?}) — each system-prompt section with its id and tokens, each tool with its size, the totals, and the exact JSON body. The section ids in `switchable` are what a zone's tool_config `prompt_sections` and the app setting `promptSections` (PATCH /api/settings/app_settings) switch off: {\"memory\": false}; `tool_descriptions: false` sends one-sentence tool descriptions"),
     r("GET", "/api/layout", "What is open in the window's main column: panes, tabs and floating windows, and what a tab id names"),
     r("PUT", "/api/layout", "Replace the main column's layout ({layout}, the shape GET returns)"),
+    r("GET", "/api/window", "The app window itself, in logical pixels: {x, y, width, height, maximized, fullscreen, minimized, alwaysOnTop, focused, visible, monitor, monitors: [{name, x, y, width, height, scaleFactor}]}"),
+    r("PATCH", "/api/window", "Move, resize or arrange the app window ({x?, y?, width?, height?, maximized?, fullscreen?, minimized?, alwaysOnTop?, focus?}); a new frame leaves maximised or full screen first, and the OS keeps it at least 900 by 600. Refused when the title bar would end up off every display. Returns the window as GET does, though minimising and full screen animate, so read GET again a second later for those. Not remembered: the next launch opens where it always has"),
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
     r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
     r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick"),
@@ -274,7 +276,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/research/:id", "One research run, as listed by GET /api/chats/:id/research: its progress, notes and sources"),
     r("POST", "/api/research/:id/stop", "Stop a research run: a queued one never starts; a running one has its budget closed, so its next step writes the answer from what it has"),
     r("POST", "/api/quick/open-in-main", "Continue a quick chat in the main window ({chatId}): shows the main window on that chat and hides the quick one"),
-    r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|close}); `@settings` is Settings as a tab"),
+    r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|close}); `@settings` is Settings as a tab. `@replay:<chat id>` (session replay), `@projects[:<project id>]` (the projects panel) and `@settings:<page>` (Settings on that page) open as the overlays they are"),
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
     r("GET", "/api/usage", "Lifetime token spend"),
@@ -474,6 +476,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("research::start_research", Route("POST /api/chats/:id/research")),
     ("research::list_research", Route("GET /api/chats/:id/research")),
     ("research::stop_research", Route("POST /api/research/:id/stop")),
+    ("window::get_window", Route("GET /api/window")),
+    ("window::set_window", Route("PATCH /api/window")),
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
     ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
@@ -2116,6 +2120,14 @@ pub async fn set_layout(State(st): State<ApiState>, Json(body): Json<Value>) -> 
     let layout = body.get("layout").cloned().unwrap_or(Value::Null);
     commands::layout::set_layout(st.app.clone(), layout).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn get_window(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::window::get_window(st.app.clone()).await?).into_response())
+}
+
+pub async fn set_window(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(commands::window::set_window(st.app.clone(), body).await?).into_response())
 }
 
 pub async fn show_tab(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {

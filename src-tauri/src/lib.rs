@@ -517,6 +517,8 @@ pub fn run() {
             commands::layout::show_tab,
             commands::quick::quick_status,
             commands::quick::quick_window,
+            commands::window::get_window,
+            commands::window::set_window,
             commands::quick::quick_chat,
             commands::quick::quick_open_in_main,
             commands::research::start_research,

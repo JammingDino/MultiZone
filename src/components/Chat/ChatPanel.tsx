@@ -164,6 +164,16 @@ export function ChatPanel() {
       // is on screen, and the user's own chat keeps the composer and the
       // workspace panel.
       const s = useApp.getState();
+      // Overlays, not tabs: the session replay, the projects panel, and Settings on a page.
+      const [kind, arg] = [tab.split(":")[0], tab.slice(tab.indexOf(":") + 1)];
+      const open = show !== "close";
+      if (kind === "@replay") return open ? s.openReplay(arg) : s.closeReplay();
+      if (kind === "@projects") return open ? s.openProjectsPanel(tab.includes(":") ? arg : undefined) : s.closeProjectsPanel();
+      if (kind === "@settings" && tab.includes(":")) {
+        if (!open) return s.closeSettings();
+        s.setSettingsTab(arg);
+        return s.openSettings();
+      }
       const keep = s.tabLayout.focused;
       if (fromChatId && show === "beside" && !isShowing(s.tabLayout, chatTab(fromChatId))) return;
       const section = sectionOf(tab);
