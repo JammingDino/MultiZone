@@ -838,6 +838,18 @@ pub async fn approve(
     steps: Option<&[PlanStep]>,
     edited: bool,
 ) -> AppResult<Plan> {
+    // Only the draft waiting on the user. A second click on an approved plan is
+    // a no-op; a replaced or finished one must not come back to life.
+    let current = get(db, id).await?;
+    match current.status.as_str() {
+        "draft" => {}
+        "approved" => return Ok(current),
+        other => {
+            return Err(crate::error::AppError::Invalid(format!(
+                "this plan is {other}, so it can't be approved; approve the chat's current draft"
+            )))
+        }
+    }
     if let Some(s) = steps {
         write_steps(db, id, s).await?;
     }
@@ -1666,6 +1678,21 @@ mod tests {
         assert_eq!(approved.parsed_steps()[0].step, "b first now");
         assert!(!in_plan_mode(&db, "c1").await, "approving leaves plan mode");
         assert!(chat_has_plans(&db, "c1").await);
+    }
+
+    /// Only the waiting draft can be approved: a replaced plan stays replaced,
+    /// and approving twice changes nothing.
+    #[tokio::test]
+    async fn only_the_waiting_draft_can_be_approved() {
+        let db = pool().await;
+        let old = save_draft(&db, "c1", None, "Old", None, None, &[step("a", "aa")]).await.unwrap();
+        let new = save_draft(&db, "c1", None, "New", None, None, &[step("b", "bb")]).await.unwrap();
+        assert!(approve(&db, &old.id, None, false).await.is_err(), "a superseded plan is refused");
+        assert_eq!(get(&db, &old.id).await.unwrap().status, "superseded");
+        let first = approve(&db, &new.id, None, false).await.unwrap();
+        let again = approve(&db, &new.id, Some(&[step("x", "xx")]), true).await.unwrap();
+        assert_eq!(again.approved_at, first.approved_at, "a second approval is a no-op");
+        assert_eq!(again.parsed_steps()[0].step, "b");
     }
 
     /// `read_plan` is only worth offering to a chat that has planned; the gate
