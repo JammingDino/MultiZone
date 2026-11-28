@@ -62,6 +62,40 @@ once; page excerpts keep the passages that answer, and read tables (1 → 7 of
 itself never got plan mode's rules, so it never asked first. It does now
 (67505d3), and the whole plan path is ticked.
 
+**Afternoon: measured, then finished.** Startup against v0.21.0 (release
+builds, fresh profiles): ready in ~0.7 s both, idle memory 362 → 144 MB, nearly
+all of it GPU, from the solid default look. Scrolling a long chat: p95 under
+20 ms. An hour of streaming in the real window: WebContent held, then fell to
+~285 MB; the app process stayed at 100–120 MB. The speed loop is ticked. With
+the CPU slowed 4×, one very long paragraph still stutters; a finished reveal
+animation no longer stays live (730613f), which cut its worst frame from 150 to
+66 ms.
+
+The workers covered the rest of the plan's open items:
+- **Study mode:** keyword search beside embeddings, source coverage, five
+  source-grounded study tools, a scratchpad, and Find my level → curriculum →
+  Teach next with a check question that counts.
+- **Folders handed to a chat:** `{granted}`, large drops by path, the Files
+  menu, recent folders.
+- **Projects:** a project's own skills, `.mcp.json` and agents.
+- **Screen lock:** locking the screen relocks the app (macOS; Windows written,
+  untested).
+- **Window API:** `GET`/`PATCH /api/window`, after an agent-control audit.
+- **Diagrams:** Mermaid now fills its column. Every diagram had been drawn at
+  300 px.
+
+A bug review of the afternoon's merges found six real bugs, each fixed with a
+failing test, two of them in the morning's thread and store changes. A plan-mode
+pass with Haiku listed nine frictions. The bug-level ones are being fixed; the
+design ones are on the review page for the user.
+
+**Harness lessons:**
+- `innerText` in a frame probe forces a layout and makes the probe the jank.
+- A build older than 37afd5a ignores `MULTIZONE_PROFILE` and hands off to the
+  user's running app; for a before/after, apply that one commit.
+- `target/debug/build/multizone/<hash>` grows by GBs per build and filled the
+  disk once. Prune folders over an hour old.
+
 ## 2026-11-28 (0.21) — Overnight runtime-test pass on the Mac mini
 
 **Why.** A long list of release-plan items were built and unit-tested but had
