@@ -25,7 +25,10 @@ export function startToReach(start: number, idx: number, context = 5): number {
  * window otherwise keeps every turn that arrived while the chat was open, so a
  * chat left streaming for hours mounts all of it (~1 MB of WebContent a turn).
  * Slides only past two pages, so it re-renders once per page, not per turn.
+ * Only when turns arrived (`total` above `before`): a window opened downward on
+ * purpose — a search jump to an old message, "Show earlier" — stays open, or
+ * the jump's target would be unmounted again before it could be shown.
  */
-export function slideWhileFollowing(total: number, start: number, following: boolean, page = THREAD_PAGE): number {
-  return following && total - start > 2 * page ? total - page : start;
+export function slideWhileFollowing(total: number, before: number, start: number, following: boolean, page = THREAD_PAGE): number {
+  return following && total > before && total - start > 2 * page ? total - page : start;
 }

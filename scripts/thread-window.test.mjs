@@ -24,7 +24,15 @@ test("a jump to an unmounted turn opens the window down to it, with context", ()
 });
 
 test("a reader following the latest turn lets go of the oldest, a page at a time", () => {
-  assert.equal(slideWhileFollowing(100, 20, true), 20); // 80 mounted: within two pages
-  assert.equal(slideWhileFollowing(101, 20, true), 101 - THREAD_PAGE);
-  assert.equal(slideWhileFollowing(500, 20, false), 20); // scrolled up: nothing moves under them
+  assert.equal(slideWhileFollowing(100, 99, 20, true), 20); // 80 mounted: within two pages
+  assert.equal(slideWhileFollowing(101, 100, 20, true), 101 - THREAD_PAGE);
+  assert.equal(slideWhileFollowing(500, 499, 20, false), 20); // scrolled up: nothing moves under them
+});
+
+test("a window opened down to an old message stays open until a turn arrives", () => {
+  // A search jump from the bottom to the first message: the reader still counts as following.
+  const total = 140;
+  const jumped = startToReach(total - THREAD_PAGE, 0);
+  assert.equal(slideWhileFollowing(total, total, jumped, true), jumped);
+  assert.equal(slideWhileFollowing(total + 1, total, jumped, true), total + 1 - THREAD_PAGE, "then a new turn while following");
 });
