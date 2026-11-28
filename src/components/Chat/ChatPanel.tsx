@@ -37,7 +37,9 @@ import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { FileDiff, StreamEnvelope } from "@/lib/types";
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
-import { grantDroppedFolders, missedFoldersNotice } from "./GrantChip";
+import { grantAll, grantDroppedFolders, missedFoldersNotice } from "./GrantChip";
+import { INLINE_LIMIT_BYTES, referenceable, referenceNote } from "@/lib/largeDrop";
+import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 
 /** How long stream events are collected before being applied as one batch. */
@@ -527,10 +529,22 @@ function ChatPane({ chatId }: { chatId: string }) {
     // Copy out of the event before awaiting — `dataTransfer` is cleared once
     // the handler returns. Folders are split off here (0.19.3): they carry no
     // content to attach, only a location to grant.
-    const { files, paths } = splitDrop(e.dataTransfer);
+    const { files: all, paths } = splitDrop(e.dataTransfer);
     const chatId = activeChat.id;
     const projectId = activeChat.projectId ?? null;
+    // Large text waits for the paths: with one, it goes by reference.
+    const big = all.filter((f) => f.size > INLINE_LIMIT_BYTES && attachmentKind(f) === "text" && !isSettingsFileName(f.name));
+    const files = all.filter((f) => !big.includes(f));
     void paths.then(async (drop) => {
+      if (big.length > 0) {
+        const refs = referenceable(big, drop.paths);
+        for (const { file, path } of refs) {
+          if ((await grantAll(chatId, [path], "drop")).length === 0) continue;
+          inputRef.current?.addFiles([new File([referenceNote(path, file.size)], file.name, { type: "text/plain" })]);
+        }
+        const inline = big.filter((f) => !refs.some((r) => r.file === f));
+        if (inline.length > 0) inputRef.current?.addFiles(inline);
+      }
       const folders = drop.paths.filter((p) => p.isDir).map((p) => p.path);
       if (folders.length === 0 && drop.folderCount === 0) return;
       const out = await grantDroppedFolders(chatId, projectId, folders);
@@ -679,7 +693,7 @@ function ChatPane({ chatId }: { chatId: string }) {
 
 
 import type { Zone } from "@/lib/types";
-import { claimSettingsDrop } from "@/lib/importSettings";
+import { claimSettingsDrop, isSettingsFileName } from "@/lib/importSettings";
 import { laneZone } from "@/lib/grouping";
 
 // Settings is a large chunk most launches never open; it loads on first open.
