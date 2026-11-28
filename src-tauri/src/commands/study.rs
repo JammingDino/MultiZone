@@ -9,6 +9,12 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("study-changed", serde_json::json!({}));
 }
 
+/// The study tools a study chat offers beside its decks, quizzes and sheets.
+#[tauri::command]
+pub async fn list_study_tools() -> AppResult<Vec<study::StudyTool>> {
+    Ok(study::study_tools())
+}
+
 #[tauri::command]
 pub async fn study_overview(state: State<'_, AppState>, project_id: String) -> AppResult<StudyOverview> {
     study::overview(&state.db, &project_id).await

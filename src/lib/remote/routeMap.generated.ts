@@ -118,6 +118,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   list_skill_packs: { method: "GET", path: "/api/skill-packs" },
   list_skills: { method: "GET", path: "/api/skills" },
   list_staged_edits: { method: "GET", path: "/api/chats/:id/staged-edits" },
+  list_study_tools: { method: "GET", path: "/api/study/tools" },
   list_tags: { method: "GET", path: "/api/tags" },
   list_terminals: { method: "GET", path: "/api/chats/:id/terminals" },
   list_tool_functions: { method: "GET", path: "/api/tools" },

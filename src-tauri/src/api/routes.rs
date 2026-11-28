@@ -111,6 +111,8 @@ pub const ROUTES: &[RouteDef] = &[
     // Study mode
     r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed"),
     r("GET", "/api/projects/:id/study/due", "Flashcards due for review now, most overdue first (?limit=)"),
+    r("GET", "/api/study/tools", "The study tools: [{kind: mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
+    r("POST", "/api/chats/:id/study-tools", "Run a study tool in a chat ({kind, topic?, send?}): sends `ask` (topic filled, default \"these sources\") as the message with the grounding instructions as a hidden part, unless send is false. 201 with {kind, text, instructions}; 400 for an unknown kind"),
     r("GET", "/api/study/sets/:id", "One deck, quiz or cheat sheet with its cards, questions or body and their state"),
     r("DELETE", "/api/study/sets/:id", "Delete a deck, quiz or cheat sheet and its history"),
     r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's Markdown (body) and optionally its title"),
@@ -387,6 +389,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("study::study_overview", Route("GET /api/projects/:id/study")),
     ("study::due_study_cards", Route("GET /api/projects/:id/study/due")),
     ("study::get_study_set", Route("GET /api/study/sets/:id")),
+    ("study::list_study_tools", Route("GET /api/study/tools")),
     ("study::delete_study_set", Route("DELETE /api/study/sets/:id")),
     ("study::update_study_cheatsheet", Route("PUT /api/study/sets/:id/sheet")),
     ("study::review_study_card", Route("POST /api/study/cards/:id/review")),
@@ -981,6 +984,10 @@ pub async fn delete_generated_icon(
 ) -> ApiResult<StatusCode> {
     commands::projects::delete_generated_icon(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_study_tools() -> ApiResult<Response> {
+    Ok(Json(commands::study::list_study_tools().await?).into_response())
 }
 
 pub async fn study_overview(

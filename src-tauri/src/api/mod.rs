@@ -327,6 +327,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/icons/:id", axum::routing::delete(h::delete_generated_icon))
         .route("/api/projects/:id/study", get(h::study_overview))
         .route("/api/projects/:id/study/due", get(h::due_study_cards))
+        .route("/api/study/tools", get(h::list_study_tools))
+        .route("/api/chats/:id/study-tools", post(run_study_tool))
         .route("/api/study/sets/:id", get(h::get_study_set).delete(h::delete_study_set))
         .route("/api/study/sets/:id/sheet", axum::routing::put(h::update_study_cheatsheet))
         .route("/api/study/cards/:id/review", post(h::review_study_card))
@@ -1074,6 +1076,31 @@ async fn start_research(
         }));
     }
     Ok((StatusCode::CREATED, Json(run)).into_response())
+}
+
+/// `POST /api/chats/:id/study-tools`: a study tool's turn, as the Study panel
+/// sends it — the short ask shown, the grounding instructions hidden.
+async fn run_study_tool(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
+    let Some((text, instructions)) =
+        crate::study::study_tool_parts(kind, body.get("topic").and_then(Value::as_str))
+    else {
+        return Err(AppError::Invalid(format!("unknown study tool `{kind}`")).into());
+    };
+    if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
+        let ctx = st.engine();
+        let sink = StreamSink::tauri(st.app.clone());
+        let parts = vec![InputPart::Text { text: text.clone() }, InputPart::HiddenText { text: instructions.clone() }];
+        let id = chat_id.clone();
+        tokio::spawn(crate::chat_lock::carry(async move {
+            let _ = run_send_entry(&ctx, &sink, &id, parts, TurnOverride::default()).await;
+        }));
+    }
+    Ok((StatusCode::CREATED, Json(json!({ "kind": kind, "text": text, "instructions": instructions }))).into_response())
 }
 
 async fn regenerate(

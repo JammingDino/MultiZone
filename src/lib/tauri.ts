@@ -274,6 +274,9 @@ export const addProjectSources = (projectId: string, paths: string[]) =>
 // Study mode — decks, quizzes and their review state, per project.
 export const studyOverview = (projectId: string) =>
   invoke<StudyOverview>("study_overview", { projectId });
+/** Mind map, study guide, briefing, FAQ, timeline: a short ask and the instructions that ground it. */
+export const listStudyTools = () =>
+  invoke<{ kind: string; label: string; ask: string; instructions: string }[]>("list_study_tools");
 export const getStudySet = (setId: string) => invoke<StudySetDetail>("get_study_set", { setId });
 export const dueStudyCards = (projectId: string, limit?: number) =>
   invoke<StudyCard[]>("due_study_cards", { projectId, limit });
