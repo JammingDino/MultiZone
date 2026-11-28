@@ -93,6 +93,7 @@ const LOCAL_OK = new Set([
   "get_attachment_images",
   "write_export_file",
   "add_project_sources",
+  "scan_claude_code",
 ]);
 
 function loginParams(): URLSearchParams | null {

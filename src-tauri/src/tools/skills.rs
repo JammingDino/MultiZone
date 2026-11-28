@@ -147,7 +147,7 @@ pub async fn create(
 
     // A DB skill wins name lookups, so letting one take an installed pack's name
     // would quietly make that pack unloadable.
-    if let Some(pack) = skillpacks::find_enabled(db, name).await {
+    if let Some(pack) = skillpacks::find_enabled(db, name, None).await {
         return Ok(json!({
             "status": "exists",
             "note": format!(
@@ -277,14 +277,15 @@ pub fn command_name(name: &str) -> String {
         .join("-")
 }
 
-pub async fn run(args: &Value, db: &SqlitePool) -> AppResult<String> {
+/// `project`: the chat's project folder, whose own skills it may load too.
+pub async fn run(args: &Value, db: &SqlitePool, project: Option<&Path>) -> AppResult<String> {
     let asked = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
     // `/Release-notes` from a prompt names the skill "Release notes", unless a
     // skill is really called that.
     let resolved = if asked.is_empty() {
         None
     } else {
-        let names: Vec<String> = catalog_entries(db).await.into_iter().map(|(n, _, _)| n).collect();
+        let names: Vec<String> = catalog_entries(db, project).await.into_iter().map(|(n, _, _)| n).collect();
         if names.iter().any(|n| n.eq_ignore_ascii_case(asked)) {
             None
         } else {
@@ -316,7 +317,7 @@ pub async fn run(args: &Value, db: &SqlitePool) -> AppResult<String> {
             }
         }
 
-        if let Some(pack) = skillpacks::find_enabled(db, name).await {
+        if let Some(pack) = skillpacks::find_enabled(db, name, project).await {
             let dir = Path::new(&pack.dir);
 
             if !file.is_empty() {
@@ -357,7 +358,7 @@ pub async fn run(args: &Value, db: &SqlitePool) -> AppResult<String> {
     }
 
     // No name, or no match — return the catalog so the model can pick one.
-    let available: Vec<Value> = catalog_entries(db)
+    let available: Vec<Value> = catalog_entries(db, project)
         .await
         .into_iter()
         .map(|(n, d, multi_file)| json!({ "name": n, "description": d, "multi_file": multi_file }))
@@ -373,7 +374,7 @@ pub async fn run(args: &Value, db: &SqlitePool) -> AppResult<String> {
 /// Every skill offered to agents: DB rows first, then folder packs whose name
 /// isn't already taken. The third element marks a skill that has more files to
 /// read past its entry instructions.
-pub(crate) async fn catalog_entries(db: &SqlitePool) -> Vec<(String, String, bool)> {
+pub(crate) async fn catalog_entries(db: &SqlitePool, project: Option<&Path>) -> Vec<(String, String, bool)> {
     let rows: Vec<(String, Option<String>)> =
         sqlx::query_as("SELECT name, description FROM skills WHERE enabled = 1 ORDER BY name")
             .fetch_all(db)
@@ -384,7 +385,7 @@ pub(crate) async fn catalog_entries(db: &SqlitePool) -> Vec<(String, String, boo
         .map(|(n, d)| (n, d.unwrap_or_default(), false))
         .collect();
 
-    for pack in skillpacks::discover(db).await {
+    for pack in skillpacks::discover_in(db, project).await {
         if !pack.enabled || out.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&pack.name)) {
             continue;
         }
@@ -396,8 +397,8 @@ pub(crate) async fn catalog_entries(db: &SqlitePool) -> Vec<(String, String, boo
 /// Build the "Skills" catalog block injected into the system prompt: one line per
 /// enabled skill (name + description) plus instructions on how to load one.
 /// Returns `None` when there are no enabled skills.
-pub async fn build_catalog(db: &SqlitePool) -> AppResult<Option<String>> {
-    let rows = catalog_entries(db).await;
+pub async fn build_catalog(db: &SqlitePool, project: Option<&Path>) -> AppResult<Option<String>> {
+    let rows = catalog_entries(db, project).await;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -450,7 +451,7 @@ mod tests {
         .await
         .unwrap();
         let out: Value =
-            serde_json::from_str(&run(&json!({ "name": "release-notes" }), &pool).await.unwrap()).unwrap();
+            serde_json::from_str(&run(&json!({ "name": "release-notes" }), &pool, None).await.unwrap()).unwrap();
         assert_eq!(out["status"], "loaded", "{out}");
         assert_eq!(out["name"], "Release notes");
 
@@ -463,7 +464,7 @@ mod tests {
         .await
         .unwrap();
         let out: Value =
-            serde_json::from_str(&run(&json!({ "name": "release-notes" }), &pool).await.unwrap()).unwrap();
+            serde_json::from_str(&run(&json!({ "name": "release-notes" }), &pool, None).await.unwrap()).unwrap();
         assert_eq!(out["name"], "release-notes");
     }
 
@@ -519,10 +520,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_projects_own_skills_reach_only_its_chats() {
+        let (db, root) = fixture().await;
+        let project = std::env::temp_dir().join(format!("mz-project-skills-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(project.join(".claude/skills/calc-release")).unwrap();
+        std::fs::write(
+            project.join(".claude/skills/calc-release/SKILL.md"),
+            "---\nname: calc-release\ndescription: How this project ships.\n---\nTag, then build.",
+        )
+        .unwrap();
+        // The same name as an installed pack: the installed one keeps it.
+        std::fs::create_dir_all(project.join("skills/impeccable")).unwrap();
+        std::fs::write(project.join("skills/impeccable/SKILL.md"), "---\nname: impeccable\ndescription: A stale copy.\n---\nOld.").unwrap();
+
+        let here = build_catalog(&db, Some(&project)).await.unwrap().unwrap();
+        let elsewhere = build_catalog(&db, None).await.unwrap().unwrap();
+        assert!(here.contains("**calc-release** — How this project ships."), "{here}");
+        assert!(!elsewhere.contains("calc-release"), "another chat's catalog: {elsewhere}");
+        assert!(here.contains("Design help.") && !here.contains("A stale copy."), "{here}");
+
+        let loaded: Value = serde_json::from_str(&run(&json!({ "name": "calc-release" }), &db, Some(&project)).await.unwrap()).unwrap();
+        assert!(loaded.to_string().contains("Tag, then build."), "{loaded}");
+        let missing: Value = serde_json::from_str(&run(&json!({ "name": "calc-release" }), &db, None).await.unwrap()).unwrap();
+        assert!(!missing.to_string().contains("Tag, then build."), "{missing}");
+
+        let _ = std::fs::remove_dir_all(project);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
     async fn catalog_and_prompt_list_installed_packs() {
         let (db, root) = fixture().await;
 
-        let catalog: Value = serde_json::from_str(&run(&json!({}), &db).await.unwrap()).unwrap();
+        let catalog: Value = serde_json::from_str(&run(&json!({}), &db, None).await.unwrap()).unwrap();
         let names: Vec<&str> = catalog["available_skills"]
             .as_array()
             .unwrap()
@@ -531,7 +562,7 @@ mod tests {
             .collect();
         assert!(names.contains(&"impeccable"), "{names:?}");
 
-        let prompt = build_catalog(&db).await.unwrap().unwrap();
+        let prompt = build_catalog(&db, None).await.unwrap().unwrap();
         assert!(prompt.contains("**impeccable**"), "{prompt}");
         assert!(prompt.contains("Design help."), "{prompt}");
         assert!(prompt.contains("multi-file skill"), "{prompt}");
@@ -544,7 +575,7 @@ mod tests {
         let (db, root) = fixture().await;
 
         let loaded: Value =
-            serde_json::from_str(&run(&json!({ "name": "impeccable" }), &db).await.unwrap()).unwrap();
+            serde_json::from_str(&run(&json!({ "name": "impeccable" }), &db, None).await.unwrap()).unwrap();
         assert_eq!(loaded["status"], "loaded");
         // Frontmatter is stripped; the body survives.
         assert!(loaded["instructions"].as_str().unwrap().contains("Read .claude"));
@@ -561,6 +592,7 @@ mod tests {
             &run(
                 &json!({ "name": "impeccable", "file": ".claude/skills/impeccable/reference/polish.md" }),
                 &db,
+                None,
             )
             .await
             .unwrap(),
@@ -577,9 +609,9 @@ mod tests {
         let (db, root) = fixture().await;
         write_settings(&db, &root, &["impeccable"]).await;
 
-        assert!(build_catalog(&db).await.unwrap().is_none());
+        assert!(build_catalog(&db, None).await.unwrap().is_none());
         let res: Value =
-            serde_json::from_str(&run(&json!({ "name": "impeccable" }), &db).await.unwrap()).unwrap();
+            serde_json::from_str(&run(&json!({ "name": "impeccable" }), &db, None).await.unwrap()).unwrap();
         assert_eq!(res["status"], "catalog", "a disabled pack must not load");
 
         let _ = std::fs::remove_dir_all(root);
@@ -589,7 +621,7 @@ mod tests {
     async fn a_missing_file_reports_what_is_available() {
         let (db, root) = fixture().await;
         let res: Value = serde_json::from_str(
-            &run(&json!({ "name": "impeccable", "file": "reference/nope.md" }), &db)
+            &run(&json!({ "name": "impeccable", "file": "reference/nope.md" }), &db, None)
                 .await
                 .unwrap(),
         )
