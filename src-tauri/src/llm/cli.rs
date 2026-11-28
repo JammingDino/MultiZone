@@ -455,8 +455,9 @@ struct Run {
     lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     stderr: Option<tokio::process::ChildStderr>,
     calls: Calls,
-    /// The user messages of the request it last answered, hashed in order.
-    users: Vec<u64>,
+    /// The user messages of the request it last answered, hashed in order and
+    /// grouped by turn (the run of user messages between two replies).
+    users: Vec<Vec<u64>>,
     /// Bumped on every park, so a stale idle timer leaves a newer run alone.
     gen: u64,
     _server: Option<(String, Server)>,
@@ -491,16 +492,51 @@ fn tools_sig(req: &ChatRequest) -> u64 {
     hash(req.tools.as_ref().map(|t| t.iter().map(|t| t.function.name.clone()).collect::<Vec<_>>()))
 }
 
-fn user_hashes(messages: &[ChatMessage]) -> Vec<u64> {
-    messages
-        .iter()
-        .filter(|m| m.role == "user")
-        .map(|m| hash((crate::llm::responses::text_of(&m.content), image_blocks(m).iter().map(Value::to_string).collect::<Vec<_>>())))
-        .collect()
+/// The user messages, hashed, in groups: each group is the run of user
+/// messages that opened a turn. A turn's group can hold the app's per-turn
+/// notes (recalled memories, plan nudges) beside the message itself.
+fn user_hashes(messages: &[ChatMessage]) -> Vec<Vec<u64>> {
+    let mut groups: Vec<Vec<u64>> = Vec::new();
+    let mut open = false;
+    for m in messages.iter().filter(|m| m.role != "system") {
+        if m.role != "user" {
+            open = false;
+            continue;
+        }
+        if !open {
+            groups.push(Vec::new());
+            open = true;
+        }
+        let h = hash((crate::llm::responses::text_of(&m.content), image_blocks(m).iter().map(Value::to_string).collect::<Vec<_>>()));
+        groups.last_mut().unwrap().push(h);
+    }
+    groups
 }
 
-fn run_key(session: &str, cli: Cli, req: &ChatRequest) -> String {
-    format!("{session}\u{0}{cli:?}\u{0}{}\u{0}{}", req.model, tools_sig(req))
+/// `part` is `whole` with some entries left out, order kept.
+fn is_subsequence(part: &[u64], whole: &[u64]) -> bool {
+    let mut it = whole.iter();
+    part.iter().all(|p| it.any(|w| w == p))
+}
+
+/// What a parked run was started with and cannot change afterwards: its model,
+/// tools, working folder and system prompt (the leading system messages; later
+/// ones are step notes, which ride on tool results). A request that differs in
+/// any of them starts a fresh run, so a changed memory or skill list reaches it.
+fn run_key(session: &str, cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> String {
+    let system: Vec<String> = req
+        .messages
+        .iter()
+        .take_while(|m| m.role == "system")
+        .map(|m| crate::llm::responses::text_of(&m.content))
+        .collect();
+    format!(
+        "{session}\u{0}{cli:?}\u{0}{}\u{0}{}\u{0}{}\u{0}{:x}",
+        req.model,
+        tools_sig(req),
+        workdir.unwrap_or(""),
+        hash(system)
+    )
 }
 
 /// How a request continues a parked run, if it does.
@@ -513,7 +549,7 @@ enum Resume {
     User(String, Vec<Value>),
 }
 
-fn resume_plan(users: &[u64], pending: &[String], has_stdin: bool, req: &ChatRequest) -> Option<Resume> {
+fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &ChatRequest) -> Option<Resume> {
     let now = user_hashes(&req.messages);
     let text = |m: &ChatMessage| crate::llm::responses::text_of(&m.content);
     if !pending.is_empty() {
@@ -548,12 +584,21 @@ fn resume_plan(users: &[u64], pending: &[String], has_stdin: bool, req: &ChatReq
         }
         return Some(Resume::Results(results));
     }
-    // Idle between turns: exactly one new user message, at the end.
+    // Idle between turns: one new group of user messages at the end, and the
+    // turns before it unchanged — except that the last turn's notes, which the
+    // app sends once and does not store, may have dropped out of its group.
     let last = req.messages.iter().rposition(|m| m.role != "system")?;
-    if !has_stdin || req.messages[last].role != "user" || now.len() != users.len() + 1 || now[..users.len()] != *users {
+    let n = users.len();
+    if !has_stdin || req.messages[last].role != "user" || n == 0 || now.len() != n + 1 || now[..n - 1] != users[..n - 1] {
         return None;
     }
-    Some(Resume::User(text(&req.messages[last]), image_blocks(&req.messages[last])))
+    if now[n - 1].is_empty() || !is_subsequence(&now[n - 1], &users[n - 1]) {
+        return None;
+    }
+    let start = req.messages.iter().rposition(|m| m.role != "system" && m.role != "user").map_or(0, |i| i + 1);
+    let new: Vec<&ChatMessage> = req.messages[start..].iter().filter(|m| m.role == "user").collect();
+    let body = new.iter().map(|m| text(m)).collect::<Vec<_>>().join("\n\n");
+    Some(Resume::User(body, new.into_iter().flat_map(image_blocks).collect()))
 }
 
 /// A message's images as Claude content blocks: a data URL as base64, any
@@ -587,14 +632,22 @@ fn user_line(text: &str, images: &[Value]) -> String {
 
 /// Take a parked run this request continues, and hand it its input.
 async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
-    let mut run = runs().lock().ok()?.remove(key)?;
+    let Some(mut run) = runs().lock().ok()?.remove(key) else {
+        tracing::debug!(key = %key.replace('\0', "|"), "cli: nothing parked under this key, starting a fresh run");
+        return None;
+    };
     if run.cli != cli || run.model != req.model || run.tools_sig != tools_sig(req) {
         return None;
     }
     if !matches!(run.child.try_wait(), Ok(None)) {
+        tracing::debug!("cli: the parked run had exited, starting a fresh run");
         return None;
     }
-    match resume_plan(&run.users, &run.pending(), run.stdin.is_some(), req)? {
+    let Some(plan) = resume_plan(&run.users, &run.pending(), run.stdin.is_some(), req) else {
+        tracing::debug!(parked = ?run.users, now = ?user_hashes(&req.messages), pending = run.pending().len(), "cli: the request does not follow on from the parked run, starting a fresh run");
+        return None;
+    };
+    match plan {
         Resume::Results(results) => {
             let mut list = run.calls.lock().ok()?;
             for (id, text) in results {
@@ -781,10 +834,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
 /// The CLI's reply to this request as an SSE response: from the chat's parked
 /// run when the request continues it, otherwise from a new one.
 pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<&str>) -> AppResult<reqwest::Response> {
-    // shortcut: the folder is not in the key, so a chat whose project folder
-    // changes keeps its running process (and its old environment note) until
-    // the run ends; a new run picks the new folder up.
-    let key = run_key(session, cli, req);
+    let key = run_key(session, cli, req, workdir);
     let run = match resume(&key, cli, req).await {
         Some(run) => run,
         None => spawn(cli, req, workdir).await?,
@@ -945,6 +995,26 @@ mod tests {
             parts.insert(0, ContentPart::Text { text: text.into() });
         }
         ChatMessage { role: role.into(), content: Some(MessageContent::Parts(parts)), tool_calls: None, tool_call_id: None, name: None }
+    }
+
+    #[test]
+    fn a_changed_system_prompt_or_folder_starts_a_fresh_run() {
+        let req = |m: Vec<ChatMessage>| ChatRequest {
+            model: "haiku".into(),
+            messages: m,
+            temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(),
+            thinking_ask: None, stream_options: None, stream: true,
+        };
+        let key = |m: Vec<ChatMessage>, dir| run_key("chat", Cli::Claude, &req(m), dir);
+        let base = key(vec![msg("system", "Memory: tabs."), msg("user", "hi")], Some("/p"));
+        // The next turn, and a step note after a tool result, follow on.
+        assert_eq!(base, key(vec![msg("system", "Memory: tabs."), msg("user", "hi"), msg("assistant", "yo"), msg("user", "more")], Some("/p")));
+        assert_eq!(base, key(vec![msg("system", "Memory: tabs."), msg("user", "hi"), msg("system", "3 steps left")], Some("/p")));
+        // A new memory or skill in the system prompt, or another folder, does not.
+        assert_ne!(base, key(vec![msg("system", "Memory: spaces."), msg("user", "hi")], Some("/p")));
+        assert_ne!(base, key(vec![msg("system", "Memory: tabs."), msg("user", "hi")], Some("/q")));
+        assert_ne!(base, key(vec![msg("system", "Memory: tabs."), msg("user", "hi")], None));
     }
 
     #[test]
@@ -1136,6 +1206,19 @@ mod tests {
         assert_eq!(resume_plan(&users, &[], true, &req(next.clone())), Some(Resume::User("thanks".into(), vec![])));
         assert_eq!(resume_plan(&users, &[], false, &req(next)), None, "Codex cannot take another turn");
         assert_eq!(resume_plan(&users, &[], true, &req(base)), None, "a regenerated reply");
+
+        // A turn opened with a per-turn note (recalled memories) beside the
+        // message: next turn the note is gone from history, and the new turn's
+        // own note rides along with its message.
+        let noted = vec![msg("system", "s"), msg("user", "memories: tabs"), msg("user", "read a"), msg("assistant", "done")];
+        let users = user_hashes(&noted);
+        assert_eq!(users.len(), 1);
+        let next = vec![msg("system", "s"), msg("user", "read a"), msg("assistant", "done"), msg("user", "memories: tabs"), msg("user", "and b")];
+        assert_eq!(resume_plan(&users, &[], true, &req(next)), Some(Resume::User("memories: tabs\n\nand b".into(), vec![])));
+        let rewritten = vec![msg("system", "s"), msg("user", "read c"), msg("assistant", "done"), msg("user", "and b")];
+        assert_eq!(resume_plan(&users, &[], true, &req(rewritten)), None, "an edited message is not a dropped note");
+        let regenerated = vec![msg("system", "s"), msg("user", "memories: tabs"), msg("user", "read a")];
+        assert_eq!(resume_plan(&users, &[], true, &req(regenerated)), None, "a regenerated first reply");
     }
 
     #[test]
@@ -1172,7 +1255,7 @@ mod tests {
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert_eq!(agg.finish_reason.as_deref(), Some("tool_calls"));
-        let key = run_key(session, Cli::Claude, &req);
+        let key = run_key(session, Cli::Claude, &req, None);
         let pid = runs().lock().unwrap().get(&key).and_then(|r| r.child.id()).expect("parked, waiting on the bridge");
         assert_eq!(agg.tool_calls[0].function.name, "get_weather");
         assert!(agg.tool_calls[0].function.arguments.contains("Oslo"), "{}", agg.tool_calls[0].function.arguments);
