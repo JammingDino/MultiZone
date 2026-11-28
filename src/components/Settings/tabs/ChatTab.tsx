@@ -261,12 +261,12 @@ export function ApprovalsTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Where edits may land</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          One folder per line; <code>{"{project}"}</code> is the chat's project. Longest match wins.
+          One folder per line; <code>{"{project}"}</code> is the chat's project, <code>{"{granted}"}</code> each folder or file handed to it. Longest match wins.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <PrefixList
             label="Edit without asking"
-            placeholder={"{project}\nC:\\Users\\me\\scratch"}
+            placeholder={"{project}\n{granted}\nC:\\Users\\me\\scratch"}
             value={appSettings.approvals.editAllow}
             onChange={(editAllow) =>
               setAppSettings({ approvals: { ...appSettings.approvals, editAllow } })

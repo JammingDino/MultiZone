@@ -376,7 +376,7 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
                 "categoryKeys": ["read", "edit", "shell", "web", "mcp", "spawn", "state"],
                 "shellAllow": "command prefixes that run without asking",
                 "shellDeny": "command prefixes that are refused",
-                "editAllow": "paths edits may touch without asking; {project} is the project directory",
+                "editAllow": "paths edits may touch without asking; {project} is the project directory, {granted} each folder or file handed to the chat",
                 "editDeny": "paths edits are refused in",
                 "planEntry": ["auto", "ask", "manual"]
             },

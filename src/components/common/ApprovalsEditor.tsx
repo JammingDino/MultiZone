@@ -109,7 +109,7 @@ export function ApprovalsEditor({
           </label>
         ))}
       </div>
-      <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Added to the global lists. One per line; <code>{"{project}"}</code> is the chat's project.</p>
+      <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Added to the global lists. One per line; <code>{"{project}"}</code> is the chat's project, <code>{"{granted}"}</code> each folder or file handed to it.</p>
     </>
   );
 }
