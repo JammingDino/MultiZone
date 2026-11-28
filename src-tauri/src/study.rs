@@ -1131,6 +1131,12 @@ pub async fn write_scratchpad(
     if content.is_empty() {
         return Err(AppError::Invalid("there is nothing to put on the scratchpad".into()));
     }
+    // Read, append, write: two writes at once (two zones in one study chat,
+    // each drawing a diagram) would otherwise each append to the same old page
+    // and one would be lost, or, on the first write, make two scratchpads of
+    // which only one is ever shown. This process is the database's one writer.
+    static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = WRITING.lock().await;
     let section = match heading.trim() {
         "" => content.to_string(),
         h => format!("## {h}\n\n{content}"),
@@ -1591,6 +1597,27 @@ mod tests {
         .await
         .unwrap();
         assert!(update_cheatsheet(&db, &quiz.set.id, None, None, "x").await.is_err(), "a quiz is not a sheet");
+    }
+
+    #[tokio::test]
+    async fn concurrent_scratchpad_writes_keep_every_section() {
+        let db = pool().await;
+        let (a, b) = tokio::join!(
+            write_scratchpad(&db, "p", None, "A", "first", false),
+            write_scratchpad(&db, "p", None, "B", "second", false),
+        );
+        a.unwrap();
+        b.unwrap();
+        let body = scratchpad(&db, "p").await.unwrap().unwrap().body.unwrap();
+        assert!(body.contains("first") && body.contains("second"), "{body}");
+        let (a, b) = tokio::join!(
+            write_scratchpad(&db, "p", None, "C", "third", false),
+            write_scratchpad(&db, "p", None, "D", "fourth", false),
+        );
+        a.unwrap();
+        b.unwrap();
+        let body = scratchpad(&db, "p").await.unwrap().unwrap().body.unwrap();
+        assert!(["first", "second", "third", "fourth"].iter().all(|w| body.contains(w)), "{body}");
     }
 
     #[tokio::test]
