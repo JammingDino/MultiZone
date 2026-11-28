@@ -1739,13 +1739,18 @@ pub async fn list_skills(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::skills::list_skills(app_state(&st)).await?).into_response())
 }
 
-pub async fn list_skill_commands(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::skills::list_skill_commands(app_state(&st)).await?).into_response())
+pub async fn list_skill_commands(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let chat_id = q.get("chatId").cloned();
+    Ok(Json(commands::skills::list_skill_commands(app_state(&st), chat_id).await?).into_response())
 }
 
 pub async fn invoke_skill(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let name = body.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-    Ok(Json(commands::skills::invoke_skill(app_state(&st), name).await?).into_response())
+    let chat_id = body.get("chatId").and_then(Value::as_str).map(String::from);
+    Ok(Json(commands::skills::invoke_skill(app_state(&st), name, chat_id).await?).into_response())
 }
 
 pub async fn upsert_skill(

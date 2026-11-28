@@ -612,7 +612,7 @@ export function HomeScreen() {
       // composer so it can be sent again, rather than vanishing with the page.
       const sentText = currentText;
       // Each `/skill` hands the model its instructions, unseen (0.20.1).
-      parts.push(...(await skillParts(commandsIn(currentText, skillNames))));
+      parts.push(...(await skillParts(commandsIn(currentText, skillNames), chat.id)));
       api.sendMessage(chat.id, parts).catch((e) => {
         console.error("first message failed:", e);
         if (sentText.trim()) setComposerDraft(sentText, "append");

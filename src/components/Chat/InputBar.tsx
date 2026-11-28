@@ -433,7 +433,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       }
       // Each `/skill` in the prompt hands the model that skill's instructions,
       // unseen in the transcript, where the word itself stays (0.20.1).
-      parts.push(...(await skillParts(commandsIn(sourceText, tokens.skillNames))));
+      parts.push(...(await skillParts(commandsIn(sourceText, tokens.skillNames), chatId)));
 
       for (const att of pending) {
         parts.push(...attachmentToParts(att));
@@ -498,7 +498,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     setText("");
     try {
       // A `/skill` in a queued message loads like one sent directly.
-      const skills = await skillParts(commandsIn(body, tokens.skillNames));
+      const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
       const accepted = await queuePendingMessage(chatId, body, queueMode, skills.map((p) => p.text));
       // The turn finished between the keystroke and the call — there is nothing
       // left to queue behind, so send it as an ordinary message.
