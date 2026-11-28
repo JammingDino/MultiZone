@@ -1,6 +1,11 @@
+import { useState } from "react";
 import { Brain, BookOpen, Settings2, ArrowRight, Clock, Layers, Check, AlertCircle, Gauge } from "lucide-react";
 import { Shaped } from "./Shaped";
 import { formatTokens } from "@/lib/format";
+import * as api from "@/lib/tauri";
+import type { Memory } from "@/lib/types";
+import { useApp } from "@/store/app";
+import { reportError } from "@/lib/reportError";
 
 /**
  * Families 11, 12 and 13 — memory, skills, and things that changed (0.13.3).
@@ -47,28 +52,75 @@ export function MemoryVisual({
     return (
       <Frame icon={Brain} title="Forgotten" count={typeof deleted === "number" ? String(deleted) : ""}>
         <div className="px-2 py-1.5 text-[11px] text-[var(--color-text-muted)] line-through">
-          {str(args?.content) || str(args?.id) || "entry removed"}
+          {str(result.content) || str(args?.content) || str(args?.id) || "entry removed"}
         </div>
       </Frame>
     );
   }
 
-  // save_memory
-  const content = str(args?.content) || str(result.content);
-  if (!content) return <Shaped value={result} />;
+  // save_memory is the one-line `RememberedLine`, lifted out of the rail.
+  return <Shaped value={result} />;
+}
+
+/**
+ * What a `save_memory` call did, as one line in the chat with an undo (0.22):
+ * the user should see what the model decided to keep about them, and taking
+ * it back should not mean a trip to Settings. Undo deletes a new memory, or
+ * puts back the wording an update replaced.
+ */
+export function RememberedLine({ result }: { result: Record<string, unknown> }) {
+  // shortcut: undone-ness is this component's state, so after a reload the
+  // Undo shows again (pressing it twice is harmless for an add, and restores
+  // the same wording again for an update).
+  const [undone, setUndone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const action = str(result.action) || "added";
+  const content = str(result.content);
+  const id = str(result.id);
+  if (!content || !id) return null;
+  const label =
+    action === "updated" ? "Updated memory" : action === "unchanged" ? "Already remembered" : "Remembered";
+
+  async function undo() {
+    setBusy(true);
+    try {
+      if (action === "added") {
+        await api.deleteMemory(id);
+      } else {
+        await api.upsertMemory({
+          id,
+          scope: (str(result.scope) || "chat") as Memory["scope"],
+          scopeId: str(result.scope_id) || null,
+          content: str(result.previous),
+        });
+      }
+      setUndone(true);
+      useApp.getState().refreshMemories().catch(() => {});
+    } catch (e) {
+      reportError("Couldn't undo the memory")(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <Frame icon={Brain} title="Remembered" count={str(args?.scope) || str(result.scope)}>
-      <div className="px-2 py-1.5">
-        <div className="whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text)]">
-          {content}
-        </div>
-        {result.trimmed_oldest === true && (
-          <div className="mt-1 text-[10px] text-[var(--color-text-muted)]">
-            The oldest entry in this scope was dropped to make room.
-          </div>
-        )}
-      </div>
-    </Frame>
+    <div data-memory-line={action} className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
+      <Brain size={11} className="shrink-0" />
+      <span className="min-w-0 truncate" title={content}>
+        {undone ? "Undone: " : `${label}: `}
+        <span className={undone ? "line-through" : "text-[var(--color-text)]"}>{content}</span>
+      </span>
+      {action !== "unchanged" && !undone && str(result.previous) !== content && (
+        <button
+          onClick={undo}
+          disabled={busy}
+          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
+          title={action === "added" ? "Forget this memory" : "Put back the earlier wording"}
+        >
+          Undo
+        </button>
+      )}
+    </div>
   );
 }
 

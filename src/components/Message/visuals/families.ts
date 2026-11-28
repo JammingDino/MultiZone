@@ -72,7 +72,8 @@ export const FAMILY: Record<string, Family> = {
   post_note: "board",
   team_status: "board",
   // 11 · memory
-  save_memory: "memory",
+  // A one-line "Remembered: …" with undo, lifted out of the rail (0.22).
+  save_memory: "existing",
   read_memory: "memory",
   delete_memory: "memory",
   // 12 · skill

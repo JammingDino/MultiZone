@@ -59,6 +59,7 @@ import type {
   McpServer,
   McpServerView,
   Memory,
+  MemoryRecall,
   Plan,
   PlanStep,
   PlanEntry,
@@ -503,11 +504,15 @@ export const diagnoseMcpServer = (id: string) =>
   invoke<McpDiagnosis>("diagnose_mcp_server", { id });
 
 // Memory
-export const listMemories = () => invoke<Memory[]>("list_memories");
+export const listMemories = (query?: string) => invoke<Memory[]>("list_memories", { query });
 export const upsertMemory = (
   memory: Partial<Memory> & { scope: Memory["scope"]; content: string },
 ) => invoke<Memory>("upsert_memory", { memory });
 export const deleteMemory = (id: string) => invoke<void>("delete_memory", { id });
+export const pinMemory = (id: string, pinned: boolean) =>
+  invoke<Memory>("pin_memory", { id, pinned });
+export const recallMemories = (chatId: string, query?: string) =>
+  invoke<MemoryRecall>("recall_memories", { chatId, query });
 
 // Zone library
 export const listLibraryEntries = () => invoke<LibraryEntry[]>("list_library_entries");

@@ -741,6 +741,22 @@ export interface Memory {
   content: string;
   createdAt: number;
   updatedAt: number;
+  /** Carried every turn instead of recalled by relevance (0.22). */
+  pinned: boolean;
+  /** "user" when the user stated it or typed it in; "model" (or null, before
+   *  0.22) when the model inferred it. */
+  source: "user" | "model" | null;
+}
+
+/** What a turn in a chat carries from memory (`recall_memories`). */
+export interface MemoryRecall {
+  query: string;
+  budget: number;
+  pinnedTokens: number;
+  recalledTokens: number;
+  pinned: (Memory & { tokens: number })[];
+  recalled: (Memory & { tokens: number })[];
+  leftOut: number;
 }
 
 export type Role = "user" | "assistant" | "tool" | "system";
@@ -1330,6 +1346,12 @@ export interface AppSettings {
   baseZoneId: string | null;
   /** Soft cap on memory entries per scope; oldest are trimmed past this. */
   memoryScopeLimit: number;
+  /** Tokens a turn may spend on memory: pinned entries first, then the ones
+   *  most relevant to the message. 0 sends pinned entries only. */
+  memoryBudgetTokens: number;
+  /** Whether the model may save memories by itself. Off, it can still read
+   *  and forget them; only the user adds. */
+  memoryAutoSave: boolean;
   /** Set once the built-in skill templates have been seeded, so it never repeats. */
   seededSkills: boolean;
   /**
@@ -1652,6 +1674,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   zoneLayout: "chronological",
   baseZoneId: null,
   memoryScopeLimit: 50,
+  memoryBudgetTokens: 400,
+  memoryAutoSave: true,
   seededSkills: false,
   seededSkillsVersion: 0,
   skillPackDirs: [],

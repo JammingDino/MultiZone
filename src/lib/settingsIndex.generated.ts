@@ -896,10 +896,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "memory",
     "tabLabel": "Memory",
     "heading": "Memory",
-    "description": "Facts zones with the Memory tool save, shown to them every turn.",
+    "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them.",
     "keywords": [
+      "Let the model save memories",
+      "Off, it can still read and forget them, and only you add new ones.",
+      "Token budget per message",
       "Max entries per scope",
-      "Oldest entries in a scope are trimmed once it exceeds this."
+      "Pinned memories count against the budget first. Past the entry cap, the oldest unpinned ones go."
     ]
   },
   {
@@ -908,6 +911,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Stored memories",
     "description": "",
     "keywords": [
+      "Search memories",
+      "No memory mentions that.",
       "No memories yet."
     ]
   },

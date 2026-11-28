@@ -23,6 +23,7 @@ import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
 import { PlanBlock, PlanProposalBlock, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
 import { CheatsheetBlock, FlashcardDeckBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
+import { RememberedLine } from "./visuals/StateVisual";
 import { familyIcon } from "./visuals/familyIcon";
 import { ToolChangedFiles, useToolChangeCount } from "./TurnChanges";
 import * as api from "@/lib/tauri";
@@ -504,6 +505,9 @@ function renderToolOutput(
   if (name === "make_cheatsheet") {
     const sheet = toSheetData(parsed);
     return sheet ? <CheatsheetBlock {...sheet} /> : null;
+  }
+  if (name === "save_memory") {
+    return <RememberedLine result={parsed} />;
   }
   if (name === "exit_plan_mode") {
     const proposal = toPlanProposal(parsed);

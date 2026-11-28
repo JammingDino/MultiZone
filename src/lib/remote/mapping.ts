@@ -101,6 +101,8 @@ export const ARGUMENT_OVERRIDES: Record<
 > = {
   // The route's parameter is `q`, because it is a URL somebody types.
   search_messages: ({ query, ...rest }) => ({ q: query, ...rest }),
+  list_memories: ({ query, ...rest }) => ({ q: query, ...rest }),
+  recall_memories: ({ query, ...rest }) => ({ q: query, ...rest }),
   // Revoke and forget share `DELETE /api/devices/:id`; the flag is what picks
   // the stronger one, and it is not an argument the command takes.
   forget_paired_device: (rest) => ({ ...rest, forget: "true" }),
