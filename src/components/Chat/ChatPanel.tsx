@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -105,9 +106,12 @@ export function ChatPanel() {
       drainTimer = undefined;
       const batch = queue;
       queue = [];
-      for (const env of batch) {
-        actionsRef.current.applyStreamEvent(env.chatId, env.event, env.perspectiveZoneId);
-      }
+      // One notification per subscriber for the whole burst (lib/batchStore).
+      batchUpdates(() => {
+        for (const env of batch) {
+          actionsRef.current.applyStreamEvent(env.chatId, env.event, env.perspectiveZoneId);
+        }
+      });
     };
     api.onStream((env) => {
       queue.push(env);

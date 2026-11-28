@@ -11,6 +11,7 @@ import { clearAttention, finishedNotice, notifyWaiting } from "@/lib/notify";
 import { toolLabel } from "@/lib/stepSummary";
 import { shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
+import { batchable } from "@/lib/batchStore";
 import { isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { normalizeApprovals } from "@/lib/approvals";
 import type { PendingAttachment } from "@/lib/attachFiles";
@@ -1314,7 +1315,7 @@ function applyCustomCss(theme: ThemePrefs) {
   if (el.textContent !== css) el.textContent = css;
 }
 
-export const useApp = create<AppStore>((set, get) => ({
+export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
   zones: [],
@@ -2798,7 +2799,7 @@ export const useApp = create<AppStore>((set, get) => ({
       ),
     }));
   },
-}));
+})));
 
 /**
  * The DOM follows the store, always.
