@@ -15,7 +15,7 @@
 //!   costs one. A page already read is never fetched again: the call gets back
 //!   the source number it was read as.
 //! - **Pages are cut down before they reach the context.** A page is reranked
-//!   against the question (or the call's own `query`) and capped at
+//!   against the question and the call's own `query` (else the sub-questions), capped at
 //!   `researchExcerptChars`. That is an extractive summary: the sentences most
 //!   relevant to what is being asked. It costs no model request, and model
 //!   requests are what a small budget is short of.
@@ -460,13 +460,14 @@ async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<St
     }
     let (_, _, cap) = defaults_from(&app_settings(db).await);
     let cap = args.get("max_chars").and_then(Value::as_u64).map(|n| (n as usize).clamp(300, cap)).unwrap_or(cap);
-    let focus = args
-        .get("query")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&run.question)
-        .to_string();
+    // The page is cut to what the call asks (its `query`, else the run's
+    // sub-questions) and the question itself: a sub-question alone can miss
+    // the words that name the subject, the question alone the detail.
+    let narrow = match args.get("query").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        Some(q) => q.to_string(),
+        None => ResearchRun::list(&run.sub_questions).iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+    };
+    let focus = format!("{narrow} {}", run.question);
     let pages = futures_util::future::join_all(
         fresh.iter().map(|u| crate::tools::web_util::fetch_and_render(u, Some(&focus), cap, false, false)),
     )
@@ -555,6 +556,37 @@ pub async fn answer(db: &SqlitePool, chat_id: &str, message_id: &str) -> Option<
     Some((list, get(db, &run.id).await.ok()?))
 }
 
+/// The answer without a source list the model wrote at its end, so the one
+/// appended (the pages actually read) is the only one. Only a trailing block
+/// goes: a "Sources"/"References" heading line and, after it, nothing but list
+/// entries or links. Anything else after the heading, and the block is the
+/// model's own content and stays.
+pub fn without_own_sources(answer: &str) -> &str {
+    let heading = |l: &str| {
+        let t = l.trim().trim_start_matches('#').trim().trim_matches(['*', '_']).trim().trim_end_matches(':').trim();
+        let t = t.trim_matches(['*', '_']).to_lowercase();
+        matches!(t.as_str(), "sources" | "references" | "sources used" | "works cited" | "bibliography" | "citations")
+    };
+    let entry = |l: &str| {
+        let t = l.trim();
+        t.starts_with(['-', '*', '•', '['])
+            || t.split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            || t.starts_with("http://")
+            || t.starts_with("https://")
+    };
+    let lines: Vec<(usize, &str)> = answer.split_inclusive('\n').scan(0, |at, l| {
+        let start = *at;
+        *at += l.len();
+        Some((start, l))
+    }).collect();
+    let Some(h) = lines.iter().rposition(|(_, l)| heading(l)) else { return answer };
+    let rest: Vec<&str> = lines[h + 1..].iter().map(|(_, l)| *l).filter(|l| !l.trim().is_empty()).collect();
+    if rest.is_empty() || !rest.iter().all(|l| entry(l)) {
+        return answer;
+    }
+    answer[..lines[h].0].trim_end()
+}
+
 /// The block appended to the answer.
 pub fn source_list(sources: &[Value]) -> String {
     if sources.is_empty() {
@@ -626,6 +658,29 @@ mod tests {
             defaults_from(&json!({ "researchSearches": 500, "researchFetches": 3, "researchExcerptChars": 50 })),
             (MAX_BUDGET, 3, 300)
         );
+    }
+
+    #[test]
+    fn a_source_list_the_model_wrote_goes_and_nothing_else_does() {
+        let body = "Webb launched in 2021 [1] with a 6.5 m mirror [2].";
+        for tail in [
+            "\n\n**Sources**\n\n- [1] NASA\n- [2] ESA\n",
+            "\n\n## References\n1. https://a.example/\n2. https://b.example/",
+            "\n\nSources:\n[1] NASA launch page\n[2] ESA factsheet",
+            "\n\n### Sources used\n\n* [NASA](https://a.example/)",
+        ] {
+            assert_eq!(without_own_sources(&format!("{body}{tail}")), body, "{tail:?}");
+        }
+        // Not a trailing list: prose after the heading, a heading with nothing
+        // under it, the word in a sentence, no heading at all.
+        for kept in [
+            format!("{body}\n\n## Sources\n\nThe NASA pages disagreed on the date, so I used ESA's."),
+            format!("{body}\n\nSources:"),
+            format!("Sources say {body}\n- a point\n- another"),
+            format!("{body}\n\n- [1] a list item that is part of the answer"),
+        ] {
+            assert_eq!(without_own_sources(&kept), kept);
+        }
     }
 
     #[test]

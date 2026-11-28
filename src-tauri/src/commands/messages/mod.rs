@@ -2847,6 +2847,8 @@ async fn run_participant_turn_inner(
             && !agg.content.trim().is_empty()
         {
             if let Some((list, run)) = crate::research::answer(&ctx.db, chat_id, &assistant_msg_id).await {
+                // The brief says the list is added; a model that writes one anyway loses it.
+                agg.content.truncate(crate::research::without_own_sources(&agg.content).len());
                 agg.content.push_str(&list);
                 sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
             }
