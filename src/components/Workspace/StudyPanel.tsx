@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import {
   AlertTriangle,
+  CheckCircle2,
+  Circle,
+  FileText,
   ChevronDown,
   ChevronRight,
   FilePlus,
@@ -16,7 +19,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
-import type { StudyCard, StudyGrade, StudyOverview, StudySet, StudySetDetail } from "@/lib/types";
+import type { SourceCoverage, StudyCard, StudyGrade, StudyOverview, StudySet, StudySetDetail } from "@/lib/types";
 import { studyReviewTab, studySetTab } from "@/lib/tabLayout";
 import {
   CheatsheetBlock,
@@ -210,6 +213,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         </div>
       )}
 
+      <SourceList sources={overview.sources} />
       <SetList title="Decks" icon={<Layers size={12} />} sets={decks} empty="Ask for flashcards to make one." />
       <SetList title="Quizzes" icon={<GraduationCap size={12} />} sets={quizzes} empty="Ask to be quizzed to make one." />
       <SetList
@@ -218,6 +222,44 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         sets={sheets}
         empty="Ask for a cheat sheet on a topic to make one."
       />
+    </div>
+  );
+}
+
+/** Which sources have been studied: a card or question made from it, or an
+ *  answer that cited it. Unstudied ones first, since they are the gap. */
+function SourceList({ sources }: { sources: SourceCoverage[] }) {
+  const [open, setOpen] = useState(false);
+  if (sources.length === 0) return null;
+  const studied = sources.filter((s) => s.studied).length;
+  const sorted = [...sources].sort((a, b) => Number(a.studied) - Number(b.studied));
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+        className="mb-1 flex w-full items-center gap-1.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+        <FileText size={12} /> Sources
+        <span className="ml-auto normal-case tracking-normal">{studied} of {sources.length} studied</span>
+      </button>
+      <div className="h-1 overflow-hidden rounded bg-[var(--color-border)]" aria-hidden>
+        <div className="h-full bg-[var(--color-accent)]" style={{ width: `${(studied / sources.length) * 100}%` }} />
+      </div>
+      {open && (
+        <ul className="mt-1 flex flex-col">
+          {sorted.map((s) => (
+            <li key={s.path} className="flex items-center gap-1.5 py-0.5 text-[11px]" title={s.path}>
+              {s.studied
+                ? <CheckCircle2 size={11} className="shrink-0 text-[var(--color-accent)]" aria-label="studied" />
+                : <Circle size={11} className="shrink-0 text-[var(--color-text-muted)]" aria-label="not studied yet" />}
+              <span className={`min-w-0 flex-1 truncate font-mono ${s.studied ? "" : "text-[var(--color-text-muted)]"}`}>{s.path}</span>
+              {s.studied && (
+                <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">
+                  {[s.items && `${s.items} card${s.items === 1 ? "" : "s"}`, s.cited && `cited ${s.cited}×`].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

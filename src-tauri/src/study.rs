@@ -231,6 +231,24 @@ pub struct StudyOverview {
     /// When the next card not yet due comes due, for "nothing due — next in 3h".
     pub next_due_at: Option<i64>,
     pub sets: Vec<StudySet>,
+    /// Each indexed source and whether it has been studied (see `coverage`).
+    pub sources: Vec<SourceCoverage>,
+}
+
+/// How far one source has been studied. A source counts as studied once a
+/// card or quiz question names it as its source, or an answer in one of the
+/// project's chats cited it: the two things the app can see happen, rather
+/// than a guess at what was read.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceCoverage {
+    /// As the index stores it, relative to the project directory.
+    pub path: String,
+    /// Cards and quiz questions made from it.
+    pub items: i64,
+    /// Answers that cited it.
+    pub cited: i64,
+    pub studied: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -311,7 +329,102 @@ pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverv
         card_count,
         next_due_at,
         sets,
+        sources: coverage(db, project_id).await?,
     })
+}
+
+/// Every indexed source of the project, with what has been made from it and
+/// how often answers cited it. Computed on demand from the cards, questions
+/// and the project's chats, so nothing has to remember to record it.
+///
+/// shortcut: every overview re-reads the project's assistant and tool messages;
+/// fine for a study project's few chats, worth a recorded citation table if an
+/// overview of a long-lived project starts to show up in timings.
+pub async fn coverage(db: &SqlitePool, project_id: &str) -> AppResult<Vec<SourceCoverage>> {
+    let paths: Vec<String> =
+        sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1 ORDER BY path")
+            .bind(project_id)
+            .fetch_all(db)
+            .await?;
+    let item_sources: Vec<String> = sqlx::query_scalar(
+        "SELECT source FROM study_cards WHERE project_id = ?1 AND source IS NOT NULL
+         UNION ALL SELECT source FROM study_questions WHERE project_id = ?1 AND source IS NOT NULL",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT m.chat_id, m.role, m.content FROM messages m JOIN chats c ON c.id = m.chat_id
+         WHERE c.project_id = ?1 AND m.role IN ('assistant', 'tool') ORDER BY m.chat_id, m.created_at, m.rowid",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await?;
+    let mut cited: std::collections::HashMap<String, i64> = Default::default();
+    for chat in rows.chunk_by(|a, b| a.0 == b.0) {
+        let msgs: Vec<(&str, &str)> = chat.iter().map(|(_, r, c)| (r.as_str(), c.as_str())).collect();
+        for (src, n) in cited_sources(&msgs) {
+            *cited.entry(src).or_default() += n;
+        }
+    }
+    Ok(paths
+        .into_iter()
+        .map(|path| {
+            let items = item_sources.iter().filter(|s| same_source(s, &path)).count() as i64;
+            let cited: i64 = cited.iter().filter(|(s, _)| same_source(s, &path)).map(|(_, n)| n).sum();
+            SourceCoverage { studied: items > 0 || cited > 0, path, items, cited }
+        })
+        .collect())
+}
+
+/// Whether a source name the model wrote (a card's `source`, a citation's)
+/// means this indexed path: the same path, or the same file name, ignoring
+/// case and anything after it ("notes.md p.3", "notes.md#intro").
+fn same_source(named: &str, path: &str) -> bool {
+    let base = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_lowercase();
+    let named = named.trim();
+    let file = base(path);
+    named.eq_ignore_ascii_case(path)
+        || base(named.split([' ', '#']).next().unwrap_or(named)) == file
+}
+
+/// In one chat's assistant and tool messages, in order: how many answers cited
+/// each source. A tool result names its passages (`ref` and `source`, at the
+/// top level or under `results`); an answer cites them as `[n]`.
+fn cited_sources(messages: &[(&str, &str)]) -> std::collections::HashMap<String, i64> {
+    use serde_json::Value;
+    let text_of = |content: &str| -> String {
+        serde_json::from_str::<Vec<Value>>(content)
+            .map(|parts| parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_else(|_| content.to_string())
+    };
+    let mut refs: std::collections::HashMap<i64, String> = Default::default();
+    let mut out: std::collections::HashMap<String, i64> = Default::default();
+    for (role, content) in messages {
+        let text = text_of(content);
+        if *role == "tool" {
+            let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+            let one = |p: &Value| p["ref"].as_i64().zip(p["source"].as_str().map(str::to_string));
+            refs.extend(one(&v));
+            refs.extend(v["results"].as_array().into_iter().flatten().filter_map(one));
+            continue;
+        }
+        let mut seen: Vec<&String> = Vec::new();
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find('[') {
+            rest = &rest[i + 1..];
+            let Some(end) = rest.find(']') else { break };
+            for n in rest[..end].split(',').filter_map(|n| n.trim().parse::<i64>().ok()) {
+                if let Some(src) = refs.get(&n).filter(|s| !seen.contains(s)) {
+                    seen.push(src);
+                }
+            }
+        }
+        for src in seen {
+            *out.entry(src.clone()).or_default() += 1;
+        }
+    }
+    out
 }
 
 const CARD_COLS: &str = "id, set_id, ordinal, front, back, source, ease, interval_days, \
@@ -799,6 +912,44 @@ mod tests {
             .await
             .unwrap();
         pool
+    }
+
+    #[test]
+    fn an_answer_cites_the_sources_its_refs_point_at() {
+        let tool = |v: serde_json::Value| serde_json::json!([{ "type": "text", "text": v.to_string() }]).to_string();
+        let say = |t: &str| serde_json::json!([{ "type": "text", "text": t }]).to_string();
+        let search = tool(serde_json::json!({ "results": [{ "ref": 1, "source": "a.md" }, { "ref": 2, "source": "b.md" }] }));
+        let read = tool(serde_json::json!({ "ref": 3, "source": "c.md", "content": "x" }));
+        let (a1, a2, a3) = (say("A is so [1]. Also [1, 3]."), say("Nothing cited, though [x] and [9] appear."), say("C again [3]"));
+        let msgs = [("tool", search.as_str()), ("tool", read.as_str()), ("assistant", a1.as_str()), ("assistant", a2.as_str()), ("assistant", a3.as_str())];
+        let got = cited_sources(&msgs);
+        assert_eq!(got.get("a.md"), Some(&1), "once per answer, however often it cites it");
+        assert_eq!(got.get("c.md"), Some(&2));
+        assert_eq!(got.get("b.md"), None, "retrieved but never cited is not studied");
+    }
+
+    #[test]
+    fn a_source_is_named_by_its_path_or_its_file_name() {
+        assert!(same_source("notes/ch1.md", "notes/ch1.md"));
+        assert!(same_source("ch1.md", "notes/ch1.md"));
+        assert!(same_source("CH1.md p.3", "notes/ch1.md"));
+        assert!(same_source("ch1.md#intro", "notes/ch1.md"));
+        assert!(!same_source("ch10.md", "notes/ch1.md"));
+    }
+
+    #[tokio::test]
+    async fn coverage_marks_a_source_studied_once_a_card_names_it() {
+        let db = pool().await;
+        for (id, path) in [("d1", "notes.md"), ("d2", "other.md")] {
+            sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES (?1, 'p', ?2, ?2, 'h', 0)")
+                .bind(id).bind(path).execute(&db).await.unwrap();
+        }
+        create_deck(&db, "p", None, "D", &[NewCard { front: "Q".into(), back: "A".into(), source: Some("notes.md".into()) }]).await.unwrap();
+        let cov = overview(&db, "p").await.unwrap().sources;
+        assert_eq!(cov, vec![
+            SourceCoverage { path: "notes.md".into(), items: 1, cited: 0, studied: true },
+            SourceCoverage { path: "other.md".into(), items: 0, cited: 0, studied: false },
+        ]);
     }
 
     #[tokio::test]

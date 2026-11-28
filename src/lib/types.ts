@@ -426,6 +426,17 @@ export interface StudyOverview {
   cardCount: number;
   nextDueAt: number | null;
   sets: StudySet[];
+  /** Each indexed source, studied once a card or question names it or an answer cites it. */
+  sources: SourceCoverage[];
+}
+
+export interface SourceCoverage {
+  path: string;
+  /** Cards and quiz questions made from it. */
+  items: number;
+  /** Answers that cited it. */
+  cited: number;
+  studied: boolean;
 }
 
 export type StudyGrade = "again" | "hard" | "good" | "easy";
