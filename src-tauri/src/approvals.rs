@@ -295,11 +295,12 @@ impl Policy {
             }
         }
 
-        // Project only, matching `PlanEntry::load`, which decides whether the
-        // tool is offered at all and has no zone to hand.
-        let plan_entry = project
+        // Zone over project, as `PlanEntry::load` reads it; the loop replaces
+        // this with that reader's answer, which also knows the chat's own.
+        let plan_entry = zone
             .plan_entry
             .as_deref()
+            .or(project.plan_entry.as_deref())
             .and_then(crate::plans::PlanEntry::from_key)
             .unwrap_or_else(|| crate::plans::PlanEntry::from_settings(&settings));
 

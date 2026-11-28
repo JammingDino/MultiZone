@@ -239,7 +239,21 @@ function PlanSection({ chatId }: { chatId: string }) {
   const planMode = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.planMode);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
   const planEntry = useApp((s) => s.chats.find((c) => c.id === chatId)?.planEntry ?? null);
-  const globalEntry = useApp((s) => s.appSettings.planEntry);
+  // What "inherit" means here: the zone's planEntry, else the project's, else Settings — the backend's order.
+  const inherited = useApp((s) => {
+    const c = s.chats.find((x) => x.id === chatId);
+    const own = (raw: string | null | undefined): PlanEntry | undefined => {
+      try {
+        return JSON.parse(raw ?? "null")?.planEntry ?? undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const zone = own(s.zones.find((z) => z.id === c?.zoneId)?.approvals);
+    const project = own(s.projects.find((p) => p.id === c?.projectId)?.approvals);
+    return zone ? `zone:${zone}` : project ? `project:${project}` : `Settings:${s.appSettings.planEntry}`;
+  });
+  const [inheritedFrom, inheritedEntry] = inherited.split(":") as [string, PlanEntry];
   const setChatPlanEntry = useApp((s) => s.setChatPlanEntry);
   return (
     <>
@@ -268,7 +282,7 @@ function PlanSection({ chatId }: { chatId: string }) {
           }
           className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[11px]"
         >
-          <option value="">As in Settings ({ENTRY_LABEL[globalEntry]})</option>
+          <option value="">As in {inheritedFrom === "Settings" ? "Settings" : `the ${inheritedFrom}`} ({ENTRY_LABEL[inheritedEntry]})</option>
           <option value="auto">{ENTRY_LABEL.auto}</option>
           <option value="ask">{ENTRY_LABEL.ask}</option>
           <option value="manual">{ENTRY_LABEL.manual}</option>

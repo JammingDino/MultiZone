@@ -3140,9 +3140,9 @@ async fn run_participant_turn_inner(
             zone.approvals.as_deref(),
         )
         .await;
-        // The chat's own planEntry (0.22.1) beats the project's; one reader
+        // The chat's own planEntry (0.22.1) beats the zone's and the project's; one reader
         // for it, so the tool's offer and its approval cannot disagree.
-        policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id).await;
+        policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id, zone.approvals.as_deref()).await;
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
@@ -4363,7 +4363,7 @@ mod tests {
     async fn a_read_only_zone_can_still_reach_plan_mode() {
         let pool = pool_with_long_chat().await;
         let mut tools = vec![tool_named("smart_search"), tool_named("read")];
-        let planning = apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        let planning = apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(!planning);
         assert!(names(&tools).contains(&"enter_plan_mode"));
     }
@@ -4375,7 +4375,7 @@ mod tests {
     async fn a_perspective_zone_cannot_seize_the_mode() {
         let pool = pool_with_long_chat().await;
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        apply_plan_mode(&pool, "c1", &mut tools, true).await;
+        apply_plan_mode(&pool, "c1", &mut tools, true, None).await;
         assert!(!names(&tools).contains(&"enter_plan_mode"));
     }
 
@@ -4385,7 +4385,7 @@ mod tests {
     async fn a_zone_with_no_tools_is_left_alone() {
         let pool = pool_with_long_chat().await;
         let mut tools: Vec<Tool> = Vec::new();
-        apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(tools.is_empty());
     }
 
@@ -4401,14 +4401,14 @@ mod tests {
         .await
         .unwrap();
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(!names(&tools).contains(&"enter_plan_mode"));
         let prompt = system_prompt_for(&pool, &zone_with_compact_tool()).await;
         assert!(!prompt.contains("enter_plan_mode` is how"), "no offer for a tool not offered");
 
         crate::plans::set_plan_mode(&pool, "c1", true).await.unwrap();
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        assert!(apply_plan_mode(&pool, "c1", &mut tools, false).await);
+        assert!(apply_plan_mode(&pool, "c1", &mut tools, false, None).await);
         assert!(names(&tools).contains(&"exit_plan_mode"));
     }
 
@@ -4419,7 +4419,7 @@ mod tests {
         let pool = pool_with_long_chat().await;
         crate::plans::set_plan_mode(&pool, "c1", true).await.unwrap();
         let mut tools = vec![tool_named("smart_search"), tool_named("write")];
-        let planning = apply_plan_mode(&pool, "c1", &mut tools, false).await;
+        let planning = apply_plan_mode(&pool, "c1", &mut tools, false, None).await;
         assert!(planning);
         let n = names(&tools);
         assert!(!n.contains(&"write"), "mutating tools are withheld, not discouraged");

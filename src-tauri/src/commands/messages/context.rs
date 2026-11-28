@@ -403,7 +403,7 @@ pub async fn build_system_snippets(
         snippets.push((SnippetKind::TaskList, crate::plans::task_list_block(&plan)));
     } else if !zone_tool_ids.is_empty()
         && !is_perspective
-        && crate::plans::PlanEntry::load(db, chat_id).await != crate::plans::PlanEntry::Manual
+        && crate::plans::PlanEntry::load(db, chat_id, zone.approvals.as_deref()).await != crate::plans::PlanEntry::Manual
     {
         // Planning is available and off (0.14.6). Saying so is the fix for the
         // mode's real failure — not misuse but disuse. It lived entirely in one
@@ -729,7 +729,7 @@ pub(super) async fn turn_toolset(
     if !super::app_flag(db, "memoryAutoSave", true).await {
         tools.retain(|t| t.function.name != "save_memory");
     }
-    let planning = apply_plan_mode(db, chat_id, &mut tools, is_perspective).await;
+    let planning = apply_plan_mode(db, chat_id, &mut tools, is_perspective, zone.approvals.as_deref()).await;
     (tools, planning)
 }
 
@@ -1711,6 +1711,7 @@ pub(super) async fn apply_plan_mode(
     chat_id: &str,
     tools: &mut Vec<Tool>,
     is_perspective: bool,
+    zone_approvals: Option<&str>,
 ) -> bool {
     let planning = crate::plans::in_plan_mode(db, chat_id).await;
     // A zone with no tools at all is left alone: handing it `enter_plan_mode`
@@ -1742,7 +1743,7 @@ pub(super) async fn apply_plan_mode(
         // the shared controls belong to the primary.
         if has_tools
             && !is_perspective
-            && crate::plans::PlanEntry::load(db, chat_id).await != crate::plans::PlanEntry::Manual
+            && crate::plans::PlanEntry::load(db, chat_id, zone_approvals).await != crate::plans::PlanEntry::Manual
         {
             tools.push(crate::tools::plan_mode::enter_definition());
         }

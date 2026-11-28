@@ -645,11 +645,18 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        assert_eq!(crate::plans::PlanEntry::load(&db, "c").await, crate::plans::PlanEntry::Manual);
-        assert_eq!(crate::plans::PlanEntry::load(&db, "elsewhere").await, crate::plans::PlanEntry::Ask);
+        assert_eq!(crate::plans::PlanEntry::load(&db, "c", None).await, crate::plans::PlanEntry::Manual);
+        assert_eq!(crate::plans::PlanEntry::load(&db, "elsewhere", None).await, crate::plans::PlanEntry::Ask);
+        // A zone's planEntry beats the project's, as its other approval settings do.
+        let zone = Some(r#"{"planEntry":"auto"}"#);
+        assert_eq!(crate::plans::PlanEntry::load(&db, "c", zone).await, crate::plans::PlanEntry::Auto);
+        assert_eq!(crate::plans::PlanEntry::load(&db, "c", Some("{}")).await, crate::plans::PlanEntry::Manual);
         // The chat's own choice (0.22.1) beats its project's.
         sqlx::query("UPDATE chats SET plan_entry = 'auto' WHERE id = 'c'").execute(&db).await.unwrap();
-        assert_eq!(crate::plans::PlanEntry::load(&db, "c").await, crate::plans::PlanEntry::Auto);
+        assert_eq!(crate::plans::PlanEntry::load(&db, "c", None).await, crate::plans::PlanEntry::Auto);
+        // And the chat's own beats the zone's.
+        sqlx::query("UPDATE chats SET plan_entry = 'ask' WHERE id = 'c'").execute(&db).await.unwrap();
+        assert_eq!(crate::plans::PlanEntry::load(&db, "c", zone).await, crate::plans::PlanEntry::Ask);
         assert_eq!(crate::commands::messages::max_session_tokens(&db, "c").await, 7000);
     }
 }
