@@ -167,13 +167,92 @@ pub fn collapse_ws(s: &str) -> String {
 
 // ── Relevance scoring ─────────────────────────────────────────────────────────
 
-/// Split a query into lowercased alphanumeric terms of length ≥ 3.
+/// Words too common to say what a passage is about: left in, "the" and "what"
+/// outscore the words that matter, and the longest paragraph wins.
+const STOPWORDS: &[&str] = &[
+    "the", "and", "for", "are", "was", "were", "with", "that", "this", "from", "what", "which", "who", "whom",
+    "when", "where", "why", "how", "did", "does", "has", "have", "had", "its", "his", "her", "their", "our",
+    "you", "your", "not", "but", "can", "into", "about", "than", "then", "there", "these", "those", "been",
+    "being", "will", "would", "should", "could", "also", "any", "all", "out", "use", "using",
+];
+
+/// Split a query into lowercased alphanumeric terms of length ≥ 3, common words dropped.
 pub fn query_terms(query: &str) -> Vec<String> {
     query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.len() >= 3)
+        .filter(|t| t.len() >= 3 && !STOPWORDS.contains(t))
         .map(|t| t.to_string())
+        .collect()
+}
+
+/// Cut a long paragraph into passages of a few sentences, so one fact in a
+/// long paragraph can be kept without the rest of it.
+fn passages(text: &str, target: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        // A sentence ends at ". ", "! " or "? " before a capital or a digit.
+        let end = rest
+            .char_indices()
+            .find(|&(i, c)| {
+                matches!(c, '.' | '!' | '?')
+                    && rest[i + 1..].starts_with(' ')
+                    && rest[i + 2..].chars().next().is_some_and(|n| n.is_uppercase() || n.is_ascii_digit())
+            })
+            .map(|(i, _)| i + 1)
+            .unwrap_or(rest.len());
+        let sentence = rest[..end].trim();
+        if !cur.is_empty() && cur.len() + sentence.len() + 1 > target {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(sentence);
+        rest = rest[end..].trim_start();
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Rank a page's passages against the query's terms. A term counts by how
+/// rare it is on the page (IDF): on a page about the Webb telescope, "webb" is
+/// in every passage and says nothing, while "launch" or "mirror" picks out the
+/// few that answer. Ties go to density, so a short passage naming the thing
+/// beats a long one repeating one word. A heading holds no facts, so it scores
+/// nothing and is kept only if there is room to spare.
+///
+/// `wants_number`: the query asks when, how many or how big (see `asks_number`).
+fn passage_scores(pieces: &[String], terms: &[String], wants_number: bool) -> Vec<f64> {
+    let lower: Vec<String> = pieces.iter().map(|p| p.to_lowercase()).collect();
+    let mut uniq: Vec<&String> = terms.iter().collect();
+    uniq.sort();
+    uniq.dedup();
+    let n = pieces.len() as f64;
+    let idf: Vec<f64> = uniq
+        .iter()
+        .map(|t| {
+            let df = lower.iter().filter(|p| p.contains(t.as_str())).count() as f64;
+            (n / (1.0 + df)).ln().max(0.1)
+        })
+        .collect();
+    lower
+        .iter()
+        .zip(pieces)
+        .map(|(l, p)| {
+            if p.starts_with('#') {
+                return 0.0;
+            }
+            let weight: f64 = uniq.iter().zip(&idf).filter(|(t, _)| l.contains(t.as_str())).map(|(_, w)| w).sum();
+            let hits = score_text(l, terms) as f64;
+            // A question after a date or a size is answered by a passage with a number in it.
+            let number = if wants_number && p.chars().any(|c| c.is_ascii_digit()) { 1.0 } else { 0.0 };
+            weight + number + 0.01 * hits * 100.0 / (p.len() as f64 + 100.0)
+        })
         .collect()
 }
 
@@ -184,6 +263,16 @@ pub fn score_text(text: &str, terms: &[String]) -> i64 {
     }
     let lower = text.to_lowercase();
     terms.iter().map(|t| lower.matches(t.as_str()).count() as i64).sum()
+}
+
+/// Whether a query asks for a date, a count or a measure.
+fn asks_number(query: &str) -> bool {
+    const CUES: &[&str] = &[
+        "when", "year", "date", "how many", "how much", "how big", "how long", "how far", "how old", "size",
+        "diameter", "length", "width", "height", "weight", "mass", "cost", "price", "number", "population",
+    ];
+    let q = format!(" {} ", query.to_lowercase().replace(|c: char| !c.is_alphanumeric(), " "));
+    CUES.iter().any(|c| q.contains(&format!(" {c} ")))
 }
 
 // ── Page extraction ───────────────────────────────────────────────────────────
@@ -346,15 +435,30 @@ fn render_html(
         .unwrap_or_else(|| doc.root_element());
 
     let block_sel =
-        Selector::parse("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre").expect("valid selector");
+        Selector::parse("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, tr").expect("valid selector");
+    // A table row is one passage, its cells kept apart: a fact sheet keeps its
+    // facts in tables ("Launch Date | December 25, 2021"), and the cells' own
+    // paragraphs would only repeat them.
+    let cell_sel = Selector::parse("th, td").expect("valid selector");
+    let in_row = |el: &scraper::ElementRef| {
+        el.ancestors().any(|a| a.value().as_element().is_some_and(|e| e.name() == "tr"))
+    };
 
     let mut paragraphs: Vec<Para> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for el in root.select(&block_sel) {
-        if is_in_chrome(&el) {
+        if is_in_chrome(&el) || in_row(&el) {
             continue;
         }
-        let text = collapse_ws(&el.text().collect::<String>());
+        let text = if el.value().name() == "tr" {
+            el.select(&cell_sel)
+                .map(|c| collapse_ws(&c.text().collect::<String>()))
+                .filter(|c| !c.is_empty())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        } else {
+            collapse_ws(&el.text().collect::<String>())
+        };
         if text.len() < 2 {
             continue;
         }
@@ -365,35 +469,49 @@ fn render_html(
         paragraphs.push(Para { text, rendered });
     }
 
-    // Optional relevance rerank: order paragraphs by term overlap so truncation
-    // drops the least-relevant first. Original order is kept on ties / no query.
-    if let Some(q) = query {
-        let terms = query_terms(q);
-        if !terms.is_empty() {
-            let mut scored: Vec<(usize, i64, Para)> = paragraphs
-                .into_iter()
-                .enumerate()
-                .map(|(idx, p)| {
-                    let s = score_text(&p.text, &terms);
-                    (idx, s, p)
-                })
-                .collect();
-            scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            paragraphs = scored.into_iter().map(|(_, _, p)| p).collect();
-        }
-    }
-
+    // With a query, keep the passages most relevant to it, then show them in
+    // the page's own order so they still read as the page. Without one, the
+    // page's opening up to the cap.
+    let terms = query.map(query_terms).unwrap_or_default();
     let mut content = String::new();
     let mut truncated = false;
-    for p in &paragraphs {
-        if content.len() + p.rendered.len() + 2 > max_chars {
-            truncated = true;
-            break;
+    if terms.is_empty() {
+        for p in &paragraphs {
+            if content.len() + p.rendered.len() + 2 > max_chars {
+                truncated = true;
+                break;
+            }
+            if !content.is_empty() {
+                content.push_str("\n\n");
+            }
+            content.push_str(&p.rendered);
         }
-        if !content.is_empty() {
-            content.push_str("\n\n");
+    } else {
+        let target = (max_chars / 4).max(200);
+        let pieces: Vec<String> = paragraphs
+            .iter()
+            .flat_map(|p| {
+                if p.rendered.len() > target && p.rendered == p.text {
+                    passages(&p.text, target)
+                } else {
+                    vec![p.rendered.clone()]
+                }
+            })
+            .collect();
+        let mut ranked: Vec<(usize, f64)> = passage_scores(&pieces, &terms, query.is_some_and(asks_number)).into_iter().enumerate().collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut kept: Vec<usize> = Vec::new();
+        let mut used = 0;
+        for (i, _) in ranked {
+            if used + pieces[i].len() + 2 > max_chars {
+                truncated = true;
+                continue; // a smaller passage further down may still fit
+            }
+            used += pieces[i].len() + 2;
+            kept.push(i);
         }
-        content.push_str(&p.rendered);
+        kept.sort_unstable();
+        content = kept.iter().map(|&i| pieces[i].as_str()).collect::<Vec<_>>().join("\n\n");
     }
     if content.is_empty() {
         content =
@@ -559,6 +677,54 @@ mod tests {
     }
 
     #[test]
+    fn common_words_are_not_query_terms() {
+        assert_eq!(query_terms("What is the diameter of its primary mirror?"), ["diameter", "primary", "mirror"]);
+    }
+
+    #[test]
+    fn a_long_paragraph_is_cut_at_sentences() {
+        let p = passages("One sentence here. Two is 2.5 m long. 3 more follow! Last one? yes.", 30);
+        assert_eq!(p, ["One sentence here.", "Two is 2.5 m long.", "3 more follow! Last one? yes."]);
+    }
+
+    #[test]
+    fn the_passage_that_answers_is_kept_and_the_page_order_is_too() {
+        // The fact sits mid-way through a long paragraph that keeps naming the
+        // subject, after an intro that names it more; the old rerank kept the
+        // intro and the paragraph's opening and cut the fact.
+        let filler = "The Webb telescope is a telescope. ".repeat(6);
+        let html = format!(
+            "<html><body><main><p>{filler}</p><h2>Webb telescope</h2>\
+             <p>The Webb telescope was built over many years by many people. It was tested at length. \
+             The Webb telescope launched on 25 December 2021 from Kourou. The rocket was an Ariane 5. \
+             Its team was large and spread over many countries and many institutions over the years.</p>\
+             <p>The primary mirror of the Webb telescope is 6.5 m across.</p></main></body></html>"
+        );
+        let p = render_html(&html, "https://x.example/", Some("When did the Webb telescope launch, and how big is its primary mirror?"), 300, false, false);
+        assert!(p.content.contains("25 December 2021"), "{}", p.content);
+        assert!(p.content.contains("6.5 m"), "{}", p.content);
+        assert!(p.content.find("25 December").unwrap() < p.content.find("6.5 m").unwrap(), "kept in the page's order");
+        assert!(p.content.len() <= 300 && p.truncated);
+        // No query: the page's opening, as before.
+        let plain = render_html(&html, "https://x.example/", None, 300, false, false);
+        assert!(plain.content.starts_with("The Webb telescope is a telescope.") && !plain.content.contains("2021"));
+    }
+
+    #[test]
+    fn a_table_row_is_read_with_its_cells_apart() {
+        let html = "<html><body><main><table><tr><td><a href=\"/l\">Launch Date</a></td><td><p>December 25, 2021</p></td></tr>\
+                    <tr><td>Diameter of Primary Mirror</td><td>6.5 m</td></tr></table></main></body></html>";
+        let p = render_html(html, "https://x.example/", None, 1000, false, false);
+        assert_eq!(p.content, "Launch Date | December 25, 2021\n\nDiameter of Primary Mirror | 6.5 m");
+    }
+
+    #[test]
+    fn date_and_size_questions_ask_for_a_number() {
+        assert!(asks_number("Which year did it launch?") && asks_number("how many moons") && asks_number("mirror diameter"));
+        assert!(!asks_number("why is the sky blue") && !asks_number("whenever"));
+    }
+
+    #[test]
     fn relevance_scoring() {
         let terms = query_terms("reusable Widget");
         assert_eq!(score_text("a widget is a reusable widget", &terms), 3);
@@ -575,3 +741,4 @@ mod tests {
         assert!(!trunc2);
     }
 }
+

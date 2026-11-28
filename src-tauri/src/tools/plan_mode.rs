@@ -285,8 +285,13 @@ pub async fn enter(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<St
         "rendered": "plan_mode",
         "planMode": true,
         "reason": reason,
-        "note": "Plan mode is on. Your mutating tools are withheld from here on. Investigate \
-                 with the read-only tools, then call `exit_plan_mode` with the plan.",
+        // The turn's system prompt was built before plan mode was on, so the
+        // plan-mode rules (ask first, keep it short) arrive here or not at all.
+        "note": format!(
+            "Plan mode is on. Your mutating tools are withheld from here on. Investigate \
+             with the read-only tools, then call `exit_plan_mode` with the plan.\n\n{}",
+            plans::plan_mode_preamble()
+        ),
     })
     .to_string())
 }
