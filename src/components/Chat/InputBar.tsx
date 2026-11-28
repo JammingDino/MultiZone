@@ -45,8 +45,9 @@ import {
 const EMPTY: never[] = [];
 
 /** The composer's own commands. `/plan` toggles plan mode instead of being sent. */
-const BUILTINS = ["plan"];
-const PLAN_SET = new Set(BUILTINS);
+const BUILTINS = ["plan", "research"];
+const PLAN_SET = new Set(["plan"]);
+const RESEARCH_SET = new Set(["research"]);
 
 /** Sentinel zone id meaning "Quick chat (no zone)" for a one-shot override. */
 const SIMPLE_ZONE_ID = "__simple__";
@@ -394,7 +395,23 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         return;
       }
     }
-    const sourceText = planned ? withoutCommand(typed, "plan") : typed;
+    // `/research <question>` (0.22.x) arms a research run for this message:
+    // one agent, a budget of searches and page reads, a cited answer.
+    const researched = commandsIn(typed, RESEARCH_SET).length > 0;
+    let sourceText = planned ? withoutCommand(typed, "plan") : typed;
+    if (researched) {
+      sourceText = withoutCommand(sourceText, "research");
+      if (!sourceText.trim()) {
+        reportError("Couldn't start the research")(new Error("Type the question after /research."));
+        return;
+      }
+      try {
+        await api.startResearch(chatId, sourceText.trim());
+      } catch (e) {
+        reportError("Couldn't start the research")(e);
+        return;
+      }
+    }
     const hasText = sourceText.trim().length > 0;
     if (!hasText && pending.length === 0) {
       if (planned) setText("");
@@ -402,7 +419,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     }
 
     setSending(true);
-    const savedText = planned ? withoutCommand(text, "plan") : text;
+    const savedText = researched ? sourceText : planned ? withoutCommand(text, "plan") : text;
     const savedPending = pending;
 
     try {
@@ -654,7 +671,10 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               query={slash}
               onPick={tokens.pick}
               onClose={tokens.dismiss}
-              builtins={[{ name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" }]}
+              builtins={[
+                { name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" },
+                { name: "research", description: "Research the question on a search budget, with sources" },
+              ]}
             />
           )}
           <SkillQueue names={commandsIn(text, tokens.skillNames)} loading={sending} />

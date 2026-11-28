@@ -72,16 +72,23 @@ export function scriptStep(body) {
     if (messages[i]?.role !== "user") continue;
     const m = textOf(messages[i]).match(/\bscript=(\[[\s\S]*\])/);
     if (!m) continue;
-    // Tools withdrawn mid-script (the loop guard does this) — say so briefly.
-    if (!offered) return messages.slice(i + 1).some((x) => x?.role === "assistant") ? { text: "mock: tools withdrawn, so the script stops here.", round: -1 } : null;
+    if (!offered && !messages.slice(i + 1).some((x) => x?.role === "assistant")) return null;
     let steps;
     try { steps = JSON.parse(m[1]); } catch (e) { return { text: `mock: script= is not valid JSON (${e.message})` }; }
+    // Tools withdrawn mid-script (the loop guard, a spent research budget) —
+    // a {"final": "..."} step is the answer then; otherwise say so briefly.
+    if (!offered) {
+      const fin = steps.find((s) => typeof s?.final === "string");
+      return { text: fin ? fin.final : "mock: tools withdrawn, so the script stops here.", round: -1 };
+    }
     const round = messages.slice(i + 1).filter((x) => x?.role === "assistant").length;
     const last = steps[steps.length - 1];
     const step = steps[round] ?? (last?.repeat ? last : { text: "script finished" });
     // {"tools": true} reports what this round was offered, so a test can watch tools come and go.
     // It can ride along with a "tool" step, as text before the call.
     if (step.tools) return { ...step, text: `tools: ${body.tools.map((t) => t?.function?.name).sort().join(",")}`, round };
+    // Reached with the tools still offered, a final step is simply the answer.
+    if (typeof step.final === "string" && !step.text) return { ...step, text: step.final, round };
     return { ...step, round };
   }
   return null;
@@ -273,6 +280,24 @@ export function createMockProvider() {
         object: "list",
         data: [{ id: MODEL_ID, object: "model", owned_by: "mock" }],
       });
+    }
+
+    // A stand-in web for the research run (MULTIZONE_SEARCH_STUB=<this>/search):
+    // `/search?q=` answers three hits on this server, and `/page/<name>` is a
+    // page titled <name> that mentions the query it was found by.
+    if (url.pathname === "/search") {
+      const q = url.searchParams.get("q") ?? "";
+      const slug = q.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "page";
+      const origin = `http://${req.headers.host}`;
+      return json(res, 200, {
+        results: [1, 2, 3].map((k) => ({ title: `${q} (${k})`, url: `${origin}/page/${slug}-${k}`, snippet: `Result ${k} for ${q}.` })),
+      });
+    }
+    if (url.pathname.startsWith("/page/")) {
+      const name = decodeURIComponent(url.pathname.slice(6));
+      const body = `<p>${name}: the mock page's finding about ${name.replace(/-/g, " ")}.</p>`.repeat(60);
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return void res.end(`<html><head><title>${name}</title></head><body><article>${body}</article></body></html>`);
     }
 
     if (!url.pathname.endsWith("/chat/completions")) return json(res, 404, { error: "not found" });

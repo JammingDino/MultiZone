@@ -641,6 +641,7 @@ fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, S
                         "search_local_files" => "knowledge".to_string(),
                         "mark_important" | "forget_important" => "rolling context".to_string(),
                         "make_flashcards" | "make_quiz" | "make_cheatsheet" | "study_progress" => "study mode".to_string(),
+                        "research_note" => "research".to_string(),
                         "ask_zone" => "zones".to_string(),
                         _ => "plan mode".to_string(),
                     })
@@ -714,6 +715,11 @@ pub(super) async fn turn_toolset(
     }
     if extras.no_ask_user {
         strip_ask_user(&mut tools);
+    }
+    // A research run (0.22.x) has the turn to itself: search, read, notes.
+    // Before study mode, which still takes the web away from a study project.
+    if !is_perspective && crate::research::running(db, chat_id).await.is_some() {
+        crate::research::apply(&mut tools);
     }
     crate::study::apply(db, chat_id, &mut tools).await;
     // Auto-save off (`memoryAutoSave`): the model can still read and forget,

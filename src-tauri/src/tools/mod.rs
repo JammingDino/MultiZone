@@ -434,6 +434,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         // The study tools write only to the project's own study state, which
         // the user is shown the moment it exists.
         | "make_flashcards" | "make_quiz" | "make_cheatsheet" | "study_progress"
+        // A research run's notebook (0.22.x): its own row, nothing else.
+        | "research_note"
         // `search_knowledge` is the pre-0.9.0 name for `search_local_files`;
         // stored tool-call history still carries it.
         | "search_local_files" | "search_knowledge" => 0,

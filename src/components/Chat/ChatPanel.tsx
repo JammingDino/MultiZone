@@ -13,6 +13,7 @@ import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
+import { ResearchStrip } from "./ResearchStrip";
 import { FallbackNotice } from "./FallbackNotice";
 import { ZonePicker } from "./ZonePicker";
 import { WorkspaceToggle } from "@/components/Workspace/WorkspaceToggle";
@@ -650,6 +651,7 @@ function ChatPane({ chatId }: { chatId: string }) {
               <>
                 {subchatNotice}
                 <PlanStrip chatId={activeChat.id} />
+                <ResearchStrip chatId={activeChat.id} />
               </>
             }
           />

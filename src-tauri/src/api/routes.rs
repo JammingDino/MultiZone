@@ -262,6 +262,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
     r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
     r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick"),
+    r("POST", "/api/chats/:id/research", "Deep research with one agent: arm a research run ({question, searches?, fetches?, send?}) and, unless send is false, start the turn that does it with the question as the message. The turn may only search (each search costs one of `searches`), read pages (each new page costs one of `fetches`; a page already read is not fetched again; pages are cut to their most relevant `researchExcerptChars`) and keep notes; it answers when its notes suffice or the budget is spent, citing pages as [n], with the pages it read listed under the answer. Budgets default to app_settings researchSearches (8) and researchFetches (6), max 50. 201 with the run; 400 while the chat is already researching"),
+    r("GET", "/api/chats/:id/research", "A chat's research runs, newest first: {id, question, status: queued|running|done|stopped, searches, maxSearches, fetches, maxFetches, queries, sources: [{n, url, title}], subQuestions, notes: [{text, sources}], stopReason, answerMessageId}"),
+    r("GET", "/api/research/:id", "One research run, as listed by GET /api/chats/:id/research: its progress, notes and sources"),
+    r("POST", "/api/research/:id/stop", "Stop a research run: a queued one never starts; a running one has its budget closed, so its next step writes the answer from what it has"),
     r("POST", "/api/quick/open-in-main", "Continue a quick chat in the main window ({chatId}): shows the main window on that chat and hides the quick one"),
     r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|close}); `@settings` is Settings as a tab"),
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
@@ -456,6 +460,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("quick::quick_window", Route("POST /api/quick/window")),
     ("quick::quick_chat", Route("POST /api/quick/chat")),
     ("quick::quick_open_in_main", Route("POST /api/quick/open-in-main")),
+    ("research::start_research", Route("POST /api/chats/:id/research")),
+    ("research::list_research", Route("GET /api/chats/:id/research")),
+    ("research::stop_research", Route("POST /api/research/:id/stop")),
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
     ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
@@ -2082,6 +2089,20 @@ pub async fn quick_open_in_main(State(st): State<ApiState>, Json(body): Json<Val
     let chat_id = required(&body, "chatId")?;
     commands::quick::quick_open_in_main(st.app.clone(), chat_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn list_research(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::research::list(&st.db, &chat_id).await?).into_response())
+}
+
+pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::research::get(&st.db, &id).await?).into_response())
+}
+
+pub async fn stop_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let run = crate::research::stop(&st.db, &id).await?;
+    crate::commands::research::announce(&st.app, &run);
+    Ok(Json(run).into_response())
 }
 
 #[derive(Deserialize)]

@@ -916,6 +916,8 @@ export type StreamEvent =
   | { type: "done" }
   /** The finished turn's changed files were recorded (0.22.1); sent after `done`. */
   | { type: "files_changed"; count: number }
+  /** A research run moved (0.22.x): taken, charged, noted, answered or stopped. */
+  | { type: "research"; run: ResearchRun }
   | { type: "error"; message: string };
 
 /** One labelled component of a chat's fixed per-turn cost. */
@@ -1080,6 +1082,13 @@ export interface AppSettings {
    */
   quickAssistant: boolean;
   quickShortcut: string;
+  /**
+   * Deep research (0.22.x): the budget `/research` gives one agent — searches,
+   * page reads — and how much of each page reaches the model.
+   */
+  researchSearches: number;
+  researchFetches: number;
+  researchExcerptChars: number;
   /** Automatically generate a chat title after the first assistant response. */
   autoTitle: boolean;
   /** Start thinking/reasoning blocks expanded instead of collapsed. */
@@ -1635,6 +1644,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   changedFilesShow: "dropdown",
   quickAssistant: true,
   quickShortcut: "CmdOrCtrl+Shift+Space",
+  researchSearches: 8,
+  researchFetches: 6,
+  researchExcerptChars: 1500,
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,
@@ -1827,6 +1839,28 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+}
+
+/** Deep research with one agent (0.22.x): `GET /api/research/:id`. */
+export interface ResearchRun {
+  id: string;
+  chatId: string;
+  turnId: string | null;
+  question: string;
+  status: "queued" | "running" | "done" | "stopped";
+  maxSearches: number;
+  maxFetches: number;
+  searches: number;
+  fetches: number;
+  queries: string[];
+  /** The pages read, numbered as the answer cites them. */
+  sources: { n: number; url: string; title: string }[];
+  subQuestions: string[];
+  notes: { text: string; sources: number[] }[];
+  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | null;
+  answerMessageId: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 /** `GET /api/quick` (0.22.2). `registered` is false when another app holds the shortcut. */

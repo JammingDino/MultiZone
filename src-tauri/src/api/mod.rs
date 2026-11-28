@@ -26,7 +26,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -293,6 +293,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chat-locks", get(h::chat_lock_status))
         .route("/api/chat-locks/activity", post(h::chat_lock_activity))
         .route("/api/chats/:id/messages", get(get_messages).post(send_message))
+        .route("/api/chats/:id/research", get(h::list_research).post(start_research))
+        .route("/api/research/:id", get(h::get_research))
+        .route("/api/research/:id/stop", post(h::stop_research))
         .route("/api/chats/:id/messages/:messageId", axum::routing::patch(h::update_message))
         .route("/api/chats/:id/messages/from", axum::routing::delete(h::delete_messages_from))
         .route(
@@ -1046,6 +1049,30 @@ async fn send_message(
     let stream = UnboundedReceiverStream::new(rx)
         .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
+}
+
+/// `POST /api/chats/:id/research` (0.22.x): arm a research run and, unless
+/// `send` is false, start the turn that does it with the question as the
+/// message. Answers at once with the run; read its progress from
+/// `GET /api/research/:id`.
+async fn start_research(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let question = body.get("question").and_then(Value::as_str).unwrap_or("").to_string();
+    let n = |k: &str| body.get(k).and_then(Value::as_i64);
+    let run = crate::research::start(&st.db, &chat_id, &question, n("searches"), n("fetches")).await?;
+    crate::commands::research::announce(&st.app, &run);
+    if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
+        let ctx = st.engine();
+        let sink = StreamSink::tauri(st.app.clone());
+        let parts = vec![InputPart::Text { text: question }];
+        tokio::spawn(crate::chat_lock::carry(async move {
+            let _ = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await;
+        }));
+    }
+    Ok((StatusCode::CREATED, Json(run)).into_response())
 }
 
 async fn regenerate(

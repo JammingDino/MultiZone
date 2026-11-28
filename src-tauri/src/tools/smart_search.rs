@@ -78,6 +78,14 @@ pub async fn run(args: &Value) -> AppResult<String> {
         return Ok(json!({ "error": "query parameter required" }).to_string());
     }
 
+    // A stand-in engine for tests (the research run's live check): a URL that
+    // answers `?q=&n=` with `{results: [{title, url, snippet}]}`. Never set in
+    // a real install, and read per call so a test instance can be launched
+    // with it without a rebuild.
+    if let Ok(stub) = std::env::var("MULTIZONE_SEARCH_STUB") {
+        return stub_search(&stub, query, n).await;
+    }
+
     // Fan out to every engine in parallel. Each over-fetches a little (n + 5) so
     // the fusion has room to reorder before we cut to n. Boxed futures let the
     // engine list live in a Vec despite each async fn having a distinct type.
@@ -544,6 +552,29 @@ fn decode_bing_url(href: &str) -> String {
         Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
         Err(_) => String::new(),
     }
+}
+
+/// `MULTIZONE_SEARCH_STUB`: one "engine" that is a local test server.
+async fn stub_search(base: &str, query: &str, n: usize) -> AppResult<String> {
+    let v: Value = reqwest::Client::new()
+        .get(base)
+        .query(&[("q", query), ("n", &n.to_string())])
+        .send()
+        .await
+        .map_err(|e| crate::error::AppError::Other(format!("search stub: {e}")))?
+        .json()
+        .await
+        .map_err(|e| crate::error::AppError::Other(format!("search stub: {e}")))?;
+    let results: Vec<Value> = v["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, r)| json!({ "ref": i + 1, "title": r["title"], "url": r["url"], "snippet": r["snippet"], "found_by": ["stub"] }))
+        .collect();
+    Ok(json!({ "query": query, "results": results, "engines_used": ["stub"] }).to_string())
 }
 
 #[cfg(test)]
