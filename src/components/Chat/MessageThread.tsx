@@ -71,8 +71,11 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   useEffect(() => {
     if (messagesLoaded && frozenStart === null) setFrozenStart(start);
   }, [messagesLoaded, frozenStart, start]);
+  const unitsBefore = useRef(units.length);
   useEffect(() => {
-    const next = slideWhileFollowing(units.length, start, pinnedRef.current);
+    const before = unitsBefore.current;
+    unitsBefore.current = units.length;
+    const next = slideWhileFollowing(units.length, before, start, pinnedRef.current);
     if (next !== start) setFrozenStart(next);
   }, [units.length, start]);
   const topRef = useRef<HTMLDivElement>(null);

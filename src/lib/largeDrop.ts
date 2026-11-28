@@ -36,3 +36,18 @@ export function referenceNote(path: string, size: number): string {
     `with your read tool (offset and limit), or search it, rather than reading it whole.]`
   );
 }
+
+/**
+ * Where each large file goes: by reference when its path is known and could be
+ * granted to the chat, inline otherwise. Every file lands in one of the two; a
+ * failed grant must not lose the attachment.
+ */
+export async function placeLarge<F extends DropFile>(
+  big: F[],
+  paths: DropPath[],
+  grant: (path: string) => Promise<boolean>,
+): Promise<{ referenced: { file: F; path: string }[]; inline: F[] }> {
+  const referenced: { file: F; path: string }[] = [];
+  for (const r of referenceable(big, paths)) if (await grant(r.path)) referenced.push(r);
+  return { referenced, inline: big.filter((f) => !referenced.some((r) => r.file === f)) };
+}

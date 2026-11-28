@@ -38,7 +38,7 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { FileDiff, StreamEnvelope } from "@/lib/types";
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
 import { grantAll, grantDroppedFolders, missedFoldersNotice } from "./GrantChip";
-import { INLINE_LIMIT_BYTES, referenceable, referenceNote } from "@/lib/largeDrop";
+import { INLINE_LIMIT_BYTES, placeLarge, referenceNote } from "@/lib/largeDrop";
 import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 
@@ -547,12 +547,10 @@ function ChatPane({ chatId }: { chatId: string }) {
     const files = all.filter((f) => !big.includes(f));
     void paths.then(async (drop) => {
       if (big.length > 0) {
-        const refs = referenceable(big, drop.paths);
-        for (const { file, path } of refs) {
-          if ((await grantAll(chatId, [path], "drop")).length === 0) continue;
+        const { referenced, inline } = await placeLarge(big, drop.paths, async (p) => (await grantAll(chatId, [p], "drop")).length > 0);
+        for (const { file, path } of referenced) {
           inputRef.current?.addFiles([new File([referenceNote(path, file.size)], file.name, { type: "text/plain" })]);
         }
-        const inline = big.filter((f) => !refs.some((r) => r.file === f));
         if (inline.length > 0) inputRef.current?.addFiles(inline);
       }
       const folders = drop.paths.filter((p) => p.isDir).map((p) => p.path);

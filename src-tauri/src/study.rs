@@ -934,9 +934,10 @@ pub async fn create_probe(
 
 /// A Teach next check question, added to its level check under the topic it
 /// checks (see [`CHECK_DIFFICULTY`]). Returns that question.
-pub async fn add_check(db: &SqlitePool, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
+pub async fn add_check(db: &SqlitePool, project_id: &str, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
     let set = get_set(db, set_id).await?;
-    if set.kind != "probe" {
+    // Only a level check of the chat's own project.
+    if set.kind != "probe" || set.project_id != project_id {
         return Err(AppError::Invalid(format!("check_for: {set_id} is not a level check")));
     }
     let topics: Vec<String> = sqlx::query_scalar(
@@ -1131,6 +1132,12 @@ pub async fn write_scratchpad(
     if content.is_empty() {
         return Err(AppError::Invalid("there is nothing to put on the scratchpad".into()));
     }
+    // Read, append, write: two writes at once (two zones in one study chat,
+    // each drawing a diagram) would otherwise each append to the same old page
+    // and one would be lost, or, on the first write, make two scratchpads of
+    // which only one is ever shown. This process is the database's one writer.
+    static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one_at_a_time = WRITING.lock().await;
     let section = match heading.trim() {
         "" => content.to_string(),
         h => format!("## {h}\n\n{content}"),
@@ -1594,6 +1601,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_scratchpad_writes_keep_every_section() {
+        let db = pool().await;
+        let (a, b) = tokio::join!(
+            write_scratchpad(&db, "p", None, "A", "first", false),
+            write_scratchpad(&db, "p", None, "B", "second", false),
+        );
+        a.unwrap();
+        b.unwrap();
+        let body = scratchpad(&db, "p").await.unwrap().unwrap().body.unwrap();
+        assert!(body.contains("first") && body.contains("second"), "{body}");
+        let (a, b) = tokio::join!(
+            write_scratchpad(&db, "p", None, "C", "third", false),
+            write_scratchpad(&db, "p", None, "D", "fourth", false),
+        );
+        a.unwrap();
+        b.unwrap();
+        let body = scratchpad(&db, "p").await.unwrap().unwrap().body.unwrap();
+        assert!(["first", "second", "third", "fourth"].iter().all(|w| body.contains(w)), "{body}");
+    }
+
+    #[tokio::test]
     async fn the_scratchpad_is_one_page_per_project_that_diagrams_are_added_to() {
         let db = pool().await;
         assert!(scratchpad(&db, "p").await.unwrap().is_none(), "made on the first write");
@@ -1750,9 +1778,10 @@ mod tests {
         assert!(probe_state(&db, &quiz.set.id).await.is_err(), "a quiz is not a level check");
 
         // Teach next's check question, stored in the level check under its topic.
-        assert!(add_check(&db, &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
-        assert!(add_check(&db, &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
-        let check = add_check(&db, &probe.set.id, &q("A", 2)).await.unwrap();
+        assert!(add_check(&db, "p", &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
+        assert!(add_check(&db, "p", &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
+        assert!(add_check(&db, "other", &probe.set.id, &q("A", 2)).await.is_err(), "only into the chat's own project's");
+        let check = add_check(&db, "p", &probe.set.id, &q("A", 2)).await.unwrap();
         assert_eq!((check.ordinal, check.difficulty), (3, Some(CHECK_DIFFICULTY)));
         answer_question(&db, &check.id, 0).await.unwrap();
         let st = probe_state(&db, &probe.set.id).await.unwrap();

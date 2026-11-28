@@ -1,7 +1,7 @@
 // A large dropped text file is referenced by its path, not inlined (0.19.3 backlog).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { INLINE_LIMIT_BYTES, referenceable, referenceNote } from "../src/lib/largeDrop.ts";
+import { INLINE_LIMIT_BYTES, placeLarge, referenceable, referenceNote } from "../src/lib/largeDrop.ts";
 
 const big = (name) => ({ name, size: INLINE_LIMIT_BYTES + 1 });
 
@@ -24,4 +24,12 @@ test("the note names the path and the size, and points at the read tool", () => 
   assert.match(n, /40\.0 MB/);
   assert.match(n, /read tool/);
   assert.match(referenceNote("/a", 300 * 1024), /300 KB/);
+});
+
+test("a large file whose grant fails is inlined, not lost", async () => {
+  const [a, b] = [big("a.log"), big("b.log")];
+  const paths = [{ path: "/x/a.log", isDir: false }, { path: "/x/b.log", isDir: false }];
+  const out = await placeLarge([a, b], paths, async (p) => p === "/x/a.log");
+  assert.deepEqual(out.referenced, [{ file: a, path: "/x/a.log" }]);
+  assert.deepEqual(out.inline, [b]);
 });

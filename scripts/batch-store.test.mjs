@@ -33,3 +33,13 @@ test("nested batches flush once, at the outermost end, and a throw still flushes
   assert.throws(() => batchUpdates(() => { st.getState().inc(); batchUpdates(() => st.getState().inc()); assert.equal(seen.length, 0); throw new Error("x"); }));
   assert.deepEqual(seen, [2]);
 });
+
+test("a listener that throws in a batch doesn't cut the others off from later batches", () => {
+  const st = make(); const seen = [];
+  let boom = true;
+  st.subscribe(() => { if (boom) { boom = false; throw new Error("boom"); } });
+  st.subscribe((s, p) => seen.push([p.n, s.n]));
+  assert.throws(() => batchUpdates(() => st.getState().inc()), /boom/);
+  batchUpdates(() => st.getState().inc());
+  assert.deepEqual(seen, [[0, 1], [1, 2]]);
+});
