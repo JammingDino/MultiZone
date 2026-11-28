@@ -2201,15 +2201,13 @@ async fn run_participant_turn_inner(
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
-    if let Some(note) = consult_note {
-        push_system_note(&mut api_messages, note);
-    }
-
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
     // would cost the cache for the whole conversation behind it. Here it costs
-    // re-reading the last turn at most. Same switch as the pinned block.
+    // re-reading the last turn at most. Placed just before the message, so
+    // the message stays the last thing the model reads. Same switch as the
+    // pinned block.
     if api_messages.last().is_some_and(|m| m.role == "user")
         && !sections_off(&ctx.db, &zone.tool_config).await.contains("memory")
     {
@@ -2217,8 +2215,14 @@ async fn run_participant_turn_inner(
         if let Ok(r) = crate::tools::memory::recall(&ctx.db, chat_id, &query).await {
             if let Some(note) = crate::tools::memory::recall_note(&r) {
                 push_system_note(&mut api_messages, note);
+                let n = api_messages.len();
+                api_messages.swap(n - 1, n - 2);
             }
         }
+    }
+
+    if let Some(note) = consult_note {
+        push_system_note(&mut api_messages, note);
     }
 
     // "Plan this out first" should reach the tool without the user having to

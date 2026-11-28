@@ -226,12 +226,30 @@ pub fn words(text: &str) -> Vec<String> {
 }
 
 fn stem(w: &str) -> String {
-    for (suffix, min) in [("ing", 6), ("ed", 5), ("es", 5), ("s", 4)] {
-        if w.len() >= min && w.ends_with(suffix) && !w.ends_with("ss") {
-            return w[..w.len() - suffix.len()].to_string();
-        }
+    let mut s = w.to_string();
+    let mut cut = false;
+    if s.len() > 4 && s.ends_with("ies") {
+        s.truncate(s.len() - 3);
+        s.push('y');
+    } else if s.len() >= 6 && s.ends_with("ing") {
+        s.truncate(s.len() - 3);
+        cut = true;
+    } else if s.len() >= 5 && s.ends_with("ed") {
+        s.truncate(s.len() - 2);
+        cut = true;
+    } else if s.len() >= 4 && s.ends_with('s') && !s.ends_with("ss") {
+        s.pop();
     }
-    w.to_string()
+    // "tagged" → "tagg" → "tag", but "calling" stays "call".
+    let b = s.as_bytes();
+    if cut && b.len() >= 3 && b[b.len() - 1] == b[b.len() - 2] && !b"aeiouylsz".contains(&b[b.len() - 1]) {
+        s.pop();
+    }
+    // "release", "releases" and "released" all end up "releas".
+    if s.len() >= 4 && s.ends_with('e') {
+        s.pop();
+    }
+    s
 }
 
 fn word_set(text: &str) -> HashSet<String> {
@@ -607,6 +625,13 @@ mod tests {
 
     async fn save_json(db: &SqlitePool, chat: &str, args: Value) -> Value {
         serde_json::from_str(&save(&args, db, chat).await.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn word_forms_meet() {
+        assert_eq!(words("Releases are tagged and tested"), words("release tag testing"));
+        assert_eq!(words("stories calling"), words("story call"));
+        assert_eq!(words("released spaces"), words("release space"));
     }
 
     #[test]
