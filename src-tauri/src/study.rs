@@ -963,6 +963,36 @@ mod tests {
         assert!(lapsed.ease < learnt.ease);
     }
 
+    /// What `review_card` stores, not just what `schedule` computes: Again is
+    /// due again within the sitting, and the Goods after it climb the ladder
+    /// from the start, 1 day, 6 days, then interval × ease.
+    #[tokio::test]
+    async fn a_reviewed_card_is_stored_due_soon_after_again_and_further_out_after_each_good() {
+        let db = pool().await;
+        let deck = create_deck(&db, "p", None, "D", &[NewCard { front: "Q".into(), back: "A".into(), source: None }]).await.unwrap();
+        let id = deck.cards[0].id.clone();
+        let wait = |c: &StudyCard| c.due_at - c.last_reviewed_at.unwrap();
+
+        let again = review_card(&db, &id, Grade::Again).await.unwrap();
+        assert_eq!(wait(&again), RELEARN_MS, "Again comes back within the sitting");
+        assert!(RELEARN_MS < DAY_MS / 24, "within the sitting means minutes, not a day");
+        assert_eq!((again.repetitions, again.lapses), (0, 1));
+        let stored: i64 = sqlx::query_scalar("SELECT due_at FROM study_cards WHERE id = ?1").bind(&id).fetch_one(&db).await.unwrap();
+        assert_eq!(stored, again.due_at, "the due time is written, not only returned");
+
+        let mut waits = Vec::new();
+        for _ in 0..4 {
+            waits.push(wait(&review_card(&db, &id, Grade::Good).await.unwrap()));
+        }
+        assert_eq!(&waits[..2], &[DAY_MS, 6 * DAY_MS]);
+        assert!(waits.windows(2).all(|w| w[1] > w[0]), "each Good waits longer: {waits:?}");
+
+        // A lapse late in the ladder starts it over.
+        let lapsed = review_card(&db, &id, Grade::Again).await.unwrap();
+        assert_eq!(wait(&lapsed), RELEARN_MS);
+        assert_eq!(wait(&review_card(&db, &id, Grade::Good).await.unwrap()), DAY_MS);
+    }
+
     #[test]
     fn ease_never_drops_below_the_floor() {
         let mut s = fresh();
