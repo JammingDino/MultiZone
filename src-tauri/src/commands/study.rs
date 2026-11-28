@@ -72,6 +72,38 @@ pub async fn update_study_cheatsheet(
     Ok(out)
 }
 
+/// The project's scratchpad, or `None` until something is put on it.
+#[tauri::command]
+pub async fn get_study_scratchpad(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> AppResult<Option<StudySetDetail>> {
+    study::scratchpad(&state.db, &project_id).await
+}
+
+/// Add a section to the scratchpad, or with `replace` set the whole page.
+#[tauri::command]
+pub async fn write_study_scratchpad(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+    title: Option<String>,
+    content: String,
+    replace: Option<bool>,
+) -> AppResult<StudySetDetail> {
+    let out = study::write_scratchpad(
+        &state.db,
+        &project_id,
+        None,
+        title.as_deref().unwrap_or(""),
+        &content,
+        replace.unwrap_or(false),
+    )
+    .await?;
+    changed(&app);
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn delete_study_set(app: AppHandle, state: State<'_, AppState>, set_id: String) -> AppResult<()> {
     study::delete_set(&state.db, &set_id).await?;

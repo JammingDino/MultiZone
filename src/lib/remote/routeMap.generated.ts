@@ -79,6 +79,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   get_mcp_prompt: { method: "POST", path: "/api/mcp/servers/:id/prompts/get", unwrap: "text" },
   get_messages: { method: "GET", path: "/api/chats/:id/messages" },
   get_setting: { method: "GET", path: "/api/settings/:key", unwrap: "value" },
+  get_study_scratchpad: { method: "GET", path: "/api/projects/:id/scratchpad" },
   get_study_set: { method: "GET", path: "/api/study/sets/:id" },
   get_subchat_tree: { method: "GET", path: "/api/chats/:id/subchats" },
   get_tool_usage: { method: "GET", path: "/api/tool-usage" },
@@ -220,6 +221,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   upsert_skill: { method: "POST", path: "/api/skills" },
   upsert_tag: { method: "POST", path: "/api/tags" },
   upsert_zone: { method: "POST", path: "/api/zones" },
+  write_study_scratchpad: { method: "PUT", path: "/api/projects/:id/scratchpad" },
   write_terminal: { method: "POST", path: "/api/chats/:id/terminals/:terminalId/input" },
   write_workspace_file: { method: "PUT", path: "/api/fs/file" },
 };

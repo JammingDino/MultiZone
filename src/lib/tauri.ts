@@ -287,6 +287,12 @@ export const answerStudyQuestion = (questionId: string, chosenIndex: number) =>
 export const deleteStudySet = (setId: string) => invoke<void>("delete_study_set", { setId });
 export const updateStudyCheatsheet = (setId: string, body: string, title?: string) =>
   invoke<StudySetDetail>("update_study_cheatsheet", { setId, body, title });
+/** The study project's scratchpad, or null before anything is put on it. */
+export const getStudyScratchpad = (projectId: string) =>
+  invoke<StudySetDetail | null>("get_study_scratchpad", { projectId });
+/** Add a section to the scratchpad under `## title`, or with `replace` set the whole page. */
+export const writeStudyScratchpad = (projectId: string, content: string, title?: string, replace?: boolean) =>
+  invoke<StudySetDetail>("write_study_scratchpad", { projectId, content, title, replace });
 
 // Knowledge (RAG) — project-scoped, sourced from the project directory.
 export const setProjectKbConfig = (

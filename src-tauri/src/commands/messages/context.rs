@@ -642,7 +642,7 @@ fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, S
                     .unwrap_or_else(|| match name.as_str() {
                         "search_local_files" => "knowledge".to_string(),
                         "mark_important" | "forget_important" => "rolling context".to_string(),
-                        "make_flashcards" | "make_quiz" | "make_cheatsheet" | "study_progress" => "study mode".to_string(),
+                        "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress" => "study mode".to_string(),
                         "research_note" => "research".to_string(),
                         "ask_zone" => "zones".to_string(),
                         _ => "plan mode".to_string(),

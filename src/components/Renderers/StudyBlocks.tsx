@@ -571,14 +571,20 @@ export function QuizBlock({ setId, title, questions }: QuizData) {
  * A cheat sheet in the transcript: a preview, cut off with a fade, and the
  * way to its tab — where it is meant to be read, beside the chat.
  */
-export function CheatsheetBlock({ setId, title, markdown, revised }: SheetData) {
+export function CheatsheetBlock({
+  setId,
+  title,
+  markdown,
+  revised,
+  label = "Cheat sheet",
+}: SheetData & { label?: string }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
         <NotebookText size={13} className="text-[var(--color-accent)]" />
         <span className="font-medium text-[var(--color-text)]">{title}</span>
-        <span>{revised ? "Cheat sheet, revised" : "Cheat sheet"}</span>
+        <span>{revised ? `${label}, revised` : label}</span>
         <span className="ml-auto">
           <PopOutButton setId={setId} title={title} label="Open in a tab" />
         </span>
