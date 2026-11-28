@@ -19,3 +19,13 @@ export function mountStart(total: number, first: number | null, page = THREAD_PA
 export function startToReach(start: number, idx: number, context = 5): number {
   return idx < start ? Math.max(0, idx - context) : start;
 }
+
+/**
+ * A reader following the latest turn lets go of the oldest ones. The frozen
+ * window otherwise keeps every turn that arrived while the chat was open, so a
+ * chat left streaming for hours mounts all of it (~1 MB of WebContent a turn).
+ * Slides only past two pages, so it re-renders once per page, not per turn.
+ */
+export function slideWhileFollowing(total: number, start: number, following: boolean, page = THREAD_PAGE): number {
+  return following && total - start > 2 * page ? total - page : start;
+}

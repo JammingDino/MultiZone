@@ -10,7 +10,7 @@ import { groupMessages } from "@/lib/grouping";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, showJump, type ScrollGeom } from "@/lib/stickToBottom";
-import { mountStart, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
+import { mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
   scrollTop: c.scrollTop,
@@ -71,6 +71,10 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   useEffect(() => {
     if (messagesLoaded && frozenStart === null) setFrozenStart(start);
   }, [messagesLoaded, frozenStart, start]);
+  useEffect(() => {
+    const next = slideWhileFollowing(units.length, start, pinnedRef.current);
+    if (next !== start) setFrozenStart(next);
+  }, [units.length, start]);
   const topRef = useRef<HTMLDivElement>(null);
   const keepFromBottomRef = useRef<number | null>(null);
   const showEarlier = useCallback(() => {
