@@ -1931,13 +1931,15 @@ fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<Str
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
-    api_messages.push(ChatMessage {
+    let note = ChatMessage {
         role: "user".into(),
         content: Some(MessageContent::Text(text)),
         tool_calls: None,
         tool_call_id: None,
         name: None,
-    });
+    };
+    crate::llm::cli::mark_note(&note);
+    api_messages.push(note);
 }
 
 /// Every cutoff that changes what the history builder sends, as one value to

@@ -492,10 +492,31 @@ fn tools_sig(req: &ChatRequest) -> u64 {
     hash(req.tools.as_ref().map(|t| t.iter().map(|t| t.function.name.clone()).collect::<Vec<_>>()))
 }
 
+fn user_hash(m: &ChatMessage) -> u64 {
+    hash((crate::llm::responses::text_of(&m.content), image_blocks(m).iter().map(Value::to_string).collect::<Vec<_>>()))
+}
+
+fn notes() -> &'static std::sync::Mutex<std::collections::HashSet<u64>> {
+    static NOTES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<u64>>> = std::sync::OnceLock::new();
+    NOTES.get_or_init(Default::default)
+}
+
+/// Records a per-turn note the app adds as a user message (recalled memories,
+/// plan nudges). Notes are never stored, so a later request lacks them; they
+/// are left out of the comparison instead of passing for history.
+pub fn mark_note(m: &ChatMessage) {
+    let mut set = notes().lock().unwrap_or_else(|e| e.into_inner());
+    // shortcut: forgetting every note at the cap only costs a fresh run for a parked one.
+    if set.len() >= 4096 {
+        set.clear();
+    }
+    set.insert(user_hash(m));
+}
+
 /// The user messages, hashed, in groups: each group is the run of user
-/// messages that opened a turn. A turn's group can hold the app's per-turn
-/// notes (recalled memories, plan nudges) beside the message itself.
+/// messages that opened a turn, without the app's per-turn notes.
 fn user_hashes(messages: &[ChatMessage]) -> Vec<Vec<u64>> {
+    let notes = notes().lock().unwrap_or_else(|e| e.into_inner());
     let mut groups: Vec<Vec<u64>> = Vec::new();
     let mut open = false;
     for m in messages.iter().filter(|m| m.role != "system") {
@@ -507,16 +528,12 @@ fn user_hashes(messages: &[ChatMessage]) -> Vec<Vec<u64>> {
             groups.push(Vec::new());
             open = true;
         }
-        let h = hash((crate::llm::responses::text_of(&m.content), image_blocks(m).iter().map(Value::to_string).collect::<Vec<_>>()));
-        groups.last_mut().unwrap().push(h);
+        let h = user_hash(m);
+        if !notes.contains(&h) {
+            groups.last_mut().unwrap().push(h);
+        }
     }
     groups
-}
-
-/// `part` is `whole` with some entries left out, order kept.
-fn is_subsequence(part: &[u64], whole: &[u64]) -> bool {
-    let mut it = whole.iter();
-    part.iter().all(|p| it.any(|w| w == p))
 }
 
 /// What a parked run was started with and cannot change afterwards: its model,
@@ -592,7 +609,7 @@ fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &Ch
     if !has_stdin || req.messages[last].role != "user" || n == 0 || now.len() != n + 1 || now[..n - 1] != users[..n - 1] {
         return None;
     }
-    if now[n - 1].is_empty() || !is_subsequence(&now[n - 1], &users[n - 1]) {
+    if now[n - 1].is_empty() || now[n - 1] != users[n - 1] {
         return None;
     }
     let start = req.messages.iter().rposition(|m| m.role != "system" && m.role != "user").map_or(0, |i| i + 1);
@@ -1210,6 +1227,7 @@ mod tests {
         // A turn opened with a per-turn note (recalled memories) beside the
         // message: next turn the note is gone from history, and the new turn's
         // own note rides along with its message.
+        mark_note(&msg("user", "memories: tabs"));
         let noted = vec![msg("system", "s"), msg("user", "memories: tabs"), msg("user", "read a"), msg("assistant", "done")];
         let users = user_hashes(&noted);
         assert_eq!(users.len(), 1);
@@ -1219,6 +1237,14 @@ mod tests {
         assert_eq!(resume_plan(&users, &[], true, &req(rewritten)), None, "an edited message is not a dropped note");
         let regenerated = vec![msg("system", "s"), msg("user", "memories: tabs"), msg("user", "read a")];
         assert_eq!(resume_plan(&users, &[], true, &req(regenerated)), None, "a regenerated first reply");
+        // A stored message deleted from the last turn: the parked run still
+        // holds it, so it must not be resumed. Two stored messages and a note.
+        let two = vec![msg("system", "s"), msg("user", "read a"), msg("user", "memories: tabs"), msg("user", "and c"), msg("assistant", "done")];
+        let users = user_hashes(&two);
+        let deleted = vec![msg("system", "s"), msg("user", "read a"), msg("assistant", "done"), msg("user", "and b")];
+        assert_eq!(resume_plan(&users, &[], true, &req(deleted)), None, "a deleted message is not a dropped note");
+        let kept = vec![msg("system", "s"), msg("user", "read a"), msg("user", "and c"), msg("assistant", "done"), msg("user", "and b")];
+        assert_eq!(resume_plan(&users, &[], true, &req(kept)), Some(Resume::User("and b".into(), vec![])), "only the note dropped");
     }
 
     #[test]
