@@ -25,6 +25,12 @@ pub async fn get_study_set(state: State<'_, AppState>, set_id: String) -> AppRes
     study::set_detail(&state.db, &set_id).await
 }
 
+/// A level check: the next question, each topic's status, the curriculum and what to teach next.
+#[tauri::command]
+pub async fn study_probe(state: State<'_, AppState>, set_id: String) -> AppResult<study::ProbeState> {
+    study::probe_state(&state.db, &set_id).await
+}
+
 #[tauri::command]
 pub async fn due_study_cards(
     state: State<'_, AppState>,

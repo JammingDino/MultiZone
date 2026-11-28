@@ -27,6 +27,7 @@ import {
   CheatsheetBlock,
   Flashcard,
   FlashcardDeckBlock,
+  ProbeBlock,
   QuizBlock,
   formatInterval,
 } from "@/components/Renderers/StudyBlocks";
@@ -136,6 +137,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
 
   const decks = overview.sets.filter((s) => s.kind === "flashcards");
   const quizzes = overview.sets.filter((s) => s.kind === "quiz");
+  const probes = overview.sets.filter((s) => s.kind === "probe");
   const sheets = overview.sets.filter((s) => s.kind === "cheatsheet");
   const scratchpad = overview.sets.filter((s) => s.kind === "scratchpad");
 
@@ -219,6 +221,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
       <StudyTools />
 
       <SourceList sources={overview.sources} />
+      {probes.length > 0 && <SetList title="Level checks" icon={<GraduationCap size={12} />} sets={probes} empty="" />}
       <SetList title="Decks" icon={<Layers size={12} />} sets={decks} empty="Ask for flashcards to make one." />
       <SetList title="Quizzes" icon={<GraduationCap size={12} />} sets={quizzes} empty="Ask to be quizzed to make one." />
       <SetList
@@ -359,7 +362,9 @@ function SetRow({ set }: { set: StudySet }) {
   const badge =
     set.kind === "cheatsheet" || set.kind === "scratchpad"
       ? ""
-      : set.kind === "quiz"
+      : set.kind === "probe"
+        ? `${set.answered} answered`
+        : set.kind === "quiz"
         ? set.answered > 0
           ? `${set.correct}/${set.itemCount}`
           : `${set.itemCount} q`
@@ -431,6 +436,8 @@ function SetRow({ set }: { set: StudySet }) {
               revised={false}
               label={set.kind === "scratchpad" ? "Drawing page" : "Cheat sheet"}
             />
+          ) : set.kind === "probe" ? (
+            <ProbeBlock setId={set.id} title={set.title} />
           ) : (
             <QuizBlock setId={set.id} title={set.title} questions={detail.questions} />
           )}

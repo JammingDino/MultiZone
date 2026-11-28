@@ -111,8 +111,10 @@ pub const ROUTES: &[RouteDef] = &[
     // Study mode
     r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed"),
     r("GET", "/api/projects/:id/study/due", "Flashcards due for review now, most overdue first (?limit=)"),
-    r("GET", "/api/study/tools", "The study tools: [{kind: mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
+    r("GET", "/api/study/tools", "The study tools: [{kind: probe|mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
     r("POST", "/api/chats/:id/study-tools", "Run a study tool in a chat ({kind, topic?, send?}): sends `ask` (topic filled, default \"these sources\") as the message with the grounding instructions as a hidden part, unless send is false. 201 with {kind, text, instructions}; 400 for an unknown kind"),
+    r("GET", "/api/study/sets/:id/probe", "A level check's state: {topics: [{name, status: known|edge|unknown|untested, asked, right}] in teaching order, next (the question to ask, without its answer; answer it with POST /api/study/questions/:id/answer), done, curriculum (Mermaid flowchart marking each topic), teach ({topic, text, instructions} for the first topic not known, or null)}. Questions go a level up after a right answer and down after a wrong one, topic by topic"),
+    r("POST", "/api/chats/:id/study-teach", "Teach next ({setId, send?}): sends \"Teach me <topic>.\" for the level check's first topic not known, with hidden instructions to teach one step from the sources and end with a check question. 201 with {topic, text, instructions}; 400 when nothing is left to teach"),
     r("GET", "/api/study/sets/:id", "One deck, quiz or cheat sheet with its cards, questions or body and their state"),
     r("DELETE", "/api/study/sets/:id", "Delete a deck, quiz or cheat sheet and its history"),
     r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's or the scratchpad's Markdown (body) and optionally its title"),
@@ -124,7 +126,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats", "Create a chat"),
     r("DELETE", "/api/chats/:id", "Delete a chat"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
-    r("POST", "/api/chats/:id/unlock", "Unlock a locked chat (or the lock covering a sub-chat) for this paired device or browser tab only: {\"password\"} → true, or false for a wrong one. Never the window's or anyone else's unlock, and not for the API token or app_control, which are refused. It closes again after the idle time (app setting chatLockIdleMinutes), with POST /api/chat-locks/activity {\"idle\":true}, on Lock now from anywhere, and when the app restarts. Wrong passwords back off: 5 tries per device, then waits from 30 s doubling to 16 min"),
+    r("POST", "/api/chats/:id/unlock", "Unlock a locked chat (or the lock covering a sub-chat) for this paired device or browser tab only: {\"password\"} → true, or false for a wrong one. Never the window's or anyone else's unlock, and not for the API token or app_control, which are refused. It closes again after the idle time (app setting chatLockIdleMinutes), with POST /api/chat-locks/activity {\"idle\":true}, on Lock now from anywhere, when the app restarts, and, for a browser tab on this machine, when the OS screen locks (macOS, Windows; not with chatLockIdleMinutes 0). Wrong passwords back off: 5 tries per device, then waits from 30 s doubling to 16 min"),
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open} — always [] for the API token"),
     r("POST", "/api/chat-locks/activity", "Report the person's activity on this device ({} keeps its unlocks open; the phone sends it at most every 30 s while one is open), or {\"idle\":true} to close them all now. Only ever the caller's own unlocks"),
     r("GET", "/api/chats/:id/messages", "Every message in a chat"),
@@ -392,6 +394,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("study::due_study_cards", Route("GET /api/projects/:id/study/due")),
     ("study::get_study_set", Route("GET /api/study/sets/:id")),
     ("study::list_study_tools", Route("GET /api/study/tools")),
+    ("study::study_probe", Route("GET /api/study/sets/:id/probe")),
     ("study::delete_study_set", Route("DELETE /api/study/sets/:id")),
     ("study::update_study_cheatsheet", Route("PUT /api/study/sets/:id/sheet")),
     ("study::get_study_scratchpad", Route("GET /api/projects/:id/scratchpad")),
@@ -1008,6 +1011,10 @@ pub async fn due_study_cards(
 ) -> ApiResult<Response> {
     let limit = q.get("limit").and_then(|v| v.parse().ok());
     Ok(Json(commands::study::due_study_cards(app_state(&st), id, limit).await?).into_response())
+}
+
+pub async fn study_probe(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::study::study_probe(app_state(&st), id).await?).into_response())
 }
 
 pub async fn get_study_set(

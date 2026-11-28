@@ -370,7 +370,7 @@ export interface StudySet {
   projectId: string;
   chatId: string | null;
   /** `scratchpad`: the project's one drawing page (see `getStudyScratchpad`). */
-  kind: "flashcards" | "quiz" | "cheatsheet" | "scratchpad";
+  kind: "flashcards" | "quiz" | "probe" | "cheatsheet" | "scratchpad";
   title: string;
   createdAt: number;
   /** Cards in a deck, questions in a quiz. */
@@ -409,6 +409,25 @@ export interface StudyQuestion {
   lastChoice: number | null;
   attempts: number;
   wrong: number;
+  /** A level check's topic and difficulty (1 basic, 2 working, 3 deep). */
+  topic: string | null;
+  difficulty: number | null;
+}
+
+/** Where a level check ("Find my level") stands. See `GET /api/study/sets/:id/probe`. */
+export interface StudyProbe {
+  setId: string;
+  title: string;
+  /** In teaching order, foundations first. `edge`: some answers right, some wrong. */
+  topics: { name: string; status: "known" | "edge" | "unknown" | "untested"; asked: number; right: number }[];
+  asked: number;
+  /** The question to ask now, without its answer. */
+  next: { id: string; question: string; options: string[]; topic: string; difficulty: number } | null;
+  done: boolean;
+  /** The curriculum as Mermaid, each topic marked by what the check found. */
+  curriculum: string;
+  /** "Teach next": the first topic not known, as the message and its hidden instructions. */
+  teach: { topic: string; text: string; instructions: string } | null;
 }
 
 export interface StudySetDetail {

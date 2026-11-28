@@ -32,8 +32,9 @@
 //! API token (scripts, and `app_control` in-process) holds none and cannot get
 //! one: it is shared by everything on this machine that can read the setting,
 //! so it is not anybody in particular. Every unlock closes again after the idle
-//! time (`chatLockIdleMinutes`), when the window is hidden to the tray, and
-//! when the app restarts.
+//! time (`chatLockIdleMinutes`), when the window is hidden to the tray, when
+//! the OS screen locks (the window's and this machine's browser tabs';
+//! `screen_lock`), and when the app restarts.
 
 use crate::error::{AppError, AppResult};
 use crate::remote::DeviceAuth;
@@ -249,6 +250,19 @@ impl Sessions {
     fn close_holder(&mut self, h: &Holder) -> bool {
         self.by.remove(h).is_some_and(|s| !s.roots.is_empty())
     }
+
+    /// The screen locked: close what was opened at this machine — the window
+    /// and its browser tabs — and leave paired devices theirs. Whether
+    /// anything closed.
+    fn close_at_this_machine(&mut self) -> bool {
+        let mut closed = false;
+        self.by.retain(|h, s| {
+            let here = matches!(h, Holder::Window | Holder::Browser(_));
+            closed |= here && !s.roots.is_empty();
+            !here
+        });
+        closed
+    }
 }
 
 fn sessions<T>(f: impl FnOnce(&mut Sessions) -> T) -> T {
@@ -356,6 +370,20 @@ fn agent_idle_change(current: u32, new: u32) -> Result<(), String> {
 /// meet the lock. Not when the user switched relocking off.
 pub fn window_hidden(app: &AppHandle) {
     if IDLE_MINUTES.load(Ordering::Relaxed) != 0 && sessions(|s| s.close_holder(&Holder::Window)) {
+        let _ = app.emit("chats-changed", serde_json::json!({}));
+    }
+}
+
+/// The OS screen locked (`screen_lock`): the window's and this machine's
+/// browser tabs' unlocks close, as on hiding to the tray. Not when the user
+/// switched relocking off.
+pub fn screen_locked(app: &AppHandle) {
+    if IDLE_MINUTES.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let closed = sessions(|s| s.close_at_this_machine());
+    tracing::info!("screen locked: chat unlocks at this machine {}", if closed { "closed" } else { "(none open)" });
+    if closed {
         let _ = app.emit("chats-changed", serde_json::json!({}));
     }
 }
@@ -930,6 +958,24 @@ mod tests {
         // The static token can never hold one.
         s.open(&Holder::Nobody, "x", t0);
         assert!(!s.is_open(&Holder::Nobody, "x", t0, None));
+    }
+
+    /// The screen locking closes what was unlocked at this machine, the window
+    /// and its browser tabs, and leaves a paired phone its own.
+    #[test]
+    fn a_screen_lock_closes_this_machines_unlocks_and_not_the_phones() {
+        let mut s = Sessions::default();
+        let t0 = Instant::now();
+        let phone = Holder::Device("phone".into());
+        let tab = Holder::Browser("tab".into());
+        for h in [&Holder::Window, &tab, &phone] {
+            s.open(h, "x", t0);
+        }
+        assert!(s.close_at_this_machine());
+        assert!(!s.is_open(&Holder::Window, "x", t0, None), "the window");
+        assert!(!s.is_open(&tab, "x", t0, None), "a browser tab on this machine");
+        assert!(s.is_open(&phone, "x", t0, None), "the phone is not this screen");
+        assert!(!s.close_at_this_machine(), "nothing left to close here");
     }
 
     #[tokio::test]

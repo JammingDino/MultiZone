@@ -204,6 +204,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   stop_research: { method: "POST", path: "/api/research/:id/stop" },
   stop_terminal: { method: "DELETE", path: "/api/chats/:id/terminals/:terminalId" },
   study_overview: { method: "GET", path: "/api/projects/:id/study" },
+  study_probe: { method: "GET", path: "/api/study/sets/:id/probe" },
   thinking_profile: { method: "GET", path: "/api/thinking-profile" },
   transcribe_audio_upload: { method: "POST", path: "/api/transcribe" },
   turn_change_diff: { method: "GET", path: "/api/chats/:id/turn-changes/diff" },

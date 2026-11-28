@@ -16,7 +16,8 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { studySetTab } from "@/lib/tabLayout";
 import { studyMath } from "@/lib/studyMath";
-import type { StudyGrade, StudyQuestion } from "@/lib/types";
+import type { StudyGrade, StudyProbe, StudyQuestion } from "@/lib/types";
+import { MermaidBlock } from "./MermaidBlock";
 import { Markdown } from "./Markdown";
 
 /**
@@ -561,6 +562,131 @@ export function QuizBlock({ setId, title, questions }: QuizData) {
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+// ─── The level check ─────────────────────────────────────────────────────────
+
+const PROBE_STATUS: Record<StudyProbe["topics"][number]["status"], [string, string]> = {
+  known: ["known", "border-green-500/60 text-green-600 dark:text-green-400"],
+  edge: ["partly known", "border-amber-500/60 text-amber-600 dark:text-amber-400"],
+  unknown: ["to learn", "border-[var(--color-danger)]/60 text-[var(--color-danger)]"],
+  untested: ["not checked", "border-dashed border-[var(--color-border)] text-[var(--color-text-muted)]"],
+};
+const LEVEL = ["", "basic", "working", "deep"];
+
+/**
+ * "Find my level": one question at a time, chosen by the backend — a level up
+ * after a right answer, down after a wrong one, topic by topic — until each
+ * topic is known, unknown or at its edge. Then the curriculum, drawn with each
+ * topic marked, and "Teach next" for the first topic not known.
+ */
+export function ProbeBlock({ setId, title, large }: { setId: string; title: string; large?: boolean }) {
+  const [probe, setProbe] = useState<StudyProbe | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [shown, setShown] = useState<{ q: QuizQuestion; n: number; chosen: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const chatId = useApp((s) => s.activeChatId);
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api
+        .studyProbe(setId)
+        .then((p) => live && setProbe(p))
+        .catch(() => live && setMissing(true));
+    load();
+    const un = api.onStudyChanged(load);
+    return () => {
+      live = false;
+      un.then((f) => f());
+    };
+  }, [setId]);
+
+  if (missing) return <div className="text-[11px] text-[var(--color-text-muted)]">This level check is no longer in the project.</div>;
+  if (!probe) return null;
+
+  const answer = async (i: number) => {
+    const next = probe.next;
+    if (!next || busy || shown) return;
+    setBusy(true);
+    try {
+      const r = await api.answerStudyQuestion(next.id, i);
+      setShown({
+        q: { id: next.id, question: next.question, options: next.options, answerIndex: r.answerIndex, explanation: r.explanation, source: r.source },
+        n: probe.asked + 1,
+        chosen: i,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const teach = () =>
+    probe.teach &&
+    chatId &&
+    api
+      .sendMessage(chatId, [
+        { type: "text", text: probe.teach.text },
+        { type: "hidden_text", text: probe.teach.instructions },
+      ])
+      .catch(console.error);
+  const asking = shown ?? (probe.next && { q: { ...probe.next, answerIndex: -1, explanation: null, source: null }, n: probe.asked + 1, chosen: undefined });
+
+  return (
+    <div className="flex flex-col gap-3" data-probe={setId}>
+      <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+        <GraduationCap size={14} className="text-[var(--color-accent)]" />
+        <span className="font-medium text-[var(--color-text)]">{title}</span>
+        <span>{probe.done && !shown ? `done · ${probe.asked} answered` : `${probe.asked} answered`}</span>
+        <span className="ml-auto">
+          <PopOutButton setId={setId} title={title} />
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {probe.topics.map((t) => (
+          <span key={t.name} className={`rounded border px-1.5 py-px text-[10px] ${PROBE_STATUS[t.status][1]}`}>
+            {t.name} · {PROBE_STATUS[t.status][0]}
+          </span>
+        ))}
+      </div>
+      {asking ? (
+        <>
+          {!shown && probe.next && (
+            <div className="text-[10px] text-[var(--color-text-muted)]">
+              {probe.next.topic} · {LEVEL[probe.next.difficulty] ?? ""} question
+            </div>
+          )}
+          <QuestionCard q={asking.q} n={asking.n} chosen={asking.chosen} onChoose={answer} large={large} />
+          {shown && (
+            <button
+              type="button"
+              onClick={() => setShown(null)}
+              className="self-end rounded bg-[var(--color-accent)] px-3 py-1 text-xs font-medium text-white"
+            >
+              {probe.done ? "See my curriculum" : "Next question"}
+            </button>
+          )}
+        </>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="text-xs font-medium text-[var(--color-text)]">Your curriculum</div>
+          <MermaidBlock source={probe.curriculum} />
+          {probe.teach ? (
+            <button
+              type="button"
+              disabled={!chatId}
+              onClick={teach}
+              title="Teach this topic from the sources, ending with a check question"
+              className="self-start rounded bg-[var(--color-accent)] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+            >
+              Teach next: {probe.teach.topic}
+            </button>
+          ) : (
+            <div className="text-[11px] text-[var(--color-text-muted)]">Every topic checked is known.</div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

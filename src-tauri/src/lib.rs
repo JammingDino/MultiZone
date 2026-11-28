@@ -106,6 +106,8 @@ mod tts_api;
 mod startup_failure;
 #[cfg(desktop)]
 mod updater_token;
+#[cfg(desktop)]
+mod screen_lock;
 
 #[cfg(desktop)]
 use state::AppState;
@@ -266,6 +268,8 @@ pub fn run() {
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
             dropbridge::init(&handle);
+            // The OS screen locking relocks chats unlocked at this machine.
+            screen_lock::init(&handle);
             tauri::async_runtime::block_on(async move {
                 // `setup()` runs after the window exists, so panicking here shows
                 // the user a window that opens and instantly closes, with the
@@ -396,6 +400,7 @@ pub fn run() {
             commands::study::study_overview,
             commands::study::list_study_tools,
             commands::study::get_study_set,
+            commands::study::study_probe,
             commands::study::due_study_cards,
             commands::study::review_study_card,
             commands::study::answer_study_question,
