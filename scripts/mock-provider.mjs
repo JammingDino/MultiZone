@@ -283,6 +283,17 @@ export function hashEmbedding(text, dims = 256) {
   return v.map((x) => x / n);
 }
 
+/** 16 floats from a hash of the text: deterministic, and meaningless. */
+export function meaninglessVector(text) {
+  let h = 2166136261;
+  const out = [];
+  for (let i = 0; i < 16; i++) {
+    for (const ch of `${i}:${text}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    out.push((h % 2000) / 1000 - 1);
+  }
+  return out;
+}
+
 export function createMockProvider() {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -313,17 +324,20 @@ export function createMockProvider() {
     }
 
     // Embeddings, so a project's sources can be indexed and searched with no
-    // real embedding model: words hashed into a fixed-size vector, so texts
-    // that share words come out close. Lexical, not semantic, which is enough
-    // to test retrieval end to end.
+    // real embedding model. By default words are hashed into a fixed-size
+    // vector, so texts that share words come out close: lexical, not semantic,
+    // enough to test retrieval end to end. A model named "*meaningless*" gets a
+    // hash of the whole text instead, so nothing is near anything: what the
+    // knowledge base's keyword half has to rescue a rare term from (0.22.x).
     if (url.pathname.endsWith("/embeddings")) {
       let raw = "";
       req.on("data", (d) => { raw += d; });
       req.on("end", () => {
-        let body = {};
-        try { body = JSON.parse(raw || "{}"); } catch { /* answered as no input */ }
+        let body;
+        try { body = JSON.parse(raw || "{}"); } catch { return json(res, 400, { error: "bad json" }); }
         const inputs = Array.isArray(body.input) ? body.input : [body.input ?? ""];
-        json(res, 200, { object: "list", model: body.model ?? "mock-embed", data: inputs.map((t, index) => ({ object: "embedding", index, embedding: hashEmbedding(String(t)) })) });
+        const embed = /meaningless/i.test(String(body.model ?? "")) ? meaninglessVector : (t) => hashEmbedding(t);
+        json(res, 200, { object: "list", model: body.model ?? "mock-embed", data: inputs.map((t, index) => ({ object: "embedding", index, embedding: embed(String(t)) })) });
       });
       return;
     }

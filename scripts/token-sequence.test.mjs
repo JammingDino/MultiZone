@@ -313,3 +313,14 @@ test("the stand-in web: /search answers hits on this server, /page/<name> a titl
     assert.match(page, /<title>why-blue-1<\/title>/);
   });
 });
+
+test("a *meaningless* embedding model is deterministic, one per input, and carries no meaning", async () => {
+  await withServer(async (base) => {
+    const embed = async (input) => (await (await fetch(`${base}/embeddings`, { method: "POST", body: JSON.stringify({ model: "mock-meaningless", input }) })).json()).data.map((d) => d.embedding);
+    const [a, b] = await embed(["the cat sat", "the cat sat"]);
+    assert.equal(a.length, 16);
+    assert.deepEqual(a, b);
+    const [c] = await embed("the cat sat.");
+    assert.notDeepEqual(a, c, "one character apart is a different vector");
+  });
+});
