@@ -60,6 +60,27 @@ fn is_tab_id(tab: &str) -> bool {
         || std::path::Path::new(t).is_absolute()
 }
 
+/// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
+const SETTINGS_PAGES: [&str; 18] = [
+    "providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns",
+    "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "data",
+];
+
+/// What is wrong with an overlay id that needs an argument: `@replay` without
+/// its chat, or `@settings:` on a page that doesn't exist.
+fn overlay_problem(tab: &str) -> Option<String> {
+    let t = tab.trim();
+    let (kind, arg) = t.split_once(':').map_or((t, None), |(k, a)| (k, Some(a.trim())));
+    match (kind, arg) {
+        ("@replay", None | Some("")) => Some("`@replay` needs the chat: `@replay:<chat id>`".into()),
+        ("@settings", Some(page)) if !SETTINGS_PAGES.contains(&page) => Some(format!(
+            "`{page}` is not a Settings page: `@settings:<page>` takes one of {}, or `@settings` alone for the Settings tab",
+            SETTINGS_PAGES.join(", ")
+        )),
+        _ => None,
+    }
+}
+
 /// Open, float or close one tab: `tab` (beside what is open), `beside` (a
 /// pane of its own), `window` (floating over everything) or `close`.
 #[tauri::command]
@@ -70,6 +91,9 @@ pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppR
     }
     if !is_tab_id(&tab) {
         return Err(AppError::Invalid(format!("`{tab}` is not a tab. {TABS}")));
+    }
+    if let Some(problem) = overlay_problem(&tab) {
+        return Err(AppError::Invalid(problem));
     }
     let _ = app.emit("show-tab", json!({ "tab": tab, "show": show }));
     Ok(())
@@ -85,5 +109,27 @@ mod tests {
         for bad in ["", "6be3e7ff-1984", "chat:", "notes.md"] {
             assert!(!super::is_tab_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_overlay_needs_its_argument() {
+        use super::overlay_problem as p;
+        for ok in ["@replay:abc", "@settings", "@settings:zones", "@settings:savedRuns", "@projects", "@projects:p1", "@home"] {
+            assert!(p(ok).is_none(), "{ok}");
+        }
+        assert!(p("@replay").unwrap().contains("@replay:<chat id>"));
+        assert!(p("@replay:").is_some());
+        let bad = p("@settings:colours").unwrap();
+        assert!(bad.contains("`colours` is not a Settings page") && bad.contains("appearance"), "{bad}");
+        assert!(p("@settings:").is_some());
+    }
+
+    /// The pages here are the window's: SettingsModal's TAB_IDS, in its order.
+    #[test]
+    fn the_settings_pages_are_the_windows() {
+        let src = include_str!("../../../src/components/Settings/SettingsModal.tsx");
+        let line = src.lines().find(|l| l.starts_with("const TAB_IDS")).expect("TAB_IDS in SettingsModal.tsx");
+        let ids: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        assert_eq!(ids, super::SETTINGS_PAGES);
     }
 }
