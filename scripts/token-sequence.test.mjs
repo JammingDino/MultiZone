@@ -292,6 +292,17 @@ test("rawArgs is streamed verbatim, so a malformed call can be scripted", async 
   });
 });
 
+test("/embeddings: texts that share words embed close, others apart", async () => {
+  await withServer(async (base) => {
+    const r = await (await fetch(`${base}/embeddings`, { method: "POST", body: JSON.stringify({ model: "m", input: ["photosynthesis in leaves", "leaves and photosynthesis", "the stock market"] }) })).json();
+    const [a, b, c] = r.data.map((d) => d.embedding);
+    const dot = (x, y) => x.reduce((s, v, i) => s + v * y[i], 0);
+    assert.equal(r.data.length, 3);
+    assert.equal(a.length, 256);
+    assert.ok(dot(a, b) > 0.6 && dot(a, c) < 0.3, `${dot(a, b)} ${dot(a, c)}`);
+  });
+});
+
 test("the stand-in web: /search answers hits on this server, /page/<name> a titled page", async () => {
   await withServer(async (base) => {
     const origin = base.replace(/\/v1$/, "");
