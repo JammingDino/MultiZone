@@ -1781,6 +1781,8 @@ export interface ClaudeCodeSetup {
     readOnly: boolean;
     model: string;
     path: string;
+    /** The MultiZone project whose folder it was found in; null for the home folder's. */
+    project: string | null;
   }[];
   mcpServers: {
     name: string;

@@ -30,7 +30,7 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
 
   const zoneNames = useMemo(() => new Set(zones.map((z) => z.name.toLowerCase())), [zones]);
   const serverNames = useMemo(() => new Set(servers.map((s) => s.name.toLowerCase())), [servers]);
-  const agentKey = (a: Agent) => `a:${a.name}`;
+  const agentKey = (a: Agent) => `a:${a.project ?? ""}:${a.name}`;
   const serverKey = (s: Server) => `s:${s.name}:${s.scope}`;
   const agentTaken = (a: Agent) => zoneNames.has(a.name.toLowerCase());
   const serverTaken = (s: Server) => serverNames.has(s.name.toLowerCase());
@@ -121,7 +121,8 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
       <section>
         <h3 className="mb-1 text-sm font-medium">From Claude Code</h3>
         <p className="text-xs text-[var(--color-text-muted)]">
-          Sub-agents in <code>~/.claude/agents</code> become zones, and MCP servers in <code>~/.claude.json</code> are added here.
+          Sub-agents in <code>~/.claude/agents</code> become zones, and MCP servers in <code>~/.claude.json</code> are added here,
+          with each project folder's own <code>.claude/agents</code> and <code>.mcp.json</code>.
           Skills installed for Claude Code are already offered — see Settings → Skills.
         </p>
       </section>
@@ -143,7 +144,11 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
               onToggle={() => toggle(agentKey(a))}
               title={a.name}
               detail={a.description}
-              tags={[a.readOnly ? "read-only" : `${a.tools.length} tools`, a.model && a.model !== "inherit" ? a.model : "follows the chat"]}
+              tags={[
+                ...(a.project ? [a.project] : []),
+                a.readOnly ? "read-only" : `${a.tools.length} tools`,
+                a.model && a.model !== "inherit" ? a.model : "follows the chat",
+              ]}
             />
           ))}
         </Group>

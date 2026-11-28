@@ -837,7 +837,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "mcp",
     "tabLabel": "MCP",
     "heading": "From Claude Code",
-    "description": "Sub-agents in ~/.claude/agents become zones, and MCP servers in ~/.claude.json are added here. Skills installed for Claude Code are already offered — see Settings → Skills.",
+    "description": "Sub-agents in ~/.claude/agents become zones, and MCP servers in ~/.claude.json are added here, with each project folder's own.claude/agents and.mcp.json. Skills installed for Claude Code are already offered — see Settings → Skills.",
     "keywords": [
       "Back",
       "Looking…",

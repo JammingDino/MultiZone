@@ -1,7 +1,9 @@
 //! What is already set up for Claude Code on this machine (0.20.0), read so it
 //! can be brought over rather than set up twice: its sub-agents
 //! (`~/.claude/agents/*.md`) as zones, and its MCP servers (`~/.claude.json`,
-//! user scope and every project's) as MCP entries.
+//! user scope and every project's) as MCP entries. Each MultiZone project's
+//! own folder is read too, as Claude Code reads it there: `.mcp.json` and
+//! `.claude/agents/*.md`, labelled with the project's name.
 //!
 //! Only reads. The Settings dialog shows what was found and the user picks what
 //! to import; the writes go through the ordinary zone and MCP commands.
@@ -24,6 +26,8 @@ pub struct ImportAgent {
     /// Claude Code's model alias or id (`sonnet`, `opus`, `inherit`, …), or "".
     pub model: String,
     pub path: String,
+    /// The MultiZone project whose folder it was found in; `None` for the home folder's.
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -38,7 +42,8 @@ pub struct ImportMcp {
     /// JSON objects, or null. May hold credentials — the dialog shows only keys.
     pub env: Option<String>,
     pub headers: Option<String>,
-    /// "user", or the project directory it is configured for.
+    /// "user", the project directory `~/.claude.json` configures it for, or
+    /// the name of the MultiZone project whose `.mcp.json` it is in.
     pub scope: String,
 }
 
@@ -50,31 +55,46 @@ pub struct ClaudeCodeSetup {
 }
 
 #[tauri::command]
-pub async fn scan_claude_code() -> AppResult<ClaudeCodeSetup> {
+pub async fn scan_claude_code(state: tauri::State<'_, crate::state::AppState>) -> AppResult<ClaudeCodeSetup> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    let projects: Vec<(String, std::path::PathBuf)> =
+        sqlx::query_as::<_, (String, String)>("SELECT name, directory FROM projects WHERE directory IS NOT NULL AND directory != ''")
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .map(|(n, d)| (n, d.into()))
+            .collect();
+    let empty = || ClaudeCodeSetup { agents: vec![], mcp_servers: vec![] };
     Ok(tokio::task::spawn_blocking(move || match home {
-        Some(h) => scan(Path::new(&h)),
-        None => ClaudeCodeSetup { agents: vec![], mcp_servers: vec![] },
+        Some(h) => scan(Path::new(&h), &projects),
+        None => empty(),
     })
     .await
-    .unwrap_or(ClaudeCodeSetup { agents: vec![], mcp_servers: vec![] }))
+    .unwrap_or_else(|_| empty()))
 }
 
-pub fn scan(home: &Path) -> ClaudeCodeSetup {
-    let mut agents = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(home.join(".claude").join("agents")) {
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) != Some("md") {
-                continue;
-            }
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("agent");
-                agents.push(parse_agent(&text, stem, &p.to_string_lossy()));
-            }
+/// `dir`'s `*.md` agent files, labelled with `project`.
+fn read_agents(dir: &Path, project: Option<&str>, out: &mut Vec<ImportAgent>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("md") {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("agent");
+            out.push(ImportAgent { project: project.map(String::from), ..parse_agent(&text, stem, &p.to_string_lossy()) });
         }
     }
-    agents.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+}
+
+pub fn scan(home: &Path, projects: &[(String, std::path::PathBuf)]) -> ClaudeCodeSetup {
+    let mut agents = Vec::new();
+    read_agents(&home.join(".claude").join("agents"), None, &mut agents);
+    for (name, dir) in projects {
+        read_agents(&dir.join(".claude").join("agents"), Some(name), &mut agents);
+    }
+    agents.sort_by(|a, b| (&a.project, a.name.to_lowercase()).cmp(&(&b.project, b.name.to_lowercase())));
 
     let mut mcp_servers = Vec::new();
     if let Some(cfg) = std::fs::read_to_string(home.join(".claude.json"))
@@ -86,6 +106,11 @@ pub fn scan(home: &Path) -> ClaudeCodeSetup {
             for (dir, p) in projects {
                 collect_mcp(p.get("mcpServers"), dir, &mut mcp_servers);
             }
+        }
+    }
+    for (name, dir) in projects {
+        if let Some(cfg) = std::fs::read_to_string(dir.join(".mcp.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            collect_mcp(cfg.get("mcpServers"), name, &mut mcp_servers);
         }
     }
     ClaudeCodeSetup { agents, mcp_servers }
@@ -117,6 +142,7 @@ fn parse_agent(text: &str, fallback: &str, path: &str) -> ImportAgent {
         read_only,
         model: field("model").unwrap_or_default(),
         path: path.to_string(),
+        project: None,
     }
 }
 
@@ -265,9 +291,28 @@ mod tests {
             serde_json::json!({ "mcpServers": { "thing": server }, "projects": { "D:/p": { "mcpServers": { "thing": server, "other": { "command": "npx" } } } } }).to_string(),
         )
         .unwrap();
-        let found = scan(&dir);
+        let found = scan(&dir, &[]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(found.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["explorer"]);
         assert_eq!(found.mcp_servers.iter().map(|s| (s.name.as_str(), s.scope.as_str())).collect::<Vec<_>>(), [("thing", "user"), ("other", "D:/p")]);
+    }
+
+    #[test]
+    fn a_projects_own_folder_is_read_and_labelled_with_the_project() {
+        let dir = std::env::temp_dir().join(format!("mz-cc-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (home, proj) = (dir.join("home"), dir.join("calc"));
+        std::fs::create_dir_all(home.join(".claude/agents")).unwrap();
+        std::fs::create_dir_all(proj.join(".claude/agents")).unwrap();
+        std::fs::write(home.join(".claude/agents/explorer.md"), "---\nname: explorer\n---\nLook.").unwrap();
+        std::fs::write(proj.join(".claude/agents/tester.md"), "---\nname: tester\ntools: Read, Bash\n---\nTest.").unwrap();
+        std::fs::write(proj.join(".mcp.json"), r#"{"mcpServers":{"db":{"command":"npx","args":["db-mcp"]},"docs":{"type":"http","url":"https://d.example/mcp"}}}"#).unwrap();
+        // A project with no folder of its own on disk is skipped quietly.
+        let found = scan(&home, &[("Calc".into(), proj.clone()), ("Gone".into(), dir.join("nowhere"))]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents: Vec<_> = found.agents.iter().map(|a| (a.name.as_str(), a.project.as_deref())).collect();
+        assert_eq!(agents, [("explorer", None), ("tester", Some("Calc"))]);
+        let servers: Vec<_> = found.mcp_servers.iter().map(|s| (s.name.as_str(), s.scope.as_str(), s.transport.as_str())).collect();
+        assert_eq!(servers, [("db", "Calc", "stdio"), ("docs", "Calc", "http")]);
     }
 }
