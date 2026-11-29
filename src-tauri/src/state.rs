@@ -76,12 +76,14 @@ impl AppState {
         // data dir, in a stable `MultiZone/` folder the Windows installer doesn't
         // own, so it persists across updates that wipe the per-app dir. Falls
         // back to the app data dir itself if the OS data root is unavailable.
-        let settings_backup_path = app
-            .path()
-            .data_dir()
-            .unwrap_or_else(|_| app_data_dir.clone())
-            .join("MultiZone")
-            .join("settings-backup.json");
+        // A test profile keeps its own in its own folder: sharing the real one
+        // gave every new profile the real settings (API token included) and
+        // let its changes overwrite the real backup.
+        let settings_backup_path = if crate::util::profile().is_some() {
+            app_data_dir.join("settings-backup.json")
+        } else {
+            app.path().data_dir().unwrap_or_else(|_| app_data_dir.clone()).join("MultiZone").join("settings-backup.json")
+        };
         // Restore preferences from the backup when the DB is fresh/wiped (e.g.
         // just after a version update). No-op on a genuine first install.
         if let Err(e) =
