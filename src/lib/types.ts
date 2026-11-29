@@ -418,16 +418,33 @@ export interface StudyQuestion {
 export interface StudyProbe {
   setId: string;
   title: string;
-  /** In teaching order, foundations first. `edge`: some answers right, some wrong. */
-  topics: { name: string; status: "known" | "edge" | "unknown" | "untested"; asked: number; right: number }[];
+  /** In teaching order, foundations first. `edge`: some answers right, some wrong. `requires`: the topics
+   *  to know first. `reviewAt`: a known topic's next spaced review (ms); `due` once it has come. */
+  topics: {
+    name: string;
+    status: "known" | "edge" | "unknown" | "untested";
+    asked: number;
+    right: number;
+    requires: string[];
+    reviewAt: number | null;
+    due: boolean;
+  }[];
   asked: number;
   /** The question to ask now, without its answer. */
   next: { id: string; question: string; options: string[]; topic: string; difficulty: number } | null;
   done: boolean;
   /** The curriculum as Mermaid, each topic marked by what the check found. */
   curriculum: string;
-  /** "Teach next": the first topic not known, as the message and its hidden instructions. */
-  teach: { topic: string; text: string; instructions: string } | null;
+  /** "Teach next": a known topic due for review first (`review`), else the first topic not known whose
+   *  prerequisites are known, as the message and its hidden instructions. */
+  teach: StudyTeachStep | null;
+}
+
+export interface StudyTeachStep {
+  topic: string;
+  text: string;
+  instructions: string;
+  review: boolean;
 }
 
 export interface StudySetDetail {
@@ -448,6 +465,10 @@ export interface StudyOverview {
   sets: StudySet[];
   /** Each indexed source, studied once a card or question names it or an answer cites it. */
   sources: SourceCoverage[];
+  /** Level checks with known topics due for a spaced review, and the review turn to send to their chat. */
+  reviews: { setId: string; chatId: string | null; topics: string[]; step: StudyTeachStep }[];
+  /** When the next topic not yet due comes due. */
+  nextReviewAt: number | null;
 }
 
 export interface SourceCoverage {

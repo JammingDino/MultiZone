@@ -202,6 +202,8 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         )}
       </div>
 
+      {overview.reviews.length > 0 && <TopicReviews reviews={overview.reviews} />}
+
       {(!isRemote() || isLocalBrowser()) && (
         <div>
           <button
@@ -239,6 +241,57 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     </div>
   );
 }
+
+/**
+ * Known topics come back on the cards' spaced intervals: each level check with
+ * some due offers its review turn, sent to the check's own chat (opened, so the
+ * recap and its check question are seen), or the chat on screen.
+ */
+function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
+  const activeChatId = useApp((s) => s.activeChatId);
+  const setActiveChat = useApp((s) => s.setActiveChat);
+  const send = async (r: StudyOverview["reviews"][number]) => {
+    const chatId = r.chatId ?? activeChatId;
+    if (!chatId) return;
+    if (chatId !== activeChatId) await setActiveChat(chatId);
+    await api
+      .sendMessage(chatId, [
+        { type: "text", text: r.step.text },
+        { type: "hidden_text", text: r.step.instructions },
+      ])
+      .catch(console.error);
+  };
+  return (
+    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-topic-reviews>
+      <div className="text-xs text-[var(--color-text-muted)]">
+        <span className="font-medium text-[var(--color-text)]">Topics due for review: </span>
+        {[...new Set(reviews.flatMap((r) => r.topics))].join(", ")}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {/* Most overdue first; a project with many level checks shows the first few. */}
+        {reviews.slice(0, SHOWN_REVIEWS).map((r) => (
+          <button
+            key={r.setId}
+            type="button"
+            disabled={!r.chatId && !activeChatId}
+            onClick={() => send(r)}
+            title="A short recap from the sources and a fresh check question: right puts the next review further off"
+            className="flex items-center gap-1.5 rounded bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+          >
+            <Play size={12} /> Review: {r.step.topic}
+          </button>
+        ))}
+      </div>
+      {reviews.length > SHOWN_REVIEWS && (
+        <div className="mt-1.5 text-[10px] text-[var(--color-text-muted)]">
+          {reviews.length - SHOWN_REVIEWS} more level check{reviews.length - SHOWN_REVIEWS === 1 ? "" : "s"} have topics due.
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SHOWN_REVIEWS = 3;
 
 /**
  * Mind map, study guide, briefing, FAQ and timeline. Each sends a short ask to

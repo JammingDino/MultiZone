@@ -192,7 +192,9 @@ pub fn study_tools() -> Vec<StudyTool> {
                  order becomes the learner's curriculum. For each topic write exactly three \
                  questions, at difficulty 1 (a basic fact), 2 (using an idea) and 3 (connecting or \
                  applying ideas), each with `topic` set to the topic's short name, the same for all \
-                 three. Every question and its right answer must come from the sources, with \
+                 three. Pass `requires`: for each topic, the other topics a learner must know before \
+                 it (`{\"MOSFET\": [\"Doping\"]}`), only real dependencies, so the curriculum is a \
+                 graph and topics that don't depend on each other can be learnt in either order. Every question and its right answer must come from the sources, with \
                  `source` set. The app asks them adaptively, harder after a right answer and easier \
                  after a wrong one, so don't list the questions or answers in your reply: say in one \
                  line that the level check is ready.",
@@ -269,6 +271,8 @@ pub struct ProbeItem {
     pub topic: String,
     pub difficulty: i64,
     pub first: Option<(bool, i64)>,
+    /// When that first answer was given (ms): spaced reviews count from it.
+    pub answered_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,6 +284,12 @@ pub struct ProbeTopic {
     pub status: &'static str,
     pub asked: usize,
     pub right: usize,
+    /// The topics to know first, by name: the curriculum's edges.
+    pub requires: Vec<String>,
+    /// A known topic's next spaced review (ms), on the cards' intervals.
+    pub review_at: Option<i64>,
+    /// That review has come due.
+    pub due: bool,
 }
 
 /// The next question, without its answer: `POST /api/study/questions/:id/answer`
@@ -301,6 +311,8 @@ pub struct TeachStep {
     pub topic: String,
     pub text: String,
     pub instructions: String,
+    /// A spaced review of a known topic rather than teaching a new one.
+    pub review: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -315,7 +327,8 @@ pub struct ProbeState {
     pub done: bool,
     /// The curriculum as a Mermaid flowchart, each topic coloured by its status.
     pub curriculum: String,
-    /// The first topic not yet known, ready to teach; none while every tested topic is known.
+    /// A known topic due for review first; else the first topic not yet known
+    /// whose prerequisites are all known, ready to teach; none while every tested topic is known.
     pub teach: Option<TeachStep>,
 }
 
@@ -354,36 +367,117 @@ fn next_in_topic<'a>(items: &[&'a ProbeItem]) -> Option<&'a ProbeItem> {
     }
 }
 
+/// The prerequisite edges the model gave (`{topic: [topics it requires]}`),
+/// cleaned into a DAG over `names`: unknown names and self-edges are dropped,
+/// and so is any edge that would close a cycle, earlier topics' edges kept first.
+/// `out[i]` holds the indexes topic `i` requires.
+pub fn prerequisite_dag(names: &[&str], requires: &serde_json::Value) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
+    // Does `from` already require `to`, directly or through others?
+    fn reaches(out: &[Vec<usize>], from: usize, to: usize) -> bool {
+        let (mut stack, mut seen) = (vec![from], vec![false; out.len()]);
+        while let Some(n) = stack.pop() {
+            if n == to {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[n], true) {
+                stack.extend(&out[n]);
+            }
+        }
+        false
+    }
+    for (i, name) in names.iter().enumerate() {
+        let Some(reqs) = requires.get(*name).and_then(|v| v.as_array()) else { continue };
+        for r in reqs.iter().filter_map(|r| r.as_str()) {
+            let Some(j) = names.iter().position(|n| n.eq_ignore_ascii_case(r.trim())) else { continue };
+            if j != i && !out[i].contains(&j) && !reaches(&out, j, i) {
+                out[i].push(j);
+            }
+        }
+    }
+    out
+}
+
+/// When a known topic is next due for review, on the cards' spaced intervals:
+/// the level check finding it known, and each right Teach next check after,
+/// is a "Good" review; a wrong check starts it over. None while not known.
+fn review_at(of: &[&ProbeItem], checks: &[&ProbeItem], known: bool) -> Option<i64> {
+    if !known {
+        return None;
+    }
+    let mut events: Vec<(i64, bool, i64)> = Vec::new();
+    if topic_status(of) == "known" {
+        let last = of.iter().filter_map(|i| i.first.map(|f| (f.1, i.answered_at))).max()?;
+        events.push((last.0, true, last.1));
+    }
+    events.extend(checks.iter().filter_map(|i| i.first.map(|(ok, seq)| (seq, ok, i.answered_at))));
+    events.sort();
+    let fresh = || Schedule { ease: 2.5, interval_days: 0.0, repetitions: 0, lapses: 0 };
+    let (mut sched, mut last) = (fresh(), None);
+    for (_, ok, at) in events {
+        if ok {
+            sched = schedule(sched, Grade::Good);
+            last = Some(at);
+        } else {
+            (sched, last) = (fresh(), None);
+        }
+    }
+    last.map(|at| at + (sched.interval_days * DAY_MS as f64) as i64)
+}
+
 /// Where a level check stands. Topic by topic, in teaching order: each is
 /// probed until it settles, then the next one starts.
-pub fn probe_state_of(set_id: &str, title: &str, items: &[ProbeItem]) -> ProbeState {
+pub fn probe_state_of(set_id: &str, title: &str, items: &[ProbeItem], requires: &serde_json::Value, now: i64) -> ProbeState {
+    let names = topic_order(items);
+    let dag = prerequisite_dag(&names, requires);
     let mut topics = Vec::new();
     let mut next = None;
-    for name in topic_order(items) {
+    for (n, name) in names.iter().enumerate() {
         let (checks, of): (Vec<&ProbeItem>, Vec<&ProbeItem>) =
-            items.iter().filter(|i| i.topic == name).partition(|i| i.difficulty == CHECK_DIFFICULTY);
+            items.iter().filter(|i| i.topic == *name).partition(|i| i.difficulty == CHECK_DIFFICULTY);
         if next.is_none() {
             next = next_in_topic(&of);
         }
-        // The latest answered Teach next check: right, the topic is known now;
-        // wrong, it stays what the level check found.
+        // The latest answered Teach next check decides: right, the topic is
+        // known now; wrong, it is what the level check found, at best partly known.
         let taught = checks.iter().filter_map(|i| i.first).max_by_key(|f| f.1).map(|f| f.0);
+        let status = match (taught, topic_status(&of)) {
+            (Some(true), _) => "known",
+            (Some(false), "known") => "edge",
+            (_, found) => found,
+        };
+        let review_at = review_at(&of, &checks, status == "known");
         topics.push(ProbeTopic {
             name: name.to_string(),
-            status: if taught == Some(true) { "known" } else { topic_status(&of) },
+            status,
             asked: of.iter().filter(|i| i.first.is_some()).count(),
             right: of.iter().filter(|i| matches!(i.first, Some((true, _)))).count(),
+            requires: dag[n].iter().map(|&j| names[j].to_string()).collect(),
+            review_at,
+            due: review_at.is_some_and(|at| at <= now),
         });
     }
+    let known = |name: &String| topics.iter().any(|t| &t.name == name && t.status == "known");
+    let to_learn = |t: &&ProbeTopic| t.status == "unknown" || t.status == "edge";
     let teach = topics
         .iter()
-        .find(|t| t.status == "unknown" || t.status == "edge")
-        .map(|t| teach_step(set_id, &t.name, &topics));
+        .filter(|t| t.due)
+        .min_by_key(|t| t.review_at)
+        .map(|t| review_step(set_id, &t.name))
+        .or_else(|| {
+            topics
+                .iter()
+                .filter(to_learn)
+                .find(|t| t.requires.iter().all(known))
+                // Prerequisites the check never settled: fall back to the first not known.
+                .or_else(|| topics.iter().find(to_learn))
+                .map(|t| teach_step(set_id, &t.name, &topics))
+        });
     ProbeState {
         set_id: set_id.to_string(),
         title: title.to_string(),
         asked: topics.iter().map(|t| t.asked).sum(),
-        curriculum: curriculum_mermaid(&topics, teach.as_ref().map(|t| t.topic.as_str())),
+        curriculum: curriculum_mermaid(&topics, teach.as_ref().map(|t| t.topic.as_str()), requires.is_object()),
         done: next.is_none(),
         next: next.map(|i| ProbeQuestion {
             id: i.id.clone(),
@@ -397,13 +491,16 @@ pub fn probe_state_of(set_id: &str, title: &str, items: &[ProbeItem]) -> ProbeSt
     }
 }
 
-/// The curriculum drawn as a graph: the topics in teaching order, each marked
-/// by what the check found, and the one "Teach next" would take marked "next".
-pub fn curriculum_mermaid(topics: &[ProbeTopic], next: Option<&str>) -> String {
+/// The curriculum drawn as a graph: each topic marked by what the check found,
+/// the one "Teach next" would take marked "next", and an arrow from each
+/// prerequisite to the topic needing it. A level check made before
+/// prerequisites (`graph` false) is drawn as the chain in teaching order.
+pub fn curriculum_mermaid(topics: &[ProbeTopic], next: Option<&str>, graph: bool) -> String {
     let label = |s: &str| s.replace('"', "#quot;").replace('<', "#lt;").replace('>', "#gt;");
     let mut out = String::from("flowchart TD\n");
     for (i, t) in topics.iter().enumerate() {
         let word = match t.status {
+            "known" if t.due => "known · review due",
             "known" => "known",
             "edge" => "partly known",
             "unknown" => "to learn",
@@ -411,8 +508,13 @@ pub fn curriculum_mermaid(topics: &[ProbeTopic], next: Option<&str>) -> String {
         };
         let mark = if next == Some(t.name.as_str()) { " · next" } else { "" };
         out += &format!("  t{i}[\"{}. {}<br/><i>{word}{mark}</i>\"]:::{}\n", i + 1, label(&t.name), t.status);
-        if i > 0 {
+        if !graph && i > 0 {
             out += &format!("  t{} --> t{i}\n", i - 1);
+        }
+        for r in &t.requires {
+            if let Some(j) = topics.iter().position(|o| &o.name == r) {
+                out += &format!("  t{j} --> t{i}\n");
+            }
         }
     }
     out += "  classDef known fill:#16a34a33,stroke:#16a34a\n\
@@ -523,6 +625,26 @@ pub fn teach_step(set_id: &str, topic: &str, topics: &[ProbeTopic]) -> TeachStep
             list("edge"),
             list("unknown"),
         ),
+        review: false,
+    }
+}
+
+/// A spaced review of a topic the learner knew: a short recap and a fresh check
+/// question, so a right answer pushes the next review further out.
+pub fn review_step(set_id: &str, topic: &str) -> TeachStep {
+    TeachStep {
+        topic: topic.to_string(),
+        text: format!("Review {topic}."),
+        instructions: format!(
+            "A spaced review: the learner knew \"{topic}\" when it was last checked, and it is due again. \
+             Recap its core idea from the sources in two or three sentences, nothing new. Then ask exactly one \
+             check question on it: call `make_quiz` with `check_for: \"{set_id}\"`, `title: \"Review: {topic}\"` \
+             and one question, a full sentence ending in a question mark, with four options (A to D), \
+             `topic: \"{topic}\"`, its answer, explanation and source; not a question asked before. The learner \
+             answers it on the card it shows: right, the next review is further off; wrong, the topic is back to \
+             learn. Don't write the question, options or answer in your message, and make the call in this turn. {GROUNDED}"
+        ),
+        review: true,
     }
 }
 
@@ -531,10 +653,11 @@ pub async fn probe_state(db: &SqlitePool, set_id: &str) -> AppResult<ProbeState>
     if set.kind != "probe" {
         return Err(AppError::NotFound(format!("level check {set_id}")));
     }
-    let rows: Vec<(String, String, String, String, i64, Option<bool>, Option<i64>)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, String, i64, Option<bool>, Option<i64>, Option<i64>)> = sqlx::query_as(
         "SELECT q.id, q.question, q.options, COALESCE(q.topic, ''), COALESCE(q.difficulty, 2),
            (SELECT a.correct FROM study_attempts a WHERE a.question_id = q.id ORDER BY a.rowid LIMIT 1),
-           (SELECT MIN(a.rowid) FROM study_attempts a WHERE a.question_id = q.id)
+           (SELECT MIN(a.rowid) FROM study_attempts a WHERE a.question_id = q.id),
+           (SELECT a.answered_at FROM study_attempts a WHERE a.question_id = q.id ORDER BY a.rowid LIMIT 1)
          FROM study_questions q WHERE q.set_id = ?1 ORDER BY q.ordinal",
     )
     .bind(set_id)
@@ -542,16 +665,20 @@ pub async fn probe_state(db: &SqlitePool, set_id: &str) -> AppResult<ProbeState>
     .await?;
     let items: Vec<ProbeItem> = rows
         .into_iter()
-        .map(|(id, question, options, topic, difficulty, correct, seq)| ProbeItem {
+        .map(|(id, question, options, topic, difficulty, correct, seq, at)| ProbeItem {
             id,
             question,
             options: serde_json::from_str(&options).unwrap_or_default(),
             topic,
             difficulty,
             first: correct.zip(seq),
+            answered_at: at.unwrap_or(0),
         })
         .collect();
-    Ok(probe_state_of(&set.id, &set.title, &items))
+    // A level check keeps the model's prerequisite edges in its (otherwise unused) body.
+    let body: Option<String> = sqlx::query_scalar("SELECT body FROM study_sets WHERE id = ?1").bind(set_id).fetch_one(db).await?;
+    let requires = body.and_then(|b| serde_json::from_str(&b).ok()).unwrap_or_default();
+    Ok(probe_state_of(&set.id, &set.title, &items, &requires, now_ts()))
 }
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -635,6 +762,21 @@ pub struct StudyOverview {
     pub sets: Vec<StudySet>,
     /// Each indexed source and whether it has been studied (see `coverage`).
     pub sources: Vec<SourceCoverage>,
+    /// Level checks with known topics due for a spaced review, most overdue first,
+    /// each with the review turn to send to its chat (its `teach`, which puts a due review first).
+    pub reviews: Vec<TopicReview>,
+    /// When the next topic not yet due comes due.
+    pub next_review_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicReview {
+    pub set_id: String,
+    pub chat_id: Option<String>,
+    /// Every topic of the check now due.
+    pub topics: Vec<String>,
+    pub step: TeachStep,
 }
 
 /// How far one source has been studied. A source counts as studied once a
@@ -728,6 +870,19 @@ pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverv
     .bind(project_id)
     .fetch_one(db)
     .await?;
+    let (mut reviews, mut next_review_at) = (Vec::new(), None::<i64>);
+    for set in sets.iter().filter(|s| s.kind == "probe") {
+        let st = probe_state(db, &set.id).await?;
+        let later = st.topics.iter().filter(|t| !t.due).filter_map(|t| t.review_at).min();
+        next_review_at = next_review_at.into_iter().chain(later).min();
+        if let Some(step) = st.teach.filter(|t| t.review) {
+            let topics = st.topics.iter().filter(|t| t.due).map(|t| t.name.clone()).collect();
+            let since = st.topics.iter().filter_map(|t| t.review_at.filter(|_| t.due)).min();
+            reviews.push((since, TopicReview { set_id: set.id.clone(), chat_id: set.chat_id.clone(), topics, step }));
+        }
+    }
+    reviews.sort_by_key(|r| r.0);
+    let reviews = reviews.into_iter().map(|r| r.1).collect();
     Ok(StudyOverview {
         project_id: project_id.to_string(),
         indexed: crate::knowledge::has_index(db, project_id).await,
@@ -736,6 +891,8 @@ pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverv
         next_due_at,
         sets,
         sources: coverage(db, project_id).await?,
+        reviews,
+        next_review_at,
     })
 }
 
@@ -989,6 +1146,7 @@ pub async fn create_probe(
     chat_id: Option<&str>,
     title: &str,
     questions: &[NewQuestion],
+    requires: Option<&serde_json::Value>,
 ) -> AppResult<StudySetDetail> {
     if let Some(q) = questions.iter().find(|q| {
         q.topic.as_deref().map(str::trim).unwrap_or("").is_empty() || !matches!(q.difficulty, Some(1..=3))
@@ -999,7 +1157,11 @@ pub async fn create_probe(
         )));
     }
     let title = if title.trim().is_empty() { "Level check" } else { title };
-    insert_quiz(db, project_id, chat_id, "probe", title, questions).await
+    let made = insert_quiz(db, project_id, chat_id, "probe", title, questions).await?;
+    if let Some(r) = requires.filter(|r| r.is_object()) {
+        sqlx::query("UPDATE study_sets SET body = ?1 WHERE id = ?2").bind(r.to_string()).bind(&made.set.id).execute(db).await?;
+    }
+    Ok(made)
 }
 
 /// A Teach next check question, added to its level check under the topic it
@@ -1821,7 +1983,7 @@ mod tests {
     }
 
     fn item(id: &str, topic: &str, difficulty: i64) -> ProbeItem {
-        ProbeItem { id: id.into(), question: id.into(), options: vec!["a".into(), "b".into()], topic: topic.into(), difficulty, first: None }
+        ProbeItem { id: id.into(), question: id.into(), options: vec!["a".into(), "b".into()], topic: topic.into(), difficulty, first: None, answered_at: 0 }
     }
 
     /// Answer the question `next` points at, as the nth answer given.
@@ -1836,7 +1998,7 @@ mod tests {
             item("b1", "BJT", 1), item("b2", "BJT", 2), item("b3", "BJT", 3),
             item("c1", "MOSFET", 1), item("c2", "MOSFET", 2), item("c3", "MOSFET", 3),
         ];
-        let next = |items: &[ProbeItem]| probe_state_of("s", "L", items).next.map(|q| q.id);
+        let next = |items: &[ProbeItem]| probe_state_of("s", "L", items, &serde_json::Value::Null, 0).next.map(|q| q.id);
         assert_eq!(next(&items).as_deref(), Some("a2"), "it starts in the middle of the first topic");
         answer(&mut items, "a2", true, 1);
         assert_eq!(next(&items).as_deref(), Some("a3"), "right: a level up");
@@ -1848,7 +2010,7 @@ mod tests {
         assert_eq!(next(&items).as_deref(), Some("c2"), "right below a wrong: the edge is found");
         answer(&mut items, "c2", false, 5);
         answer(&mut items, "c1", false, 6);
-        let st = probe_state_of("s", "L", &items);
+        let st = probe_state_of("s", "L", &items, &serde_json::Value::Null, 0);
         assert!(st.done && st.next.is_none());
         assert_eq!(st.asked, 6, "six of nine questions locate three edges");
         let status: Vec<_> = st.topics.iter().map(|t| (t.name.as_str(), t.status)).collect();
@@ -1863,10 +2025,10 @@ mod tests {
         // Teach next's check question: wrong keeps BJT to learn; right makes it known and Teach next moves on.
         let mut items = [items, vec![item("k1", "BJT", CHECK_DIFFICULTY), item("k2", "BJT", CHECK_DIFFICULTY)]].concat();
         answer(&mut items, "k1", false, 7);
-        let st = probe_state_of("s", "L", &items);
+        let st = probe_state_of("s", "L", &items, &serde_json::Value::Null, 0);
         assert_eq!((st.topics[1].status, st.asked, st.teach.unwrap().topic.as_str()), ("edge", 6, "BJT"), "a check is never asked by the level check");
         answer(&mut items, "k2", true, 8);
-        let st = probe_state_of("s", "L", &items);
+        let st = probe_state_of("s", "L", &items, &serde_json::Value::Null, 0);
         assert_eq!(st.topics[1].status, "known");
         assert_eq!(st.teach.unwrap().topic, "MOSFET", "Teach next moves on");
         assert!(st.curriculum.contains("2. BJT<br/><i>known</i>") && st.curriculum.contains("to learn · next"), "{}", st.curriculum);
@@ -1876,15 +2038,71 @@ mod tests {
     fn the_curriculum_marks_each_topic_and_the_next_one() {
         let mut items = vec![item("a2", "Doping", 2), item("b2", "Say \"hi\" <now>", 2)];
         answer(&mut items, "a2", true, 1);
-        let st = probe_state_of("s", "L", &items);
+        let st = probe_state_of("s", "L", &items, &serde_json::Value::Null, 0);
         assert!(!st.done && st.teach.is_none(), "nothing to teach while every checked topic is known");
         assert!(st.curriculum.starts_with("flowchart TD\n"));
         assert!(st.curriculum.contains("t0[\"1. Doping<br/><i>known</i>\"]:::known"), "{}", st.curriculum);
         assert!(st.curriculum.contains("t0 --> t1"));
         assert!(st.curriculum.contains("Say #quot;hi#quot; #lt;now#gt;"), "labels are escaped: {}", st.curriculum);
         answer(&mut items, "b2", false, 2);
-        let st = probe_state_of("s", "L", &items);
+        let st = probe_state_of("s", "L", &items, &serde_json::Value::Null, 0);
         assert!(st.curriculum.contains("to learn · next</i>\"]:::unknown"), "{}", st.curriculum);
+    }
+
+    #[test]
+    fn prerequisites_are_a_dag_of_known_topics() {
+        let names = ["A", "B", "C", "D"];
+        let req = serde_json::json!({ "B": ["A", "nope", "B"], "C": ["b"], "A": ["C"], "D": "A" });
+        // In teaching order: A needs C, B needs A, so C needing B would close a cycle and is dropped.
+        assert_eq!(prerequisite_dag(&names, &req), vec![vec![2], vec![0], vec![], vec![]]);
+        assert_eq!(prerequisite_dag(&names, &serde_json::Value::Null), vec![Vec::<usize>::new(); 4]);
+    }
+
+    /// Teach next takes the first topic not known whose prerequisites are all
+    /// known, and the curriculum draws the edges rather than a chain.
+    #[test]
+    fn teach_next_waits_for_a_topics_prerequisites() {
+        let mut items = vec![item("a2", "Doping", 2), item("b2", "MOSFET", 2), item("c2", "Diode", 2)];
+        answer(&mut items, "a2", true, 1);
+        answer(&mut items, "b2", false, 2);
+        answer(&mut items, "c2", false, 3);
+        let req = serde_json::json!({ "MOSFET": ["Diode"], "Diode": ["Doping"] });
+        let st = probe_state_of("s", "L", &items, &req, 0);
+        assert_eq!(st.topics[1].requires, ["Diode"]);
+        assert_eq!(st.teach.unwrap().topic, "Diode", "MOSFET needs Diode, which isn't known yet");
+        assert!(st.curriculum.contains("t2 --> t1") && st.curriculum.contains("t0 --> t2"), "{}", st.curriculum);
+        assert!(!st.curriculum.contains("t0 --> t1"), "no chain in the model's order: {}", st.curriculum);
+    }
+
+    /// A known topic comes back for review on the cards' intervals, counted
+    /// from when it was last shown known; a due review comes before new topics.
+    #[test]
+    fn a_known_topic_comes_due_for_review() {
+        let t0 = 1_000 * DAY_MS;
+        let mut items = vec![item("a2", "Doping", 2), item("b2", "BJT", 2), item("k1", "Doping", CHECK_DIFFICULTY), item("k2", "Doping", CHECK_DIFFICULTY)];
+        answer(&mut items, "a2", true, 1);
+        answer(&mut items, "b2", false, 2);
+        items[0].answered_at = t0;
+        let null = serde_json::Value::Null;
+        let st = probe_state_of("s", "L", &items, &null, t0 + DAY_MS - 1);
+        assert_eq!((st.topics[0].review_at, st.topics[0].due), (Some(t0 + DAY_MS), false), "first review a day on");
+        assert_eq!(st.topics[1].review_at, None, "only a known topic is reviewed");
+        let teach = st.teach.unwrap();
+        assert_eq!((teach.topic.as_str(), teach.review), ("BJT", false));
+        let st = probe_state_of("s", "L", &items, &null, t0 + DAY_MS);
+        assert!(st.topics[0].due && st.curriculum.contains("known · review due"));
+        let teach = st.teach.unwrap();
+        assert_eq!((teach.topic.as_str(), teach.text.as_str(), teach.review), ("Doping", "Review Doping.", true), "a due review first");
+        assert!(teach.instructions.contains("`check_for: \"s\"`"));
+        // Right on review: six days on from that answer. Wrong: back to partly known, no review.
+        answer(&mut items, "k1", true, 3);
+        items[2].answered_at = t0 + 2 * DAY_MS;
+        let st = probe_state_of("s", "L", &items, &null, t0 + 3 * DAY_MS);
+        assert_eq!((st.topics[0].review_at, st.topics[0].due), (Some(t0 + 8 * DAY_MS), false));
+        answer(&mut items, "k2", false, 4);
+        let st = probe_state_of("s", "L", &items, &null, t0 + 9 * DAY_MS);
+        assert_eq!((st.topics[0].status, st.topics[0].review_at), ("edge", None));
+        assert_eq!(st.teach.unwrap().topic, "Doping");
     }
 
     #[tokio::test]
@@ -1900,8 +2118,8 @@ mod tests {
             difficulty: Some(d),
         };
         let bad = NewQuestion { topic: None, ..q("x", 1) };
-        assert!(create_probe(&db, "p", None, "", &[q("A", 2), bad]).await.is_err(), "every question needs a topic");
-        let probe = create_probe(&db, "p", None, "", &[q("A", 1), q("A", 2), q("A", 3)]).await.unwrap();
+        assert!(create_probe(&db, "p", None, "", &[q("A", 2), bad], None).await.is_err(), "every question needs a topic");
+        let probe = create_probe(&db, "p", None, "", &[q("A", 1), q("A", 2), q("A", 3)], None).await.unwrap();
         assert_eq!((probe.set.kind.as_str(), probe.set.title.as_str()), ("probe", "Level check"));
         let st = probe_state(&db, &probe.set.id).await.unwrap();
         let first = st.next.unwrap();
@@ -1953,7 +2171,7 @@ mod tests {
             question: "Q".into(), options: vec!["a".into(), "b".into(), "c".into()], answer_index: 1,
             explanation: None, source: None, topic: Some(topic.into()), difficulty: Some(difficulty),
         };
-        let probe = create_probe(&db, "p", None, "", &[q("A", 2)]).await.unwrap();
+        let probe = create_probe(&db, "p", None, "", &[q("A", 2)], None).await.unwrap();
         let check = add_check(&db, "p", &probe.set.id, &q("A", 2)).await.unwrap();
         let result = |id: &str| serde_json::json!([{ "type": "text", "text": serde_json::json!({ "set_id": probe.set.id, "kind": "quiz", "questions": [{ "id": id }] }).to_string() }]).to_string();
         say("u1", "user", "[]".into(), 10).await;

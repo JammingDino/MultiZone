@@ -677,10 +677,14 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
               type="button"
               disabled={!chatId}
               onClick={teach}
-              title="Teach this topic from the sources, ending with a check question"
+              title={
+                probe.teach.review
+                  ? "A spaced review: a short recap from the sources and a fresh check question"
+                  : "Teach this topic from the sources, ending with a check question"
+              }
               className="self-start rounded bg-[var(--color-accent)] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
             >
-              Teach next: {probe.teach.topic}
+              {probe.teach.review ? "Review" : "Teach next"}: {probe.teach.topic}
             </button>
           ) : (
             <div className="text-[11px] text-[var(--color-text-muted)]">Every topic checked is known.</div>

@@ -23,3 +23,35 @@ export function pruneChatMaps(state: object, deleted: Set<string>): Record<strin
   }
   return changed;
 }
+
+type Queued = { chatId: string; zoneId: string | null; tool: string; arguments: string; diff: unknown };
+type Held = { index: number; name: string; arguments: string; diff: unknown; zoneId?: string };
+
+/** The `index` of a card taken from the queue rather than from a stream event. */
+export const FROM_QUEUE = -1;
+
+/**
+ * An approval asked before this window loaded never reached it as a stream
+ * event, so its chat had no card, only the top bar's line about it (a phone
+ * woken to a waiting call, a reload). This keeps the store in step with the
+ * approvals queue: a card for every queued call the chat doesn't hold, and
+ * those queue cards dropped once the queue no longer has them (answered
+ * elsewhere, expired). Cards from stream events are left to their events. The
+ * queue's primary has a null zoneId where the store's has none. Answering needs
+ * only the chat and zone. Returns null when nothing changes.
+ */
+export function adoptQueuedApprovals<T extends Held>(byChat: Record<string, T[]>, queue: Queued[]): Record<string, T[]> | null {
+  const queued = (chatId: string, zoneId?: string) => queue.some((a) => a.chatId === chatId && (a.zoneId ?? undefined) === zoneId);
+  let next: Record<string, T[]> | null = null;
+  for (const [chatId, list] of Object.entries(byChat)) {
+    const kept = list.filter((p) => p.index !== FROM_QUEUE || queued(chatId, p.zoneId));
+    if (kept.length !== list.length) (next ??= { ...byChat })[chatId] = kept;
+  }
+  for (const a of queue) {
+    const zoneId = a.zoneId ?? undefined;
+    if ((next ?? byChat)[a.chatId]?.some((p) => p.zoneId === zoneId)) continue;
+    next ??= { ...byChat };
+    next[a.chatId] = [...(next[a.chatId] ?? []), { index: FROM_QUEUE, name: a.tool, arguments: a.arguments, diff: a.diff, zoneId } as T];
+  }
+  return next;
+}
