@@ -1890,7 +1890,7 @@ export interface ResearchRun {
   sources: { n: number; url: string; title: string }[];
   subQuestions: string[];
   notes: { text: string; sources: number[] }[];
-  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | null;
+  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | null;
   answerMessageId: string | null;
   createdAt: number;
   updatedAt: number;

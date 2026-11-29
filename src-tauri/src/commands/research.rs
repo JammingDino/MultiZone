@@ -23,7 +23,8 @@ pub async fn start_research(
     fetches: Option<i64>,
     #[allow(unused_variables)] send: Option<bool>,
 ) -> AppResult<ResearchRun> {
-    let run = research::start(&state.db, &chat_id, &question, searches, fetches).await?;
+    let live = state.active_streams.read().await.contains_key(&chat_id);
+    let run = research::start(&state.db, &chat_id, &question, searches, fetches, live).await?;
     announce(&app, &run);
     Ok(run)
 }
@@ -37,7 +38,9 @@ pub async fn list_research(state: State<'_, AppState>, chat_id: String) -> AppRe
 /// Stop a run: a queued one never starts, a running one answers next step.
 #[tauri::command]
 pub async fn stop_research(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<ResearchRun> {
-    let run = research::stop(&state.db, &id).await?;
+    let chat_id = research::get(&state.db, &id).await?.chat_id;
+    let live = state.active_streams.read().await.contains_key(&chat_id);
+    let run = research::stop(&state.db, &id, live).await?;
     announce(&app, &run);
     Ok(run)
 }

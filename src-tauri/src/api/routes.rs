@@ -2165,7 +2165,9 @@ pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) ->
 }
 
 pub async fn stop_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    let run = crate::research::stop(&st.db, &id).await?;
+    let chat_id = crate::research::get(&st.db, &id).await?.chat_id;
+    let live = st.active_streams.read().await.contains_key(&chat_id);
+    let run = crate::research::stop(&st.db, &id, live).await?;
     crate::commands::research::announce(&st.app, &run);
     Ok(Json(run).into_response())
 }

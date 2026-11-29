@@ -204,6 +204,7 @@ pub async fn start(
     question: &str,
     max_searches: Option<i64>,
     max_fetches: Option<i64>,
+    turn_live: bool,
 ) -> AppResult<ResearchRun> {
     let question = question.trim();
     if question.is_empty() {
@@ -220,7 +221,10 @@ pub async fn start(
         return Err(AppError::Invalid("a study project answers from its own sources, so it cannot research the web".into()));
     }
     if running(db, chat_id).await.is_some() {
-        return Err(AppError::Invalid("this chat is already researching; wait for it to answer or stop it".into()));
+        if turn_live {
+            return Err(AppError::Invalid("this chat is already researching; wait for it to answer or stop it".into()));
+        }
+        close_interrupted(db, chat_id, "").await;
     }
     let (ds, df, _) = defaults_from(&app_settings(db).await);
     let budget = |v: Option<i64>, d: i64, what: &str| -> AppResult<i64> {
@@ -256,6 +260,7 @@ pub async fn start(
 
 /// The turn about to run takes the chat's armed run, if it has one.
 pub async fn begin(db: &SqlitePool, chat_id: &str, turn_id: &str) -> Option<ResearchRun> {
+    close_interrupted(db, chat_id, turn_id).await;
     let id: Option<String> = sqlx::query_scalar(
         "UPDATE research_runs SET status = 'running', turn_id = ?2, updated_at = ?3
          WHERE id = (SELECT id FROM research_runs WHERE chat_id = ?1 AND status = 'queued' ORDER BY created_at DESC LIMIT 1)
@@ -269,6 +274,23 @@ pub async fn begin(db: &SqlitePool, chat_id: &str, turn_id: &str) -> Option<Rese
     .ok()
     .flatten();
     get(db, &id?).await.ok()
+}
+
+/// Close a run still marked running by a turn other than `turn_id` that is no
+/// longer going: the app quit or crashed mid-research. Left open, it kept the
+/// chat "researching" for good and turned its next plain message into a
+/// research turn on the old budget. Only one turn runs per chat, so a new turn
+/// (or a chat with none running) means any such run is over.
+async fn close_interrupted(db: &SqlitePool, chat_id: &str, turn_id: &str) {
+    let _ = sqlx::query(
+        "UPDATE research_runs SET status = 'stopped', stop_reason = COALESCE(stop_reason, 'interrupted'), updated_at = ?3
+         WHERE chat_id = ?1 AND status = 'running' AND turn_id IS NOT ?2",
+    )
+    .bind(chat_id)
+    .bind(turn_id)
+    .bind(now_ts())
+    .execute(db)
+    .await;
 }
 
 /// A turn ended without answering (stopped, failed): its run ends with it.
@@ -288,7 +310,9 @@ pub async fn end_turn(db: &SqlitePool, turn_id: &str) -> Option<ResearchRun> {
 
 /// The user (or an agent) stops a run. A queued one never starts; a running
 /// one has its budget closed, so the turn's next step writes the answer.
-pub async fn stop(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
+/// `turn_live`: whether the run's chat has a turn going; without one a running
+/// run is left over from a quit, and stopping it closes it.
+pub async fn stop(db: &SqlitePool, id: &str, turn_live: bool) -> AppResult<ResearchRun> {
     let run = get(db, id).await?;
     match run.status.as_str() {
         "queued" => {
@@ -298,7 +322,8 @@ pub async fn stop(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
                 .execute(db)
                 .await?;
         }
-        "running" => set_stop(db, id, "budget").await?,
+        "running" if turn_live => set_stop(db, id, "budget").await?,
+        "running" => close_interrupted(db, &run.chat_id, "").await,
         _ => {}
     }
     get(db, id).await
@@ -696,17 +721,16 @@ mod tests {
     #[tokio::test]
     async fn a_run_is_armed_taken_by_the_next_turn_and_closed_by_its_answer() {
         let db = pool().await;
-        assert!(start(&db, "c1", "  ", None, None).await.is_err());
-        assert!(start(&db, "c1", "q", Some(0), None).await.is_err());
-        let first = start(&db, "c1", "old question", None, None).await.unwrap();
-        let run = start(&db, "c1", "Why is the sky blue?", Some(3), Some(2)).await.unwrap();
+        assert!(start(&db, "c1", "  ", None, None, false).await.is_err());
+        assert!(start(&db, "c1", "q", Some(0), None, false).await.is_err());
+        let first = start(&db, "c1", "old question", None, None, false).await.unwrap();
+        let run = start(&db, "c1", "Why is the sky blue?", Some(3), Some(2), false).await.unwrap();
         assert_eq!(get(&db, &first.id).await.unwrap().stop_reason.as_deref(), Some("replaced"));
         assert_eq!((run.status.as_str(), run.max_searches, run.max_fetches), ("queued", 3, 2));
 
         let taken = begin(&db, "c1", "t1").await.unwrap();
         assert_eq!((taken.id.as_str(), taken.status.as_str()), (run.id.as_str(), "running"));
-        assert!(begin(&db, "c1", "t2").await.is_none(), "a later turn has nothing to take");
-        assert!(start(&db, "c1", "another", None, None).await.is_err(), "one run at a time");
+        assert!(start(&db, "c1", "another", None, None, true).await.is_err(), "one run at a time");
 
         // Notes and the plan cost nothing.
         let (out, r) = handle(&db, "c1", "research_note", &json!({ "sub_questions": ["a", "b"] })).await.unwrap();
@@ -717,12 +741,35 @@ mod tests {
         assert!(after_step(&db, "c1").await.is_none());
 
         // A stop request closes the budget: the next step answers.
-        stop(&db, &run.id).await.unwrap();
+        stop(&db, &run.id, true).await.unwrap();
         assert!(after_step(&db, "c1").await.unwrap().contains("spent"));
         let (list, done) = answer(&db, "c1", "m1").await.unwrap();
         assert!(list.contains("No pages were read"));
         assert_eq!((done.status.as_str(), done.stop_reason.as_deref(), done.answer_message_id.as_deref()), ("done", Some("budget"), Some("m1")));
         assert!(end_turn(&db, "t1").await.is_none(), "an answered run is not stopped again");
+    }
+
+    #[tokio::test]
+    async fn a_run_left_running_by_a_quit_is_closed_not_carried_on() {
+        let db = pool().await;
+        start(&db, "c1", "q", None, None, false).await.unwrap();
+        let run = begin(&db, "c1", "t1").await.unwrap();
+        // The app quit mid-turn: no end_turn. Stopping it with no turn going closes it.
+        let stopped = stop(&db, &run.id, false).await.unwrap();
+        assert_eq!((stopped.status.as_str(), stopped.stop_reason.as_deref()), ("stopped", Some("interrupted")));
+
+        // Or a new question with no turn going replaces it.
+        start(&db, "c1", "q2", None, None, false).await.unwrap();
+        begin(&db, "c1", "t2").await.unwrap();
+        let again = start(&db, "c1", "q3", None, None, false).await.unwrap();
+        assert_eq!(again.status, "queued");
+        assert!(running(&db, "c1").await.is_none());
+
+        let next = begin(&db, "c1", "t3").await.unwrap();
+        assert_eq!(next.id, again.id);
+        // t3 dies with the app too; t4, a plain message, takes nothing and closes it.
+        assert!(begin(&db, "c1", "t4").await.is_none());
+        assert!(running(&db, "c1").await.is_none(), "t3's run does not follow into t4");
     }
 
     /// A local site: `/p/<name>` is a page titled <name> with a long body.
@@ -745,7 +792,7 @@ mod tests {
     async fn pages_are_read_once_numbered_in_order_capped_and_charged() {
         let db = pool().await;
         let base = site().await;
-        let run = start(&db, "c1", "Why is the sky blue?", Some(4), Some(3)).await.unwrap();
+        let run = start(&db, "c1", "Why is the sky blue?", Some(4), Some(3), false).await.unwrap();
         begin(&db, "c1", "t1").await.unwrap();
 
         let (out, r) = handle(&db, "c1", "smart_fetch", &json!({ "urls": [format!("{base}/p/alpha"), format!("{base}/p/beta")] })).await.unwrap();
@@ -780,7 +827,7 @@ mod tests {
     #[tokio::test]
     async fn a_turn_that_ends_without_answering_stops_its_run() {
         let db = pool().await;
-        start(&db, "c1", "q", None, None).await.unwrap();
+        start(&db, "c1", "q", None, None, false).await.unwrap();
         begin(&db, "c1", "t1").await.unwrap();
         let r = end_turn(&db, "t1").await.unwrap();
         assert_eq!((r.status.as_str(), r.stop_reason.as_deref()), ("stopped", Some("ended")));
