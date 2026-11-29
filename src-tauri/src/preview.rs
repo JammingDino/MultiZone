@@ -173,7 +173,9 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, "x").unwrap();
         }
-        let page = format!("mzfile://localhost{}", root.join("site/report.html").display());
+        // As `previewUrl` builds it: forward slashes, no `\\?\` from canonicalize.
+        let page_path = root.join("site/report.html").to_string_lossy().replace('\\', "/");
+        let page = format!("mzfile://localhost/{}", page_path.trim_start_matches("//?/").trim_start_matches('/'));
         assert!(allowed(&page, &root.join("site/chart.png")));
         assert!(allowed(&format!("{page}?v=3"), &root.join("site/assets/app.js")));
         assert!(!allowed(&page, &root.join("secret.txt")), "outside the page's folder");
