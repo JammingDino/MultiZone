@@ -144,7 +144,7 @@ export interface ScheduledRun {
   lastRunAt: number | null;
   lastChatId: string | null;
   lastError: string | null;
-  /** Not an error: the run works, but not as set up (its zone was deleted). Cleared on edit. */
+  /** Not an error: a firing skipped because the last was still going (until the next firing), or a deleted zone (until edited). */
   notice: string | null;
   createdByChatId: string | null;
   createdAt: number;

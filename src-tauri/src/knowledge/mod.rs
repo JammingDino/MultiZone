@@ -147,14 +147,19 @@ fn is_indexable(path: &Path) -> bool {
 }
 
 /// Read a file's text. PDFs go through `pdf-extract`; everything else is read as
-/// UTF-8 (binary / non-UTF-8 files return None and are skipped).
+/// UTF-8, or as Latin-1 when it isn't (an older text file, a Windows export), so
+/// its accented words are still found. A NUL byte means binary, whatever the
+/// name says: None, and the file is skipped.
 fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if ext == "pdf" {
         return pdf_extract::extract_text(path).ok().filter(|s| !s.trim().is_empty());
     }
     let bytes = std::fs::read(path).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let text = String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect());
     if text.trim().is_empty() {
         None
     } else {
@@ -445,135 +450,152 @@ pub async fn index_project(
         return Err(AppError::Provider(format!("project directory not found: {dir}")));
     }
     let (client, model) = embedding_target(db, http, &project).await?;
-
-    // Existing index: path -> (document id, content hash).
-    let existing: HashMap<String, (String, String)> = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT path, id, hash FROM kb_documents WHERE project_id = ?1",
-    )
-    .bind(project_id)
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .map(|(path, id, hash)| (path, (id, hash)))
-    .collect();
-
     let files = collect_files(&root);
-    let mut summary = IndexSummary::default();
-    let mut seen_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut dimensions: Option<usize> = project.kb_dimensions.map(|d| d as usize);
+    let mut stored_dims: Option<usize> = project.kb_dimensions.map(|d| d as usize);
 
-    for abs in files {
-        let rel = abs
-            .strip_prefix(&root)
-            .unwrap_or(&abs)
-            .to_string_lossy()
-            .replace('\\', "/");
-        seen_paths.insert(rel.clone());
+    // Run twice at most: a second time from empty when the model turns out to
+    // answer in another vector space than the index holds.
+    'run: loop {
+        // Existing index: path -> (document id, content hash).
+        let existing: HashMap<String, (String, String)> = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT path, id, hash FROM kb_documents WHERE project_id = ?1",
+        )
+        .bind(project_id)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|(path, id, hash)| (path, (id, hash)))
+        .collect();
 
-        let text = match read_document_text(&abs) {
-            Some(t) => t,
-            None => continue, // unreadable / empty / non-UTF-8 — silently skip
-        };
-        let hash = content_hash(&text);
+        let mut summary = IndexSummary::default();
+        let mut seen_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut dimensions = stored_dims;
 
-        // Unchanged since last index → leave its chunks in place.
-        if let Some((_, prev_hash)) = existing.get(&rel) {
-            if prev_hash == &hash {
-                summary.unchanged += 1;
+        for abs in &files {
+            let abs = abs.clone();
+            let rel = abs
+                .strip_prefix(&root)
+                .unwrap_or(&abs)
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            // Seen only once it reads as text: a file emptied, made binary or gone
+            // since the walk is pruned rather than left searchable as it was.
+            let text = match read_document_text(&abs) {
+                Some(t) => t,
+                None => continue,
+            };
+            seen_paths.insert(rel.clone());
+            let hash = content_hash(&text);
+
+            // Unchanged since last index → leave its chunks in place.
+            if let Some((_, prev_hash)) = existing.get(&rel) {
+                if prev_hash == &hash {
+                    summary.unchanged += 1;
+                    continue;
+                }
+            }
+
+            let chunks = chunk_text(&text);
+            if chunks.is_empty() {
                 continue;
             }
-        }
 
-        let chunks = chunk_text(&text);
-        if chunks.is_empty() {
-            continue;
-        }
+            let doc_id = existing
+                .get(&rel)
+                .map(|(id, _)| id.clone())
+                .unwrap_or_else(new_id);
+            let title = abs
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            let now = now_ts();
 
-        let doc_id = existing
-            .get(&rel)
-            .map(|(id, _)| id.clone())
-            .unwrap_or_else(new_id);
-        let title = abs
-            .file_name()
-            .map(|f| f.to_string_lossy().to_string())
-            .unwrap_or_else(|| rel.clone());
-        let now = now_ts();
-
-        match embed_all(&client, &model, &chunks).await {
-            Ok(vectors) => {
-                if let Some(v) = vectors.first() {
-                    dimensions = Some(v.len());
-                }
-                // Replace this document's chunks atomically.
-                let mut tx = db.begin().await?;
-                sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
-                    .bind(&doc_id)
-                    .execute(&mut *tx)
-                    .await?;
-                sqlx::query(
-                    "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7)
-                     ON CONFLICT(project_id, path) DO UPDATE SET
-                       title = excluded.title, hash = excluded.hash,
-                       chunk_count = excluded.chunk_count, status = 'indexed',
-                       error = NULL, indexed_at = excluded.indexed_at",
-                )
-                .bind(&doc_id)
-                .bind(project_id)
-                .bind(&rel)
-                .bind(&title)
-                .bind(&hash)
-                .bind(chunks.len() as i64)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-                for (ordinal, (chunk, vector)) in chunks.iter().zip(vectors.iter()).enumerate() {
+            match embed_all(&client, &model, &chunks).await {
+                Ok(vectors) => {
+                    if let Some(v) = vectors.first() {
+                        if stored_dims.is_some_and(|d| d != v.len()) {
+                            // Same model name, another vector space (a local server
+                            // swapped the model behind it): the old vectors can never
+                            // match a query again, so start over from empty.
+                            tracing::info!("{project_id}: embeddings are now {} wide, the index {}; re-indexing all", v.len(), stored_dims.unwrap_or(0));
+                            sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1").bind(project_id).execute(db).await?;
+                            stored_dims = None;
+                            continue 'run;
+                        }
+                        dimensions = Some(v.len());
+                    }
+                    // Replace this document's chunks atomically.
+                    let mut tx = db.begin().await?;
+                    sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
+                        .bind(&doc_id)
+                        .execute(&mut *tx)
+                        .await?;
                     sqlx::query(
-                        "INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7)
+                         ON CONFLICT(project_id, path) DO UPDATE SET
+                           title = excluded.title, hash = excluded.hash,
+                           chunk_count = excluded.chunk_count, status = 'indexed',
+                           error = NULL, indexed_at = excluded.indexed_at",
                     )
-                    .bind(new_id())
-                    .bind(project_id)
                     .bind(&doc_id)
-                    .bind(ordinal as i64)
-                    .bind(chunk)
-                    .bind(vec_to_blob(vector))
+                    .bind(project_id)
+                    .bind(&rel)
+                    .bind(&title)
+                    .bind(&hash)
+                    .bind(chunks.len() as i64)
                     .bind(now)
                     .execute(&mut *tx)
                     .await?;
+                    for (ordinal, (chunk, vector)) in chunks.iter().zip(vectors.iter()).enumerate() {
+                        sqlx::query(
+                            "INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        )
+                        .bind(new_id())
+                        .bind(project_id)
+                        .bind(&doc_id)
+                        .bind(ordinal as i64)
+                        .bind(chunk)
+                        .bind(vec_to_blob(vector))
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                    tx.commit().await?;
+                    summary.indexed += 1;
+                    summary.total_chunks += chunks.len();
                 }
-                tx.commit().await?;
-                summary.indexed += 1;
-                summary.total_chunks += chunks.len();
-            }
-            Err(e) => {
-                summary.failed += 1;
-                summary.errors.push(format!("{rel}: {e}"));
+                Err(e) => {
+                    summary.failed += 1;
+                    summary.errors.push(format!("{rel}: {e}"));
+                }
             }
         }
-    }
 
-    // Prune documents whose files are gone (chunks cascade-delete).
-    for (path, (id, _)) in &existing {
-        if !seen_paths.contains(path) {
-            sqlx::query("DELETE FROM kb_documents WHERE id = ?1")
-                .bind(id)
-                .execute(db)
-                .await?;
-            summary.removed += 1;
+        // Prune documents whose files are gone (chunks cascade-delete).
+        for (path, (id, _)) in &existing {
+            if !seen_paths.contains(path) {
+                sqlx::query("DELETE FROM kb_documents WHERE id = ?1")
+                    .bind(id)
+                    .execute(db)
+                    .await?;
+                summary.removed += 1;
+            }
         }
+
+        summary.dimensions = dimensions;
+        let now = now_ts();
+        sqlx::query("UPDATE projects SET kb_dimensions = ?1, kb_indexed_at = ?2 WHERE id = ?3")
+            .bind(dimensions.map(|d| d as i64))
+            .bind(now)
+            .bind(project_id)
+            .execute(db)
+            .await?;
+
+        return Ok(summary);
     }
-
-    summary.dimensions = dimensions;
-    let now = now_ts();
-    sqlx::query("UPDATE projects SET kb_dimensions = ?1, kb_indexed_at = ?2 WHERE id = ?3")
-        .bind(dimensions.map(|d| d as i64))
-        .bind(now)
-        .bind(project_id)
-        .execute(db)
-        .await?;
-
-    Ok(summary)
 }
 
 /// The top-`k` chunks for `query`: the cosine ranking over embeddings, fused
@@ -596,6 +618,12 @@ pub async fn search(
         .into_iter()
         .next()
         .ok_or_else(|| AppError::Provider("embedding provider returned no vector".into()))?;
+    if let Some(d) = project.kb_dimensions.filter(|d| *d as usize != query_vec.len()) {
+        return Err(AppError::Provider(format!(
+            "the embedding model now returns {}-dimensional vectors but this index holds {d}; re-index the knowledge base",
+            query_vec.len()
+        )));
+    }
 
     let rows = sqlx::query_as::<_, (i64, String, String, i64, String, Vec<u8>)>(
         "SELECT c.rowid, d.path, d.title, c.ordinal, c.text, c.embedding
@@ -737,5 +765,80 @@ mod fusion_tests {
         assert_eq!(hits("what about zeolite-7?").await, 1);
         sqlx::query("DELETE FROM projects WHERE id = 'p'").execute(&db).await.unwrap();
         assert_eq!(hits("zeolite-7").await, 0, "a cascade delete takes the keyword entry with it");
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// An embeddings endpoint whose vector width can change mid-test, as a
+    /// local server swapping the model behind one name does.
+    async fn embedder(width: Arc<AtomicUsize>) -> String {
+        let app = axum::Router::new().route(
+            "/embeddings",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let w = width.load(Ordering::SeqCst);
+                async move {
+                    let n = body["input"].as_array().map_or(1, |a| a.len());
+                    let data: Vec<_> = (0..n).map(|i| serde_json::json!({ "index": i, "embedding": vec![1.0f32; w] })).collect();
+                    axum::Json(serde_json::json!({ "data": data }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    async fn docs(db: &SqlitePool) -> Vec<String> {
+        sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = 'p' ORDER BY path").fetch_all(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_index_reads_latin1_skips_binary_prunes_emptied_files_and_follows_a_model_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let width = Arc::new(AtomicUsize::new(4));
+        let base = embedder(width.clone()).await;
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        let http = reqwest::Client::new();
+        let f = |n: &str| dir.path().join(n);
+        std::fs::write(f("a.md"), "The zeolite catalyst.").unwrap();
+        std::fs::write(f("b.txt"), b"cr\xe8me br\xfbl\xe9e").unwrap();
+        std::fs::write(f("c.md"), b"looks like text\0\x01\x02").unwrap();
+
+        index_project(&db, &http, "p").await.unwrap();
+        assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
+        let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();
+        assert_eq!(latin, "crème brûlée");
+
+        std::fs::write(f("a.md"), "").unwrap();
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.removed, docs(&db).await), (1, vec!["b.txt".to_string()]), "an emptied file leaves the index");
+        let fts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_chunks_fts WHERE kb_chunks_fts MATCH 'zeolite'").fetch_one(&db).await.unwrap();
+        assert_eq!(fts, 0, "and its keyword entry with it");
+
+        // The model behind the name now answers 8 wide: everything is re-embedded, not just what changed.
+        width.store(8, Ordering::SeqCst);
+        std::fs::write(f("d.md"), "Delta.").unwrap();
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.indexed, s.dimensions), (2, Some(8)));
+        let widths: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT length(embedding) / 4 FROM kb_chunks").fetch_all(&db).await.unwrap();
+        assert_eq!(widths, [8]);
+
+        // A query in another space is refused with a reason, not ranked at zero.
+        width.store(16, Ordering::SeqCst);
+        let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
+        assert!(e.contains("re-index"), "{e}");
     }
 }

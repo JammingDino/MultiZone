@@ -13,7 +13,7 @@ use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use notify::RecommendedWatcher;
 use serde_json::json;
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -39,8 +39,9 @@ pub struct Watcher {
     debouncer: Mutex<Option<Debouncer<RecommendedWatcher>>>,
     /// Canonicalised watch root → scope (project id / GLOBAL_KB_ID).
     roots: Arc<Mutex<Vec<(PathBuf, String)>>>,
-    /// Scopes with a re-index in flight, so overlapping bursts don't stack.
-    indexing: Arc<Mutex<HashSet<String>>>,
+    /// Scopes with a re-index in flight, so overlapping bursts don't stack, and
+    /// whether a change came in during it (another pass is then due).
+    indexing: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 static WATCHER: OnceLock<Watcher> = OnceLock::new();
@@ -52,7 +53,7 @@ pub fn init(db: SqlitePool, http: reqwest::Client, app: AppHandle) {
         app,
         debouncer: Mutex::new(None),
         roots: Arc::new(Mutex::new(Vec::new())),
-        indexing: Arc::new(Mutex::new(HashSet::new())),
+        indexing: Arc::new(Mutex::new(HashMap::new())),
     });
 }
 
@@ -161,11 +162,8 @@ async fn affected_scopes(
     let roots = roots.lock().await;
     let mut scopes = HashSet::new();
     for path in paths {
-        if is_skippable(path) {
-            continue;
-        }
         for (root, scope) in roots.iter() {
-            if path.starts_with(root) {
+            if path.strip_prefix(root).is_ok_and(|rel| !is_skippable(rel)) {
                 scopes.insert(scope.clone());
             }
         }
@@ -173,10 +171,13 @@ async fn affected_scopes(
     scopes
 }
 
-fn is_skippable(path: &Path) -> bool {
-    path.components().any(|c| {
+/// Whether a path *under a root* is one the walker skips: inside a VCS/build
+/// folder or a hidden one. Only the part below the root counts, so a folder
+/// that itself lives under `build/` or `.config/` is still watched.
+fn is_skippable(rel: &Path) -> bool {
+    rel.components().any(|c| {
         let s = c.as_os_str().to_string_lossy();
-        SKIP_COMPONENTS.contains(&s.as_ref())
+        SKIP_COMPONENTS.contains(&s.as_ref()) || s.starts_with('.')
     })
 }
 
@@ -184,35 +185,68 @@ async fn reindex_scope(
     db: &SqlitePool,
     http: &reqwest::Client,
     app: &AppHandle,
-    indexing: &Arc<Mutex<HashSet<String>>>,
+    indexing: &Arc<Mutex<HashMap<String, bool>>>,
     scope: String,
 ) {
     {
         let mut g = indexing.lock().await;
-        if g.contains(&scope) {
-            return; // already re-indexing this scope; the latest save is covered
+        if let Some(again) = g.get_mut(&scope) {
+            // A pass is running and may have walked past this change: run once more after it.
+            *again = true;
+            return;
         }
-        g.insert(scope.clone());
+        g.insert(scope.clone(), false);
     }
 
-    match knowledge::index_project(db, http, &scope).await {
-        Ok(summary) => {
-            // Only notify when something actually changed.
-            if summary.indexed > 0 || summary.removed > 0 {
-                let is_global = scope == GLOBAL_KB_ID;
-                let _ = app.emit(
-                    "knowledge-updated",
-                    json!({
-                        "scope": scope,
-                        "global": is_global,
-                        "indexed": summary.indexed,
-                        "removed": summary.removed,
-                    }),
-                );
+    loop {
+        match knowledge::index_project(db, http, &scope).await {
+            Ok(summary) => {
+                // Only notify when something actually changed.
+                if summary.indexed > 0 || summary.removed > 0 {
+                    let is_global = scope == GLOBAL_KB_ID;
+                    let _ = app.emit(
+                        "knowledge-updated",
+                        json!({
+                            "scope": scope,
+                            "global": is_global,
+                            "indexed": summary.indexed,
+                            "removed": summary.removed,
+                        }),
+                    );
+                }
+            }
+            Err(e) => tracing::warn!("auto re-index of {scope} failed: {e}"),
+        }
+        let mut g = indexing.lock().await;
+        match g.get_mut(&scope) {
+            Some(again) if *again => *again = false,
+            _ => {
+                g.remove(&scope);
+                return;
             }
         }
-        Err(e) => tracing::warn!("auto re-index of {scope} failed: {e}"),
     }
+}
 
-    indexing.lock().await.remove(&scope);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the part of a path under its root decides: a knowledge folder that
+    /// itself lives under `build/` or `.config/` is watched, while VCS, build and
+    /// hidden folders inside it are not.
+    #[tokio::test]
+    async fn a_root_under_a_skipped_name_is_still_watched() {
+        let roots = Arc::new(Mutex::new(vec![(PathBuf::from("/x/build/.config/kb"), "p".to_string())]));
+        let hit = |p: &str| {
+            let roots = roots.clone();
+            let p = PathBuf::from(p);
+            async move { affected_scopes(&roots, &[p]).await.len() }
+        };
+        assert_eq!(hit("/x/build/.config/kb/notes/a.md").await, 1);
+        assert_eq!(hit("/x/build/.config/kb/node_modules/q/readme.md").await, 0);
+        assert_eq!(hit("/x/build/.config/kb/.git/HEAD").await, 0);
+        assert_eq!(hit("/x/build/.config/kb/.obsidian/workspace.json").await, 0);
+        assert_eq!(hit("/x/elsewhere/a.md").await, 0);
+    }
 }
