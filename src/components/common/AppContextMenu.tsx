@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ClipboardPaste, Command, Copy, Link, Plus, Scissors, Settings, TextSelect } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { contextItems, type ContextItem } from "@/lib/contextMenu";
+import { installLongPress } from "@/lib/longPress";
 import { MOD } from "@/lib/shortcuts";
 import { useApp } from "@/store/app";
 
@@ -40,6 +41,9 @@ interface Open {
  */
 export function AppContextMenu() {
   const [menu, setMenu] = useState<Open | null>(null);
+
+  // On a touch screen a long press is the right-click, for every menu at once.
+  useEffect(() => installLongPress(), []);
 
   useEffect(() => {
     function onContextMenu(e: MouseEvent) {
