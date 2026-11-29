@@ -50,6 +50,20 @@ impl SavedRun {
     }
 }
 
+/// Parameters as a run keeps them: names trimmed, unnamed ones dropped, and one
+/// per name. A second `a` (a hand-edited or hostile run file) would have the
+/// prompt filled from the first and the form asking for the second.
+pub fn clean_params(params: Vec<RunParam>) -> Vec<RunParam> {
+    let mut seen = std::collections::HashSet::new();
+    params
+        .into_iter()
+        .filter_map(|mut p| {
+            p.name = p.name.trim().to_string();
+            (!p.name.is_empty() && seen.insert(p.name.clone())).then_some(p)
+        })
+        .collect()
+}
+
 /// Every `{{name}}` in a template as (byte range, trimmed name), duplicates included.
 fn spans(template: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     let mut out = Vec::new();
@@ -213,6 +227,13 @@ mod tests {
         assert_eq!(missing_required(&params, &json!({})), vec!["repo"]);
         assert!(missing_required(&params, &json!({ "repo": "multizone" })).is_empty());
         assert_eq!(missing_required(&params, &json!({ "repo": "" })), vec!["repo"]);
+    }
+
+    #[test]
+    fn params_are_kept_one_per_name() {
+        let kept = clean_params(vec![p("a", Some("1"), false), p(" a ", None, true), p("  ", None, false), p(" b", None, false)]);
+        assert_eq!(kept.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert!(missing_required(&kept, &json!({})).is_empty());
     }
 
     /// A corrupted params column must not take the template down with it.
