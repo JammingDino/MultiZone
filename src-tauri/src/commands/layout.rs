@@ -56,8 +56,18 @@ pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
 /// does not exist (a bare chat id did, 0.22).
 fn is_tab_id(tab: &str) -> bool {
     let t = tab.trim();
-    ["chat:", "@", "study:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
-        || std::path::Path::new(t).is_absolute()
+    if let Some(at) = t.strip_prefix('@') {
+        // The window's `isTabId`: overlays (`@replay:…`, `@projects`, `@settings:<page>`) are not tabs.
+        return matches!(at, "home" | "sidebar" | "settings")
+            || at.strip_prefix("ws:").is_some_and(|s| ["chat", "plan", "study", "terminals", "files", "context"].contains(&s));
+    }
+    ["chat:", "study:"].iter().any(|p| t.starts_with(p) && t.len() > p.len()) || std::path::Path::new(t).is_absolute()
+}
+
+/// `@replay:<chat id>`, `@projects[:<id>]`, `@settings:<page>`: opened by `show`, never laid out.
+fn is_overlay(tab: &str) -> bool {
+    let t = tab.trim();
+    t.starts_with("@replay") || t.starts_with("@projects") || t.starts_with("@settings:")
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
@@ -89,7 +99,7 @@ pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppR
     if !matches!(show.as_str(), "tab" | "beside" | "window" | "close") {
         return Err(AppError::Invalid(format!("show must be tab, beside, window or close, not {show}")));
     }
-    if !is_tab_id(&tab) {
+    if !is_tab_id(&tab) && !is_overlay(&tab) {
         return Err(AppError::Invalid(format!("`{tab}` is not a tab. {TABS}")));
     }
     if let Some(problem) = overlay_problem(&tab) {
@@ -106,8 +116,11 @@ mod tests {
         for ok in ["chat:abc", "@settings", "@ws:files", "study:set:1", "/Users/a/b.md"] {
             assert!(super::is_tab_id(ok), "{ok}");
         }
-        for bad in ["", "6be3e7ff-1984", "chat:", "notes.md"] {
+        for bad in ["", "6be3e7ff-1984", "chat:", "notes.md", "@replay:abc", "@settings:colours", "@projects", "@ws:nope", "@x"] {
             assert!(!super::is_tab_id(bad), "{bad}");
+        }
+        for overlay in ["@replay:abc", "@projects", "@projects:p1", "@settings:zones"] {
+            assert!(super::is_overlay(overlay), "{overlay}");
         }
     }
 

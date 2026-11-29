@@ -266,7 +266,10 @@ const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** A tab id as the window names them: the rule `is_tab_id` in commands/layout.rs keeps for the API. */
 export function isTabId(t: string): boolean {
-  return /^(chat:|@|study:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
+  // Only these `@` ids are tabs: `@replay:…`, `@projects` and `@settings:<page>` are overlays, and a window
+  // built before it knew them stored them as tabs, which then drew as files that do not exist.
+  if (t.startsWith("@")) return [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB].includes(t) || /^@ws:(chat|plan|study|terminals|files|context)$/.test(t);
+  return /^(chat:|study:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
 /**

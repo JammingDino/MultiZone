@@ -126,6 +126,18 @@ test("a stored layout drops what is not a tab, and a bare chat id becomes its ch
   for (const bad of ["", id, "chat:", "notes.md", "@"]) assert.ok(!isTabId(bad), bad);
 });
 
+test("overlay ids a stale window stored as tabs are closed on load (@replay, @projects, @settings:<page>)", () => {
+  const l = navigate(initialLayout(), A);
+  const stored = JSON.parse(JSON.stringify(l));
+  const g = groups(stored.root)[0];
+  g.tabs.push("@replay:6be3e7ff", "@settings:colours", "@settings:appearance", "@projects", "@ws:nope", "@settings");
+  g.active = "@settings:appearance";
+  const back = parseLayout(stored);
+  assert.deepEqual(groups(back.root)[0].tabs, [A, "@settings"]);
+  assert.ok(groups(back.root)[0].tabs.includes(groups(back.root)[0].active));
+  for (const ok of ["@home", "@sidebar", "@settings", "@ws:study", "@ws:context"]) assert.ok(isTabId(ok), ok);
+});
+
 test("a chat that is not open yet can be dropped into a strip or onto an edge", () => {
   let l = navigate(initialLayout(), A);
   l = moveTab(l, B, l.root.id, "right");
