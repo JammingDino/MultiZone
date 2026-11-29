@@ -1,5 +1,5 @@
 use crate::commands::{new_id, now_ts};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -84,6 +84,15 @@ fn library_dir(state: &AppState) -> PathBuf {
     state.app_data_dir.join("zone_library")
 }
 
+/// The entry's file. The id becomes a file name, so it may not name a path:
+/// the same rule as a connector id.
+fn entry_path(dir: &std::path::Path, id: &str) -> AppResult<PathBuf> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(AppError::Invalid(format!("library id '{id}' may only contain letters, digits, - and _")));
+    }
+    Ok(dir.join(format!("{id}.json")))
+}
+
 /// All library entries, read from the JSON files in the library directory.
 /// Curated entries are listed first, then alphabetically by name.
 #[tauri::command]
@@ -132,16 +141,31 @@ pub async fn upsert_library_entry(
         entry.created_at = now_ts();
     }
 
-    let path = dir.join(format!("{}.json", entry.id));
+    let path = entry_path(&dir, &entry.id)?;
     std::fs::write(&path, serde_json::to_string_pretty(&entry)?)?;
     Ok(entry)
 }
 
 #[tauri::command]
 pub async fn delete_library_entry(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    let path = library_dir(&state).join(format!("{id}.json"));
+    let path = entry_path(&library_dir(&state), &id)?;
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_id_cannot_name_a_path_outside_the_library() {
+        let dir = std::path::Path::new("/lib");
+        assert_eq!(entry_path(dir, "curated-code-reviewer").unwrap(), dir.join("curated-code-reviewer.json"));
+        assert!(entry_path(dir, "6f1c2d3e-aaaa-bbbb-cccc-0123456789ab").is_ok());
+        for bad in ["", "../../.claude", "a/b", "..", "a\\b", "x.json", "/etc/x"] {
+            assert!(entry_path(dir, bad).is_err(), "{bad}");
+        }
+    }
 }
