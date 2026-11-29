@@ -50,6 +50,18 @@ impl SavedRun {
     }
 }
 
+/// Every `{{name}}` in a template as (byte range, trimmed name), duplicates included.
+fn spans(template: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(open) = template[i..].find("{{").map(|o| i + o) {
+        let Some(close) = template[open + 2..].find("}}").map(|c| open + 2 + c) else { break };
+        out.push((open..close + 2, template[open + 2..close].trim()));
+        i = close + 2;
+    }
+    out
+}
+
 /// Every `{{name}}` placeholder in a template, in order, without duplicates.
 ///
 /// Used to check a saved run against its own template: a parameter nobody
@@ -57,22 +69,22 @@ impl SavedRun {
 /// parameter is a prompt that will be sent with `{{like_this}}` still in it.
 pub fn placeholders(template: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let bytes = template.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            if let Some(end) = template[i + 2..].find("}}") {
-                let name = template[i + 2..i + 2 + end].trim();
-                if !name.is_empty() && !out.iter().any(|n| n == name) {
-                    out.push(name.to_string());
-                }
-                i = i + 2 + end + 2;
-                continue;
-            }
+    for (_, name) in spans(template) {
+        if !name.is_empty() && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
         }
-        i += 1;
     }
     out
+}
+
+/// A supplied value as text. The API may send a number or a yes/no as itself.
+fn supplied(values: &Value, name: &str) -> Option<String> {
+    match values.get(name)? {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
 }
 
 /// Substitutes `{{name}}` for the supplied values.
@@ -80,26 +92,27 @@ pub fn placeholders(template: &str) -> Vec<String> {
 /// Deliberately dumb: no expressions, no conditionals, no escaping rules. The
 /// output is a chat message, not code — there is nothing to inject *into*, and
 /// a template language here would be a second thing to learn and a second thing
-/// to get wrong.
+/// to get wrong. One pass over the template, so a value that itself contains
+/// `{{other}}` is sent as typed rather than filled in again.
 ///
 /// A placeholder with no value falls back to the parameter's default, and then
 /// to empty. Empty rather than leaving `{{name}}` in place: a prompt that
 /// reaches the model with its own scaffolding still in it is worse than one
 /// with a gap, because the model will try to interpret the scaffolding.
 pub fn render(template: &str, params: &[RunParam], values: &Value) -> String {
-    let mut out = template.to_string();
-    for name in placeholders(template) {
-        let supplied = values.get(&name).and_then(Value::as_str);
-        let fallback = params
-            .iter()
-            .find(|p| p.name == name)
-            .and_then(|p| p.default.as_deref());
-        let value = supplied.filter(|s| !s.is_empty()).or(fallback).unwrap_or("");
-        out = out.replace(&format!("{{{{{name}}}}}"), value);
-        // `{{ name }}` with padding is the same placeholder to `placeholders`,
-        // so it has to be the same one here too.
-        out = out.replace(&format!("{{{{ {name} }}}}"), value);
+    let mut out = String::with_capacity(template.len());
+    let mut at = 0;
+    for (range, name) in spans(template) {
+        out.push_str(&template[at..range.start]);
+        at = range.end;
+        if name.is_empty() {
+            out.push_str(&template[range]);
+            continue;
+        }
+        let fallback = params.iter().find(|p| p.name == name).and_then(|p| p.default.clone());
+        out.push_str(&supplied(values, name).filter(|s| !s.is_empty()).or(fallback).unwrap_or_default());
     }
+    out.push_str(&template[at..]);
     out
 }
 
@@ -110,8 +123,7 @@ pub fn missing_required(params: &[RunParam], values: &Value) -> Vec<String> {
         .iter()
         .filter(|p| p.required)
         .filter(|p| {
-            let supplied = values.get(&p.name).and_then(Value::as_str).unwrap_or("");
-            supplied.is_empty() && p.default.as_deref().unwrap_or("").is_empty()
+            supplied(values, &p.name).unwrap_or_default().is_empty() && p.default.as_deref().unwrap_or("").is_empty()
         })
         .map(|p| p.name.clone())
         .collect()
@@ -180,6 +192,19 @@ mod tests {
     fn padding_inside_the_braces_still_substitutes() {
         let out = render("{{ repo }}", &[], &json!({ "repo": "x" }));
         assert_eq!(out, "x");
+        // Any padding `placeholders` reports as the name is replaced as the name.
+        assert_eq!(render("{{  repo}}|{{repo   }}", &[], &json!({ "repo": "x" })), "x|x");
+    }
+
+    /// A value is sent as typed: one that looks like a placeholder isn't filled
+    /// in again, and the API's numbers and yes/no count as values.
+    #[test]
+    fn values_are_taken_as_typed_and_numbers_count() {
+        let params = vec![p("a", None, false), p("b", None, false), p("n", None, true)];
+        let values = json!({ "a": "{{b}}", "b": "X", "n": 5 });
+        assert_eq!(render("{{a}} {{b}} {{n}} {{}} é{{x", &params, &values), "{{b}} X 5 {{}} é{{x");
+        assert!(missing_required(&params, &values).is_empty());
+        assert_eq!(render("{{t}}", &[], &json!({ "t": true })), "true");
     }
 
     #[test]
