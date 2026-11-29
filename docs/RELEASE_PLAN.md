@@ -541,6 +541,54 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 - [x] Skill named "Test Skill" re-tested as `/Test-Skill` (~15 min, review AE) — *passed 2026-11-28 (`w2-skillae.mjs`): listed by `GET /api/skills/commands` as `Test-Skill`, offered by the slash menu for "/Test", and typed in the window its text reached the model (mock request log) and Haiku followed it (ended with the marker word). Over the API a bare "/Test-Skill" in `text` is not expanded (by design: callers attach `POST /api/skills/invoke`'s result), and Haiku then answered that it had no such tool*
 - [x] Nits: "Show This chat" capitalisation; a delete route for settings (~20 min) — *palette entries are sentence case; `DELETE /api/settings/:key` removes the row so it reads as its defaults (404 if none; app_control may not reset all of `app_settings`)*
 
+### 0.22.x — From the 30 Nov review of cards AM–BI (to do when asked)
+
+The user reviewed every card on the overnight review page on 2026-11-30. Hands-on testing of AM, AO, AP, AR, AT and BB waits for a build. Nothing below is started. General rule from this review: **take as much load off the agent as possible.** Plumbing such as writes taking turns stays hidden, so the agent never has to think about it.
+
+**Plan mode (AN, BD)**
+- [ ] Once a plan is approved, it moves out of the strip above the composer into the Plan panel by itself, so the chat gets the biggest uninterrupted view (~45 min)
+- [ ] A proposed plan that nobody approves stays visible. Waiting for approval is the same as waiting for the next message, so it doesn't expire (~30 min, BD 1)
+- [ ] The planner is told its tools, so it plans no steps it can't run (BD 2). Check whether w2 already landed it
+- [ ] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3)
+- [ ] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
+- [ ] Keep all three ways to approve. Only fix the strip's Approve that once did nothing (BD 6)
+- [ ] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7)
+- [ ] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): confirm they're fixed
+
+**Memory (AT, BG)**
+- [ ] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide (~2 h)
+- [ ] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day)
+
+**Locked chats (BE, BG): locking a chat locks everything**
+- [ ] A locked chat's title shows as "Locked chat"
+- [ ] Study sets, level checks, memories, folders and citations that came from a locked chat are locked with it
+- [ ] Encrypt locked content at rest, so neither a paired phone nor a database viewer can read it. Needs a design: key from the app password, what stays searchable (~half a day)
+- [ ] Deleting a locked chat asks for the password
+- [ ] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
+
+**Security calls decided (BG, BI)**
+- [ ] Paired devices may list and revoke each other. A paired device can do everything the API can. No change needed
+- [ ] `/api/health` stays as it is. No change
+- [ ] Importing a settings file brings **all** of its settings, network and approval keys included. The token and this machine's folders stay local-only: ask the user to confirm that
+- [ ] Shell wrappers (`bash -c`, `eval`, `sudo`, `env`, `xargs`) past deny rules: no extra asking. Propose ways to predict or deny them and go through them with the user before building any
+- [ ] Host-header check: the user didn't follow the question. Explain DNS rebinding more simply next time, then ask again
+- [ ] `app_control` adding MCP servers, importing connectors from a URL or changing a provider's address counts as shell or web for approval. The user agreed another check doesn't hurt (~45 min)
+- [ ] Keep the rule that agents can't change the rules that gate them, as the user agreed
+- [ ] HTML viewer: the user thinks it's lower risk, because it only opens files an agent hands over or the user's own. Leave out the CSP. Consider letting a page load from its project folder again, so `../shared/style.css` works
+- [ ] Mirror folder deleted while the app runs: watch it again straight away (~20 min)
+- [ ] Knowledge base honours `.gitignore`: add the `ignore` crate (~45 min, BH)
+
+**Other**
+- [ ] Fallback notice (AQ): its accent colour follows the theme but differs from the theme's own accent (~20 min)
+- [ ] Deep research (AU): add an "agent decides" budget, where the agent reads the task and sets its own number of searches and pages. Make it the default (~45 min)
+- [ ] Claude Code zones use more of the plan than expected. Find out why, starting from AZ's caching numbers (~60 min investigation)
+- [ ] Study cheat sheets as artifacts: an agent can make HTML or SVG files, embed them in a file the student uses, and mark it as a cheat sheet (~90 min)
+- [ ] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min)
+- [ ] Open MultiZone in a browser by typing the machine's IP, maybe behind a password. Not urgent. The paired-phone web shell is the starting point
+- [ ] Keep sweeping for bugs and fix what's found, as BE and BF did
+- [ ] From the Windows pass: `POST /api/chats/:id/approval` sent while the approval was still being queued sometimes didn't land, and the turn waited out its 5 minutes. Check whether an early answer should be held until the approval exists (~30 min)
+- [ ] Windows items that need a person or a VM: large drop from Explorer, Win+L relock, tray icon clicks, installer and uninstall audit, the 🖥️ checklist, `multizone .` from Explorer, glass, touch
+
 ---
 
 ## 1.0.0 — Hardening & Public Release
