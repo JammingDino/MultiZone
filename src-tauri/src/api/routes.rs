@@ -1788,7 +1788,8 @@ pub async fn list_skill_commands(
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let chat_id = q.get("chatId").cloned();
-    Ok(Json(commands::skills::list_skill_commands(app_state(&st), chat_id).await?).into_response())
+    let project_id = q.get("projectId").cloned();
+    Ok(Json(commands::skills::list_skill_commands(app_state(&st), chat_id, project_id).await?).into_response())
 }
 
 pub async fn invoke_skill(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {

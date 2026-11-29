@@ -95,22 +95,34 @@ pub fn scan(home: &Path, projects: &[(String, std::path::PathBuf)]) -> ClaudeCod
         read_agents(&dir.join(".claude").join("agents"), Some(name), &mut agents);
     }
     agents.sort_by(|a, b| (&a.project, a.name.to_lowercase()).cmp(&(&b.project, b.name.to_lowercase())));
+    // The name becomes the zone's: a project agent named like one before it
+    // (the home folder's, or another project's) carries its project's name, so
+    // importing both does not make two zones of one name.
+    let mut seen = std::collections::HashSet::new();
+    for a in &mut agents {
+        if !seen.insert(a.name.to_lowercase()) {
+            if let Some(p) = &a.project {
+                a.name = format!("{} ({p})", a.name);
+                seen.insert(a.name.to_lowercase());
+            }
+        }
+    }
 
     let mut mcp_servers = Vec::new();
     if let Some(cfg) = std::fs::read_to_string(home.join(".claude.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
     {
-        collect_mcp(cfg.get("mcpServers"), "user", &mut mcp_servers);
+        collect_mcp(cfg.get("mcpServers"), "user", None, &mut mcp_servers);
         if let Some(projects) = cfg.get("projects").and_then(Value::as_object) {
             for (dir, p) in projects {
-                collect_mcp(p.get("mcpServers"), dir, &mut mcp_servers);
+                collect_mcp(p.get("mcpServers"), dir, Some(Path::new(dir)), &mut mcp_servers);
             }
         }
     }
     for (name, dir) in projects {
         if let Some(cfg) = std::fs::read_to_string(dir.join(".mcp.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-            collect_mcp(cfg.get("mcpServers"), name, &mut mcp_servers);
+            collect_mcp(cfg.get("mcpServers"), name, Some(dir), &mut mcp_servers);
         }
     }
     ClaudeCodeSetup { agents, mcp_servers }
@@ -189,7 +201,20 @@ fn map_tools(listed: Option<&[String]>) -> (Vec<String>, bool) {
     (out, read_only)
 }
 
-fn collect_mcp(servers: Option<&Value>, scope: &str, out: &mut Vec<ImportMcp>) {
+/// `part` made absolute when it names something in `base`. Claude Code starts a
+/// project's servers in the project folder, so `node mcp/server.js` works
+/// there; here a server starts in the app's folder and would not find it.
+fn anchor(part: &str, base: Option<&Path>) -> String {
+    match base {
+        Some(b) if !part.starts_with('-') && Path::new(part).is_relative() && b.join(part).exists() => {
+            b.join(part).to_string_lossy().into_owned()
+        }
+        _ => part.to_string(),
+    }
+}
+
+/// `base` is the folder Claude Code starts these servers in, when known.
+fn collect_mcp(servers: Option<&Value>, scope: &str, base: Option<&Path>, out: &mut Vec<ImportMcp>) {
     let Some(map) = servers.and_then(Value::as_object) else {
         return;
     };
@@ -206,7 +231,7 @@ fn collect_mcp(servers: Option<&Value>, scope: &str, out: &mut Vec<ImportMcp>) {
             let args = s.get("args").and_then(Value::as_array).cloned().unwrap_or_default();
             std::iter::once(c.to_string())
                 .chain(args.iter().filter_map(|a| a.as_str().map(String::from)))
-                .map(|p| quote(&p))
+                .map(|p| quote(&anchor(&p, base)))
                 .collect::<Vec<_>>()
                 .join(" ")
         });
@@ -267,7 +292,7 @@ mod tests {
             "cad": { "type": "stdio", "command": "C:\\Program Files\\Cad\\cli.exe", "args": ["--mcp", "a b"], "env": { "TOKEN": "x" } },
             "web": { "type": "http", "url": "https://example.com/mcp" },
         });
-        collect_mcp(Some(&cfg), "user", &mut out);
+        collect_mcp(Some(&cfg), "user", None, &mut out);
         let cad = out.iter().find(|s| s.name == "cad").unwrap();
         assert_eq!(
             crate::mcp::shell_split(cad.command.as_deref().unwrap()),
@@ -306,13 +331,40 @@ mod tests {
         std::fs::create_dir_all(proj.join(".claude/agents")).unwrap();
         std::fs::write(home.join(".claude/agents/explorer.md"), "---\nname: explorer\n---\nLook.").unwrap();
         std::fs::write(proj.join(".claude/agents/tester.md"), "---\nname: tester\ntools: Read, Bash\n---\nTest.").unwrap();
+        std::fs::write(proj.join(".claude/agents/explorer.md"), "---\nname: Explorer\n---\nLook here.").unwrap();
         std::fs::write(proj.join(".mcp.json"), r#"{"mcpServers":{"db":{"command":"npx","args":["db-mcp"]},"docs":{"type":"http","url":"https://d.example/mcp"}}}"#).unwrap();
         // A project with no folder of its own on disk is skipped quietly.
         let found = scan(&home, &[("Calc".into(), proj.clone()), ("Gone".into(), dir.join("nowhere"))]);
         let _ = std::fs::remove_dir_all(&dir);
         let agents: Vec<_> = found.agents.iter().map(|a| (a.name.as_str(), a.project.as_deref())).collect();
-        assert_eq!(agents, [("explorer", None), ("tester", Some("Calc"))]);
+        // The project's Explorer is named apart from the home folder's explorer.
+        assert_eq!(agents, [("explorer", None), ("Explorer (Calc)", Some("Calc")), ("tester", Some("Calc"))]);
         let servers: Vec<_> = found.mcp_servers.iter().map(|s| (s.name.as_str(), s.scope.as_str(), s.transport.as_str())).collect();
         assert_eq!(servers, [("db", "Calc", "stdio"), ("docs", "Calc", "http")]);
+    }
+
+    #[test]
+    fn a_project_servers_relative_paths_are_made_absolute_in_its_folder() {
+        let dir = std::env::temp_dir().join(format!("mz-cc-relative-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (home, proj) = (dir.join("home"), dir.join("my app"));
+        std::fs::create_dir_all(proj.join("mcp")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(proj.join("mcp/server.js"), "").unwrap();
+        std::fs::write(proj.join("run.sh"), "").unwrap();
+        std::fs::write(
+            proj.join(".mcp.json"),
+            r#"{"mcpServers":{"rel":{"command":"node","args":["mcp/server.js","--port","8080","missing.js"]},"script":{"command":"./run.sh"}}}"#,
+        )
+        .unwrap();
+        let found = scan(&home, &[("App".into(), proj.clone())]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let cmd = |n: &str| found.mcp_servers.iter().find(|s| s.name == n).and_then(|s| s.command.clone()).unwrap();
+        let abs = |p: &str| quote(&proj.join(p).to_string_lossy());
+        // What exists in the folder is anchored there; the program on PATH, flags and other words are not.
+        assert_eq!(cmd("rel"), format!("node {} --port 8080 missing.js", abs("mcp/server.js")));
+        assert_eq!(cmd("script"), abs("./run.sh"));
+        let user = { let mut v = Vec::new(); collect_mcp(Some(&serde_json::json!({"u": {"command": "node", "args": ["mcp/server.js"]}})), "user", None, &mut v); v };
+        assert_eq!(user[0].command.as_deref(), Some("node mcp/server.js"));
     }
 }

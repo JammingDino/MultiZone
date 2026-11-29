@@ -465,8 +465,8 @@ export const listSkillPacks = () => invoke<SkillPack[]>("list_skill_packs");
 export const skillPacksRoot = () => invoke<string>("skill_packs_root");
 /** Enabled skills a prompt can invoke as `/name` (0.20.1). */
 /** With a chat, its project folder's own skills are listed too. */
-export const listSkillCommands = (chatId?: string | null) =>
-  invoke<{ name: string; description: string }[]>("list_skill_commands", { chatId: chatId ?? null });
+export const listSkillCommands = (chatId?: string | null, projectId?: string | null) =>
+  invoke<{ name: string; description: string }[]>("list_skill_commands", { chatId: chatId ?? null, projectId: projectId ?? null });
 /** The `load_skill` result for `name`, as a JSON string; `status: "loaded"` when it is one. */
 export const invokeSkill = (name: string, chatId?: string | null) => invoke<string>("invoke_skill", { name, chatId: chatId ?? null });
 

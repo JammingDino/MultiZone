@@ -45,3 +45,13 @@ test("one tab at a time: the focused pane's, panels and Settings left out", () =
   const mixed = { root: { kind: "group", id: "g", tabs: [A, SIDEBAR_TAB, SETTINGS_TAB], active: SIDEBAR_TAB }, focused: "g" };
   assert.deepEqual(phonePane(mixed), { tabs: [A], active: A });
 });
+
+test("the narrow: variant is the same line as isPhone, one @media block per query", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const variant = css.slice(css.indexOf("@custom-variant narrow"), css.indexOf("@theme"));
+  // A comma list in one @media compiled to its first query only: a phone on its side got no narrow: class.
+  assert.doesNotMatch(variant, /@custom-variant narrow \(/);
+  const blocks = [...variant.matchAll(/@media ([^{]+)\{\s*@slot;/g)].map((m) => m[1].trim());
+  assert.deepEqual(blocks, NARROW_QUERY.split(", "));
+});

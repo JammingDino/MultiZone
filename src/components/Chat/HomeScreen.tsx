@@ -304,7 +304,7 @@ export function HomeScreen() {
     });
   }
   // Commands and folders as words, the same as in a chat's composer (0.20.1).
-  const tokens = usePromptTokens(text, setText, taRef, pendingPaths.map((p) => p.ctx.path));
+  const tokens = usePromptTokens(text, setText, taRef, pendingPaths.map((p) => p.ctx.path), [], selectedProjectId);
 
   // Persist draft text across navigations — and the files staged with it, which
   // are as much of the draft as the words are.
@@ -734,7 +734,7 @@ export function HomeScreen() {
           <SkillQueue names={commandsIn(text, tokens.skillNames)} loading={sending} />
           <div className="relative">
           {tokens.slash !== null && (
-            <SlashMenu query={tokens.slash} onPick={tokens.pick} onClose={tokens.dismiss} />
+            <SlashMenu query={tokens.slash} onPick={tokens.pick} onClose={tokens.dismiss} home={selectedProjectId} />
           )}
           {tokens.highlighted && (
             <PromptHighlight

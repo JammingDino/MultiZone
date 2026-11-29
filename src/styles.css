@@ -7,8 +7,17 @@
 /* `narrow:` — the layout question, for the handful of places where a phone
    needs a different arrangement rather than a bigger one. A touchscreen too
    short for panes (a phone on its side) counts too: the same line as
-   `isPhone` in lib/mobileLayout.ts, and the two must not drift. */
-@custom-variant narrow (@media (max-width: 767px), (max-height: 500px) and (pointer: coarse));
+   `isPhone` in lib/mobileLayout.ts, and the two must not drift.
+   Two blocks, not one comma list: Tailwind kept only the list's first query,
+   so a phone on its side never got any `narrow:` class. */
+@custom-variant narrow {
+  @media (max-width: 767px) {
+    @slot;
+  }
+  @media (max-height: 500px) and (pointer: coarse) {
+    @slot;
+  }
+}
 
 @theme {
   --color-bg: #0b0d10;

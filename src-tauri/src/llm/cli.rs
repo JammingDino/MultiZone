@@ -513,8 +513,13 @@ pub fn mark_note(m: &ChatMessage) {
     set.insert(user_hash(m));
 }
 
+fn is_note(m: &ChatMessage) -> bool {
+    m.role == "user" && notes().lock().unwrap_or_else(|e| e.into_inner()).contains(&user_hash(m))
+}
+
 /// The user messages, hashed, in groups: each group is the run of user
-/// messages that opened a turn, without the app's per-turn notes.
+/// messages that opened a turn, without the app's per-turn notes. A run of
+/// notes alone (a nudge after a failed step) opens no turn.
 fn user_hashes(messages: &[ChatMessage]) -> Vec<Vec<u64>> {
     let notes = notes().lock().unwrap_or_else(|e| e.into_inner());
     let mut groups: Vec<Vec<u64>> = Vec::new();
@@ -533,6 +538,7 @@ fn user_hashes(messages: &[ChatMessage]) -> Vec<Vec<u64>> {
             groups.last_mut().unwrap().push(h);
         }
     }
+    groups.retain(|g| !g.is_empty());
     groups
 }
 
@@ -589,7 +595,10 @@ fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &Ch
         for m in &req.messages[last_call + 1..] {
             match m.role.as_str() {
                 "tool" => results.push((m.tool_call_id.clone()?, text(m))),
+                // The app's mid-turn notes (a failed step, a stall, the last
+                // steps) are user messages it marked as notes.
                 "system" => notes.push(text(m)),
+                "user" if is_note(m) => notes.push(text(m)),
                 _ => return None,
             }
         }
@@ -1210,6 +1219,14 @@ mod tests {
             resume_plan(&users, &pending, true, &req(step)),
             Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\ntwo steps left\n</system_note>".into())])),
             "the result, with the nudge riding on it",
+        );
+        // A note the app adds after a failed step is a user message it marked:
+        // it rides on the result too, rather than starting the run over.
+        mark_note(&msg("user", "the read failed: fix the path"));
+        let failed = [base.clone(), vec![called.clone(), result.clone(), msg("user", "the read failed: fix the path")]].concat();
+        assert_eq!(
+            resume_plan(&users, &pending, true, &req(failed)),
+            Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\nthe read failed: fix the path\n</system_note>".into())])),
         );
         let steered = [base.clone(), vec![called.clone(), result.clone(), msg("user", "stop")]].concat();
         assert_eq!(resume_plan(&users, &pending, true, &req(steered)), None, "a new user message mid-turn");

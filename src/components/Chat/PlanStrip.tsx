@@ -136,17 +136,19 @@ export function PlanStrip({ chatId }: { chatId: string }) {
       data-plan-strip
       className="mx-auto mb-2 max-w-3xl overflow-hidden rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] text-xs"
     >
-      <div className="flex items-center gap-2 px-2.5 py-1.5">
+      {/* On a phone in portrait the title and its status take the first row
+          and the actions wrap beneath; one row left both cut to a few letters. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5">
         <button
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           title={open ? "Hide the steps" : "Show every step"}
-          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-left"
+          className="flex min-w-0 flex-1 basis-full items-center gap-2 overflow-hidden text-left sm:basis-0"
         >
           <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="min-w-[3rem] max-w-[14rem] truncate font-medium text-[var(--color-text)]">{plan.title || "Plan"}</span>
+          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none">{plan.title || "Plan"}</span>
           <span
-            className={`min-w-0 truncate rounded px-1.5 py-0.5 text-[10px] ${
+            className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] sm:max-w-none sm:shrink ${
               draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
             }`}
           >
@@ -170,7 +172,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             </span>
           )}
         </button>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {draft ? (
             <>
               <button

@@ -55,18 +55,21 @@ export function SlashMenu({
   onPick,
   onClose,
   builtins = [],
+  home,
 }: {
   query: string;
   onPick: (text: string) => void;
   onClose: () => void;
   /** The app's own commands (`/plan`), listed before the skills. */
   builtins?: { name: string; description: string }[];
+  /** The home screen's chosen project (null for none); see `useSkillCommands`. */
+  home?: string | null;
 }) {
   const servers = useApp((s) => s.mcpServers);
   const editorial = useApp((s) => s.theme.messageStyle === "editorial");
   // Skills first (0.20.1): picking one puts `/name` in the prompt, and it runs
   // when the message is sent. MCP prompts and resources expand where they are.
-  const skills = useSkillCommands().list;
+  const skills = useSkillCommands(home).list;
   const savedRuns = useApp((s) => s.savedRuns);
   const refreshSavedRuns = useApp((s) => s.refreshSavedRuns);
   useEffect(() => void refreshSavedRuns(), [refreshSavedRuns]);
