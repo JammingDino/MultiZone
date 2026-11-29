@@ -705,8 +705,25 @@ pub async fn provider_models(
 
 pub async fn upsert_zone(
     State(st): State<ApiState>,
-    Json(body): Json<commands::zones::ZoneInput>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(mut body): Json<commands::zones::ZoneInput>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        // The zone's own rules stay what they are; a write that leaves them out keeps them.
+        let existing: Option<String> = match body.id.as_deref().filter(|i| !i.trim().is_empty()) {
+            Some(id) => sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
+                .bind(id)
+                .fetch_optional(&st.db)
+                .await
+                .map_err(|e| ApiError(e.into()))?
+                .flatten(),
+            None => None,
+        };
+        if body.approvals.is_some() && !same_rules(body.approvals.as_deref(), existing.as_deref()) {
+            return Err(agent_rules_refused("A zone's approval rules"));
+        }
+        body.approvals = existing;
+    }
     Ok(Json(commands::zones::upsert_zone(app_state(&st), body).await?).into_response())
 }
 
@@ -764,10 +781,37 @@ pub async fn delete_library(
 
 // ── Projects & tags ──────────────────────────────────────────────────────────
 
+/// Refuse an agent's project write that changes the project's approval rules.
+async fn agent_project_check(st: &ApiState, input: &commands::projects::ProjectInput) -> Result<(), ApiError> {
+    let Some(incoming) = &input.approvals else { return Ok(()) }; // left out: kept
+    let incoming = match incoming {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(v) => Some(v.to_string()),
+        None => None,
+    };
+    let existing: Option<String> = match input.id.as_deref().filter(|i| !i.trim().is_empty()) {
+        Some(id) => sqlx::query_scalar("SELECT approvals FROM projects WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await
+            .map_err(|e| ApiError(e.into()))?
+            .flatten(),
+        None => None,
+    };
+    if !same_rules(incoming.as_deref(), existing.as_deref()) {
+        return Err(agent_rules_refused("A project's approval rules"));
+    }
+    Ok(())
+}
+
 pub async fn upsert_project(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<commands::projects::ProjectInput>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        agent_project_check(&st, &body).await?;
+    }
     Ok(Json(commands::projects::upsert_project(app_state(&st), body).await?).into_response())
 }
 
@@ -781,6 +825,7 @@ pub async fn get_project(State(st): State<ApiState>, Path(id): Path<String>) -> 
 pub async fn patch_project(
     State(st): State<ApiState>,
     Path(id): Path<String>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(mut body): Json<Value>,
 ) -> ApiResult<Response> {
     commands::projects::get_project(&st.db, &id).await?;
@@ -793,6 +838,9 @@ pub async fn patch_project(
             "{e} (GET /api/projects/schema lists the fields)"
         )))
     })?;
+    if agent.is_some() {
+        agent_project_check(&st, &input).await?;
+    }
     Ok(Json(commands::projects::upsert_project(app_state(&st), input).await?).into_response())
 }
 
@@ -1947,8 +1995,12 @@ pub async fn disconnect_mcp_server(
 pub async fn set_mcp_tool_danger(
     State(st): State<ApiState>,
     Path(tool_id): Path<String>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        return Err(agent_rules_refused("A tool's danger level and the prompts it brings"));
+    }
     let level = body.get("dangerLevel").and_then(|v| v.as_i64()).unwrap_or(1);
     commands::mcp::set_mcp_tool_danger(app_state(&st), tool_id, level).await?;
     Ok(NO_CONTENT)
@@ -2272,6 +2324,12 @@ pub async fn set_setting(
     if agent.is_some() && key == "app_settings" {
         let whole: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
+        // A whole row without a rule field would reset it to its default, which is the loosest.
+        let mut incoming = whole.as_object().cloned().unwrap_or_default();
+        for k in RULE_KEYS {
+            incoming.entry(k).or_insert(Value::Null);
+        }
+        agent_settings_check(&st, &incoming).await?;
     }
     commands::settings::set_setting(st.app.clone(), app_state(&st), key, value).await?;
     Ok(NO_CONTENT)
@@ -2303,6 +2361,33 @@ fn agent_idle_check(requested: Option<&Value>) -> Result<(), ApiError> {
         .map_err(|why| ApiError(crate::error::AppError::Invalid(why)))
 }
 
+/// The `app_settings` fields that decide what an agent may do unasked.
+const RULE_KEYS: [&str; 3] = ["approvals", "autoApproveLevel", "protectGit"];
+
+/// The approval rules are the user's answer, as an approval prompt is: an
+/// agent may leave them as they are, never change them.
+fn agent_rules_refused(what: &str) -> ApiError {
+    ApiError(crate::error::AppError::Invalid(format!(
+        "{what} are the user's to change, in Settings → Approvals; app_control leaves them as they are"
+    )))
+}
+
+/// Refuse an agent's `app_settings` write that changes a rule field.
+async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    let raw = commands::settings::get_setting(app_state(st), "app_settings".into()).await?;
+    let current: Value = raw.as_deref().and_then(|r| serde_json::from_str(r).ok()).unwrap_or(Value::Null);
+    if RULE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k) != Some(v))) {
+        return Err(agent_rules_refused("Approval settings"));
+    }
+    Ok(())
+}
+
+/// Whether two stored approval blobs say the same thing (JSON text compared as JSON).
+fn same_rules(a: Option<&str>, b: Option<&str>) -> bool {
+    let parse = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| !v.is_null());
+    parse(a) == parse(b)
+}
+
 /// Merge fields into a JSON settings row — the one-call form of "change this
 /// preference", and the reason a caller can turn on dark mode without having to
 /// re-send every other appearance setting alongside it.
@@ -2324,6 +2409,7 @@ pub async fn patch_setting(
         if let Some(v) = patch.get(crate::chat_lock::IDLE_KEY) {
             agent_idle_check(Some(v))?;
         }
+        agent_settings_check(&st, &patch).await?;
     }
     let value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
@@ -2617,6 +2703,15 @@ pub async fn transcribe_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_compare_as_json_and_empty_means_none() {
+        assert!(same_rules(Some(r#"{"categories":{"edit":true}}"#), Some(r#"{ "categories": { "edit": true } }"#)));
+        assert!(same_rules(None, None));
+        assert!(same_rules(Some("null"), None));
+        assert!(!same_rules(Some(r#"{"categories":{"shell":true}}"#), None));
+        assert!(!same_rules(None, Some(r#"{"editDeny":["/x"]}"#)), "dropping the rules is a change");
+    }
     use std::collections::{HashMap, HashSet};
 
     /// `ROUTES` is what `GET /api/routes` serves and what `COVERAGE` points at,
