@@ -497,13 +497,16 @@ pub fn definition_sizes(ctx: &ToolContext) -> Vec<(&'static str, usize)> {
 /// stored history carries them, so every consumer of a tool name goes through
 /// here first.
 pub fn canonical_name(name: &str) -> &str {
+    // Ours from before 0.20, then other harnesses' names models are trained on
+    // (Gemini CLI, Cline/Roo, Claude Code, Codex). No built-in tool is named
+    // any of these, and MCP tools are always `mcp__…`, so none is shadowed.
     match name {
-        "read_file" | "list_directory" => "read",
-        "create_file" => "write",
-        "edit_file" => "edit",
+        "read_file" | "list_directory" | "list_files" | "ls" => "read",
+        "create_file" | "write_file" | "write_to_file" => "write",
+        "edit_file" | "replace" | "replace_in_file" | "multi_edit" | "multiedit" | "str_replace" => "edit",
         "find_files" => "glob",
-        "search_file_text" => "grep",
-        "run_command" => "bash",
+        "search_file_text" | "search_file_content" | "search_files" => "grep",
+        "run_command" | "run_shell_command" | "execute_command" | "shell" => "bash",
         other => other,
     }
 }
