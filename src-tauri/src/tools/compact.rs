@@ -332,7 +332,7 @@ pub async fn auto_compact(
                         _ => None,
                     })
                     .collect::<Vec<_>>()
-                    .join("\\n"),
+                    .join("\n"),
             ),
             None => None,
         })

@@ -43,7 +43,7 @@ pub async fn upsert_saved_run(
     }
     let id = crate::commands::id_or_new(run.id);
     let now = now_ts();
-    let params = serde_json::to_string(&run.params).unwrap_or_else(|_| "[]".into());
+    let params = serde_json::to_string(&runs::clean_params(run.params)).unwrap_or_else(|_| "[]".into());
 
     sqlx::query(
         "INSERT INTO saved_runs (id, name, description, template, params, zone_id, created_at, updated_at)

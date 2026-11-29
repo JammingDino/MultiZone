@@ -1379,8 +1379,10 @@ pub async fn move_file(
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
-    if dst.exists() && overwrite {
-        // rename() over an existing directory fails on Windows; clear it first.
+    // A rename replaces a file atomically (on Windows too), so only a folder on
+    // either end is cleared first: deleting a file destination up front lost it
+    // whenever the rename then failed, as it does across volumes.
+    if dst.exists() && overwrite && (dst.is_dir() || src.is_dir()) {
         let cleared = if dst.is_dir() {
             tokio::fs::remove_dir_all(&dst).await
         } else {
@@ -1390,7 +1392,15 @@ pub async fn move_file(
             return Ok(json!({ "error": format!("failed to replace destination: {e}") }).to_string());
         }
     }
-    match tokio::fs::rename(&src, &dst).await {
+    let mut moved = tokio::fs::rename(&src, &dst).await;
+    if moved.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::CrossesDevices) && src.is_file() {
+        // Another volume: copy whole, then remove the source only once the copy is in place.
+        let (s, d) = (src.clone(), dst.clone());
+        moved = tokio::task::spawn_blocking(move || crate::util::atomic::copy(&s, &d).and_then(|_| std::fs::remove_file(&s)))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    }
+    match moved {
         Ok(_) => Ok(json!({
             "ok": true,
             "from": src.to_string_lossy(),
@@ -1434,7 +1444,11 @@ pub async fn copy_file(
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
-    match tokio::fs::copy(&src, &dst).await {
+    let (s, d) = (src.clone(), dst.clone());
+    let copied = tokio::task::spawn_blocking(move || crate::util::atomic::copy(&s, &d))
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    match copied {
         Ok(bytes) => Ok(json!({
             "ok": true,
             "from": src.to_string_lossy(),
@@ -2683,6 +2697,24 @@ mod tests {
             std::fs::read_to_string(sb.root.join("renamed.txt")).unwrap(),
             "hello"
         );
+    }
+
+    /// With overwrite, a file replaces a file by rename alone; a folder over a
+    /// file still clears the file first, since rename can't do that.
+    #[tokio::test]
+    async fn move_file_overwrites_a_file_or_with_a_folder() {
+        let sb = Sandbox::new("move_overwrite");
+        sb.write("a.txt", "new");
+        sb.write("b.txt", "old");
+        sb.write("d/inner.txt", "in");
+        sb.write("c.txt", "a file in the way");
+        for (from, to) in [("a.txt", "b.txt"), ("d", "c.txt")] {
+            let out = move_file(&json!({ "from": from, "to": to, "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+            assert!(out.contains("\"ok\":true"), "{from} -> {to}: {out}");
+        }
+        assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(sb.root.join("c.txt/inner.txt")).unwrap(), "in");
+        assert!(!sb.root.join("a.txt").exists() && !sb.root.join("d").exists());
     }
 
     #[tokio::test]

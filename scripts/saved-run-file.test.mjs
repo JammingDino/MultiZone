@@ -36,11 +36,17 @@ test("anything that is not a run file is refused with a reason", () => {
   assert.throws(() => runFromFile("{", zones, []), /isn't JSON/);
   assert.throws(() => runFromFile(JSON.stringify({ name: "x", template: "y" }), zones, []), /isn't a MultiZone saved run/);
   assert.throws(() => runFromFile(JSON.stringify({ kind: "multizone.saved-run", name: " ", template: "y" }), zones, []), /no name/);
+  // A newer format is refused rather than read as this one; an old file with no version still imports.
+  assert.throws(() => runFromFile(JSON.stringify({ kind: "multizone.saved-run", version: 2, name: "x", template: "y" }), zones, []), /newer MultiZone/);
+  assert.equal(runFromFile(JSON.stringify({ kind: "multizone.saved-run", name: "x", template: "y" }), zones, []).input.name, "x");
 });
 
 test("junk parameters are dropped and the rest keep only known fields", () => {
   const text = JSON.stringify({ kind: "multizone.saved-run", version: 1, name: "R", template: "{{a}}", params: [null, { name: "" }, { name: " a ", label: "A", evil: 1, required: 0 }], zone: null });
   assert.deepEqual(runFromFile(text, zones, []).input.params, [{ name: "a", label: "A" }]);
+  // One parameter per name: the first wins.
+  const dup = JSON.stringify({ kind: "multizone.saved-run", version: 1, name: "R", template: "{{a}}", params: [{ name: "a", default: "1" }, { name: " a ", required: true }] });
+  assert.deepEqual(runFromFile(dup, zones, []).input.params, [{ name: "a", default: "1" }]);
 });
 
 test("the file name is the run's name, slugged", () => {

@@ -250,6 +250,7 @@ export function SchedulesTab() {
                         Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${r.lastError}` : ""}
                       </div>
                     )}
+                    {r.notice && <div className="mt-1 text-[11px] text-amber-500">{r.notice}</div>}
                   </div>
                   <button title="Run now" onClick={() => api.runScheduledNow(r.id).catch(reportError("Couldn't start the run"))} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Play size={14} />

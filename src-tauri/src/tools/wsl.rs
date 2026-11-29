@@ -111,6 +111,7 @@ impl Session {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to start WSL: {e}. Is WSL installed (`wsl --status`)?"))?;
+        crate::util::children::track(child.id());
 
         let stdin = child.stdin.take().ok_or("WSL child has no stdin")?;
         let stdout = child.stdout.take().ok_or("WSL child has no stdout")?;
