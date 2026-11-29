@@ -175,6 +175,15 @@ pub async fn get(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
         .ok_or_else(|| AppError::NotFound(format!("research run {id}")))
 }
 
+/// A run by its id, for a caller reaching it from outside its chat: refused
+/// while that chat is under a lock this caller has not opened, as the chat's
+/// own routes are. Its question, notes and sources are the chat's words.
+pub async fn get_open(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
+    let run = get(db, id).await?;
+    crate::chat_lock::ensure_open(db, &run.chat_id).await?;
+    Ok(run)
+}
+
 /// A chat's runs, newest first.
 pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<ResearchRun>> {
     Ok(sqlx::query_as::<_, ResearchRun>(&format!(
@@ -639,6 +648,20 @@ mod tests {
             .await
             .unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn a_run_in_a_locked_chat_is_not_handed_out_by_its_id() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('sub', 't', 'c1', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, created_at, updated_at) VALUES ('r', 'sub', 'the secret', 1, 1, 0, 0)")
+            .execute(&db).await.unwrap();
+        assert_eq!(get_open(&db, "r").await.unwrap().question, "the secret");
+        // Locking the parent covers the sub-agent's run, for a caller who has not unlocked it.
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = 'c1'").execute(&db).await.unwrap();
+        let held = crate::chat_lock::as_holder(crate::chat_lock::Holder::Nobody, get_open(&db, "r")).await;
+        assert!(held.is_err());
+        assert!(get(&db, "r").await.is_ok(), "the runner's own read is unchanged");
     }
 
     fn budget(s: i64, f: i64) -> Budget {

@@ -38,7 +38,7 @@ pub async fn list_research(state: State<'_, AppState>, chat_id: String) -> AppRe
 /// Stop a run: a queued one never starts, a running one answers next step.
 #[tauri::command]
 pub async fn stop_research(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<ResearchRun> {
-    let chat_id = research::get(&state.db, &id).await?.chat_id;
+    let chat_id = research::get_open(&state.db, &id).await?.chat_id;
     let live = state.active_streams.read().await.contains_key(&chat_id);
     let run = research::stop(&state.db, &id, live).await?;
     announce(&app, &run);

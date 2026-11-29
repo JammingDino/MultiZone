@@ -2164,11 +2164,11 @@ pub async fn list_research(State(st): State<ApiState>, Path(chat_id): Path<Strin
 }
 
 pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(crate::research::get(&st.db, &id).await?).into_response())
+    Ok(Json(crate::research::get_open(&st.db, &id).await?).into_response())
 }
 
 pub async fn stop_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    let chat_id = crate::research::get(&st.db, &id).await?.chat_id;
+    let chat_id = crate::research::get_open(&st.db, &id).await?.chat_id;
     let live = st.active_streams.read().await.contains_key(&chat_id);
     let run = crate::research::stop(&st.db, &id, live).await?;
     crate::commands::research::announce(&st.app, &run);
