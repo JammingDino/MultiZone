@@ -95,6 +95,18 @@ pub fn scan(home: &Path, projects: &[(String, std::path::PathBuf)]) -> ClaudeCod
         read_agents(&dir.join(".claude").join("agents"), Some(name), &mut agents);
     }
     agents.sort_by(|a, b| (&a.project, a.name.to_lowercase()).cmp(&(&b.project, b.name.to_lowercase())));
+    // The name becomes the zone's: a project agent named like one before it
+    // (the home folder's, or another project's) carries its project's name, so
+    // importing both does not make two zones of one name.
+    let mut seen = std::collections::HashSet::new();
+    for a in &mut agents {
+        if !seen.insert(a.name.to_lowercase()) {
+            if let Some(p) = &a.project {
+                a.name = format!("{} ({p})", a.name);
+                seen.insert(a.name.to_lowercase());
+            }
+        }
+    }
 
     let mut mcp_servers = Vec::new();
     if let Some(cfg) = std::fs::read_to_string(home.join(".claude.json"))
@@ -319,12 +331,14 @@ mod tests {
         std::fs::create_dir_all(proj.join(".claude/agents")).unwrap();
         std::fs::write(home.join(".claude/agents/explorer.md"), "---\nname: explorer\n---\nLook.").unwrap();
         std::fs::write(proj.join(".claude/agents/tester.md"), "---\nname: tester\ntools: Read, Bash\n---\nTest.").unwrap();
+        std::fs::write(proj.join(".claude/agents/explorer.md"), "---\nname: Explorer\n---\nLook here.").unwrap();
         std::fs::write(proj.join(".mcp.json"), r#"{"mcpServers":{"db":{"command":"npx","args":["db-mcp"]},"docs":{"type":"http","url":"https://d.example/mcp"}}}"#).unwrap();
         // A project with no folder of its own on disk is skipped quietly.
         let found = scan(&home, &[("Calc".into(), proj.clone()), ("Gone".into(), dir.join("nowhere"))]);
         let _ = std::fs::remove_dir_all(&dir);
         let agents: Vec<_> = found.agents.iter().map(|a| (a.name.as_str(), a.project.as_deref())).collect();
-        assert_eq!(agents, [("explorer", None), ("tester", Some("Calc"))]);
+        // The project's Explorer is named apart from the home folder's explorer.
+        assert_eq!(agents, [("explorer", None), ("Explorer (Calc)", Some("Calc")), ("tester", Some("Calc"))]);
         let servers: Vec<_> = found.mcp_servers.iter().map(|s| (s.name.as_str(), s.scope.as_str(), s.transport.as_str())).collect();
         assert_eq!(servers, [("db", "Calc", "stdio"), ("docs", "Calc", "http")]);
     }
