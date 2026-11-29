@@ -39,7 +39,8 @@ test("spans wrap words and characters, and leave code and whitespace alone", () 
     { type: "element", tagName: "pre", children: [{ type: "text", value: "code here" }] },
   ] };
   rehypeReveal({ unit: "char" })(tree);
-  const p = tree.children[0].children;
+  const p = tree.children[0].children[0].children;
+  assert.equal(tree.children[0].children[0].tagName, "mz-run");
   assert.equal(p.length, 3);
   assert.deepEqual(p[1], { type: "text", value: " " });
   assert.equal(p[0].children.length, 2);
@@ -48,5 +49,25 @@ test("spans wrap words and characters, and leave code and whitespace alone", () 
 
   const words = { type: "root", children: [{ type: "element", tagName: "p", children: [{ type: "text", value: "hi you" }] }] };
   rehypeReveal({ unit: "word" })(words);
-  assert.deepEqual(words.children[0].children[0].properties.className, ["mz-w", "mz-tok"]);
+  assert.deepEqual(words.children[0].children[0].children[0].properties.className, ["mz-w", "mz-tok"]);
+});
+
+test("a long paragraph keeps spans only in its last two runs, and earlier runs keep their place", () => {
+  const text = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+  const runsOf = (n) => {
+    const tree = { type: "root", children: [{ type: "element", tagName: "p", children: [{ type: "text", value: text(n) }] }] };
+    rehypeReveal({ unit: "char" })(tree);
+    return tree.children[0].children;
+  };
+  const r = runsOf(32 * 5 + 3);
+  assert.equal(r.length, 6);
+  assert.ok(r.every((x) => x.tagName === "mz-run"));
+  assert.deepEqual(r.slice(0, 4).map((x) => x.children.length), [1, 1, 1, 1], "settled runs are one text node");
+  assert.equal(r[0].children[0].value, text(32) + " ");
+  assert.equal(r[4].children[0].tagName, "span");
+  // The visible text is unchanged by the split.
+  const flat = (n) => n.type === "text" ? n.value : (n.children ?? []).map(flat).join("");
+  assert.equal(r.map(flat).join(""), text(32 * 5 + 3));
+  // One more word doesn't move a run boundary: run 4's spans keep their keys.
+  assert.equal(runsOf(32 * 5 + 4)[4].children.length, r[4].children.length);
 });

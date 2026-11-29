@@ -61,25 +61,53 @@ const span = (className: string[], children: HNode[]): HNode => ({
   children,
 });
 
+/** Words per run; see `rehypeReveal`. */
+const RUN_WORDS = 32;
+
 /**
  * Rehype plugin: split text into word spans (`mz-w`), and — unless revealing
  * by word — each word into character spans. The animated span is `mz-tok`:
  * the word itself by word, each character otherwise. Whitespace stays plain
  * text, so lines wrap exactly as they would without it.
+ *
+ * Each text node's words go in runs of `RUN_WORDS` (`<mz-run>`, inline). A run
+ * with two more after it has long finished animating, so it is plain text:
+ * a long paragraph keeps a few hundred spans, not one per character, and
+ * style and layout stay cheap per tick. React keys siblings by tag name and
+ * count, so a run turning into text never re-keys (and replays) the spans of
+ * the runs after it.
  */
 export function rehypeReveal({ unit }: { unit: RevealUnit }) {
   const byWord = unit === "word";
+  const tok = (piece: string): HNode =>
+    /^\s/.test(piece)
+      ? { type: "text", value: piece }
+      : byWord
+        ? span(["mz-w", "mz-tok"], [{ type: "text", value: piece }])
+        : span(["mz-w"], [...piece].map((ch) => span(["mz-tok"], [{ type: "text", value: ch }])));
+  const runs = (text: string): HNode[] => {
+    const groups: string[][] = [];
+    let words = RUN_WORDS;
+    for (const piece of text.match(/\s+|\S+/g) ?? []) {
+      const word = !/^\s/.test(piece);
+      if (word && words === RUN_WORDS) { groups.push([]); words = 0; }
+      if (!groups.length) groups.push([]);
+      groups[groups.length - 1].push(piece);
+      if (word) words++;
+    }
+    return groups.map((g, i) => ({
+      type: "element",
+      tagName: "mz-run",
+      properties: {},
+      children: i < groups.length - 2 ? [{ type: "text", value: g.join("") }] : g.map(tok),
+    }));
+  };
   const walk = (node: HNode) => {
     if (!node.children) return;
     const out: HNode[] = [];
     for (const child of node.children) {
-      if (child.type === "text" && child.value) {
-        for (const piece of child.value.match(/\s+|\S+/g) ?? []) {
-          if (/^\s/.test(piece)) out.push({ type: "text", value: piece });
-          else if (byWord) out.push(span(["mz-w", "mz-tok"], [{ type: "text", value: piece }]));
-          else out.push(span(["mz-w"], [...piece].map((ch) => span(["mz-tok"], [{ type: "text", value: ch }]))));
-        }
-      } else {
+      if (child.type === "text" && child.value) out.push(...runs(child.value));
+      else {
         if (child.type === "element" && !skip(child)) walk(child);
         out.push(child);
       }
