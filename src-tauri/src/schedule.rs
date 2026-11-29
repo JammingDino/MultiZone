@@ -97,7 +97,8 @@ pub fn next_after(
     match repeat {
         "interval" => {
             let m = interval_minutes.filter(|m| *m > 0)?;
-            Some((after + Duration::minutes(m)).timestamp_millis())
+            // Checked: a huge interval from the API or a model is "no next run", not a panic.
+            Some(after.checked_add_signed(Duration::try_minutes(m)?)?.timestamp_millis())
         }
         "daily" | "weekly" => {
             let time = parse_time(time_of_day?)?;
@@ -138,7 +139,8 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
         "once" => Some(input.run_at.ok_or_else(|| bad("A one-time run needs a time."))?),
         "interval" => {
             let m = input.interval_minutes.filter(|m| *m > 0).ok_or_else(|| bad("Repeat every how many minutes?"))?;
-            Some(input.run_at.unwrap_or((now + Duration::minutes(m)).timestamp_millis()))
+            let first = next_after("interval", Some(m), None, &[], now).ok_or_else(|| bad("That interval is too long."))?;
+            Some(input.run_at.unwrap_or(first))
         }
         "daily" | "weekly" => {
             let t = input.time_of_day.as_deref().filter(|t| parse_time(t).is_some());
@@ -221,6 +223,7 @@ pub fn start(app: AppHandle) {
 
 async fn tick(app: &AppHandle) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
+    realign(&db).await?;
     let due: Vec<ScheduledRun> = sqlx::query_as(&format!(
         "SELECT {COLS} FROM scheduled_runs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1"
     ))
@@ -242,17 +245,56 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
             .bind(&run.id)
             .execute(&db)
             .await?;
+        // A run still going from its last firing is not started again beside
+        // itself: an interval shorter than the run would stack turns without end.
+        if in_flight().lock().map(|f| f.contains(&run.id)).unwrap_or(false) {
+            let note = format!("Skipped at {}: the previous run was still going.", Local::now().format("%H:%M"));
+            let _ = sqlx::query("UPDATE scheduled_runs SET last_error = ?1 WHERE id = ?2").bind(note).bind(&run.id).execute(&db).await;
+            let _ = app.emit("schedules-changed", serde_json::json!({ "id": run.id }));
+            continue;
+        }
         let app = app.clone();
         tauri::async_runtime::spawn(async move { fire(&app, run).await });
     }
     Ok(())
 }
 
+/// Move daily and weekly runs not yet due to their time in the current time
+/// zone. `next_run_at` is an instant worked out in the zone of the day it was
+/// set, so after travel (or a changed system zone) "09:00" fired at the old
+/// zone's nine; the next firing after now is what it would be if set today.
+async fn realign(db: &SqlitePool) -> AppResult<()> {
+    let rows: Vec<(String, String, Option<String>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id, repeat, time_of_day, weekdays, next_run_at FROM scheduled_runs
+          WHERE enabled = 1 AND repeat IN ('daily', 'weekly') AND next_run_at > ?1",
+    )
+    .bind(now_ts())
+    .fetch_all(db)
+    .await?;
+    for (id, repeat, time, days, stored) in rows {
+        let next = next_after(&repeat, None, time.as_deref(), &weekdays_of(days.as_deref()), Local::now());
+        if next.is_some_and(|n| n != stored) {
+            sqlx::query("UPDATE scheduled_runs SET next_run_at = ?1 WHERE id = ?2").bind(next).bind(&id).execute(db).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Ids of the runs firing right now.
+fn in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    SET.get_or_init(Default::default)
+}
+
 /// Fire a run now, whatever its schedule says. Also what "Run now" does.
 pub async fn fire(app: &AppHandle, run: ScheduledRun) {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let result = fire_inner(app, &run).await;
+    let _ = in_flight().lock().map(|mut f| f.insert(run.id.clone()));
+    let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(fire_inner(app, &run)))
+        .await
+        .unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into())));
+    let _ = in_flight().lock().map(|mut f| f.remove(&run.id));
     let (chat_id, error) = match result {
         Ok(chat_id) => (Some(chat_id), None),
         Err(e) => {
@@ -363,6 +405,24 @@ mod tests {
         assert_eq!(next, local(2026, 10, 2, 8, 30).timestamp_millis());
     }
 
+    /// A run set in one zone is moved to its time in the zone now in force, and
+    /// one already right is left alone.
+    #[tokio::test]
+    async fn a_daily_run_follows_the_current_time_zone() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let right = next_after("daily", None, Some("09:00"), &[], Local::now()).unwrap();
+        for (id, at) in [("stale", right + 5 * 3_600_000), ("right", right)] {
+            sqlx::query("INSERT INTO scheduled_runs (id, name, prompt, target, repeat, time_of_day, next_run_at, enabled, created_at, updated_at)
+                         VALUES (?1, 'n', 'p', 'new_chat', 'daily', '09:00', ?2, 1, 0, 0)")
+                .bind(id).bind(at).execute(&db).await.unwrap();
+        }
+        realign(&db).await.unwrap();
+        for id in ["stale", "right"] {
+            assert_eq!(get(&db, id).await.unwrap().unwrap().next_run_at, Some(right), "{id}");
+        }
+    }
+
     #[test]
     fn interval_and_once() {
         let t = local(2026, 9, 28, 9, 0);
@@ -372,5 +432,7 @@ mod tests {
         );
         assert_eq!(next_after("once", None, None, &[], t), None);
         assert_eq!(next_after("daily", None, Some("nonsense"), &[], t), None);
+        assert_eq!(next_after("interval", Some(1_000_000_000_000), None, &[], t), None);
+        assert_eq!(next_after("interval", Some(i64::MAX), None, &[], t), None);
     }
 }

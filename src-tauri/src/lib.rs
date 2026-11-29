@@ -304,6 +304,20 @@ pub fn run() {
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
+                // A SIGTERM (logout, `kill`, a service manager) ends the process
+                // without Tauri's Exit event, leaving terminals running; quit the
+                // normal way instead so they are stopped.
+                #[cfg(unix)]
+                {
+                    let h = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        use tokio::signal::unix::{signal, SignalKind};
+                        if let Ok(mut term) = signal(SignalKind::terminate()) {
+                            term.recv().await;
+                            h.exit(0);
+                        }
+                    });
+                }
                 // Launch the HTTP API server if the user has enabled it.
                 commands::api::start_if_enabled(&handle).await;
                 // Bring every enabled MCP server up (0.14.0). Returns as soon as

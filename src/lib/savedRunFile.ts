@@ -66,11 +66,14 @@ export function runFromFile(
   }
   const d = data as Partial<RunFile>;
   if (!d || d.kind !== RUN_FILE_KIND) throw new Error("that file isn't a MultiZone saved run");
+  // A newer format may mean something this version would drop without a word.
+  if (typeof d.version === "number" && d.version > 1) throw new Error("that run file is from a newer MultiZone; update to import it");
   if (typeof d.name !== "string" || !d.name.trim() || typeof d.template !== "string") {
     throw new Error("the run file has no name or no prompt");
   }
   const params = (Array.isArray(d.params) ? d.params : [])
     .filter((p): p is RunParam => !!p && typeof p.name === "string" && !!p.name.trim())
+    .filter((p, i, all) => all.findIndex((q) => q.name.trim() === p.name.trim()) === i)
     .map((p) => ({
       name: p.name.trim(),
       ...(typeof p.label === "string" && p.label ? { label: p.label } : {}),

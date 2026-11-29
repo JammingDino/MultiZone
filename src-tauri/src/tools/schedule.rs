@@ -96,7 +96,7 @@ pub async fn schedule(
             Some(t) => Some(t),
             None => return Ok(err(format!("Could not read the time '{at}'; use YYYY-MM-DD HH:MM."))),
         },
-        (None, Some(m)) => Some(crate::commands::now_ts() + m.max(0) * 60_000),
+        (None, Some(m)) => Some(crate::commands::now_ts().saturating_add(m.max(0).saturating_mul(60_000))),
         (None, None) => None,
     };
     let repeat = match s("repeat").as_deref().unwrap_or("none") {
