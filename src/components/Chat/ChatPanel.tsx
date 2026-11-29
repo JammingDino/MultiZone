@@ -619,7 +619,7 @@ function ChatPane({ chatId }: { chatId: string }) {
           only what blocks the turn — approvals, ask_user — stays with
           the composer. */}
       {pendingApprovals.length > 0 ? (
-        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
+        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 narrow:px-2 narrow:py-2">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             {subchatNotice}
             {pendingApprovals.map((pa) => (
@@ -832,8 +832,10 @@ function ToolApprovalBanner({
   }
 
   return (
-    <div className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-3">
-          <div className="mb-2 flex items-center gap-2">
+    // On a phone (a landscape one is ~390px tall) the card is compact, so the
+    // conversation it asks about stays in view above it.
+    <div className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-3 narrow:p-2">
+          <div className="mb-2 flex items-center gap-2 narrow:mb-1">
             <ShieldAlert size={14} className="shrink-0 text-[var(--color-accent)]" />
             <span className="text-sm font-medium">Tool approval required</span>
             {zoneName && (
@@ -847,7 +849,7 @@ function ToolApprovalBanner({
               already the best possible answer to "what will this do"; anything
               else gets the intent visual. Raw JSON stays available, one click
               down, for the times the shaped view is not enough. */}
-          <div className="mb-2">
+          <div className="mb-2 narrow:max-h-[30vh] narrow:overflow-y-auto">
             {diff ? (
               <>
                 <DiffView
@@ -867,7 +869,7 @@ function ToolApprovalBanner({
           </div>
           <button
             onClick={() => setShowArgs((v) => !v)}
-            className="mb-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            className="mb-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] narrow:hidden"
           >
             {showArgs ? "Hide" : "Show"} raw arguments
           </button>
@@ -891,6 +893,12 @@ function ToolApprovalBanner({
               className="rounded border border-[var(--color-border)] px-4 py-1.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]"
             >
               Deny
+            </button>
+            <button
+              onClick={() => setShowArgs((v) => !v)}
+              className="ml-auto hidden text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] narrow:inline"
+            >
+              {showArgs ? "Hide" : "Show"} raw arguments
             </button>
           </div>
 
@@ -938,11 +946,7 @@ function ToolApprovalBanner({
               >
                 Never allow
               </button>
-              <span className="text-[var(--color-text-muted)]">
-                {editPath
-                  ? "— saved to Settings → Approvals"
-                  : "— saved to Settings → Approvals"}
-              </span>
+              <span className="text-[var(--color-text-muted)] narrow:hidden">— saved to Settings → Approvals</span>
             </div>
           )}
     </div>

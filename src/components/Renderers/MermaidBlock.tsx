@@ -16,8 +16,12 @@ import { CHROME_QUIET } from "@/lib/chrome";
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
 const ZOOM_STEP = 1.2;
-/** The viewport's `p-3`, in px — the frame's inner box excludes it. */
+/** The viewport's `px-3`, in px — the frame's inner box excludes it. */
 const VIEWPORT_PADDING = 12;
+/** Its top and bottom (`pt-10 pb-6`): room for the zoom toolbar above the
+ *  drawing and the "drag to pan" hint below it, which otherwise sat on the top
+ *  and bottom nodes — on a phone, over their labels. */
+const VIEWPORT_PADDING_Y = 40 + 24;
 /** Ceiling on the "taller" canvas, as a fraction of the window. Deliberately
  *  short of the whole thing: this is still a block in a conversation, and
  *  fullscreen is one button away. */
@@ -478,7 +482,7 @@ function MermaidViewport({ svg }: { svg: string }) {
 
     if (fullscreen) {
       const boxW = v.clientWidth - VIEWPORT_PADDING * 2;
-      const boxH = v.clientHeight - VIEWPORT_PADDING * 2;
+      const boxH = v.clientHeight - VIEWPORT_PADDING_Y;
       if (boxW <= 0 || boxH <= 0) return;
       set(clamp(Math.min(boxW / cw, boxH / ch), MIN_ZOOM, MAX_ZOOM));
       return;
@@ -486,10 +490,10 @@ function MermaidViewport({ svg }: { svg: string }) {
 
     // Measured against the ceiling rather than the box's current height, so the
     // height this sets can't feed back into the next measurement.
-    const ceiling = window.innerHeight * TALL_VIEWPORT_FRACTION - VIEWPORT_PADDING * 2;
+    const ceiling = window.innerHeight * TALL_VIEWPORT_FRACTION - VIEWPORT_PADDING_Y;
     if (ceiling <= 0) return;
     const scale = clamp(Math.min(TALL_MAX_SCALE, ceiling / ch), MIN_ZOOM, MAX_ZOOM);
-    setTallHeight(Math.round(Math.min(ceiling, ch * scale) + VIEWPORT_PADDING * 2));
+    setTallHeight(Math.round(Math.min(ceiling, ch * scale) + VIEWPORT_PADDING_Y));
     set(scale);
   }, [fullscreen, expanded]);
 
@@ -647,7 +651,7 @@ function MermaidViewport({ svg }: { svg: string }) {
     >
       <div
         ref={viewportRef}
-        className={`flex justify-center overflow-hidden p-3 select-none [&_svg]:mx-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:!bg-transparent ${
+        className={`flex justify-center overflow-hidden px-3 pb-6 pt-10 select-none [&_svg]:mx-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:!bg-transparent ${
           framed ? "items-center" : ""
         } ${fullscreen ? "min-h-0 flex-1" : ""}`}
         style={{
