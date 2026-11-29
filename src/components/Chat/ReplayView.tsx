@@ -107,6 +107,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
     () => placed.filter((p) => (cats.size === 0 || cats.has(categoryOf(p.entry.kind))) && matches(p.entry, query)),
     [placed, cats, query],
   );
+  const filteredSet = useMemo(() => new Set(filtered), [filtered]);
   // What the list shows and the arrows step through: a folded turn keeps only its header.
   const shown = useMemo(() => filtered.filter((p) => !folded.has(p.turn)), [filtered, folded]);
 
@@ -195,18 +196,20 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
 
         {/* The whole run as a strip, one mark per moment — after Kilo's task timeline. */}
         {placed.length > 0 && (
-          <div className="flex h-3 gap-px border-b border-[var(--color-border)] px-4 py-0.5" role="group" aria-label="Run timeline" data-replay-strip>
+          // A long run's marks are narrower than a pixel and its gaps alone wider
+          // than the dialog: past a few hundred, no gaps, and the marks may shrink to nothing.
+          <div className={`flex h-3 overflow-hidden border-b border-[var(--color-border)] px-4 py-0.5 ${placed.length > 300 ? "" : "gap-px"}`} role="group" aria-label="Run timeline" data-replay-strip>
             {placed.map((p) => {
               const cat = categoryOf(p.entry.kind);
               const isCurrent = current?.entry.id === p.entry.id;
-              const dim = !filtered.includes(p);
+              const dim = !filteredSet.has(p);
               return (
                 <button
                   key={p.entry.id}
                   onClick={() => jumpTo(p)}
                   title={`${elapsed(p.entry.at - start)} · ${p.entry.label}`}
                   aria-label={p.entry.label}
-                  className={`min-w-px flex-1 rounded-[1px] ${CATEGORY_COLOR[cat]} ${dim ? "opacity-20" : isCurrent ? "" : "opacity-70 hover:opacity-100"} ${isCurrent ? "outline outline-1 outline-offset-1 outline-[var(--color-text)]" : ""}`}
+                  className={`min-w-0 flex-1 rounded-[1px] ${CATEGORY_COLOR[cat]} ${dim ? "opacity-20" : isCurrent ? "" : "opacity-70 hover:opacity-100"} ${isCurrent ? "outline outline-1 outline-offset-1 outline-[var(--color-text)]" : ""}`}
                 />
               );
             })}
