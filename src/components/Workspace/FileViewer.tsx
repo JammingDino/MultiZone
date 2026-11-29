@@ -288,11 +288,9 @@ function Preview({
   );
   // The served file, re-fetched after each save: the frame shows what is on
   // disk, which is what the report's own relative references see too.
-  const url = useMemo(() => {
-    const u = api.previewUrl(path);
-    return u ? `${u}${u.includes("?") ? "&" : "?"}v=${savedAt ?? 0}` : null;
-  }, [path, savedAt]);
+  const url = usePreviewUrl(path, savedAt);
   if (kind === "html") {
+    if (url === undefined) return null;
     return (
       <iframe
         title={name}
@@ -447,13 +445,11 @@ function ImagePreview({
   zoom: number;
 }) {
   const [failed, setFailed] = useState(false);
-  const url = useMemo(() => {
-    const u = api.previewUrl(path);
-    return u ? `${u}${u.includes("?") ? "&" : "?"}v=${savedAt ?? 0}` : null;
-  }, [path, savedAt]);
+  const url = usePreviewUrl(path, savedAt);
 
   useEffect(() => setFailed(false), [path]);
 
+  if (url === undefined) return null;
   if (!url) {
     return (
       <Notice icon={<AlertCircle size={12} />}>
@@ -466,6 +462,27 @@ function ImagePreview({
   }
 
   return <ZoomableImage src={url} alt={name} zoom={zoom} checker onError={() => setFailed(true)} />;
+}
+
+/**
+ * The `mzfile` URL the viewer loads `path` from, once the backend has been told
+ * the window opened it (it serves nothing else to nobody): undefined until
+ * then, null on a remote window. `savedAt` busts the cache after a save.
+ */
+function usePreviewUrl(path: string, savedAt?: number | null): string | null | undefined {
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    const u = api.previewUrl(path);
+    if (!u) {
+      setUrl(null);
+      return;
+    }
+    let live = true;
+    const versioned = savedAt === undefined ? u : `${u}${u.includes("?") ? "&" : "?"}v=${savedAt ?? 0}`;
+    void api.allowPreview(path).catch(() => {}).finally(() => { if (live) setUrl(versioned); });
+    return () => { live = false; };
+  }, [path, savedAt]);
+  return url;
 }
 
 /**
@@ -485,7 +502,7 @@ const MAX_PAGES = 60;
 function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: number }) {
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const url = useMemo(() => api.previewUrl(path), [path]);
+  const url = usePreviewUrl(path);
 
   useEffect(() => {
     if (!url) return;

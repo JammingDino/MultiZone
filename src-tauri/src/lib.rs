@@ -529,6 +529,7 @@ pub fn run() {
             commands::library::upsert_library_entry,
             commands::library::delete_library_entry,
             commands::files::read_output_file,
+            preview::allow_preview,
             commands::files::open_path,
             commands::files::reveal_path,
             commands::messages::list_tool_functions,

@@ -19,9 +19,15 @@
 //! the remote client, which is a browser on another machine and gets the
 //! `srcdoc` fallback.
 //!
-//! Anything on disk can be asked for: the desktop UI already reads any file
-//! the user points it at (`read_workspace_file`), and this serves the same
-//! set to the same window.
+//! The window may show any file the user opens: it already reads any file
+//! they point it at (`read_workspace_file`). A served page may not reach
+//! further than its own folder. Its scripts run and the app sets no CSP, so a
+//! page that could fetch `/Users/me/.ssh/id_rsa` could also post it anywhere.
+//! So a file is served when the window opened it (`allow_preview`, before it
+//! builds the URL; WebKit sends that navigation with no Referer at all), or
+//! when a served page asks for something in its own folder or below, never a
+//! dot-folder, judged by the `Referer` the page cannot forge. Anything else is
+//! refused, including a page that sends no Referer.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -38,6 +44,11 @@ pub fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     };
     if !path.is_file() {
         return status(StatusCode::NOT_FOUND, "not a file");
+    }
+    let referer = request.headers().get(header::REFERER).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !allowed(referer, &path) {
+        tracing::warn!("mzfile refused {} (referer {referer:?})", path.display());
+        return status(StatusCode::FORBIDDEN, "a served page can only load files beside it");
     }
     match std::fs::read(&path) {
         Ok(bytes) => Response::builder()
@@ -68,6 +79,39 @@ pub fn path_of(uri_path: &str) -> Option<PathBuf> {
         && trimmed.as_bytes()[1] == b':'
         && trimmed.as_bytes()[0].is_ascii_alphabetic();
     Some(if is_windows_drive { PathBuf::from(trimmed) } else { PathBuf::from(format!("/{trimmed}")) })
+}
+
+/// Files the window has opened in the viewer, by canonical path.
+static OPENED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The window is about to show `path`: serve it from now on.
+#[tauri::command]
+pub fn allow_preview(path: String) {
+    if let Ok(p) = Path::new(&path).canonicalize() {
+        let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+        if !opened.contains(&p) {
+            opened.push(p);
+        }
+    }
+}
+
+/// Whether a request carrying `referer` may have `path`: a file the window
+/// opened, or, for a served page, its own folder tree without dot-folders.
+fn allowed(referer: &str, path: &Path) -> bool {
+    let Ok(target) = path.canonicalize() else { return false };
+    if OPENED.lock().unwrap_or_else(|e| e.into_inner()).contains(&target) {
+        return true;
+    }
+    let page = ["mzfile://localhost", "http://mzfile.localhost", "https://mzfile.localhost"]
+        .iter()
+        .find_map(|o| referer.strip_prefix(o))
+        .map(|rest| rest.split(['?', '#']).next().unwrap_or(""))
+        .and_then(path_of);
+    let Some(page) = page else { return false };
+    let Some(root) = page.parent().and_then(|d| d.canonicalize().ok()) else { return false };
+    target.strip_prefix(&root).is_ok_and(|rel| {
+        !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    })
 }
 
 /// The media type by extension — the handful a report is made of. Anything
@@ -121,6 +165,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_served_page_loads_only_what_is_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for f in ["site/report.html", "site/chart.png", "site/assets/app.js", "site/.env", "secret.txt"] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+        }
+        let page = format!("mzfile://localhost{}", root.join("site/report.html").display());
+        assert!(allowed(&page, &root.join("site/chart.png")));
+        assert!(allowed(&format!("{page}?v=3"), &root.join("site/assets/app.js")));
+        assert!(!allowed(&page, &root.join("secret.txt")), "outside the page's folder");
+        assert!(!allowed(&page, &root.join("site/../secret.txt")), "climbing out");
+        assert!(!allowed(&page, &root.join("site/.env")), "a dot-file");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secret.txt"), root.join("site/link.txt")).unwrap();
+            assert!(!allowed(&page, &root.join("site/link.txt")), "a symlink out");
+        }
+        assert!(!allowed("", &root.join("site/chart.png")), "no referer");
+        assert!(!allowed("https://evil.example/", &root.join("site/chart.png")));
+        assert!(!allowed("tauri://localhost/", &root.join("secret.txt")), "a claimed origin is not a grant");
+        // What the window opened is served to whoever asks, a page included.
+        allow_preview(root.join("secret.txt").to_string_lossy().into());
+        assert!(allowed("", &root.join("secret.txt")));
+        assert!(allowed(&page, &root.join("secret.txt")));
+    }
+
+    #[test]
     fn a_windows_path_loses_the_leading_slash_and_a_posix_one_keeps_it() {
         assert_eq!(
             path_of("/C%3A%2FUsers%2Fme%2Freport.html"),
@@ -151,15 +224,17 @@ mod tests {
             "/{}",
             file.to_string_lossy().replace('\\', "/").split('/').map(|s| s.replace(' ', "%20")).collect::<Vec<_>>().join("/")
         );
-        let req = Request::builder().uri(format!("http://mzfile.localhost{url_path}")).body(Vec::new()).unwrap();
-        let res = serve(req);
+        let ask = |path: &str| Request::builder().uri(format!("http://mzfile.localhost{path}")).body(Vec::new()).unwrap();
+        // Not opened by the window, and nobody vouching for it: refused.
+        assert_eq!(serve(ask(&url_path)).status(), StatusCode::FORBIDDEN);
+        allow_preview(file.to_string_lossy().into());
+        let res = serve(ask(&url_path));
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
         assert_eq!(&res.body()[..], b"<h1>hi</h1>");
 
         let dir_path = url_path.rsplit_once('/').unwrap().0.to_string();
-        let req = Request::builder().uri(format!("http://mzfile.localhost{dir_path}")).body(Vec::new()).unwrap();
-        assert_eq!(serve(req).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve(ask(&dir_path)).status(), StatusCode::NOT_FOUND);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
