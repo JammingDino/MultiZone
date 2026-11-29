@@ -802,6 +802,7 @@ async fn spawn_terminal(
         };
 
         let pid = child.id();
+        crate::util::children::track(pid);
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();

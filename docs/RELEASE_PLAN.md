@@ -179,7 +179,7 @@ summarize itself, and Stop did nothing until the model had spoken.
 - [x] The CUDA 11.8 package was tried and rejected: it does not bundle cuBLAS, so its GPU backend fails to load silently without a CUDA toolkit
 - [ ] AMD / Intel GPUs (whisper.cpp publishes no Vulkan build) and Linux GPUs
 - [x] Deleting the GPU engine from the UI to get the 670 MB back — built in 0.19.0: Settings → Dictation, two clicks; every `<release>-cuda` folder goes, models and the CPU engine stay, and the GPU switch turns off
-- [ ] A child process is not reaped if the app crashes rather than quits (a Windows job object would)
+- [x] A child process is not reaped if the app crashes rather than quits: terminals, MCP servers, the Claude Code CLI, the WSL shell and whisper-server are recorded with their start time and reaped at the next start (macOS/Linux, checked with kill -9); on Windows they join a kill-on-close job object (untested)
 
 **Scheduled runs**
 - [x] `scheduled_runs` table: once / every N minutes / daily / weekdays; new chat or append to a chat; optional chat to report on

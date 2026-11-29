@@ -581,6 +581,7 @@ impl Manager {
                 AppError::Other(format!("failed to start MCP server '{program}': {e}"))
             }
         })?;
+        crate::util::children::track(child.id());
         let stdin = child
             .stdin
             .take()

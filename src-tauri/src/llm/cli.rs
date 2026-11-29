@@ -817,6 +817,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             AppError::Provider(format!("could not start {}: {e}", cli.label()))
         }
     })?;
+    crate::util::children::track(child.id());
 
     let mut stdin = child.stdin.take().expect("piped");
     let stdin = match cli {

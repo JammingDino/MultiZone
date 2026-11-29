@@ -495,6 +495,7 @@ pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppRe
         let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
     }
     let mut child = cmd.spawn().map_err(|e| AppError::Other(format!("could not start whisper-server: {e}")))?;
+    crate::util::children::track(Some(child.id()));
 
     // Up when it accepts a connection; a model loads in well under a second
     // from a warm disk, a large one from a cold disk takes longer.

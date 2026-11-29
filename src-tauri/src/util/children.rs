@@ -1,0 +1,218 @@
+//! Long-lived child processes that must not outlive a crash.
+//!
+//! A quit stops terminals, MCP servers, the Claude Code CLI, the WSL shell and
+//! whisper-server on its way out; a crash or a kill -9 runs nothing, and they
+//! carry on with no window left to stop them. So each one is recorded as it
+//! starts, and the next start reaps those still alive.
+//!
+//! - Unix: the pid and the process's start time go in `children.json` in the
+//!   profile's data folder. A pid only counts as ours if its start time still
+//!   matches, so a pid the system has since handed to something else is never
+//!   touched. A child leading its own process group (a terminal) is killed with
+//!   its group.
+//! - Windows: each child joins a job object that kills its members when the job
+//!   is closed, which the system does when the app's process ends for any
+//!   reason. Untested: written from the documented API, not run on Windows.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Rec {
+    pid: u32,
+    start: String,
+}
+
+fn file() -> &'static OnceLock<PathBuf> {
+    static F: OnceLock<PathBuf> = OnceLock::new();
+    &F
+}
+
+// shortcut: a record stays until the next start, however briefly its child lived;
+// fine at a few dozen children a session, prune on track if that ever grows.
+fn live() -> &'static Mutex<Vec<Rec>> {
+    static L: OnceLock<Mutex<Vec<Rec>>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+/// Reap what the last run left behind, then start recording into `dir`.
+/// Returns how many processes were killed.
+pub fn init(dir: &Path) -> usize {
+    let path = dir.join("children.json");
+    let old: Vec<Rec> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let reaped = old.iter().filter(|r| reap(r)).count();
+    if reaped > 0 {
+        tracing::info!("stopped {reaped} process(es) left running when MultiZone last closed without quitting");
+    }
+    let _ = std::fs::remove_file(&path);
+    let _ = file().set(path);
+    reaped
+}
+
+/// Record a child that has just started. Cheap to call; the bookkeeping runs on
+/// its own thread.
+pub fn track(pid: Option<u32>) {
+    let Some(pid) = pid else { return };
+    #[cfg(windows)]
+    windows::assign(pid);
+    #[cfg(unix)]
+    std::thread::spawn(move || {
+        let (Some(path), Some(start)) = (file().get(), start_time(pid)) else { return };
+        let Ok(mut l) = live().lock() else { return };
+        l.push(Rec { pid, start });
+        if let Ok(bytes) = serde_json::to_vec(&*l) {
+            let _ = crate::util::atomic::write(path, &bytes);
+        }
+    });
+}
+
+#[cfg(unix)]
+fn ps(pid: u32, field: &str) -> Option<String> {
+    let out = std::process::Command::new("ps").args(["-o", field, "-p", &pid.to_string()]).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
+}
+
+#[cfg(unix)]
+fn start_time(pid: u32) -> Option<String> {
+    ps(pid, "lstart=")
+}
+
+/// Kill `r` if it is still the process we started. True when it was.
+fn reap(r: &Rec) -> bool {
+    #[cfg(unix)]
+    {
+        if start_time(r.pid).as_deref() != Some(r.start.as_str()) {
+            return false;
+        }
+        let leads_group = ps(r.pid, "pgid=").is_some_and(|g| g == r.pid.to_string());
+        let target = if leads_group { format!("-{}", r.pid) } else { r.pid.to_string() };
+        std::process::Command::new("kill").args(["-KILL", &target]).status().is_ok_and(|s| s.success())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = r;
+        false
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    //! A kill-on-close job object, by hand: the crate's `windows-core` has no
+    //! job-object bindings, and this is four calls.
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    type Handle = *mut c_void;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const PROCESS_TERMINATE: u32 = 0x0001;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        counts: [u64; 6],
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION is 144 bytes on 64-bit Windows.
+    #[cfg(target_pointer_width = "64")]
+    const _: () = assert!(std::mem::size_of::<ExtendedLimits>() == 144 && std::mem::size_of::<BasicLimits>() == 64);
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: i32, info: *mut c_void, len: u32) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn CloseHandle(h: Handle) -> i32;
+    }
+
+    struct Job(Handle);
+    // The handle is only ever passed to the kernel, which is thread-safe for it.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    /// The app's job, created once and never closed: the system closes it when
+    /// the process ends, and that is what kills the members.
+    fn job() -> Option<&'static Job> {
+        static J: OnceLock<Option<Job>> = OnceLock::new();
+        J.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if h.is_null() {
+                return None;
+            }
+            let mut info = ExtendedLimits::default();
+            info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                h,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                &mut info as *mut _ as *mut c_void,
+                std::mem::size_of::<ExtendedLimits>() as u32,
+            );
+            (ok != 0).then_some(Job(h))
+        })
+        .as_ref()
+    }
+
+    pub fn assign(pid: u32) {
+        let Some(job) = job() else { return };
+        unsafe {
+            let p = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if !p.is_null() {
+                AssignProcessToJobObject(job.0, p);
+                CloseHandle(p);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A live child of ours is reaped; a record whose start time no longer
+    /// matches (the pid was reused) is left alone, and so is a dead pid.
+    #[test]
+    fn reaps_only_what_is_still_ours() {
+        let mut ours = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let rec = |pid: u32| Rec { pid, start: start_time(pid).unwrap() };
+        let reused = Rec { pid: other.id(), start: "Thu Jan  1 00:00:00 1970".into() };
+        let dead = Rec { pid: 999_999, start: "x".into() };
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("children.json"), serde_json::to_vec(&vec![rec(ours.id()), reused, dead]).unwrap()).unwrap();
+        assert_eq!(init(dir.path()), 1);
+        assert!(ours.wait().unwrap().code().is_none(), "killed by a signal");
+        assert!(other.try_wait().unwrap().is_none(), "a reused pid is not ours");
+        assert!(!dir.path().join("children.json").exists());
+        let _ = other.kill();
+    }
+}

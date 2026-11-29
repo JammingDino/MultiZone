@@ -270,6 +270,11 @@ pub fn run() {
             dropbridge::init(&handle);
             // The OS screen locking relocks chats unlocked at this machine.
             screen_lock::init(&handle);
+            // Children the last run left behind when it crashed rather than quit.
+            if let Ok(dir) = util::data_dir(&handle) {
+                let _ = std::fs::create_dir_all(&dir);
+                util::children::init(&dir);
+            }
             tauri::async_runtime::block_on(async move {
                 // `setup()` runs after the window exists, so panicking here shows
                 // the user a window that opens and instantly closes, with the
