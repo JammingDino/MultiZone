@@ -681,6 +681,16 @@ fn frontmatter_chat_id(src: &str) -> Option<String> {
     None
 }
 
+/// A message's content with its visible text replaced and every other part
+/// (attachments, images, audio, hidden context) kept where it was.
+fn with_text(content_json: &str, text: &str) -> AppResult<String> {
+    let mut parts: Vec<ContentPart> = serde_json::from_str(content_json).unwrap_or_default();
+    let at = parts.iter().position(|p| matches!(p, ContentPart::Text { .. })).unwrap_or(0);
+    parts.retain(|p| !matches!(p, ContentPart::Text { .. }));
+    parts.insert(at.min(parts.len()), ContentPart::Text { text: text.to_string() });
+    Ok(serde_json::to_string(&parts)?)
+}
+
 /// Apply an external edit to an existing chat. Returns whether anything changed.
 /// Conservative: updates the title, and updates message text in place only when
 /// the file's visible blocks line up one-to-one (same count + roles) with the
@@ -739,7 +749,7 @@ async fn sync_chat_from_parsed(
     {
         for (m, (_, text)) in visible.iter().zip(&parsed.messages) {
             if visible_text(&m.content).trim() != text.trim() {
-                let content = serde_json::to_string(&vec![ContentPart::Text { text: text.clone() }])?;
+                let content = with_text(&m.content, text)?;
                 sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2")
                     .bind(&content)
                     .bind(&m.id)
@@ -776,5 +786,20 @@ mod tests {
         // What the mirror itself writes is a header.
         assert_eq!(turn_header(&format!("## User · {}", fmt_date(1_764_000_000_000))), Some("User"));
         assert_eq!(turn_header("## Step 1 · then the rest"), None);
+    }
+
+    #[test]
+    fn a_text_edit_keeps_the_attachments_and_images() {
+        let content = serde_json::to_string(&vec![
+            ContentPart::Text { text: "plaese".into() },
+            ContentPart::HiddenText { text: "FILE".into() },
+            ContentPart::ImageUrl { image_url: serde_json::from_value(serde_json::json!({"url": "data:x"})).unwrap() },
+        ])
+        .unwrap();
+        let out = with_text(&content, "please").unwrap();
+        assert_eq!(visible_text(&out), "please");
+        assert!(out.contains("\"hidden_text\"") && out.contains("FILE"));
+        assert_eq!(image_count(&out), 1);
+        assert!(out.find("please").unwrap() < out.find("FILE").unwrap(), "the text stays first");
     }
 }
