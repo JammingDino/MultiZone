@@ -591,7 +591,7 @@ async fn auth_mw(
     };
     // Compared before the database is touched: the static token is the common
     // case and is not worth a query.
-    if token == st.token {
+    if crate::remote::pairing::constant_time_eq(token.as_bytes(), st.token.as_bytes()) {
         req.extensions_mut().insert(crate::remote::DeviceAuth::Static);
         return next.run(req).await;
     }

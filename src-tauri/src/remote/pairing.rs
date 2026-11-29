@@ -290,7 +290,7 @@ fn take_window(presented: &str) -> Result<(), Refusal> {
 /// way anyway because the alternative is a reader having to reconstruct that
 /// argument, and because the failure budget above is the protection that is
 /// actually load-bearing.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
