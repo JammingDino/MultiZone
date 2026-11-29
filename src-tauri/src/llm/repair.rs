@@ -287,6 +287,9 @@ fn clean(s: &str) -> Option<(String, Vec<&'static str>)> {
                         out.push_str("\\\"");
                     } else if d == '\n' {
                         out.push_str("\\n");
+                    } else if d.is_control() {
+                        // A raw tab or \r (Go source, a CRLF file) is as unescaped as a raw newline.
+                        out.push_str(&format!("\\u{:04x}", d as u32));
                     } else {
                         out.push(d);
                     }
@@ -530,5 +533,12 @@ mod tests {
 
         let Outcome::Invalid(msg) = repair("read", "[1, 2]", &tools()) else { panic!() };
         assert!(msg.contains("not an array"), "{msg}");
+    }
+
+    #[test]
+    fn raw_tabs_and_carriage_returns_in_a_string_are_escaped_like_raw_newlines() {
+        // Go source and Makefiles are indented with tabs, and a Windows file has \r\n.
+        let (_, v, _) = fixed("edit", "{\"path\": \"a.go\", \"old_string\": \"x\", \"new_string\": \"func f() {\r\n\treturn\r\n}\"}");
+        assert_eq!(v["new_string"], "func f() {\r\n\treturn\r\n}");
     }
 }
