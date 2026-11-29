@@ -9,6 +9,8 @@
 //
 //   node scripts/mock-provider.mjs [--port 8799] [--tokens 2000] [--delay 2]
 //   MOCK_DUMP=requests.jsonl appends every request body, one per line
+//   MOCK_EMBED_DIMS=128 embeds with 128 dimensions instead of 256
+//   MOCK_EMBED_DELAY=5000 holds each embeddings reply that long
 //
 // Per-request overrides ride in the prompt, so scenarios can be driven from the
 // app's own composer without restarting the server:
@@ -336,8 +338,12 @@ export function createMockProvider() {
         let body;
         try { body = JSON.parse(raw || "{}"); } catch { return json(res, 400, { error: "bad json" }); }
         const inputs = Array.isArray(body.input) ? body.input : [body.input ?? ""];
-        const embed = /meaningless/i.test(String(body.model ?? "")) ? meaninglessVector : (t) => hashEmbedding(t);
-        json(res, 200, { object: "list", model: body.model ?? "mock-embed", data: inputs.map((t, index) => ({ object: "embedding", index, embedding: embed(String(t)) })) });
+        // MOCK_EMBED_DIMS changes the vector size under the same model name, as a swapped local model would.
+        const dims = Number(process.env.MOCK_EMBED_DIMS) || 256;
+        const embed = /meaningless/i.test(String(body.model ?? "")) ? meaninglessVector : (t) => hashEmbedding(t, dims);
+        const reply = () => json(res, 200, { object: "list", model: body.model ?? "mock-embed", data: inputs.map((t, index) => ({ object: "embedding", index, embedding: embed(String(t)) })) });
+        // MOCK_EMBED_DELAY=<ms> holds each embeddings reply, so an index run takes long enough to race.
+        setTimeout(reply, Number(process.env.MOCK_EMBED_DELAY) || 0);
       });
       return;
     }
