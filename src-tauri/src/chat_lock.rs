@@ -655,21 +655,30 @@ pub async fn lock_with_app_password(db: &SqlitePool, chat_id: &str) -> AppResult
             .execute(db)
             .await?;
     }
-    after_lock(db, chat_id).await;
-    Ok(())
+    after_lock(db, chat_id).await
 }
 
 /// Close the session and take the chat (and its branches) off the mirror's
-/// disk, which is plain text in a folder the user may sync somewhere.
-async fn after_lock(db: &SqlitePool, chat_id: &str) {
+/// disk, which is plain text in a folder the user may sync somewhere. The lock
+/// stands either way; a copy that could not be removed is an error, so the
+/// user hears that it is still there.
+async fn after_lock(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     close_everywhere(chat_id);
+    let mut stuck = Vec::new();
     if let Ok(locked) = locked_chats(db).await {
         for (id, root) in locked {
             if root == chat_id {
-                crate::commands::mirror::unmirror_chat_best_effort(db, &id).await;
+                stuck.extend(crate::commands::mirror::unmirror_chat(db, &id).await);
             }
         }
     }
+    if stuck.is_empty() {
+        return Ok(());
+    }
+    Err(AppError::Invalid(format!(
+        "the chat is locked, but its Markdown mirror copy could not be removed; delete it by hand: {}",
+        stuck.join(", ")
+    )))
 }
 
 #[derive(Serialize)]
@@ -748,7 +757,7 @@ pub async fn lock_chat(
     if kind.is_some() && !is_unlocked(&chat_id) {
         return Err(AppError::Invalid("unlock the chat before changing its lock".into()));
     }
-    match password.filter(|p| !p.is_empty()) {
+    let locked = match password.filter(|p| !p.is_empty()) {
         Some(pw) => {
             sqlx::query("UPDATE chats SET lock_kind = ?1, lock_hash = ?2 WHERE id = ?3")
                 .bind(KIND_CHAT)
@@ -756,7 +765,7 @@ pub async fn lock_chat(
                 .bind(&chat_id)
                 .execute(db)
                 .await?;
-            after_lock(db, &chat_id).await;
+            after_lock(db, &chat_id).await
         }
         None => {
             if kind.is_some() {
@@ -766,11 +775,12 @@ pub async fn lock_chat(
                     .execute(db)
                     .await?;
             }
-            lock_with_app_password(db, &chat_id).await?;
+            lock_with_app_password(db, &chat_id).await
         }
-    }
+    };
+    // The lock may stand with a mirror copy left behind: everyone still hears of the lock.
     notify(&app);
-    Ok(())
+    locked
 }
 
 /// Open a locked chat for the caller — the window over IPC, or the device or

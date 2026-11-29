@@ -320,15 +320,23 @@ async fn mirror_zones(db: &SqlitePool, dir: &Path) -> AppResult<()> {
 
 /// Remove a chat's mirrored `.md` (called when the chat is deleted).
 pub async fn unmirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
-    let Some(cfg) = read_config(db).await else { return; };
+    let _ = unmirror_chat(db, chat_id).await;
+}
+
+/// Remove a chat's mirrored `.md`, naming each file that could not be removed
+/// (a read-only folder, say): a lock has to say when its plain-text copy stays.
+pub async fn unmirror_chat(db: &SqlitePool, chat_id: &str) -> Vec<String> {
+    let Some(cfg) = read_config(db).await else { return Vec::new() };
+    remove_chat_files(&cfg.dir, chat_id)
+}
+
+fn remove_chat_files(dir: &Path, chat_id: &str) -> Vec<String> {
     let suffix = format!("--{chat_id}.md");
-    if let Ok(rd) = std::fs::read_dir(&cfg.dir) {
-        for entry in rd.flatten() {
-            if entry.file_name().to_string_lossy().ends_with(&suffix) {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() }; // no folder, no copy
+    rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(&suffix))
+        .filter_map(|e| std::fs::remove_file(e.path()).err().map(|err| format!("{} ({err})", e.path().display())))
+        .collect()
 }
 
 // ─── Commands ────────────────────────────────────────────────────────────────
@@ -773,6 +781,23 @@ async fn sync_chat_from_parsed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_cannot_be_removed_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("t--c1.md"), "x").unwrap();
+        std::fs::write(dir.path().join("t--c2.md"), "x").unwrap();
+        assert!(remove_chat_files(dir.path(), "c1").is_empty());
+        assert!(!dir.path().join("t--c1.md").exists());
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let failed = remove_chat_files(dir.path(), "c2");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].contains("t--c2.md"));
+        assert!(remove_chat_files(&dir.path().join("gone"), "c2").is_empty());
+    }
 
     #[test]
     fn a_heading_inside_a_reply_stays_in_the_reply() {

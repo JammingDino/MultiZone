@@ -869,8 +869,9 @@ pub async fn lock_chat(
         )
         .into());
     }
-    crate::chat_lock::lock_with_app_password(&st.db, &id).await?;
+    let locked = crate::chat_lock::lock_with_app_password(&st.db, &id).await;
     let _ = st.app.emit("chats-changed", json!({}));
+    locked?;
     Ok(NO_CONTENT)
 }
 
