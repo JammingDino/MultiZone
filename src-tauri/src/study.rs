@@ -1052,24 +1052,25 @@ async fn insert_quiz_into(
 ) -> AppResult<StudySetDetail> {
     let mut kept = Vec::new();
     for q in questions.iter().take(MAX_ITEMS) {
-        let options: Vec<String> = q
-            .options
-            .iter()
-            .map(|o| clip(o))
-            .filter(|o| !o.is_empty())
-            .collect();
-        if q.question.trim().is_empty() || options.len() < 2 {
-            continue;
-        }
-        if q.answer_index < 0 || q.answer_index as usize >= options.len() {
+        if q.answer_index < 0 || q.answer_index as usize >= q.options.len() {
             return Err(AppError::Invalid(format!(
                 "question \"{}\": answer_index {} is not one of its {} options (0-based)",
                 q.question.trim(),
                 q.answer_index,
-                options.len()
+                q.options.len()
             )));
         }
-        kept.push((q, options));
+        let options: Vec<String> = q.options.iter().map(|o| clip(o)).collect();
+        // Blank options go, and the answer index is counted among those left; a blank answer drops the question.
+        if options[q.answer_index as usize].is_empty() {
+            continue;
+        }
+        let answer = options[..q.answer_index as usize].iter().filter(|o| !o.is_empty()).count() as i64;
+        let options: Vec<String> = options.into_iter().filter(|o| !o.is_empty()).collect();
+        if q.question.trim().is_empty() || options.len() < 2 {
+            continue;
+        }
+        kept.push((q, options, answer));
     }
     if kept.is_empty() {
         return Err(AppError::Invalid("a quiz needs at least one question with two or more options".into()));
@@ -1086,7 +1087,7 @@ async fn insert_quiz_into(
         None => (insert_set(&mut *tx, project_id, chat_id, kind, title).await?, 0),
     };
     let now = now_ts();
-    for (i, (q, options)) in kept.iter().enumerate() {
+    for (i, (q, options, answer)) in kept.iter().enumerate() {
         sqlx::query(
             "INSERT INTO study_questions (id, set_id, project_id, ordinal, question, options, answer_index, explanation, source, created_at, topic, difficulty)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
@@ -1097,7 +1098,7 @@ async fn insert_quiz_into(
         .bind(first + i as i64)
         .bind(clip(&q.question))
         .bind(serde_json::to_string(options)?)
-        .bind(q.answer_index)
+        .bind(answer)
         .bind(opt_clip(q.explanation.as_deref()))
         .bind(opt_clip(q.source.as_deref()))
         .bind(now)
@@ -1766,6 +1767,25 @@ mod tests {
         write_scratchpad(&db, "p", None, "", "fresh page", true).await.unwrap();
         assert!(update_cheatsheet(&db, &pad.set.id, None, None, "short, edited", Some("short")).await.is_err());
         assert_eq!(scratchpad(&db, "p").await.unwrap().unwrap().body.as_deref(), Some("fresh page"));
+    }
+
+    #[tokio::test]
+    async fn a_blank_option_does_not_move_the_answer() {
+        let db = pool().await;
+        let q = |options: &[&str], answer_index| NewQuestion {
+            question: "Capital of France?".into(),
+            options: options.iter().map(|o| o.to_string()).collect(),
+            answer_index,
+            explanation: None,
+            source: None,
+            topic: None,
+            difficulty: None,
+        };
+        let quiz = create_quiz(&db, "p", None, "Q", &[q(&["", "Paris", "Lyon"], 1)]).await.unwrap();
+        let got = &quiz.questions[0];
+        assert_eq!(got.options[got.answer_index as usize], "Paris");
+        // The answer itself blank: the question is dropped, not answered by its neighbour.
+        assert!(create_quiz(&db, "p", None, "Q", &[q(&["Paris", "", "Lyon"], 1)]).await.is_err());
     }
 
     #[tokio::test]
