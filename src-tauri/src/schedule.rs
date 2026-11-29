@@ -223,6 +223,7 @@ pub fn start(app: AppHandle) {
 
 async fn tick(app: &AppHandle) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
+    realign(&db).await?;
     let due: Vec<ScheduledRun> = sqlx::query_as(&format!(
         "SELECT {COLS} FROM scheduled_runs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1"
     ))
@@ -254,6 +255,27 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move { fire(&app, run).await });
+    }
+    Ok(())
+}
+
+/// Move daily and weekly runs not yet due to their time in the current time
+/// zone. `next_run_at` is an instant worked out in the zone of the day it was
+/// set, so after travel (or a changed system zone) "09:00" fired at the old
+/// zone's nine; the next firing after now is what it would be if set today.
+async fn realign(db: &SqlitePool) -> AppResult<()> {
+    let rows: Vec<(String, String, Option<String>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id, repeat, time_of_day, weekdays, next_run_at FROM scheduled_runs
+          WHERE enabled = 1 AND repeat IN ('daily', 'weekly') AND next_run_at > ?1",
+    )
+    .bind(now_ts())
+    .fetch_all(db)
+    .await?;
+    for (id, repeat, time, days, stored) in rows {
+        let next = next_after(&repeat, None, time.as_deref(), &weekdays_of(days.as_deref()), Local::now());
+        if next.is_some_and(|n| n != stored) {
+            sqlx::query("UPDATE scheduled_runs SET next_run_at = ?1 WHERE id = ?2").bind(next).bind(&id).execute(db).await?;
+        }
     }
     Ok(())
 }
@@ -381,6 +403,24 @@ mod tests {
         let monday = local(2026, 9, 28, 9, 0);
         let next = next_after("weekly", None, Some("08:30"), &[5], monday).unwrap();
         assert_eq!(next, local(2026, 10, 2, 8, 30).timestamp_millis());
+    }
+
+    /// A run set in one zone is moved to its time in the zone now in force, and
+    /// one already right is left alone.
+    #[tokio::test]
+    async fn a_daily_run_follows_the_current_time_zone() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let right = next_after("daily", None, Some("09:00"), &[], Local::now()).unwrap();
+        for (id, at) in [("stale", right + 5 * 3_600_000), ("right", right)] {
+            sqlx::query("INSERT INTO scheduled_runs (id, name, prompt, target, repeat, time_of_day, next_run_at, enabled, created_at, updated_at)
+                         VALUES (?1, 'n', 'p', 'new_chat', 'daily', '09:00', ?2, 1, 0, 0)")
+                .bind(id).bind(at).execute(&db).await.unwrap();
+        }
+        realign(&db).await.unwrap();
+        for id in ["stale", "right"] {
+            assert_eq!(get(&db, id).await.unwrap().unwrap().next_run_at, Some(right), "{id}");
+        }
     }
 
     #[test]
