@@ -1,7 +1,7 @@
 {
   "name": "multizone",
   "private": true,
-  "version": "0.22.0",
+  "version": "0.22.1",
   "releaseBuild": true,
   "type": "module",
   "scripts": {
