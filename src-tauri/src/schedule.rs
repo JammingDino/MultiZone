@@ -97,7 +97,8 @@ pub fn next_after(
     match repeat {
         "interval" => {
             let m = interval_minutes.filter(|m| *m > 0)?;
-            Some((after + Duration::minutes(m)).timestamp_millis())
+            // Checked: a huge interval from the API or a model is "no next run", not a panic.
+            Some(after.checked_add_signed(Duration::try_minutes(m)?)?.timestamp_millis())
         }
         "daily" | "weekly" => {
             let time = parse_time(time_of_day?)?;
@@ -138,7 +139,8 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
         "once" => Some(input.run_at.ok_or_else(|| bad("A one-time run needs a time."))?),
         "interval" => {
             let m = input.interval_minutes.filter(|m| *m > 0).ok_or_else(|| bad("Repeat every how many minutes?"))?;
-            Some(input.run_at.unwrap_or((now + Duration::minutes(m)).timestamp_millis()))
+            let first = next_after("interval", Some(m), None, &[], now).ok_or_else(|| bad("That interval is too long."))?;
+            Some(input.run_at.unwrap_or(first))
         }
         "daily" | "weekly" => {
             let t = input.time_of_day.as_deref().filter(|t| parse_time(t).is_some());
@@ -372,5 +374,7 @@ mod tests {
         );
         assert_eq!(next_after("once", None, None, &[], t), None);
         assert_eq!(next_after("daily", None, Some("nonsense"), &[], t), None);
+        assert_eq!(next_after("interval", Some(1_000_000_000_000), None, &[], t), None);
+        assert_eq!(next_after("interval", Some(i64::MAX), None, &[], t), None);
     }
 }
