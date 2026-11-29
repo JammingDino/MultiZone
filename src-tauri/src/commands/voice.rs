@@ -397,8 +397,19 @@ async fn read_cloned_voices(state: &AppState) -> Vec<ClonedVoice> {
             .await
             .ok()
             .flatten();
-    row.and_then(|(raw,)| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    let voices: Vec<ClonedVoice> = row.and_then(|(raw,)| serde_json::from_str(&raw).ok()).unwrap_or_default();
+    // An older voice with no file is kept: joined on, an empty name reads nothing.
+    voices.into_iter().filter(|v| v.file.is_empty() || is_bare_file_name(&v.file)).collect()
+}
+
+/// The settings row is writable over the API, so a voice's `file` is only
+/// trusted as a name inside the voices folder: never a path that leaves it,
+/// which speaking would read and send to the provider, and deleting would remove.
+fn is_bare_file_name(file: &str) -> bool {
+    !file.is_empty()
+        && !file.starts_with('.')
+        && std::path::Path::new(file).file_name().and_then(|n| n.to_str()) == Some(file)
+        && !file.contains(['/', '\\'])
 }
 
 /// Held across each read-change-write of the list, so two voices saved at once both stay.
@@ -707,4 +718,17 @@ pub fn remove_local_stt_model(state: State<'_, AppState>, model: String) -> AppR
 #[tauri::command]
 pub fn remove_local_stt_gpu_engine(state: State<'_, AppState>) -> AppResult<()> {
     crate::local_stt::remove_gpu_engine(&state.app_data_dir)
+}
+
+#[cfg(test)]
+mod voice_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_file_is_a_name_in_the_voices_folder() {
+        assert!(is_bare_file_name("6f1c2d3e-aaaa-bbbb-cccc-0123456789ab.wav"));
+        for bad in ["", "../../.ssh/id_rsa", "/Users/me/.ssh/id_rsa", "a/b.wav", "a\\b.wav", "..", ".hidden"] {
+            assert!(!is_bare_file_name(bad), "{bad}");
+        }
+    }
 }
