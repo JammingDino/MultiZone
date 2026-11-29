@@ -709,6 +709,30 @@ fn launches(shell: &str, command: Option<&str>) -> Vec<Launch> {
 /// Read as bytes rather than lines: an interactive program's prompt ("Password: ")
 /// has no trailing newline, and a line reader would hold it back until the answer
 /// it is waiting for had already been sent.
+/// Bytes read so far as text, and the incomplete character at the end to carry
+/// into the next read. A byte that can never be valid (Latin-1 output, binary)
+/// becomes U+FFFD and the rest of the read still comes through.
+fn decode(bytes: &[u8]) -> (String, Vec<u8>) {
+    let mut text = String::new();
+    let mut rest = bytes;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(s) => return (text + s, Vec::new()),
+            Err(e) => {
+                let (good, after) = rest.split_at(e.valid_up_to());
+                text.push_str(std::str::from_utf8(good).unwrap_or_default());
+                match e.error_len() {
+                    Some(n) => {
+                        text.push('\u{FFFD}');
+                        rest = &after[n..];
+                    }
+                    None => return (text, after.to_vec()),
+                }
+            }
+        }
+    }
+}
+
 fn pump<R>(mut reader: R, out: Arc<Mutex<Buffer>>, bell: Arc<Notify>)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -723,24 +747,8 @@ where
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     carry.extend_from_slice(&raw[..n]);
-                    let text = match std::str::from_utf8(&carry) {
-                        Ok(s) => {
-                            let s = s.to_string();
-                            carry.clear();
-                            s
-                        }
-                        Err(e) => {
-                            let good = e.valid_up_to();
-                            let s = String::from_utf8_lossy(&carry[..good]).into_owned();
-                            carry.drain(..good);
-                            // A genuinely invalid sequence would never complete;
-                            // don't let it wedge the carry buffer forever.
-                            if carry.len() > 8 {
-                                carry.clear();
-                            }
-                            s
-                        }
-                    };
+                    let (text, rest) = decode(&carry);
+                    carry = rest;
                     if text.is_empty() {
                         continue;
                     }
@@ -1742,4 +1750,17 @@ mod tests {
         assert!(!term.running().await);
         assert_eq!(term.exit_code().await, Some(3));
     }
+
+    /// An invalid byte costs one replacement character, not the rest of the read;
+    /// a character split across reads is carried and joined.
+    #[test]
+    fn output_decodes_past_invalid_bytes_and_joins_split_characters() {
+        assert_eq!(decode(b"caf\xe9 ok\nline two\n"), ("caf\u{FFFD} ok\nline two\n".to_string(), vec![]));
+        let (a, carry) = decode(b"na\xc3");
+        assert_eq!((a.as_str(), carry.as_slice()), ("na", &b"\xc3"[..]));
+        let mut joined = carry;
+        joined.extend_from_slice(b"\xafve");
+        assert_eq!(decode(&joined).0, "\u{ef}ve");
+    }
+
 }
