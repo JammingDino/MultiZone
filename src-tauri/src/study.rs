@@ -762,8 +762,8 @@ pub struct StudyOverview {
     pub sets: Vec<StudySet>,
     /// Each indexed source and whether it has been studied (see `coverage`).
     pub sources: Vec<SourceCoverage>,
-    /// Level checks with known topics due for a spaced review, each with the
-    /// review turn to send to its chat (its `teach`, which puts a due review first).
+    /// Level checks with known topics due for a spaced review, most overdue first,
+    /// each with the review turn to send to its chat (its `teach`, which puts a due review first).
     pub reviews: Vec<TopicReview>,
     /// When the next topic not yet due comes due.
     pub next_review_at: Option<i64>,
@@ -877,9 +877,12 @@ pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverv
         next_review_at = next_review_at.into_iter().chain(later).min();
         if let Some(step) = st.teach.filter(|t| t.review) {
             let topics = st.topics.iter().filter(|t| t.due).map(|t| t.name.clone()).collect();
-            reviews.push(TopicReview { set_id: set.id.clone(), chat_id: set.chat_id.clone(), topics, step });
+            let since = st.topics.iter().filter_map(|t| t.review_at.filter(|_| t.due)).min();
+            reviews.push((since, TopicReview { set_id: set.id.clone(), chat_id: set.chat_id.clone(), topics, step }));
         }
     }
+    reviews.sort_by_key(|r| r.0);
+    let reviews = reviews.into_iter().map(|r| r.1).collect();
     Ok(StudyOverview {
         project_id: project_id.to_string(),
         indexed: crate::knowledge::has_index(db, project_id).await,

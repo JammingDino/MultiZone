@@ -109,7 +109,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/icons/:id", "Delete a drawn icon; anything wearing it goes back to the default"),
 
     // Study mode
-    r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed; reviews: level checks with known topics due for a spaced review ([{setId, chatId, topics, step}], step being the review turn to send, as POST /api/chats/:id/study-teach would), and nextReviewAt"),
+    r("GET", "/api/projects/:id/study", "A study project's decks and quizzes, cards due, and whether its sources are indexed; reviews: level checks with known topics due for a spaced review, most overdue first ([{setId, chatId, topics, step}], step being the review turn to send, as POST /api/chats/:id/study-teach would), and nextReviewAt"),
     r("GET", "/api/projects/:id/study/due", "Flashcards due for review now, most overdue first (?limit=)"),
     r("GET", "/api/study/tools", "The study tools: [{kind: probe|mind_map|study_guide|briefing|faq|timeline, label, ask, instructions}]. `ask` is the message shown (with {topic}); `instructions` hold the model to the project's sources, citing each point and saying where they don't cover it"),
     r("POST", "/api/chats/:id/study-tools", "Run a study tool in a chat ({kind, topic?, send?}): sends `ask` (topic filled, default \"these sources\") as the message with the grounding instructions as a hidden part, unless send is false. 201 with {kind, text, instructions}; 400 for an unknown kind"),

@@ -265,10 +265,11 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-topic-reviews>
       <div className="text-xs text-[var(--color-text-muted)]">
         <span className="font-medium text-[var(--color-text)]">Topics due for review: </span>
-        {reviews.flatMap((r) => r.topics).join(", ")}
+        {[...new Set(reviews.flatMap((r) => r.topics))].join(", ")}
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {reviews.map((r) => (
+        {/* Most overdue first; a project with many level checks shows the first few. */}
+        {reviews.slice(0, SHOWN_REVIEWS).map((r) => (
           <button
             key={r.setId}
             type="button"
@@ -281,9 +282,16 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
           </button>
         ))}
       </div>
+      {reviews.length > SHOWN_REVIEWS && (
+        <div className="mt-1.5 text-[10px] text-[var(--color-text-muted)]">
+          {reviews.length - SHOWN_REVIEWS} more level check{reviews.length - SHOWN_REVIEWS === 1 ? "" : "s"} have topics due.
+        </div>
+      )}
     </div>
   );
 }
+
+const SHOWN_REVIEWS = 3;
 
 /**
  * Mind map, study guide, briefing, FAQ and timeline. Each sends a short ask to
