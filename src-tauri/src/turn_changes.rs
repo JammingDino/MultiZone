@@ -193,16 +193,22 @@ fn scan(root: &Root) -> State {
     state
 }
 
+/// Git's empty tree, the "before" of a repo's first commit.
+/// shortcut: the SHA-1 one; a sha256 repo lists no first-commit files here, as before. Ask git for it if those appear.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /// Paths a commit made during the turn changed, with git's A/M/D letter.
 fn committed(root: &Root, a: &State, b: &State) -> HashMap<String, char> {
-    let (Kind::Git { .. }, Some(h0), Some(h1)) = (&root.kind, &a.head, &b.head) else {
+    let (Kind::Git { .. }, Some(h1)) = (&root.kind, &b.head) else {
         return HashMap::new();
     };
-    if h0 == h1 {
-        return HashMap::new();
+    let out = match &a.head {
+        Some(h0) if h0 == h1 => return HashMap::new(),
+        Some(h0) => git(&root.dir, &["diff", "--name-status", "-z", "--no-renames", "--relative", h0, h1, "--", "."]),
+        // No commit at the start: everything in the first commits was added.
+        None => git(&root.dir, &["diff", "--name-status", "-z", "--no-renames", "--relative", EMPTY_TREE, h1, "--", "."]),
     }
-    let out = git(&root.dir, &["diff", "--name-status", "-z", "--no-renames", "--relative", h0, h1, "--", "."])
-        .unwrap_or_default();
+    .unwrap_or_default();
     let parts: Vec<String> =
         out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).to_string()).collect();
     parts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[1].clone(), c[0].chars().next().unwrap_or('M'))).collect()
@@ -220,6 +226,12 @@ fn diff(root: &Root, a: &State, b: &State) -> Vec<(String, &'static str)> {
         let (before, after) = (a.files.get(p), b.files.get(p));
         if before == after && !commits.contains_key(p) {
             continue;
+        }
+        // Dirty at the start, clean now and untouched on disk: the turn committed it, nothing more.
+        if let (true, Some(e), None) = (git, before, after) {
+            if e.fp.is_some() && e.fp == fingerprint(&root.dir.join(p)) {
+                continue;
+            }
         }
         // shortcut: a capped snapshot can't tell "deleted" from "past the cap",
         // so a truncated scan reports no deletions; raise MAX_FILES if that bites.
@@ -686,6 +698,58 @@ mod tests {
         let stats = numstat(&root, a.head.as_deref().unwrap(), &["a.txt".to_string(), "c.txt".to_string()]);
         assert_eq!(stats.get("a.txt"), Some(&(1, 0)));
         assert_eq!(stats.get("c.txt"), Some(&(0, 1)));
+    }
+
+    /// A turn that only commits work already there before it changed no file:
+    /// the edit and the new file were the user's, made before the turn.
+    #[test]
+    fn committing_changes_made_before_the_turn_is_not_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        sh(d, &["init", "-q"]);
+        sh(d, &["config", "user.email", "t@t"]);
+        sh(d, &["config", "user.name", "t"]);
+        write(d, "a.txt", "a\n");
+        sh(d, &["add", "-A"]);
+        sh(d, &["commit", "-qm", "init"]);
+        write(d, "a.txt", "a edited before the turn\n");
+        write(d, "new.txt", "made before the turn\n");
+
+        let root = root_for(d);
+        let a = scan(&root);
+        sh(d, &["add", "-A"]);
+        sh(d, &["commit", "-qm", "the turn commits the user's work"]);
+        assert_eq!(changes(&root, &a), vec![]);
+
+        // An edit on top of the commit still shows.
+        write(d, "a.txt", "a edited before the turn\nand during it\n");
+        assert_eq!(changes(&root, &a), vec![("a.txt".to_string(), "changed")]);
+    }
+
+    /// A repo with no commits yet: files the turn makes count, whether it
+    /// leaves them untracked or makes the first commit with them.
+    #[test]
+    fn a_repo_with_no_commits_still_sees_the_turns_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        sh(d, &["init", "-q"]);
+        sh(d, &["config", "user.email", "t@t"]);
+        sh(d, &["config", "user.name", "t"]);
+        write(d, "before.txt", "already here\n");
+        let root = root_for(d);
+        let a = scan(&root);
+        assert!(a.head.is_none());
+
+        write(d, "loose.txt", "x\n");
+        assert_eq!(changes(&root, &a), vec![("loose.txt".to_string(), "created")]);
+
+        write(d, "kept.txt", "y\n");
+        sh(d, &["add", "before.txt", "kept.txt"]);
+        sh(d, &["commit", "-qm", "first"]);
+        assert_eq!(
+            changes(&root, &a),
+            vec![("kept.txt".to_string(), "created"), ("loose.txt".to_string(), "created")]
+        );
     }
 
     /// A folder inside another listed one is not scanned twice, and a home

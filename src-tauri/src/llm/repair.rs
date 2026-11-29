@@ -160,8 +160,10 @@ fn squash(s: &str) -> String {
 /// A near-miss name with exactly one plausible target: same letters ignoring
 /// case and separators, else within a small edit distance of one tool only.
 fn near_name<'a>(name: &str, tools: &'a [Tool]) -> Option<&'a Tool> {
-    let canon = crate::tools::canonical_name(name);
-    if canon != name {
+    // `Read_File` is the legacy `read_file` too, not only the exact spelling.
+    let lower = name.trim().to_ascii_lowercase();
+    let canon = crate::tools::canonical_name(&lower);
+    if canon != lower {
         return tools.iter().find(|t| t.function.name == canon);
     }
     let want = squash(name);
@@ -287,6 +289,9 @@ fn clean(s: &str) -> Option<(String, Vec<&'static str>)> {
                         out.push_str("\\\"");
                     } else if d == '\n' {
                         out.push_str("\\n");
+                    } else if d.is_control() {
+                        // A raw tab or \r (Go source, a CRLF file) is as unescaped as a raw newline.
+                        out.push_str(&format!("\\u{:04x}", d as u32));
                     } else {
                         out.push(d);
                     }
@@ -507,6 +512,8 @@ mod tests {
     fn names_and_keys_near_misses() {
         assert_eq!(fixed("Read", r#"{"path": "a"}"#).0, "read");
         assert_eq!(fixed("read_file", r#"{"path": "a"}"#).0, "read");
+        assert_eq!(fixed("Read_File", r#"{"path": "a"}"#).0, "read");
+        assert_eq!(fixed("EDIT_FILE", r#"{"path": "a", "old_string": "x", "new_string": "y"}"#).0, "edit");
         assert_eq!(fixed("smartFetch", r#"{"urls": ["u"]}"#).0, "smart_fetch");
         assert_eq!(fixed("smart_fetc", r#"{"urls": ["u"]}"#).0, "smart_fetch");
         // Too short to guess between read/edit/bash, and unknown names are the
@@ -530,5 +537,12 @@ mod tests {
 
         let Outcome::Invalid(msg) = repair("read", "[1, 2]", &tools()) else { panic!() };
         assert!(msg.contains("not an array"), "{msg}");
+    }
+
+    #[test]
+    fn raw_tabs_and_carriage_returns_in_a_string_are_escaped_like_raw_newlines() {
+        // Go source and Makefiles are indented with tabs, and a Windows file has \r\n.
+        let (_, v, _) = fixed("edit", "{\"path\": \"a.go\", \"old_string\": \"x\", \"new_string\": \"func f() {\r\n\treturn\r\n}\"}");
+        assert_eq!(v["new_string"], "func f() {\r\n\treturn\r\n}");
     }
 }

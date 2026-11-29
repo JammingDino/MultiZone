@@ -2233,18 +2233,29 @@ pub async fn edit_file(
     if let Err(e) = check_seen(chat_id, &p) {
         return Ok(e);
     }
-    let bytes = match tokio::fs::read(&p).await {
+    let original = match tokio::fs::read(&p).await {
         Ok(b) => b,
         Err(e) => return Ok(json!({ "error": format!("failed to read file: {e}") }).to_string()),
     };
-    let current = bytes_to_string(bytes);
+    // The text is edited without its BOM and written back with it; a file that
+    // is not UTF-8 is refused, because writing it back as UTF-8 would replace
+    // every byte that isn't (an accent in a Latin-1 file) all through the file.
+    const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+    let bom = if original.starts_with(BOM) { BOM } else { &[] };
+    let Ok(current) = std::str::from_utf8(&original[bom.len()..]).map(str::to_string) else {
+        return Ok(json!({ "error": format!(
+            "{} is not UTF-8 text, so `edit` would rewrite the bytes it cannot read all through the file. \
+             Nothing was written; convert it to UTF-8 first (e.g. with iconv in a shell) if it should be edited.",
+            p.to_string_lossy()
+        ) }).to_string());
+    };
 
     let resolved = match resolve_edit_args(&current, args) {
         Ok(r) => r,
         Err(why) => return Ok(json!({ "error": why }).to_string()),
     };
 
-    if let Err(e) = tokio::fs::write(&p, resolved.updated.as_bytes()).await {
+    if let Err(e) = tokio::fs::write(&p, [bom, resolved.updated.as_bytes()].concat()).await {
         return Ok(json!({ "error": e.to_string() }).to_string());
     }
 
@@ -2252,7 +2263,7 @@ pub async fn edit_file(
     // checking first would leave the window where the file on disk is neither
     // version.
     if let Some(why) = syntax_regression(&p, &current, &resolved.updated) {
-        let restored = tokio::fs::write(&p, current.as_bytes()).await.is_ok();
+        let restored = tokio::fs::write(&p, &original).await.is_ok();
         note_seen(chat_id, &p);
         return Ok(json!({
             "error": format!("edit reverted — {why}"),
@@ -3055,6 +3066,28 @@ mod tests {
         // Nothing alike: no invented hint.
         let err = resolve_edit(src, "zzzzzzzz qqqq", "x", false).unwrap_err();
         assert!(!err.contains("closest"), "{err}");
+    }
+
+    /// An edit keeps a UTF-8 BOM, and refuses a file that is not UTF-8 rather
+    /// than rewriting its other bytes as replacement characters.
+    #[tokio::test]
+    async fn an_edit_keeps_a_bom_and_leaves_a_latin1_file_alone() {
+        let sb = Sandbox::new("encodings");
+        let bom = [&[0xEF, 0xBB, 0xBF][..], b"one\ntwo\n"].concat();
+        std::fs::write(sb.root.join("bom.txt"), &bom).unwrap();
+        let latin1 = b"caf\xe9\none\n".to_vec();
+        std::fs::write(sb.root.join("latin1.txt"), &latin1).unwrap();
+        for f in ["bom.txt", "latin1.txt"] {
+            note_seen(CHAT, &sb.root.join(f));
+        }
+
+        let v: Value = serde_json::from_str(&edit_file(&json!({ "path": "bom.txt", "old_text": "two", "new_text": "TWO" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap()).unwrap();
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(std::fs::read(sb.root.join("bom.txt")).unwrap(), [&[0xEF, 0xBB, 0xBF][..], b"one\nTWO\n"].concat());
+
+        let v: Value = serde_json::from_str(&edit_file(&json!({ "path": "latin1.txt", "old_text": "one", "new_text": "ONE" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap()).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("not UTF-8"), "{v}");
+        assert_eq!(std::fs::read(sb.root.join("latin1.txt")).unwrap(), latin1);
     }
 
     /// Several blocks are all or nothing: a later block failing leaves the file
