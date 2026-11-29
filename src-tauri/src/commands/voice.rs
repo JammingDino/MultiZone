@@ -401,6 +401,9 @@ async fn read_cloned_voices(state: &AppState) -> Vec<ClonedVoice> {
         .unwrap_or_default()
 }
 
+/// Held across each read-change-write of the list, so two voices saved at once both stay.
+static CLONED_VOICES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn write_cloned_voices(state: &AppState, voices: &[ClonedVoice]) -> AppResult<()> {
     let json = serde_json::to_string(voices).unwrap_or_else(|_| "[]".to_string());
     sqlx::query(
@@ -462,6 +465,7 @@ pub async fn create_cloned_voice(
     std::fs::write(dir.join(&file), &bytes)
         .map_err(|e| AppError::Other(format!("could not store voice sample: {e}")))?;
 
+    let _one_at_a_time = CLONED_VOICES.lock().await;
     let mut voices = read_cloned_voices(&state).await;
     // Replace an existing same-named voice (and delete its old file).
     if let Some(existing) = voices.iter().position(|v| v.name == name) {
@@ -477,6 +481,7 @@ pub async fn create_cloned_voice(
 #[tauri::command]
 pub async fn delete_cloned_voice(state: State<'_, AppState>, name: String) -> AppResult<()> {
     let dir = cloned_voices_dir(&state);
+    let _one_at_a_time = CLONED_VOICES.lock().await;
     let mut voices = read_cloned_voices(&state).await;
     if let Some(pos) = voices.iter().position(|v| v.name == name) {
         let removed = voices.remove(pos);
