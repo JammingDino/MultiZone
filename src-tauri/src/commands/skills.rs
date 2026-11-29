@@ -37,13 +37,34 @@ async fn chat_dir(db: &sqlx::SqlitePool, chat_id: Option<&str>) -> Option<std::p
     crate::commands::messages::resolve_working_dir(db, id).await.ok().flatten().map(Into::into)
 }
 
+/// The folder a composer's skills come from: its chat's, or — on the home
+/// screen, before there is a chat — the chosen project's.
+async fn skills_dir(db: &sqlx::SqlitePool, chat_id: Option<&str>, project_id: Option<&str>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = chat_dir(db, chat_id).await {
+        return Some(dir);
+    }
+    let id = project_id.filter(|p| !p.is_empty())?;
+    let dir: Option<String> = sqlx::query_scalar("SELECT directory FROM projects WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    dir.filter(|d| !d.trim().is_empty()).map(Into::into)
+}
+
 /// Every enabled skill a prompt can invoke as `/name` (0.20.1): name and
 /// description, DB skills and packs alike. Cheap — no file walk — because the
 /// composer asks for it whenever its menu opens. With a chat, its project
 /// folder's own skills are in the list too, as they are in its catalog.
 #[tauri::command]
-pub async fn list_skill_commands(state: State<'_, AppState>, chat_id: Option<String>) -> AppResult<Vec<serde_json::Value>> {
-    let dir = chat_dir(&state.db, chat_id.as_deref()).await;
+pub async fn list_skill_commands(
+    state: State<'_, AppState>,
+    chat_id: Option<String>,
+    project_id: Option<String>,
+) -> AppResult<Vec<serde_json::Value>> {
+    let dir = skills_dir(&state.db, chat_id.as_deref(), project_id.as_deref()).await;
     Ok(crate::tools::skills::catalog_entries(&state.db, dir.as_deref())
         .await
         .into_iter()
@@ -138,4 +159,21 @@ pub async fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<(
         .execute(&state.db)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_home_screen_lists_the_chosen_projects_skills() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE projects (id TEXT PRIMARY KEY, directory TEXT)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects VALUES ('p', '/work/app'), ('blank', '  ')").execute(&db).await.unwrap();
+        assert_eq!(skills_dir(&db, None, Some("p")).await, Some("/work/app".into()));
+        assert_eq!(skills_dir(&db, Some(""), Some("p")).await, Some("/work/app".into()));
+        assert_eq!(skills_dir(&db, None, Some("blank")).await, None);
+        assert_eq!(skills_dir(&db, None, Some("gone")).await, None);
+        assert_eq!(skills_dir(&db, None, None).await, None);
+    }
 }

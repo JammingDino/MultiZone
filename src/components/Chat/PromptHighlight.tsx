@@ -16,13 +16,15 @@ export function usePromptTokens(
   paths: string[],
   /** The app's own commands this composer understands (`plan`), drawn like skills. */
   builtins: string[] = [],
+  /** The home screen's chosen project (null for none); see `useSkillCommands`. */
+  home?: string | null,
 ) {
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   // A send empties the box without an onChange; the next `/` should open the menu.
   useEffect(() => { if (!text) setDismissed(false); }, [text]);
   const word = dismissed ? null : slashAt(text, caret);
-  const skills = useSkillCommands();
+  const skills = useSkillCommands(home);
   const names = builtins.length ? new Set([...skills.names, ...builtins]) : skills.names;
   // The `/word` being typed, while the menu is open for it, draws as becoming a command.
   const typingAt = word ? caret : undefined;
@@ -134,7 +136,8 @@ const listeners = new Set<() => void>();
 const retryMs = new Map<string, number>();
 function load(key: string) {
   if (inflight.has(key)) return;
-  inflight.set(key, api.listSkillCommands(key || null)
+  const project = key.startsWith("project:") ? key.slice(8) : null;
+  inflight.set(key, api.listSkillCommands(project ? null : key || null, project)
     .then((l) => { cached.set(key, l); retryMs.delete(key); })
     .catch(() => {
       const ms = retryMs.get(key) ?? 1000;
@@ -144,9 +147,14 @@ function load(key: string) {
     .finally(() => { inflight.delete(key); listeners.forEach((f) => f()); }));
 }
 
-/** The skills a prompt can invoke as `/name` in the chat on this pane. */
-export function useSkillCommands(): { list: Command[]; names: Set<string> } {
-  const key = usePaneChatId() ?? "";
+/**
+ * The skills a prompt can invoke as `/name` in the chat on this pane. The home
+ * screen has no chat yet and passes its chosen project (null for none) — or a
+ * project skill typed there would be offered nowhere and sent as a plain word.
+ */
+export function useSkillCommands(home?: string | null): { list: Command[]; names: Set<string> } {
+  const chat = usePaneChatId();
+  const key = home === undefined ? chat ?? "" : home ? "project:" + home : "";
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);
