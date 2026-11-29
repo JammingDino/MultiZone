@@ -1235,7 +1235,7 @@ pub async fn create_file(
             return Ok(json!({ "error": format!("failed to create parent directories: {e}") }).to_string());
         }
     }
-    match tokio::fs::write(&p, content.as_bytes()).await {
+    match crate::util::atomic::write_async(p.clone(), content.as_bytes().to_vec()).await {
         Ok(_) => {
             note_seen(chat_id, &p);
             Ok(json!({
@@ -2255,7 +2255,7 @@ pub async fn edit_file(
         Err(why) => return Ok(json!({ "error": why }).to_string()),
     };
 
-    if let Err(e) = tokio::fs::write(&p, [bom, resolved.updated.as_bytes()].concat()).await {
+    if let Err(e) = crate::util::atomic::write_async(p.clone(), [bom, resolved.updated.as_bytes()].concat()).await {
         return Ok(json!({ "error": e.to_string() }).to_string());
     }
 
@@ -2263,7 +2263,7 @@ pub async fn edit_file(
     // checking first would leave the window where the file on disk is neither
     // version.
     if let Some(why) = syntax_regression(&p, &current, &resolved.updated) {
-        let restored = tokio::fs::write(&p, &original).await.is_ok();
+        let restored = crate::util::atomic::write_async(p.clone(), original.clone()).await.is_ok();
         note_seen(chat_id, &p);
         return Ok(json!({
             "error": format!("edit reverted — {why}"),

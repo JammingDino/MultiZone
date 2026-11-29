@@ -434,7 +434,7 @@ pub async fn apply(
     if let Some(parent) = Path::new(&path).parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Err(e) = std::fs::write(&path, final_content.as_bytes()) {
+    if let Err(e) = crate::util::atomic::write(Path::new(&path), final_content.as_bytes()) {
         return Ok(ApplyOutcome {
             id: id.to_string(),
             display_path,

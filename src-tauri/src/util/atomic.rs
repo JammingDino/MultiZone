@@ -1,0 +1,118 @@
+//! Writing a user's file without ever leaving it half written.
+//!
+//! A plain write truncates the file and then fills it, so a crash, a full disk
+//! or a power cut in between leaves it empty or cut off. This writes a temp
+//! file beside it, syncs it, and renames it over the original, so the file on
+//! disk is always one whole version or the other.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The file a write to `path` should change: a symlink's target, so the link
+/// stays a link, else `path` itself.
+fn target_of(path: &Path) -> PathBuf {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if !is_link {
+        return path.to_path_buf();
+    }
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        // A dangling link: write where it points, relative to its own folder.
+        let to = fs::read_link(path).unwrap_or_else(|_| path.to_path_buf());
+        path.parent().map(|d| d.join(&to)).unwrap_or(to)
+    })
+}
+
+/// Replace the contents of `path` with `bytes`, atomically where the platform
+/// allows. Keeps the file's permissions and refuses a read-only file, as a
+/// plain write would.
+pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let target = target_of(path);
+    let old = fs::metadata(&target).ok();
+    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is read-only", target.display())));
+    }
+    let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+    let tmp = dir.join(format!(
+        ".{}.mz-{}-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let staged = (|| {
+        let mut f = File::options().write(true).create_new(true).open(&tmp)?;
+        f.write_all(bytes)?;
+        if let Some(m) = &old {
+            f.set_permissions(m.permissions())?;
+        }
+        f.sync_all()
+    })();
+    if let Err(e) = staged {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if fs::rename(&tmp, &target).is_err() {
+        // Windows refuses to replace a file another program holds open; a
+        // plain write still works there, so do that rather than fail the edit.
+        let _ = fs::remove_file(&tmp);
+        return fs::write(&target, bytes);
+    }
+    // The rename is only durable once the folder is synced (Unix; a no-op error elsewhere).
+    let _ = File::open(dir).and_then(|d| d.sync_all());
+    Ok(())
+}
+
+/// [`write`] off the async runtime.
+pub async fn write_async(path: PathBuf, bytes: Vec<u8>) -> io::Result<()> {
+    tokio::task::spawn_blocking(move || write(&path, &bytes))
+        .await
+        .map_err(|e| io::Error::other(e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".tmp")).collect()
+    }
+
+    #[test]
+    fn replaces_the_contents_and_leaves_no_temp_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("a.txt");
+        write(&f, b"new file").unwrap();
+        fs::write(&f, b"old contents that are longer").unwrap();
+        write(&f, b"new").unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"new");
+        assert!(leftovers(tmp.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_permissions_follows_symlinks_and_refuses_read_only() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let script = tmp.path().join("run.sh");
+        fs::write(&script, b"echo old\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        write(&script, b"echo new\n").unwrap();
+        assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+
+        let link = tmp.path().join("link.sh");
+        symlink(&script, &link).unwrap();
+        write(&link, b"echo via link\n").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link is still a link");
+        assert_eq!(fs::read(&script).unwrap(), b"echo via link\n");
+
+        let locked = tmp.path().join("locked.txt");
+        fs::write(&locked, b"keep").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o444)).unwrap();
+        assert_eq!(write(&locked, b"x").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&locked).unwrap(), b"keep");
+        assert!(leftovers(tmp.path()).is_empty());
+    }
+}

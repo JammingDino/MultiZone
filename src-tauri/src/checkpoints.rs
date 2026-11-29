@@ -597,7 +597,7 @@ pub async fn restore(
             if let Some(parent) = p.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(p, bytes)
+            crate::util::atomic::write(p, &bytes)
         }) {
             Ok(()) => RestoredFile { path, display_path, outcome: "restored".into(), detail: None },
             Err(e) => RestoredFile {
