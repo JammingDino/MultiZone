@@ -128,6 +128,7 @@ export const BODY_IS_ARGUMENT: Record<string, string> = {
   upsert_library_entry: "entry",
   install_connector: "input",
   import_connectors: "input",
+  patch_setting: "patch",
 };
 
 /** Everything the caller passed that the path did not consume, after any

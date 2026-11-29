@@ -132,6 +132,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   mirror_all_chats: { method: "POST", path: "/api/mirror", unwrap: "mirrored" },
   open_pairing: { method: "POST", path: "/api/pairing" },
   pairing_status: { method: "GET", path: "/api/pairing" },
+  patch_setting: { method: "PATCH", path: "/api/settings/:key", unwrap: "value" },
   path_context: { method: "GET", path: "/api/fs/context" },
   pending_approvals: { method: "GET", path: "/api/approvals" },
   pending_plan: { method: "GET", path: "/api/chats/:id/plans/pending" },

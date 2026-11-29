@@ -566,6 +566,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings::get_db_stats", Route("GET /api/stats")),
     ("settings::get_setting", Route("GET /api/settings/:key -> value")),
     ("settings::set_setting", Route("PUT /api/settings/:key")),
+    ("settings::patch_setting", Route("PATCH /api/settings/:key -> value")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
     ("mirror::import_chat_from_markdown", Route("POST /api/mirror/import")),
 

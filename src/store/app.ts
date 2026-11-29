@@ -3,7 +3,6 @@ import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, typ
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { pruneChatMaps } from "@/lib/chatMaps";
-import { patchRow } from "@/lib/settingsWrite";
 // Dictation goes through its own seam: the microphone is on this device, and
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
@@ -2352,28 +2351,22 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     await api.respondToolApproval(chatId, zoneId ?? null, approved, hunks);
   },
   async setTheme(partial) {
-    // Same rules as `setAppSettings`: refuse before the saved theme has been
-    // read, and put only `partial` over the row as stored now.
+    // Same rule as `setAppSettings`: only the change is sent. Following the
+    // system stores the mode it resolved to, so other readers see it too.
     if (!get().themeLoaded) {
       throw new Error("the saved theme has not been read yet, so nothing was changed");
     }
-    await patchRow(
-      async (): Promise<Partial<ThemePrefs>> => {
-        try {
-          const raw = await api.getSetting("theme");
-          return raw ? (JSON.parse(raw) as Partial<ThemePrefs>) : {};
-        } catch (e) {
-          console.warn("failed to re-read the theme before write", e);
-          return get().theme;
-        }
-      },
-      (saved) => withSystemMode({ ...DEFAULT_THEME, ...saved, ...partial }),
-      async (next) => {
-        set({ theme: next as ThemePrefs });
-        applyThemeToDom(next as ThemePrefs);
-        await api.setSetting("theme", JSON.stringify(next)).catch((e) => console.warn("failed to persist theme", e));
-      },
-    );
+    const wanted = withSystemMode({ ...get().theme, ...partial });
+    let stored: ThemePrefs;
+    try {
+      stored = await api.patchSetting<ThemePrefs>("theme", wanted.followSystem ? { ...partial, mode: wanted.mode } : partial);
+    } catch (e) {
+      console.warn("failed to persist theme", e);
+      return;
+    }
+    const next = withSystemMode({ ...DEFAULT_THEME, ...stored });
+    set({ theme: next });
+    applyThemeToDom(next);
   },
   async loadThemeFromBackend() {
     try {
@@ -2432,32 +2425,20 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async setAppSettings(partial) {
-    // Only `partial` goes over the row as stored now (see lib/settingsWrite):
-    // never this page's copy, which may be defaults (before the load) or stale
-    // (a tab that missed a change from elsewhere).
-    await patchRow(
-      async (): Promise<Partial<AppSettings>> => {
-        try {
-          const raw = await api.getSetting("app_settings");
-          return raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
-        } catch (e) {
-          // A failed re-read with nothing loaded has nothing safe to merge
-          // against: refuse rather than write defaults over the stored row
-          // (0.17.5, a phone whose settings read was failing wiped the desktop's).
-          if (!get().appSettingsLoaded) {
-            throw new Error("settings could not be read back, so nothing was changed — " + errorText(e));
-          }
-          console.warn("failed to re-read app settings before write", e);
-          return get().appSettings;
-        }
-      },
-      (saved) => mergeAppSettings(saved, partial),
-      async (next) => {
-        set({ appSettings: next as AppSettings });
-        applyAppSettingsToDom(next as AppSettings);
-        await api.setSetting("app_settings", JSON.stringify(next)).catch((e) => console.warn("failed to persist app settings", e));
-      },
-    );
+    // Only `partial` is sent, merged into the row as stored now by the backend
+    // (patch_setting). Never this page's whole copy: before the load it is the
+    // defaults (0.17.5 wiped a desktop's settings that way), and in a tab that
+    // missed a change made elsewhere it is stale.
+    let stored: AppSettings;
+    try {
+      stored = await api.patchSetting<AppSettings>("app_settings", partial);
+    } catch (e) {
+      console.warn("failed to persist app settings", e);   // left as it was: the screen shows what is stored
+      return;
+    }
+    const next = mergeAppSettings(stored);
+    set({ appSettings: next });
+    applyAppSettingsToDom(next);
   },
 
   async queuePendingMessage(chatId, text, mode, hidden) {

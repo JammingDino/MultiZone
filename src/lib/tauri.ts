@@ -816,6 +816,11 @@ export const setSetting = (key: string, value: string) => {
   lastLocalWrite.set(key, Date.now());
   return invoke<void>("set_setting", { key, value });
 };
+/** Merge fields into a JSON settings row (top level), returning the row as stored. */
+export const patchSetting = <T extends object>(key: string, patch: Partial<T>) => {
+  lastLocalWrite.set(key, Date.now());
+  return invoke<T>("patch_setting", { key, patch });
+};
 /**
  * Emitted after any settings row is written — including by the HTTP API or the
  * `app_control` tool, which is the case this exists for. Without it a model

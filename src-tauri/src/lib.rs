@@ -580,6 +580,7 @@ pub fn run() {
             commands::messages::update_message,
             commands::settings::get_setting,
             commands::settings::set_setting,
+            commands::settings::patch_setting,
             commands::settings::get_db_stats,
             commands::settings::reset_database,
             commands::mirror::mirror_all_chats,

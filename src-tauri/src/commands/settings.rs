@@ -98,27 +98,42 @@ pub async fn set_setting(
     key: String,
     value: String,
 ) -> AppResult<()> {
+    {
+        let _one_at_a_time = WRITES.lock().await;
+        write_row(&state.db, &key, &value).await?;
+    }
+    after_write(&app, &state, &key).await;
+    Ok(())
+}
+
+/// Every settings write takes this, so a write cannot land between a merge's
+/// read and its write and then be overwritten by it.
+static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn write_row(db: &SqlitePool, key: &str, value: &str) -> AppResult<()> {
     sqlx::query(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )
-    .bind(&key)
-    .bind(&value)
-    .execute(&state.db)
+    .bind(key)
+    .bind(value)
+    .execute(db)
     .await?;
-    after_write(&app, &state, &key).await;
     Ok(())
 }
 
 /// Delete one settings row, so whoever owns it reads its defaults again
 /// (0.22, `DELETE /api/settings/:key`). Returns whether there was a row.
 pub async fn delete_setting(app: AppHandle, state: State<'_, AppState>, key: String) -> AppResult<bool> {
-    let gone = sqlx::query("DELETE FROM settings WHERE key = ?1")
-        .bind(&key)
-        .execute(&state.db)
-        .await?
-        .rows_affected()
-        > 0;
+    let gone = {
+        let _one_at_a_time = WRITES.lock().await;
+        sqlx::query("DELETE FROM settings WHERE key = ?1")
+            .bind(&key)
+            .execute(&state.db)
+            .await?
+            .rows_affected()
+            > 0
+    };
     if gone {
         after_write(&app, &state, &key).await;
     }
@@ -163,15 +178,33 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
 /// than being merged into recursively. Deep-merging would make it impossible to
 /// *remove* anything from a nested map (`colorsDark`, `visionOverrides`), and
 /// "set this sub-map to exactly this" is the commoner intent.
+///
+/// The window writes its preferences this way too: sending only what
+/// changed is what stops a tab holding an old copy of the settings (left open
+/// while the app restarted, or while the phone changed something) from
+/// writing that copy back over the newer values.
+#[tauri::command]
 pub async fn patch_setting(
     app: AppHandle,
     state: State<'_, AppState>,
     key: String,
     patch: serde_json::Map<String, serde_json::Value>,
 ) -> AppResult<serde_json::Value> {
+    let value = merge_row(&state.db, &key, patch).await?;
+    after_write(&app, &state, &key).await;
+    Ok(value)
+}
+
+/// Read, merge and write the row as one step under [`WRITES`].
+async fn merge_row(
+    db: &SqlitePool,
+    key: &str,
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> AppResult<serde_json::Value> {
+    let _one_at_a_time = WRITES.lock().await;
     let existing: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?1")
-        .bind(&key)
-        .fetch_optional(&state.db)
+        .bind(key)
+        .fetch_optional(db)
         .await?;
 
     // An absent row starts from `{}` — the app's own defaults are applied on
@@ -190,9 +223,8 @@ pub async fn patch_setting(
     for (k, v) in patch {
         merged.insert(k, v);
     }
-
     let value = serde_json::Value::Object(merged);
-    set_setting(app, state, key, value.to_string()).await?;
+    write_row(db, key, &value.to_string()).await?;
     Ok(value)
 }
 
@@ -254,4 +286,53 @@ pub async fn reset_database(
 
     app.exit(0);
     Ok(())
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use serde_json::json;
+
+    async fn pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    fn obj(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    async fn row(db: &SqlitePool) -> serde_json::Value {
+        let (v,): (String,) = sqlx::query_as("SELECT value FROM settings WHERE key = 'app_settings'").fetch_one(db).await.unwrap();
+        serde_json::from_str(&v).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_merge_only_claims_the_keys_it_names() {
+        let db = pool().await;
+        write_row(&db, "app_settings", &json!({"autoTitle": true, "researchSearches": 23}).to_string()).await.unwrap();
+        merge_row(&db, "app_settings", obj(json!({"autoTitle": false}))).await.unwrap();
+        assert_eq!(row(&db).await, json!({"autoTitle": false, "researchSearches": 23}));
+    }
+
+    #[tokio::test]
+    async fn concurrent_merges_all_land() {
+        let db = pool().await;
+        let writes = (0..20).map(|i| {
+            let db = db.clone();
+            tokio::spawn(async move { merge_row(&db, "app_settings", obj(json!({ format!("k{i}"): i }))).await.unwrap() })
+        });
+        for w in writes.collect::<Vec<_>>() {
+            w.await.unwrap();
+        }
+        assert_eq!(row(&db).await.as_object().unwrap().len(), 20);
+    }
+
+    #[tokio::test]
+    async fn a_row_that_is_not_an_object_is_refused_not_replaced() {
+        let db = pool().await;
+        write_row(&db, "default_zone_id", "z1").await.unwrap();
+        assert!(merge_row(&db, "default_zone_id", obj(json!({"a": 1}))).await.is_err());
+    }
 }

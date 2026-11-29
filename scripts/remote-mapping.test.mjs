@@ -109,13 +109,21 @@ test("any other one-object body keeps its name", () => {
   assert.deepEqual(JSON.parse(set.body), { value: { a: 1 } });
 });
 
-test("each body-is-argument command is called with exactly that one argument", () => {
+test("each body-is-argument command is called with exactly that one argument, besides its path's", () => {
   const src = readFileSync(new URL("../src/lib/tauri.ts", import.meta.url), "utf8");
   for (const [command, arg] of Object.entries(BODY_IS_ARGUMENT)) {
     const m = src.match(new RegExp(`"${command}",\\s*\\{([^}]*)\\}`));
     assert.ok(m, `${command} is called from tauri.ts`);
-    assert.deepEqual(m[1].split(",").map((s) => s.trim()).filter(Boolean), [arg], command);
+    const inPath = (a) => ROUTE_MAP[command].path.split("/").includes(`:${a}`);
+    assert.deepEqual(m[1].split(",").map((s) => s.trim()).filter((a) => a && !inPath(a)), [arg], command);
   }
+});
+
+test("a settings patch sends only the fields, at the row's path", () => {
+  const req = request("patch_setting", { key: "app_settings", patch: { autoTitle: false } });
+  assert.equal(req.method, "PATCH");
+  assert.equal(req.url, `${BASE}/api/settings/app_settings`);
+  assert.deepEqual(JSON.parse(req.body), { autoTitle: false });
 });
 
 // Some DELETE handlers read a query flag and some read a JSON body. Sending
