@@ -89,16 +89,24 @@ These were fixed and tested on macOS (WebKit). WebView2 and NTFS can behave diff
 
 ## Results
 
+Run on 2026-11-30, Windows 11 Home 26200, debug build of `feat/0.21`, profile `winpass`. An agent drove the checks through the local API, with `scripts/mock-provider.mjs` scripting the tool calls (`script=[…]`), so no real model was involved. Win32 calls handled the window close and the shortcut.
+
 | # | Check | Result | Notes |
 |---|-------|--------|-------|
-| 0 | build, `cargo test --lib` count | | |
-| 1 | children killed on a hard kill (terminal, MCP) | | |
-| 2 | atomic writes, file held open, read-only, BOM/Latin-1, CRLF | | |
-| 3 | large drop by path | | |
-| 4 | screen-lock relock | | |
-| 5 | tray, close with quick window, Ctrl+Shift+Space | | |
-| 6.1 | viewer can't read outside its folder (WebView2 Referer) | | |
-| 6.2 | path tricks vs edit-deny and .git | | |
-| 6.3 | shell chains (cmd and PowerShell) | | |
-| 6.4 | zone-library ids | | |
-| 7 | installer / uninstall audit / checklist 🖥️ / Explorer / glass | | |
+| 0 | build, `cargo test --lib` count | ✅ after fixes | `npm run build` passes. `cargo test --lib`: first run **676 passed, 2 failed**, both tests that built macOS-shaped paths (`commands::layout::a_bare_id_is_not_a_tab`, `preview::a_served_page_loads_only_what_is_beside_it`); fixed in 062f83c. Now **678 passed, 14 ignored**. That is 3 fewer than the Mac's 681, because some tests are `cfg(unix)` and one is `cfg(windows)`. `util::atomic` and `util::children` tests pass on Windows with no Developer Mode needed. |
+| 1 | children killed on a hard kill (terminal, MCP) | ✅ | Two terminals (`ping -t 127.0.0.1`, `powershell Start-Sleep 600`) and an MCP stdio server (`node` stub). After `taskkill /F`, all of them (the two `pwsh` wrappers, ping, powershell and node) were gone within 1.5 s. |
+| 2 | atomic writes, file held open, read-only, BOM/Latin-1, CRLF | ✅ | write then edit gives the right content and no `.tmp`/`.mz-*` leftovers. File held open with share `ReadWrite`: the edit landed through the fallback, the content is correct and nothing was left behind. File held open with share `None`: `read` fails with os error 32 and `edit` is refused as unread; the file was unchanged when the lock was released. `attrib +r`: "is read-only", unchanged. A BOM is kept (`efbbbf`). Latin-1 is refused as not UTF-8, bytes unchanged. CRLF stays CRLF with an LF search block. |
+| 3 | large drop by path | ⏭ needs a person | An Explorer drag (OLE) can't be faked from a script. `scripts/large-drop.test.mjs` passes in `npm test`. |
+| 4 | screen-lock relock | ⏭ needs a person | Win+L would lock the tester's session. Partial: none of the three launches logged "no screen-lock relock", so the WTS session notification registered. |
+| 5 | tray, close with quick window, Ctrl+Shift+Space | ✅ (tray icon ⏭) | `closeToTray` on: WM_CLOSE hides the main window and the process stays up. `closeToTray` off: open the quick window, hide it, close the main window, and **the process exits**. Ctrl+Shift+Space sent with `keybd_event` while Notepad had focus opens the quick window. A question typed there was answered and saved as a zone-less chat tagged **Quick**. Clicking the tray icon (show, Quit) needs a person. |
+| 6.1 | viewer can't read outside its folder (WebView2 Referer) | ✅ | Page opened with `POST /api/layout/show`. WebView2 serves it as `http://mzfile.localhost/C%3A/mzpv/page/report.html?v=0` and **does send the full page URL as the Referer** to the scheme (path_of decodes `%3A`). Results: the image loads and the sibling file returns 200. These all get **403**: `../secret.txt`, `/C:/mzpv/secret.txt`, `.env`, a fetch with `referrerPolicy: "no-referrer"` (Referer `""`), and a **junction** inside the folder that points out of it. A fetch to `mzfile://localhost/…` is blocked by the webview. As designed, the page can still *send* to any origin, since there is no CSP. |
+| 6.2 | path tricks vs edit-deny and .git | ✅ | With edit-deny `{project}\secret`, these writes were all refused: `SECRET\a.txt`, `secret\..\secret\a.txt`, forward slashes, the relative `secret\a.txt`, and **8.3 short names** (`LONGDI~1\a.txt` and `LONGDI~1\..\LONGDI~1\b.txt`, with a deny on `{project}\longdirectoryname`). `.GIT\config` and `.git\config` were refused with Protect .git on. Nothing was written. |
+| 6.3 | shell chains (cmd and PowerShell) | ✅ | Rules: shell allow `dir`, deny `del`, shell category ask. `dir` runs unasked. These are all **refused** as denied: `dir & del`, `&&`, `\|`, `\|\|`, a newline, `& (del …)`, `^&` (cmd), and `dir; del` (PowerShell). `dir; Remove-Item x.txt` and `dir \| Remove-Item` **asked** (Remove-Item isn't in the deny list) and didn't run unanswered. The target file survived every case. |
+| 6.4 | zone-library ids | ✅ | `..\..\x`, `C:\x`, `../../x`, `C:/mzwin/zl` and `\\server\share\x` each get 400 ("may only contain letters, digits, - and _"), and no file was written. `ok-id` gets 200. |
+| 7 | installer / uninstall audit / checklist 🖥️ / Explorer / glass | ⏭ needs a person / a VM | Windows 11 **Home** has no Windows Sandbox, and installing on the dev machine would replace the real install, so the installer and uninstall audit need a VM. The TEST_CHECKLIST 🖥️ items need a fresh machine. Explorer address bar: `App Paths\multizone.exe` is registered (HKCU, pointing at the installed copy), so `multizone .` resolves; whether it opens on that folder needs a person. Glass and touch need a person, and this machine has no touch screen. |
+
+### Found along the way
+
+- **Fixed, 00ffc6f: a test profile read and wrote the real settings backup.** `%APPDATA%\MultiZone\settings-backup.json` sat outside the profile folder, so every `MULTIZONE_PROFILE` shared it. A fresh profile logged "restored 2 setting(s) from installer-safe backup" and started with the real profile's settings, **API token, LAN bind and bind address included**; the API then failed to start on the stale address. Any settings write in a profile would also have overwritten the real backup. It didn't happen in this pass, because the restored row already had every seeding flag set and the real backup is still dated 2026-11-27. A profile now keeps its backup in its own folder, and a fresh profile now starts with only its 5 seeded keys.
+- **Fixed, 062f83c: `show_tab` on Windows refused `/…` tab ids that the window's `isTabId` accepts**, because it used `Path::is_absolute`, which on Windows needs a drive letter. It now takes `/` the way the window does.
+- **Driver note, not an app bug:** a `POST /api/chats/:id/approval` that my script sent while the approval was being queued sometimes didn't land, and that turn waited out its 5 minutes. The outcome (nothing ran) is correct.
