@@ -116,6 +116,7 @@ jobs:
             | Installer | Description |
             |-----------|-------------|
             | `*_x64-setup.exe` | Windows installer |
+            | `*_aarch64.dmg` | macOS (Apple silicon). Not notarised: the first time, right-click the app → Open, or allow it in System Settings → Privacy & Security. |
             ${{ needs.check.outputs.android == 'true' && '| `MultiZone-*.apk` | Android — a remote for your computer, not a second app. Pair it under Settings → Phone & remote. |' || '' }}
 
             Existing installs update themselves — see Settings → Data → Updates.
@@ -135,6 +136,57 @@ jobs:
           # existing shortcut pointed at and the icon fell back to the generic
           # one. NSIS shortcuts reference the exe itself, which cannot go stale.
           args: --bundles nsis,updater
+
+  # ── Build the macOS app and attach it to the same release ───────────────
+  #
+  # Apple silicon only (macos-latest is arm64). Ad-hoc signed (`signingIdentity:
+  # "-"` in tauri.conf.json), not notarised: there is no Apple Developer ID, so
+  # the first open of a downloaded copy needs right-click → Open. Updates are
+  # fetched by the app itself, carry no quarantine flag, and install without it.
+  # tauri-action finds the release `build` made by its tag and merges this
+  # platform into that release's latest.json, which bump-version then rewrites.
+  macos:
+    name: Build macOS app
+    needs: [check, build]
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: macos-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build Tauri app and upload to the release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MULTIZONE_UPDATER_TOKEN: ${{ secrets.UPDATER_READ_TOKEN }}
+        with:
+          tagName: v${{ needs.check.outputs.version }}
+          releaseName: MultiZone v${{ needs.check.outputs.version }}
+          releaseDraft: false
+          prerelease: false
+          args: --bundles app,dmg,updater
 
   # ── Build the Android APK and attach it to the same release ─────────────
   #
@@ -294,7 +346,7 @@ jobs:
     # with the only way back a hand-edited version bump. A skipped Android job
     # (no keystore) still counts as success, which is what makes the secrets
     # optional rather than load-bearing.
-    needs: [check, build, android]
+    needs: [check, build, android, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
