@@ -143,6 +143,18 @@ pub async fn authenticate(db: &SqlitePool, token: &str) -> Option<PairedDevice> 
     .flatten()
 }
 
+/// Whether device `id` still holds a working token: paired and not revoked.
+/// For a stream that outlives the request that authenticated it.
+pub async fn is_live(db: &SqlitePool, id: &str) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM paired_devices WHERE id = ?1 AND revoked_at IS NULL")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
 /// How stale `last_seen_at` is allowed to get before the auth path writes.
 ///
 /// The question the column answers is "was this device around today", and a
@@ -258,6 +270,17 @@ fn clean_platform(platform: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_revoked_or_forgotten_device_is_not_live() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO paired_devices (id, name, token_hash, created_at) VALUES ('d', 'p', 'h', 0)").execute(&db).await.unwrap();
+        assert!(is_live(&db, "d").await);
+        revoke(&db, "d").await.unwrap();
+        assert!(!is_live(&db, "d").await);
+        assert!(!is_live(&db, "never-paired").await);
+    }
 
     #[test]
     fn hashing_is_stable_and_not_the_token() {

@@ -147,6 +147,12 @@ pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream
     // the request's scope.
     let holder = crate::chat_lock::current_holder();
     let db = st.db.clone();
+    // A paired device's stream outlives the request that checked its token, so
+    // revoking it would otherwise leave it hearing every turn until it dropped.
+    let device = match &holder {
+        crate::chat_lock::Holder::Device(id) => Some(id.clone()),
+        _ => None,
+    };
 
     let stream = async_stream::stream! {
         // Named `ready` rather than left to the first real event: a client needs
@@ -159,6 +165,11 @@ pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream
         loop {
             match rx.recv().await {
                 Ok(ev) => {
+                    if let Some(id) = &device {
+                        if !crate::remote::devices::is_live(&db, id).await {
+                            break;
+                        }
+                    }
                     if ev.name == "stream" && !gate.allows(&db, &holder, &ev.payload).await {
                         continue;
                     }
