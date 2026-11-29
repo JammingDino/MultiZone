@@ -456,17 +456,45 @@ pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &st
     let rows: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
         "SELECT f.path, f.display_path, f.existed, c.message_id FROM checkpoint_files f
            JOIN checkpoints c ON c.id = f.checkpoint_id
-          WHERE c.chat_id = ?1 AND c.turn_id = ?2 AND c.zone_id IS NULL
-          ORDER BY f.display_path",
+          WHERE c.chat_id = ?1 AND c.turn_id = ?2
+          ORDER BY f.display_path, c.created_at, f.rowid",
     )
     .bind(chat_id)
     .bind(turn_id)
     .fetch_all(db)
     .await
     .unwrap_or_default();
-    let message_id = rows.iter().find_map(|r| r.3.clone());
+    let mut message_id = rows.iter().find_map(|r| r.3.clone());
+    if message_id.is_none() && !rows.is_empty() {
+        // The checkpoint links at the step after its tool ran, which the crash cut off:
+        // anchor it (and so the list and its revert) to the turn's first assistant message.
+        message_id = sqlx::query_scalar(
+            "SELECT id FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND created_at >=
+               (SELECT MIN(created_at) FROM session_events WHERE turn_id = ?2 AND kind = 'turn_start')
+             ORDER BY created_at, rowid LIMIT 1",
+        )
+        .bind(chat_id)
+        .bind(turn_id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten();
+        if let Some(m) = &message_id {
+            let _ = sqlx::query("UPDATE checkpoints SET message_id = ?1 WHERE chat_id = ?2 AND turn_id = ?3 AND message_id IS NULL")
+                .bind(m)
+                .bind(chat_id)
+                .bind(turn_id)
+                .execute(db)
+                .await;
+        }
+    }
     let mut files = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (path, display_path, existed, _) in rows {
+        // Each zone of a multi-zone turn has its own checkpoint; the first holds the pre-turn state.
+        if !seen.insert(path.clone()) {
+            continue;
+        }
         let exists = Path::new(&path).exists();
         let change = match (existed != 0, exists) {
             (false, true) => "created",
