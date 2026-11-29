@@ -34,6 +34,9 @@ pub struct MemoryInput {
     pub content: String,
     /// Left as it is when omitted.
     pub pinned: Option<bool>,
+    /// "user" (the default: an edit is the user's word) or "model", which the
+    /// chat's Undo uses to put a memory back exactly as it was.
+    pub source: Option<String>,
 }
 
 async fn fetch(state: &AppState, id: &str) -> AppResult<Memory> {
@@ -48,6 +51,10 @@ async fn fetch(state: &AppState, id: &str) -> AppResult<Memory> {
 /// dedicated `save_memory` handler instead (dedupe and the per-scope cap).
 #[tauri::command]
 pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> AppResult<Memory> {
+    let source = memory.source.as_deref().unwrap_or("user");
+    if !matches!(source, "user" | "model") {
+        return Err(crate::error::AppError::Invalid(format!("source must be user or model, not {source}")));
+    }
     let id = crate::commands::id_or_new(memory.id);
     let now = now_ts();
     let scope_id = match memory.scope.as_str() {
@@ -56,14 +63,14 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     };
     sqlx::query(
         "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned, source)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), 'user')
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), ?7)
          ON CONFLICT(id) DO UPDATE SET
            scope = excluded.scope,
            scope_id = excluded.scope_id,
            content = excluded.content,
            updated_at = excluded.updated_at,
            pinned = COALESCE(?6, pinned),
-           source = 'user'",
+           source = ?7",
     )
     .bind(&id)
     .bind(&memory.scope)
@@ -71,6 +78,7 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     .bind(&memory.content)
     .bind(now)
     .bind(memory.pinned)
+    .bind(source)
     .execute(&state.db)
     .await?;
     fetch(&state, &id).await
