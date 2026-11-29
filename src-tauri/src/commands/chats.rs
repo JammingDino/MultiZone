@@ -903,19 +903,26 @@ pub async fn delete_chat(state: State<'_, AppState>, id: String) -> AppResult<()
         .bind(&id)
         .execute(&state.db)
         .await?;
+    after_delete(&state.db, &id).await;
+    Ok(())
+}
+
+/// What deleting a chat's row leaves behind, cleared. Every path that deletes
+/// chats calls this for each one (a project deleted with its chats too).
+pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
+    let id = id.to_string();
     // Remove the chat's mirrored markdown file too (0.7.2).
-    crate::commands::mirror::unmirror_chat_best_effort(&state.db, &id).await;
+    crate::commands::mirror::unmirror_chat_best_effort(db, &id).await;
     // The event log (0.12.2) has no foreign key onto chats — it is deliberately
     // append-only and denormalised so it survives what it describes — so a
     // deleted chat's log has to be swept explicitly rather than cascading.
-    crate::events::clear(&state.db, &id).await.ok();
+    crate::events::clear(db, &id).await.ok();
     // Tear down any persistent WSL shell owned by this chat, so deleting a chat
     // does not leave an orphaned `bash` running until the idle reaper notices.
     crate::tools::wsl::close_session(&id).await;
     // Terminals are never reaped on idle, so a deleted chat's are only ever
     // stopped here or at app exit.
     crate::tools::terminal::close_session(&id).await;
-    Ok(())
 }
 
 #[tauri::command]
