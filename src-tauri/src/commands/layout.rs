@@ -52,14 +52,18 @@ pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
     Ok(())
 }
 
+/// The `@` tabs and the workspace sections, as the window's tabLayout.ts lists
+/// them (AT_TABS, WS_SECTIONS); scripts/tab-layout.test.mjs reads these lines.
+const AT_TABS: [&str; 3] = ["home", "sidebar", "settings"];
+const WS_SECTIONS: [&str; 6] = ["chat", "plan", "study", "terminals", "files", "context"];
+
 /// A tab id as the window names them; anything else would open as a file that
 /// does not exist (a bare chat id did, 0.22).
 fn is_tab_id(tab: &str) -> bool {
     let t = tab.trim();
     if let Some(at) = t.strip_prefix('@') {
         // The window's `isTabId`: overlays (`@replay:…`, `@projects`, `@settings:<page>`) are not tabs.
-        return matches!(at, "home" | "sidebar" | "settings")
-            || at.strip_prefix("ws:").is_some_and(|s| ["chat", "plan", "study", "terminals", "files", "context"].contains(&s));
+        return AT_TABS.contains(&at) || at.strip_prefix("ws:").is_some_and(|s| WS_SECTIONS.contains(&s));
     }
     ["chat:", "study:"].iter().any(|p| t.starts_with(p) && t.len() > p.len()) || std::path::Path::new(t).is_absolute()
 }

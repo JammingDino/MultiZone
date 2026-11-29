@@ -265,10 +265,16 @@ export function parseLayout(raw: unknown): TabLayout | null {
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A tab id as the window names them: the rule `is_tab_id` in commands/layout.rs keeps for the API. */
+/** Every `@` tab and workspace section; commands/layout.rs keeps the same two lists (a test compares them). */
+export const AT_TABS = [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB];
+// A Record, so a Section added to the type and not here fails to compile.
+const SECTION_SET: Record<Section, true> = { chat: true, plan: true, study: true, terminals: true, files: true, context: true };
+export const WS_SECTIONS = Object.keys(SECTION_SET) as Section[];
+
 export function isTabId(t: string): boolean {
   // Only these `@` ids are tabs: `@replay:…`, `@projects` and `@settings:<page>` are overlays, and a window
   // built before it knew them stored them as tabs, which then drew as files that do not exist.
-  if (t.startsWith("@")) return [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB].includes(t) || /^@ws:(chat|plan|study|terminals|files|context)$/.test(t);
+  if (t.startsWith("@")) return AT_TABS.includes(t) || WS_SECTIONS.some((s) => t === sectionTab(s));
   return /^(chat:|study:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
