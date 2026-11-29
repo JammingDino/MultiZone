@@ -42,6 +42,7 @@ mod knowledge;
 #[cfg(desktop)]
 mod llm;
 // Fallback zones coming back on their own (0.22).
+#[cfg(desktop)]
 mod fallback;
 #[cfg(desktop)]
 mod local_stt;
@@ -69,6 +70,7 @@ mod chat_lock;
 #[cfg(desktop)]
 mod study;
 // Deep research with one agent (0.22.x): a search budget and a cited answer.
+#[cfg(desktop)]
 mod research;
 #[cfg(desktop)]
 mod review;
