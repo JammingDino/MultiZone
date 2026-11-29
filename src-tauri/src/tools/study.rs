@@ -258,7 +258,7 @@ pub async fn make_cheatsheet(args: &Value, db: &SqlitePool, chat_id: &str) -> Ap
     };
     let set_id = args.get("set_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let out = match set_id {
-        Some(id) => study::update_cheatsheet(db, id, Some(&project_id), Some(title), markdown).await,
+        Some(id) => study::update_cheatsheet(db, id, Some(&project_id), Some(title), markdown, None).await,
         None => study::create_cheatsheet(db, &project_id, Some(chat_id), title, markdown).await,
     };
     match out {

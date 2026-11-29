@@ -117,7 +117,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/study-teach", "Teach next ({setId, send?}): sends \"Teach me <topic>.\" for the level check's first topic not known, with hidden instructions to teach one step from the sources and end with a check question. The model adds that question to the level check (make_quiz with check_for); answer it with POST /api/study/questions/:id/answer (its id is in GET /api/study/sets/:id, difficulty 0, under the topic): right marks the topic known and Teach next moves on, wrong leaves it to learn. 201 with {topic, text, instructions}; 400 when nothing is left to teach"),
     r("GET", "/api/study/sets/:id", "One deck, quiz or cheat sheet with its cards, questions or body and their state"),
     r("DELETE", "/api/study/sets/:id", "Delete a deck, quiz or cheat sheet and its history"),
-    r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's or the scratchpad's Markdown (body) and optionally its title"),
+    r("PUT", "/api/study/sets/:id/sheet", "Replace a cheat sheet's or the scratchpad's Markdown (body) and optionally its title. With base (the body the edit started from), sections added since are kept below the new body, and any other change since is refused"),
     r("GET", "/api/projects/:id/scratchpad", "A study project's scratchpad: the page its diagrams are drawn on (a study set of kind scratchpad, body in Markdown with ```mermaid fences), or null before anything is put on it"),
     r("PUT", "/api/projects/:id/scratchpad", "Put something on the scratchpad ({content, title?, replace?}): added at the end under `## title`, or the whole page with replace. 400 once it would pass 30000 characters"),
     r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it"),
@@ -1043,7 +1043,8 @@ pub async fn update_study_cheatsheet(
 ) -> ApiResult<Response> {
     let title = body.get("title").and_then(Value::as_str).map(str::to_string);
     let text = body.get("body").and_then(Value::as_str).unwrap_or("").to_string();
-    let sheet = commands::study::update_study_cheatsheet(st.app.clone(), app_state(&st), id, title, text).await?;
+    let base = body.get("base").and_then(Value::as_str).map(str::to_string);
+    let sheet = commands::study::update_study_cheatsheet(st.app.clone(), app_state(&st), id, title, text, base).await?;
     Ok(Json(sheet).into_response())
 }
 

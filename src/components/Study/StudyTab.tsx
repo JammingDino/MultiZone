@@ -645,6 +645,8 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
   const [density, setDensity] = usePersistentChoice<Density>("study.sheetDensity", "compact", ["comfortable", "compact"]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
+  // The page as the edit found it, so a save keeps what the model added meanwhile.
+  const base = useRef(body);
   const [draftTitle, setDraftTitle] = useState(set.title);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -665,7 +667,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     setSaving(true);
     setError(null);
     try {
-      await api.updateStudyCheatsheet(set.id, draft, draftTitle);
+      await api.updateStudyCheatsheet(set.id, draft, draftTitle, base.current);
       setEditing(false);
     } catch (e) {
       setError(String(e));
@@ -743,7 +745,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
             >
               <MessageSquarePlus size={12} /> Revise
             </ToolButton>
-            <ToolButton onClick={() => setEditing(true)} title="Edit the Markdown yourself">
+            <ToolButton onClick={() => { base.current = body; setEditing(true); }} title="Edit the Markdown yourself">
               <Pencil size={12} /> Edit
             </ToolButton>
           </>

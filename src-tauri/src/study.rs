@@ -1144,19 +1144,51 @@ pub async fn create_cheatsheet(
 /// Replace a cheat sheet's content, and its title when one is given. Refused
 /// for a set that is not a cheat sheet, or — when `project_id` is given, as it
 /// is for the model — one in another project.
+///
+/// `base` is the body the user's editor opened on. If the page changed since,
+/// what was added after it (the model appends to the scratchpad) is kept below
+/// the user's text; any other change is refused, so a save never drops a write
+/// the user hasn't seen. The model's own revisions pass `None`.
 pub async fn update_cheatsheet(
     db: &SqlitePool,
     set_id: &str,
     project_id: Option<&str>,
     title: Option<&str>,
     body: &str,
+    base: Option<&str>,
 ) -> AppResult<StudySetDetail> {
+    let _one_at_a_time = SHEET_WRITES.lock().await;
     let set = get_set(db, set_id).await?;
     if !matches!(set.kind.as_str(), "cheatsheet" | "scratchpad")
         || project_id.is_some_and(|p| p != set.project_id)
     {
         return Err(AppError::NotFound(format!("cheat sheet {set_id}")));
     }
+    let merged;
+    let body = match base {
+        Some(base) => {
+            let now: Option<String> = sqlx::query_scalar("SELECT body FROM study_sets WHERE id = ?1")
+                .bind(set_id)
+                .fetch_one(db)
+                .await?;
+            let (now, base) = (now.unwrap_or_default(), base.trim_end());
+            match now.trim_end().strip_prefix(base) {
+                Some("") => body,
+                Some(added) => {
+                    merged = format!("{}\n\n{}", body.trim_end(), added.trim_start());
+                    &merged
+                }
+                None => {
+                    return Err(AppError::Invalid(
+                        "this page changed while you were editing it, so your save would undo that: copy your \
+                         text, cancel, and edit the new version"
+                            .into(),
+                    ))
+                }
+            }
+        }
+        None => body,
+    };
     let body = sheet_body(body)?;
     let title = title.map(str::trim).filter(|t| !t.is_empty()).map(clip).unwrap_or(set.title);
     sqlx::query("UPDATE study_sets SET body = ?1, title = ?2, updated_at = ?3 WHERE id = ?4")
@@ -1168,6 +1200,10 @@ pub async fn update_cheatsheet(
         .await?;
     set_detail(db, set_id).await
 }
+
+/// One sheet write at a time: the model's appends and the user's saves read,
+/// change and write the whole page, so two at once would lose one.
+static SHEET_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The project's scratchpad: one Markdown page per study project that study
 /// mode draws on. A mind map or timeline lands on it as a ```mermaid fence,
@@ -1206,8 +1242,7 @@ pub async fn write_scratchpad(
     // each drawing a diagram) would otherwise each append to the same old page
     // and one would be lost, or, on the first write, make two scratchpads of
     // which only one is ever shown. This process is the database's one writer.
-    static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one_at_a_time = WRITING.lock().await;
+    let _one_at_a_time = SHEET_WRITES.lock().await;
     let section = match heading.trim() {
         "" => content.to_string(),
         h => format!("## {h}\n\n{content}"),
@@ -1641,15 +1676,15 @@ mod tests {
         assert_eq!(sheet.set.title, "Cheat sheet");
         assert_eq!(sheet.body.as_deref(), Some("## Ohm\n$V = IR$"));
 
-        let revised = update_cheatsheet(&db, &sheet.set.id, Some("p"), Some("Circuits"), "## Ohm\n$I = V/R$")
+        let revised = update_cheatsheet(&db, &sheet.set.id, Some("p"), Some("Circuits"), "## Ohm\n$I = V/R$", None)
             .await
             .unwrap();
         assert_eq!(revised.set.title, "Circuits");
         assert_eq!(revised.body.as_deref(), Some("## Ohm\n$I = V/R$"));
         assert_eq!(overview(&db, "p").await.unwrap().sets.len(), 1, "revised, not duplicated");
 
-        assert!(update_cheatsheet(&db, &sheet.set.id, Some("other"), None, "x").await.is_err());
-        assert!(update_cheatsheet(&db, &sheet.set.id, None, None, "  ").await.is_err());
+        assert!(update_cheatsheet(&db, &sheet.set.id, Some("other"), None, "x", None).await.is_err());
+        assert!(update_cheatsheet(&db, &sheet.set.id, None, None, "  ", None).await.is_err());
         let quiz = create_quiz(
             &db,
             "p",
@@ -1667,7 +1702,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(update_cheatsheet(&db, &quiz.set.id, None, None, "x").await.is_err(), "a quiz is not a sheet");
+        assert!(update_cheatsheet(&db, &quiz.set.id, None, None, "x", None).await.is_err(), "a quiz is not a sheet");
     }
 
     #[tokio::test]
@@ -1713,12 +1748,24 @@ mod tests {
         assert_eq!(fresh.body.as_deref(), Some("only this"));
 
         // The learner edits it like a sheet; an append past the cap is refused, not cut.
-        let edited = update_cheatsheet(&db, &pad.set.id, None, None, "mine").await.unwrap();
+        let edited = update_cheatsheet(&db, &pad.set.id, None, None, "mine", None).await.unwrap();
         assert_eq!(edited.body.as_deref(), Some("mine"));
         let big = "x".repeat(MAX_SHEET_CHARS);
         assert!(write_scratchpad(&db, "p", None, "", &big, false).await.is_err());
         assert_eq!(scratchpad(&db, "p").await.unwrap().unwrap().body.as_deref(), Some("mine"));
         assert_eq!(overview(&db, "p").await.unwrap().sets.len(), 1);
+
+        // A save from an editor opened on "mine" keeps what the model added since, below the edit.
+        write_scratchpad(&db, "p", None, "Mind map", "```mermaid\nmindmap\n```", false).await.unwrap();
+        let saved = update_cheatsheet(&db, &pad.set.id, None, None, "mine, edited", Some("mine")).await.unwrap();
+        assert_eq!(saved.body.as_deref(), Some("mine, edited\n\n## Mind map\n\n```mermaid\nmindmap\n```"));
+        // Nothing added since: a plain save.
+        let plain = update_cheatsheet(&db, &pad.set.id, None, None, "short", saved.body.as_deref()).await.unwrap();
+        assert_eq!(plain.body.as_deref(), Some("short"));
+        // Rewritten since (replace), not added to: refused, the page left as it is.
+        write_scratchpad(&db, "p", None, "", "fresh page", true).await.unwrap();
+        assert!(update_cheatsheet(&db, &pad.set.id, None, None, "short, edited", Some("short")).await.is_err());
+        assert_eq!(scratchpad(&db, "p").await.unwrap().unwrap().body.as_deref(), Some("fresh page"));
     }
 
     #[tokio::test]

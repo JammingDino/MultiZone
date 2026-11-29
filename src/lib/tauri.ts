@@ -288,8 +288,9 @@ export const reviewStudyCard = (cardId: string, grade: StudyGrade) =>
 export const answerStudyQuestion = (questionId: string, chosenIndex: number) =>
   invoke<StudyAnswerResult>("answer_study_question", { questionId, chosenIndex });
 export const deleteStudySet = (setId: string) => invoke<void>("delete_study_set", { setId });
-export const updateStudyCheatsheet = (setId: string, body: string, title?: string) =>
-  invoke<StudySetDetail>("update_study_cheatsheet", { setId, body, title });
+/** `base`: the body the edit started from; what was added since is kept, any other change refuses the save. */
+export const updateStudyCheatsheet = (setId: string, body: string, title?: string, base?: string) =>
+  invoke<StudySetDetail>("update_study_cheatsheet", { setId, body, title, base });
 /** The study project's scratchpad, or null before anything is put on it. */
 export const getStudyScratchpad = (projectId: string) =>
   invoke<StudySetDetail | null>("get_study_scratchpad", { projectId });
