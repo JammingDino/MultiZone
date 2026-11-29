@@ -4,6 +4,7 @@ import type { ResearchRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { useApp } from "@/store/app";
 
 /** "searches 3/8 · pages 2/6", the same line the run's tool results carry. */
 export const budgetLine = (r: ResearchRun) =>
@@ -16,13 +17,22 @@ export const budgetLine = (r: ResearchRun) =>
  */
 export function ResearchStrip({ chatId }: { chatId: string }) {
   const [run, setRun] = useState<ResearchRun | null>(null);
+  const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  // Read at load rather than heard from a turn: only then can it be left over from a quit.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let live = true;
     setRun(null);
-    api.listResearch(chatId).then((runs) => live && setRun(runs[0] ?? null), () => {});
+    api.listResearch(chatId).then((runs) => {
+      if (!live) return;
+      setRun(runs[0] ?? null);
+      setLoaded(true);
+    }, () => {});
     const off = api.onStream((env) => {
-      if (env.chatId === chatId && env.event.type === "research") setRun(env.event.run);
+      if (env.chatId !== chatId || env.event.type !== "research") return;
+      setRun(env.event.run);
+      setLoaded(false);
     });
     return () => {
       live = false;
@@ -31,8 +41,11 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
   }, [chatId]);
 
   if (!run || (run.status !== "queued" && run.status !== "running")) return null;
-  const spent = run.stopReason === "budget";
-  const status = run.status === "queued" ? "Starts with your message" : spent ? "Writing the answer" : "Researching";
+  // Running with no turn going: the app quit mid-run. Close closes it (the backend's "interrupted").
+  const orphan = loaded && run.status === "running" && !streaming;
+  const spent = run.stopReason === "budget" && !orphan;
+  const status =
+    run.status === "queued" ? "Starts with your message" : orphan ? "Interrupted" : spent ? "Writing the answer" : "Researching";
   return (
     <div
       data-testid="research-strip"
@@ -57,9 +70,9 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
         <button
           onClick={() => void api.stopResearch(run.id).then(setRun, reportError("Couldn't stop the research"))}
           className={`ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
-          title={run.status === "queued" ? "Don't research the next message" : "Stop searching and answer from what it has"}
+          title={run.status === "queued" ? "Don't research the next message" : orphan ? "Close this run" : "Stop searching and answer from what it has"}
         >
-          <Square size={10} /> {run.status === "queued" ? "Cancel" : "Answer now"}
+          <Square size={10} /> {run.status === "queued" ? "Cancel" : orphan ? "Close" : "Answer now"}
         </button>
       )}
     </div>
