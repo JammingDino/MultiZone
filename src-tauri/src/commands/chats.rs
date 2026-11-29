@@ -899,6 +899,7 @@ pub async fn delete_participant_messages(
 
 #[tauri::command]
 pub async fn delete_chat(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    crate::chat_lock::hand_down(&state.db, &id).await?;
     sqlx::query("DELETE FROM chats WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)

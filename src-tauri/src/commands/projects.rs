@@ -407,6 +407,10 @@ pub async fn delete_project(
     delete_chats: Option<bool>,
 ) -> AppResult<()> {
     if delete_chats.unwrap_or(false) {
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1").bind(&id).fetch_all(&state.db).await?;
+        for chat in &ids {
+            crate::chat_lock::hand_down(&state.db, chat).await?;
+        }
         sqlx::query("DELETE FROM chats WHERE project_id = ?1")
             .bind(&id)
             .execute(&state.db)

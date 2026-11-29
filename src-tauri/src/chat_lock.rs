@@ -543,6 +543,24 @@ pub async fn lock_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>,
     .await
 }
 
+/// Before `chat_id` is deleted. Its children hold its lock only through their
+/// parent link, which the delete sets to NULL, so a branch (a copy of the
+/// locked history) or a sub-agent would come out readable. Each child with no
+/// lock of its own takes the lock it was under.
+pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> Result<(), sqlx::Error> {
+    let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
+    sqlx::query(
+        "UPDATE chats SET lock_kind = (SELECT lock_kind FROM chats WHERE id = ?1),
+                          lock_hash = (SELECT lock_hash FROM chats WHERE id = ?1)
+          WHERE parent_chat_id = ?2 AND lock_kind IS NULL",
+    )
+    .bind(&root)
+    .bind(chat_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// For the window's own reads and for turns: refuse unless the chat is unlocked
 /// for this session (or not locked at all).
 pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
@@ -892,6 +910,26 @@ mod tests {
             0xf9, 0x41, 0x85, 0x21, 0x6d, 0xde, 0x04, 0x65, 0xe6, 0x8b, 0x9d, 0x57, 0xc2, 0x0d, 0xac, 0xbc,
         ];
         assert_eq!(got, want);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_locked_chat_or_one_under_a_lock_leaves_its_children_locked() {
+        let db = pool().await;
+        sqlx::query("UPDATE chats SET lock_kind = 'chat', lock_hash = 'h' WHERE id = 'a'").execute(&db).await.unwrap();
+        // A chat under the lock, not its root: its child must not fall out from under it.
+        hand_down(&db, "a-branch").await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'a-branch'").execute(&db).await.unwrap();
+        assert_eq!(lock_root(&db, "a-sub").await.unwrap().as_deref(), Some("a-sub"));
+        let kept: (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT lock_kind, lock_hash FROM chats WHERE id = 'a-sub'").fetch_one(&db).await.unwrap();
+        assert_eq!(kept, (Some("chat".into()), Some("h".into())), "the same password opens it");
+        // The root itself, and a chat under no lock hands nothing down.
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('a-2', 'x', 'a', 0, 0), ('b-1', 'x', 'b', 0, 0)").execute(&db).await.unwrap();
+        hand_down(&db, "a").await.unwrap();
+        hand_down(&db, "b").await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id IN ('a', 'b')").execute(&db).await.unwrap();
+        assert_eq!(lock_root(&db, "a-2").await.unwrap().as_deref(), Some("a-2"));
+        assert_eq!(lock_root(&db, "b-1").await.unwrap(), None);
     }
 
     #[tokio::test]
