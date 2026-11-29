@@ -154,12 +154,41 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     if flag("focus")? == Some(true) {
         crate::tray::show_main(&app);
     }
-    state(&w)
+    // Minimising, maximising and full screen are animated (on macOS, over a
+    // second); read straight away, the window still said what it was before.
+    let asked: Vec<(&str, bool)> = ["maximized", "fullscreen", "minimized"]
+        .into_iter()
+        .filter_map(|k| patch.get(k).and_then(Value::as_bool).map(|on| (k, on)))
+        .collect();
+    let mut now = state(&w)?;
+    for _ in 0..40 {
+        if settled(&asked, &now) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        now = state(&w)?;
+    }
+    Ok(now)
+}
+
+/// Whether the window reads as the patch asked for each of its flags.
+fn settled(asked: &[(&str, bool)], state: &Value) -> bool {
+    asked.iter().all(|(k, on)| state.get(*k).and_then(Value::as_bool) == Some(*on))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::reachable;
+    use super::{reachable, settled};
+
+    #[test]
+    fn the_answer_waits_for_the_flags_the_patch_asked_for() {
+        let before = serde_json::json!({ "minimized": false, "maximized": false, "fullscreen": false });
+        let after = serde_json::json!({ "minimized": true, "maximized": false, "fullscreen": false });
+        assert!(!settled(&[("minimized", true)], &before));
+        assert!(settled(&[("minimized", true)], &after));
+        assert!(settled(&[], &before), "a move or a resize waits for nothing");
+        assert!(!settled(&[("minimized", true), ("fullscreen", true)], &after));
+    }
 
     #[test]
     fn a_window_is_only_moved_where_its_title_bar_can_be_grabbed() {
