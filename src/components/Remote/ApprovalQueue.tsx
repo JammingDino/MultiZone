@@ -20,6 +20,7 @@ import { Check, ChevronDown, ChevronUp, ShieldQuestion, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
+import { adoptQueuedApprovals } from "@/lib/chatMaps";
 
 /** How often the queue is re-read when something is waiting.
  *
@@ -36,7 +37,11 @@ export function ApprovalQueue() {
 
   const refresh = useCallback(async () => {
     try {
-      setQueue(await api.pendingApprovals());
+      const q = await api.pendingApprovals();
+      setQueue(q);
+      // A call asked before this window loaded: its chat gets the card too (and loses it with the queue).
+      const adopted = adoptQueuedApprovals(useApp.getState().pendingApprovalByChat, q);
+      if (adopted) useApp.setState({ pendingApprovalByChat: adopted });
     } catch {
       // A desktop that cannot be reached is the connection banner's story to
       // tell, not this component's.
