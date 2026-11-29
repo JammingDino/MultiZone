@@ -597,7 +597,7 @@ pub async fn restore(
             if let Some(parent) = p.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(p, bytes)
+            crate::util::atomic::write(p, &bytes)
         }) {
             Ok(()) => RestoredFile { path, display_path, outcome: "restored".into(), detail: None },
             Err(e) => RestoredFile {
@@ -1176,6 +1176,45 @@ mod tests {
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].outcome, "restored");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    }
+
+    /// A crash takes a turn's in-memory change tracker with it; the resume rebuilds
+    /// the turn's changed files from its checkpoint, once.
+    #[tokio::test]
+    async fn a_crashed_turns_changed_files_come_back_from_its_checkpoint() {
+        let dir = workspace("a_crashed_turns_changed_files_come_back_from_its_checkpoint");
+        let db = pool().await;
+
+        let edited = dir.join("notes.md");
+        std::fs::write(&edited, "one\n").unwrap();
+        let created = dir.join("crash.txt");
+        // A turn's checkpoint carries its zone, and two zones touching one file list it once.
+        for (tool, file, zone) in [("edit", &edited, Some("z1")), ("write", &created, Some("z1")), ("edit", &edited, Some("z2"))] {
+            let args = json!({ "path": file.to_string_lossy() });
+            capture(&db, "chat1", "turn1", zone, tool, &args, None).await.unwrap();
+            std::fs::write(file, "one\ntwo\n").unwrap();
+            record_after(&db, "chat1", "turn1", zone, tool, &args, None).await.unwrap();
+        }
+
+        // The crash came before the checkpoint was linked; the turn's first answer anchors it.
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('chat1', 't', 0, 0)").execute(&db).await.unwrap();
+        crate::events::record(&db, "chat1", Some("turn1"), None, "turn_start", "started", None).await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'chat1', 'assistant', '[]', ?1)")
+            .bind(i64::MAX / 2)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let files = crate::turn_changes::record_from_checkpoint(&db, "chat1", "turn1").await;
+        let mut got: Vec<_> = files.iter().map(|f| (f.change.as_str(), f.added, f.removed)).collect();
+        got.sort();
+        assert_eq!(got, vec![("changed", Some(1), Some(0)), ("created", Some(2), Some(0))]);
+        assert!(crate::turn_changes::record_from_checkpoint(&db, "chat1", "turn1").await.is_empty());
+        let id = find_checkpoint(&db, "chat1", "turn1", Some("z1")).await.unwrap().unwrap();
+        let linked: Option<String> = sqlx::query_scalar("SELECT message_id FROM checkpoints WHERE id = ?1").bind(&id).fetch_one(&db).await.unwrap();
+        assert_eq!(linked.as_deref(), Some("m1"));
+        let listed = crate::turn_changes::list(&db, "chat1").await.unwrap();
+        assert_eq!((listed.len(), listed[0].message_id.as_deref(), listed[0].files.len()), (1, Some("m1"), 2));
     }
 
     /// A file the turn *created* did not exist before, so putting it back means

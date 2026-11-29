@@ -235,6 +235,6 @@ pub async fn write_export_file(path: String, contents: String) -> AppResult<()> 
             )));
         }
     }
-    std::fs::write(&p, contents.as_bytes())?;
+    crate::util::atomic::write(std::path::Path::new(&p), contents.as_bytes())?;
     Ok(())
 }

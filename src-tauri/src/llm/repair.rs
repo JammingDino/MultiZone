@@ -372,6 +372,18 @@ fn fit_to_schema(obj: &mut Map<String, Value>, schema: &Value, fixes: &mut Vec<S
         }
     }
 
+    // Other harnesses' argument names for ours (Claude Code's `file_path`,
+    // Cline's `regex`, ...), under the same rule: only into a declared key
+    // that was not sent, from one that is not declared.
+    for (from, to) in [("file_path", "path"), ("filepath", "path"), ("file", "path"), ("pattern", "query"), ("regex", "query"), ("contents", "content")] {
+        if props.contains_key(to) && !props.contains_key(from) && !obj.contains_key(to) {
+            if let Some(v) = obj.remove(from) {
+                fixes.push(format!("argument `{from}` → `{to}`"));
+                obj.insert(to.to_string(), v);
+            }
+        }
+    }
+
     for (k, prop) in props {
         let Some(v) = obj.get_mut(k) else { continue };
         let Some(ty) = declared_type(prop) else { continue };
@@ -454,6 +466,12 @@ mod tests {
                 "command": {"type": "string"}, "timeout": {"type": ["integer", "null"], "default": 60}
             }, "required": ["command", "timeout"]})),
             tool("get_current_datetime", json!({"type": "object", "properties": {}})),
+            tool("write", json!({"type": "object", "properties": {
+                "path": {"type": "string"}, "content": {"type": "string"}
+            }, "required": ["path", "content"]})),
+            tool("grep", json!({"type": "object", "properties": {
+                "query": {"type": "string"}, "path": {"type": "string"}
+            }, "required": ["query"]})),
         ]
     }
 
@@ -513,13 +531,20 @@ mod tests {
         assert_eq!(fixed("Read", r#"{"path": "a"}"#).0, "read");
         assert_eq!(fixed("read_file", r#"{"path": "a"}"#).0, "read");
         assert_eq!(fixed("Read_File", r#"{"path": "a"}"#).0, "read");
+        // Other harnesses' names, and their argument names.
+        let (n, v, _) = fixed("write_file", r#"{"file_path": "a.txt", "content": "x"}"#);
+        assert_eq!((n.as_str(), v), ("write", json!({"path": "a.txt", "content": "x"})));
+        let (n, v, _) = fixed("search_file_content", r#"{"pattern": "TODO"}"#);
+        assert_eq!((n.as_str(), v), ("grep", json!({"query": "TODO"})));
+        assert_eq!(fixed("run_shell_command", r#"{"command": "ls", "timeout": 5}"#).0, "bash");
+        assert_eq!(fixed("replace_in_file", r#"{"path": "a", "old_string": "x", "new_string": "y"}"#).0, "edit");
         assert_eq!(fixed("EDIT_FILE", r#"{"path": "a", "old_string": "x", "new_string": "y"}"#).0, "edit");
         assert_eq!(fixed("smartFetch", r#"{"urls": ["u"]}"#).0, "smart_fetch");
         assert_eq!(fixed("smart_fetc", r#"{"urls": ["u"]}"#).0, "smart_fetch");
         // Too short to guess between read/edit/bash, and unknown names are the
         // loop's to answer.
         assert_eq!(repair("reed", r#"{"path": "a"}"#, &tools()), Outcome::Unchanged);
-        assert_eq!(repair("write", r#"{"path": "a"}"#, &tools()), Outcome::Unchanged);
+        assert_eq!(repair("publish", r#"{"path": "a"}"#, &tools()), Outcome::Unchanged);
 
         let (_, v, f) = fixed("read", r#"{"Path": "a"}"#);
         assert_eq!(v, json!({"path": "a"}));

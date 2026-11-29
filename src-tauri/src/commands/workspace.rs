@@ -304,7 +304,7 @@ pub async fn write_workspace_file(path: String, content: String) -> AppResult<Fi
     if !p.is_file() {
         return Err(AppError::Invalid(format!("{path} is not an existing file")));
     }
-    tokio::fs::write(p, content.as_bytes())
+    crate::util::atomic::write_async(p.to_path_buf(), content.into_bytes())
         .await
         .map_err(|e| AppError::Other(format!("{path}: {e}")))?;
     read_workspace_file(path).await
