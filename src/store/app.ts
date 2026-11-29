@@ -3,6 +3,7 @@ import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, typ
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { pruneChatMaps } from "@/lib/chatMaps";
+import { patchRow } from "@/lib/settingsWrite";
 // Dictation goes through its own seam: the microphone is on this device, and
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
@@ -2351,19 +2352,28 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     await api.respondToolApproval(chatId, zoneId ?? null, approved, hunks);
   },
   async setTheme(partial) {
-    // Same rule as `setAppSettings`: a theme write is a whole-object write, so
-    // doing one before the saved theme has been read replaces it with defaults.
+    // Same rules as `setAppSettings`: refuse before the saved theme has been
+    // read, and put only `partial` over the row as stored now.
     if (!get().themeLoaded) {
       throw new Error("the saved theme has not been read yet, so nothing was changed");
     }
-    const next = withSystemMode({ ...get().theme, ...partial });
-    set({ theme: next });
-    applyThemeToDom(next);
-    try {
-      await api.setSetting("theme", JSON.stringify(next));
-    } catch (e) {
-      console.warn("failed to persist theme", e);
-    }
+    await patchRow(
+      async (): Promise<Partial<ThemePrefs>> => {
+        try {
+          const raw = await api.getSetting("theme");
+          return raw ? (JSON.parse(raw) as Partial<ThemePrefs>) : {};
+        } catch (e) {
+          console.warn("failed to re-read the theme before write", e);
+          return get().theme;
+        }
+      },
+      (saved) => withSystemMode({ ...DEFAULT_THEME, ...saved, ...partial }),
+      async (next) => {
+        set({ theme: next as ThemePrefs });
+        applyThemeToDom(next as ThemePrefs);
+        await api.setSetting("theme", JSON.stringify(next)).catch((e) => console.warn("failed to persist theme", e));
+      },
+    );
   },
   async loadThemeFromBackend() {
     try {
@@ -2422,47 +2432,32 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async setAppSettings(partial) {
-    // Merge against what is actually on disk, not against in-memory state.
-    // Before loadAppSettings() resolves, `appSettings` is still DEFAULT_APP_SETTINGS,
-    // so an early partial write (e.g. the web_search migration in refreshZones) used
-    // to persist those defaults over every saved field — silently wiping maps like
-    // `visionOverrides`, which made vision-capable models fall back to the name
-    // heuristic until the user toggled the override off and on again.
-    let saved: Partial<AppSettings> = {};
-    try {
-      const raw = await api.getSetting("app_settings");
-      if (raw) saved = JSON.parse(raw) as Partial<AppSettings>;
-    } catch (e) {
-      // A failed re-read used to fall back to in-memory state unconditionally,
-      // which is only safe once the load has actually happened. Before that,
-      // in-memory state *is* DEFAULT_APP_SETTINGS, and writing it back is not a
-      // no-op — it is an erase. That is how a phone whose settings read was
-      // failing (0.17.5, an envelope the transport did not unwrap) wiped
-      // dictation, appearance and every smaller preference off the desktop.
-      //
-      // So: refuse. There is nothing safe to merge against, and a preference
-      // that did not save is a far smaller problem than a preference file
-      // replaced by its defaults.
-      if (!get().appSettingsLoaded) {
-        throw new Error(
-          "settings could not be read back, so nothing was changed — " +
-            errorText(e),
-        );
-      }
-      console.warn("failed to re-read app settings before write", e);
-      saved = get().appSettings;
-    }
-    // Only layer in-memory state on top once it genuinely reflects the load;
-    // pre-load it is just DEFAULT_APP_SETTINGS and would re-clobber `saved`.
-    const inMemory = get().appSettingsLoaded ? get().appSettings : {};
-    const next = mergeAppSettings(saved, inMemory, partial);
-    set({ appSettings: next });
-    applyAppSettingsToDom(next);
-    try {
-      await api.setSetting("app_settings", JSON.stringify(next));
-    } catch (e) {
-      console.warn("failed to persist app settings", e);
-    }
+    // Only `partial` goes over the row as stored now (see lib/settingsWrite):
+    // never this page's copy, which may be defaults (before the load) or stale
+    // (a tab that missed a change from elsewhere).
+    await patchRow(
+      async (): Promise<Partial<AppSettings>> => {
+        try {
+          const raw = await api.getSetting("app_settings");
+          return raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
+        } catch (e) {
+          // A failed re-read with nothing loaded has nothing safe to merge
+          // against: refuse rather than write defaults over the stored row
+          // (0.17.5, a phone whose settings read was failing wiped the desktop's).
+          if (!get().appSettingsLoaded) {
+            throw new Error("settings could not be read back, so nothing was changed — " + errorText(e));
+          }
+          console.warn("failed to re-read app settings before write", e);
+          return get().appSettings;
+        }
+      },
+      (saved) => mergeAppSettings(saved, partial),
+      async (next) => {
+        set({ appSettings: next as AppSettings });
+        applyAppSettingsToDom(next as AppSettings);
+        await api.setSetting("app_settings", JSON.stringify(next)).catch((e) => console.warn("failed to persist app settings", e));
+      },
+    );
   },
 
   async queuePendingMessage(chatId, text, mode, hidden) {
