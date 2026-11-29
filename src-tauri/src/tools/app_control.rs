@@ -102,10 +102,16 @@ fn control_definition() -> Tool {
 ///   uses besides; the other names have no route and are refused anyway, so
 ///   one added later is not reachable by a model by default. Loosening the
 ///   idle relock is refused where the setting is written (`FromAgent`).
-fn refusal(path: &str) -> Option<&'static str> {
+/// - Writing a file (`PUT /api/fs/file`) is the edit tools' job: they carry the
+///   user's edit rules (deny lists, the `.git` guard, the approval category),
+///   and this tool, approved as app state, carries none of them.
+fn refusal(method: &str, path: &str) -> Option<&'static str> {
     // Judge the path the router will see: the URI parser drops `?query` and `#fragment`.
     let uri = path.parse::<axum::http::Uri>().ok();
     let p = uri.as_ref().map_or(path, |u| u.path());
+    if p == "/api/fs/file" && !method.eq_ignore_ascii_case("GET") {
+        return Some("writing a file is what the `write` and `edit` tools are for — they keep the user's edit rules");
+    }
     let last = p.rsplit('/').next().unwrap_or("");
     match last {
         "messages" | "regenerate" | "regenerate-participant" | "queue" => Some(
@@ -170,7 +176,7 @@ async fn call(
     path: &str,
     body: Option<Value>,
 ) -> AppResult<String> {
-    if let Some(reason) = refusal(path) {
+    if let Some(reason) = refusal(method, path) {
         return Ok(json!({ "error": format!("{method} {path} is not available here: {reason}") })
             .to_string());
     }
@@ -214,25 +220,29 @@ mod tests {
     /// prompt, so they hold whatever the path is dressed up as.
     #[test]
     fn turn_running_and_self_approval_are_refused() {
-        assert!(refusal("/api/chats/abc/messages").is_some());
-        assert!(refusal("/api/chats/abc/messages?wait=true").is_some());
-        assert!(refusal("/api/chats/abc/regenerate").is_some());
-        assert!(refusal("/api/chats/abc/approval").is_some());
+        assert!(refusal("POST", "/api/chats/abc/messages").is_some());
+        assert!(refusal("POST", "/api/chats/abc/messages?wait=true").is_some());
+        assert!(refusal("POST", "/api/chats/abc/regenerate").is_some());
+        assert!(refusal("POST", "/api/chats/abc/approval").is_some());
         // A fragment is dropped before routing, so it must not hide the path.
         let routed: axum::http::Uri = "/api/chats/abc/approval#x".parse().unwrap();
         assert_eq!(routed.path(), "/api/chats/abc/approval");
-        assert!(refusal("/api/chats/abc/approval#x").is_some());
-        assert!(refusal("/api/chats/abc/unlock#").is_some());
-        assert!(refusal("/api/chats/abc/messages#?wait=true").is_some());
+        assert!(refusal("POST", "/api/chats/abc/approval#x").is_some());
+        assert!(refusal("POST", "/api/chats/abc/unlock#").is_some());
+        assert!(refusal("POST", "/api/chats/abc/messages#?wait=true").is_some());
         // Chat locks: opening, removing and passwords are the user's.
-        assert!(refusal("/api/chats/abc/unlock").is_some());
-        assert!(refusal("/api/chats/abc/remove-lock?x=1").is_some());
-        assert!(refusal("/api/settings/app-password").is_some());
+        assert!(refusal("POST", "/api/chats/abc/unlock").is_some());
+        assert!(refusal("POST", "/api/chats/abc/remove-lock?x=1").is_some());
+        assert!(refusal("POST", "/api/settings/app-password").is_some());
         // Locking itself is allowed.
-        assert!(refusal("/api/chats/abc/lock").is_none());
+        assert!(refusal("POST", "/api/chats/abc/lock").is_none());
         // Everything else is the API's business, not this file's.
-        assert!(refusal("/api/settings/theme").is_none());
-        assert!(refusal("/api/zones").is_none());
-        assert!(refusal("/api/chats").is_none());
+        assert!(refusal("POST", "/api/settings/theme").is_none());
+        assert!(refusal("POST", "/api/zones").is_none());
+        assert!(refusal("POST", "/api/chats").is_none());
+        // A file is written by the edit tools, under the user's edit rules; reading one is fine.
+        assert!(refusal("PUT", "/api/fs/file").is_some());
+        assert!(refusal("PUT", "/api/fs/file?x=1").is_some());
+        assert!(refusal("GET", "/api/fs/file?path=/tmp/a").is_none());
     }
 }
