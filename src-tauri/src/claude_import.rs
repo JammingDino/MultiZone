@@ -125,6 +125,15 @@ pub fn scan(home: &Path, projects: &[(String, std::path::PathBuf)]) -> ClaudeCod
             collect_mcp(cfg.get("mcpServers"), name, Some(dir), &mut mcp_servers);
         }
     }
+    // Different servers of one name (the same one twice was offered once
+    // above): the later ones carry where they came from, as agents do.
+    let mut seen = std::collections::HashSet::new();
+    for s in &mut mcp_servers {
+        if !seen.insert(s.name.to_lowercase()) {
+            s.name = format!("{} ({})", s.name, s.scope);
+            seen.insert(s.name.to_lowercase());
+        }
+    }
     ClaudeCodeSetup { agents, mcp_servers }
 }
 
@@ -358,12 +367,20 @@ mod tests {
         )
         .unwrap();
         let found = scan(&home, &[("App".into(), proj.clone())]);
-        let _ = std::fs::remove_dir_all(&dir);
         let cmd = |n: &str| found.mcp_servers.iter().find(|s| s.name == n).and_then(|s| s.command.clone()).unwrap();
         let abs = |p: &str| quote(&proj.join(p).to_string_lossy());
         // What exists in the folder is anchored there; the program on PATH, flags and other words are not.
         assert_eq!(cmd("rel"), format!("node {} --port 8080 missing.js", abs("mcp/server.js")));
         assert_eq!(cmd("script"), abs("./run.sh"));
+        // Another project's different `db` server is named apart, not a second `db`.
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join(".mcp.json"), r#"{"mcpServers":{"rel":{"command":"uvx","args":["db-mcp"]}}}"#).unwrap();
+        std::fs::write(proj.join(".mcp.json"), r#"{"mcpServers":{"rel":{"command":"npx","args":["db-mcp"]}}}"#).unwrap();
+        let twice = scan(&home, &[("App".into(), proj.clone()), ("Other".into(), other.clone()), ("Again".into(), proj.clone())]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let names: Vec<_> = twice.mcp_servers.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["rel", "rel (Other)"], "the same server in two places is still offered once");
         let user = { let mut v = Vec::new(); collect_mcp(Some(&serde_json::json!({"u": {"command": "node", "args": ["mcp/server.js"]}})), "user", None, &mut v); v };
         assert_eq!(user[0].command.as_deref(), Some("node mcp/server.js"));
     }
