@@ -42,6 +42,8 @@ pub struct ScheduledRun {
     pub last_run_at: Option<i64>,
     pub last_chat_id: Option<String>,
     pub last_error: Option<String>,
+    /// Shown on the run, not an error: it runs, but not as set up (its zone was deleted).
+    pub notice: Option<String>,
     pub created_by_chat_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -49,7 +51,7 @@ pub struct ScheduledRun {
 
 const COLS: &str = "id, name, prompt, target, chat_id, zone_id, project_id, watch_chat_id, repeat, \
                     interval_minutes, time_of_day, weekdays, next_run_at, enabled, last_run_at, \
-                    last_chat_id, last_error, created_by_chat_id, created_at, updated_at";
+                    last_chat_id, last_error, notice, created_by_chat_id, created_at, updated_at";
 
 /// What a caller — the settings tab, the API, the `schedule_run` tool — asks
 /// for. `run_at` is the first (or only) firing for `once` and `interval`.
@@ -166,7 +168,7 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
             watch_chat_id = excluded.watch_chat_id, repeat = excluded.repeat,
             interval_minutes = excluded.interval_minutes, time_of_day = excluded.time_of_day,
             weekdays = excluded.weekdays, next_run_at = excluded.next_run_at,
-            enabled = excluded.enabled, updated_at = excluded.updated_at",
+            enabled = excluded.enabled, notice = NULL, updated_at = excluded.updated_at",
     )
     .bind(&id)
     .bind(&name)
@@ -421,6 +423,23 @@ mod tests {
         for id in ["stale", "right"] {
             assert_eq!(get(&db, id).await.unwrap().unwrap().next_run_at, Some(right), "{id}");
         }
+    }
+
+    /// Deleting a run's zone leaves it running on the default zone, and says so
+    /// on the run until it is edited.
+    #[tokio::test]
+    async fn a_run_whose_zone_is_deleted_says_so() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Night shift', 'm', 0, 0)").execute(&db).await.unwrap();
+        let input = ScheduleInput { id: Some("r".into()), name: "n".into(), prompt: "p".into(), zone_id: Some("z".into()), repeat: Some("interval".into()), interval_minutes: Some(5), ..Default::default() };
+        upsert(&db, input.clone()).await.unwrap();
+        sqlx::query("DELETE FROM zones WHERE id = 'z'").execute(&db).await.unwrap();
+        let run = get(&db, "r").await.unwrap().unwrap();
+        assert_eq!(run.zone_id, None);
+        assert_eq!(run.notice.as_deref(), Some("Its zone \"Night shift\" was deleted, so it runs on the default zone."));
+        upsert(&db, ScheduleInput { zone_id: None, ..input }).await.unwrap();
+        assert_eq!(get(&db, "r").await.unwrap().unwrap().notice, None);
     }
 
     #[test]
