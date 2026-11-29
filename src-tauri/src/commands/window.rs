@@ -85,7 +85,8 @@ pub async fn get_window(app: AppHandle) -> AppResult<Value> {
 /// Apply a patch: `x`/`y` and `width`/`height` (either of a pair keeps the
 /// other as it is), and `maximized`, `fullscreen`, `minimized`, `alwaysOnTop`
 /// as booleans; `focus: true` brings it up from the tray or the Dock and to
-/// the front. Returns the window as it then is.
+/// the front. Returns the window once it has settled (animations included, at
+/// most about three seconds).
 #[tauri::command]
 pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     let Some(patch) = patch.as_object() else {
@@ -115,6 +116,7 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     let moving = x.is_some() || y.is_some();
     let sizing = width.is_some() || height.is_some();
 
+    let mut animated = false;
     if moving || sizing {
         let (cx, cy, cw, ch) = rect(&w)?;
         let target = (x.unwrap_or(cx), y.unwrap_or(cy), width.unwrap_or(cw), height.unwrap_or(ch));
@@ -128,6 +130,10 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
         // A maximised or full-screen window ignores a new frame until it is a normal one again.
         if w.is_fullscreen().map_err(os)? {
             w.set_fullscreen(false).map_err(os)?;
+            // macOS drops a new frame set while the window is still leaving
+            // full screen, and puts back the one it had before.
+            settle(&w, &[("fullscreen", false)], true).await?;
+            animated = true;
         }
         if w.is_maximized().map_err(os)? {
             w.unmaximize().map_err(os)?;
@@ -155,20 +161,43 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
         crate::tray::show_main(&app);
     }
     // Minimising, maximising and full screen are animated (on macOS, over a
-    // second); read straight away, the window still said what it was before.
+    // second); read straight away, the window still said what it was before,
+    // and its frame was still on its way. Wait, up to two seconds, for the
+    // flags asked for and a frame that has stopped moving.
     let asked: Vec<(&str, bool)> = ["maximized", "fullscreen", "minimized"]
         .into_iter()
         .filter_map(|k| patch.get(k).and_then(Value::as_bool).map(|on| (k, on)))
         .collect();
-    let mut now = state(&w)?;
-    for _ in 0..40 {
-        if settled(&asked, &now) {
+    settle(&w, &asked, animated || !asked.is_empty()).await
+}
+
+/// How long a frame must hold to count as arrived. Leaving full screen on
+/// macOS reports a stand-in frame, unchanged, for about 450 ms first.
+const QUIET_READS: usize = 15; // 50 ms apart: 700 ms
+
+/// The window once it reads as `asked` and, when `animated`, its frame has
+/// stopped moving; at most about three seconds, then as it is.
+async fn settle(w: &WebviewWindow, asked: &[(&str, bool)], animated: bool) -> AppResult<Value> {
+    let mut now = state(w)?;
+    let mut frames = vec![frame(&now)];
+    for _ in 0..60 {
+        if settled(asked, &now) && (!animated || still(&frames, QUIET_READS)) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        now = state(&w)?;
+        now = state(w)?;
+        frames.push(frame(&now));
     }
     Ok(now)
+}
+
+fn frame(state: &Value) -> [Option<f64>; 4] {
+    ["x", "y", "width", "height"].map(|k| state.get(k).and_then(Value::as_f64))
+}
+
+/// The last `n` reads agree: the frame has stopped moving.
+fn still(frames: &[[Option<f64>; 4]], n: usize) -> bool {
+    frames.len() >= n && frames[frames.len() - n..].windows(2).all(|p| p[0] == p[1])
 }
 
 /// Whether the window reads as the patch asked for each of its flags.
@@ -178,7 +207,20 @@ fn settled(asked: &[(&str, bool)], state: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{reachable, settled};
+    use super::{reachable, settled, still};
+
+    #[test]
+    fn a_frame_is_still_once_enough_reads_agree() {
+        let at = |h: f64| [Some(320.0), Some(68.0), Some(1280.0), Some(h)];
+        assert!(!still(&[at(800.0)], 3), "one read proves nothing");
+        assert!(!still(&[at(828.0), at(812.0), at(800.0)], 3), "still moving");
+        assert!(still(&[at(828.0), at(800.0), at(800.0), at(800.0)], 3));
+        // Leaving full screen: a stand-in frame holds for ~450 ms (9 reads), then the real one.
+        let mut leaving = vec![at(828.0); 9];
+        assert!(!still(&leaving, super::QUIET_READS), "the stand-in does not hold long enough to pass");
+        leaving.extend(vec![at(800.0); super::QUIET_READS]);
+        assert!(still(&leaving, super::QUIET_READS));
+    }
 
     #[test]
     fn the_answer_waits_for_the_flags_the_patch_asked_for() {
