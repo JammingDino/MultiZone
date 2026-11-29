@@ -61,6 +61,7 @@ pub fn definitions() -> Vec<Tool> {
                     "properties": {
                         "title": { "type": "string" },
                         "probe": { "type": "boolean", "description": "A level check: the app asks the questions adaptively, one topic at a time, to find where the learner's knowledge ends. Every question then needs `topic` and `difficulty`." },
+                        "requires": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "With `probe`: each topic's prerequisites, the other topics to know before it, by topic name. Makes the curriculum a graph; cycles are dropped." },
                         "check_for": { "type": "string", "description": "A level check's set id, when ending a Teach next step: one check question, with its `topic`, added to that check. A right answer marks the topic known." },
                         "questions": {
                             "type": "array",
@@ -215,7 +216,7 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
     }
     let probe = args.get("probe").and_then(Value::as_bool).unwrap_or(false);
     let made = if probe {
-        study::create_probe(db, &project_id, Some(chat_id), title, &questions).await
+        study::create_probe(db, &project_id, Some(chat_id), title, &questions, args.get("requires")).await
     } else {
         study::create_quiz(db, &project_id, Some(chat_id), title, &questions).await
     };
