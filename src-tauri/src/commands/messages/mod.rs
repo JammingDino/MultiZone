@@ -3439,7 +3439,9 @@ async fn run_participant_turn_inner(
                     sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
                     out
                 } else {
-                let out = tools::dispatch(
+                // A panicking tool fails as that call, not the turn: unwinding past
+                // here would skip the turn's ending and leave the chat "running" for good.
+                let out = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(tools::dispatch(
                     &tc.function.name,
                     &call_arguments,
                     &zone_config,
@@ -3451,8 +3453,9 @@ async fn run_participant_turn_inner(
                     ctx,
                     sink,
                     Some(zone.id.as_str()),
-                )
+                )))
                 .await
+                .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
                     serde_json::json!({ "error": e.to_string() }).to_string()
                 });
