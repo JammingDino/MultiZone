@@ -3,13 +3,14 @@
 // in place rather than piling up tabs.
 
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   HOME_TAB, chatTab, initialLayout, openTab, closeTab, closeWhere, moveTab, navigate,
   groups, groupOf, isShowing, parseLayout, isTabId,
   openBeside, studySetTab, studyReviewTab, studyOf, isFileTab, isAuxTab, floatTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, sectionTab, sectionOf, dockPanel, revealSection, ensureHome,
-  SETTINGS_TAB, settingsOpensIn,
+  SETTINGS_TAB, settingsOpensIn, AT_TABS, WS_SECTIONS,
 } from "../src/lib/tabLayout.ts";
 
 const shape = (n) => (n.kind === "group" ? n.tabs : { [n.dir]: n.children.map(shape) });
@@ -275,4 +276,17 @@ test("Settings opens as one tab where a chat would, or as the dialog", () => {
   // A chat clicked while Settings is in front opens beside it, not over it.
   l = navigate(l, B);
   assert.deepEqual(groupOf(l, B).tabs, [A, SETTINGS_TAB, B]);
+});
+
+test("the window's tab ids are the backend's: AT_TABS and WS_SECTIONS match commands/layout.rs", () => {
+  const rs = readFileSync(new URL("../src-tauri/src/commands/layout.rs", import.meta.url), "utf8");
+  const list = (name) => {
+    const m = rs.match(new RegExp(`const ${name}: \\[&str; \\d+\\] = \\[([^\\]]*)\\]`));
+    assert.ok(m, `${name} not found in layout.rs`);
+    return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).sort();
+  };
+  assert.deepEqual(list("AT_TABS"), AT_TABS.map((t) => t.slice(1)).sort());
+  assert.deepEqual(list("WS_SECTIONS"), [...WS_SECTIONS].sort());
+  // And a section type the window adds can't be left out of the list.
+  for (const s of DEFAULT_SECTIONS) assert.ok(WS_SECTIONS.includes(s), s);
 });

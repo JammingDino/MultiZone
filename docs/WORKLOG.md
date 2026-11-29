@@ -5,6 +5,77 @@ alone. Newest first. Detail belongs in the linked docs; this is the thread.
 
 ---
 
+## 2026-11-29 (0.21.2) — Release-candidate smoke pass on macOS
+
+The release bundle built from feat/0.21 (`npx tauri build --bundles app`,
+ad-hoc signed, 0.21.2), run from its own profiles beside the user's app: `rc`
+(a copy of a worker's data, mock provider) and `rcfresh` (an empty data
+folder). Scripts are `pw/rc-smoke.mjs` and `pw/rc-ui.mjs` in the harness; the
+native window, tray and Dock were driven and photographed with MZ Helper.
+Nothing in the app failed, so nothing here needed a fix.
+
+**Passed.**
+- §0: `npm run build`; `cargo test --lib`; the release build (2m19s);
+  versions agree at 0.21.2 and are ahead of v0.21.0; `releaseBuild` is false;
+  `sync-android-icons --check`. The updater-signing message at the end of the
+  build is expected without the private key; the .app and .tar.gz are made.
+- §1, on the empty profile: the no-provider screen explains what to do
+  (welcome card with free-tier providers); built-in skills seed, including
+  `about-this-app`; the default directory is ~/Downloads; adding one provider
+  installs the five curated starter zones within a second and is enough to
+  send a first message; the zone library holds 6 curated, 7 curated-team and
+  6 community entries. Launched without a terminal.
+- §2: the answer streams (304 SSE chunks); Stop halts it; Regenerate makes a
+  fresh answer; edits to a user and an assistant message persist; Branch
+  copies the history; chat crossover A→B→A→B→A in the release UI shows each
+  chat's own answer every time.
+- §4: write, read, edit, glob, grep (path and line 2), create_folder,
+  copy_file through scripted turns; the tool list offers no `web_search` or
+  `extract`.
+- §8: database stats load; the Markdown mirror writes one `.md` per chat with
+  correct frontmatter (title, chat id, zone, model, project, times).
+- §11: macOS launch, send, file tools.
+- §11d editing: an `old_text` found twice is refused with both line numbers;
+  `replace_all` changes both; an edit that breaks a `.json` file is reverted
+  on disk and reported as reverted. (An edit before a `read` is refused,
+  which is intended.)
+- §11e tray, in the release window: the close button hides the window and
+  the process keeps running; the tray menu (Open app window, Open in browser,
+  Quit MultiZone) brings it back and its Quit quits; reopening the app while
+  it is hidden (the Dock's reopen event, sent with `open`) shows the window;
+  ⌘Q quits; with *Close to the tray* off the close button quits. A turn
+  started with the window hidden streams and finishes.
+- §12: API up 1.3 s after a cold start; first chunk after 2 ms (mock, local).
+
+**Not runnable here, and why.**
+- Windows-only and Linux items, the installer, SmartScreen, uninstall and
+  registry checks (§1, §10, §11, §11f): left alone.
+- The APK signing check (§0): no Android release build on this Mac.
+- §9 updates: needs a published N+1 release.
+- Anything needing a real model: auto-title quality, image-only titles,
+  `smart_search`/`smart_fetch`, knowledge (RAG), the model choosing plan mode
+  or `search_local_files`, sub-agent fan-out timing, voice and dictation.
+  The mock answers what it is scripted to.
+- Launching the binary a second time on the same profile: test profiles skip
+  the single-instance plugin on purpose (so they can run beside the user's
+  app), so a second copy starts. The real single-instance path needs the
+  unprofiled app, which is the user's own data.
+- *Open in browser* from the tray: it would open a tab in the user's browser.
+- Visual-only items (light-mode flash, font on the first frame, dropdown
+  stacking, animations, touch drag, Replay visuals) were not walked one by
+  one this pass.
+
+**Harness note.** The first launch of `rcfresh` opened in browser mode (the
+profile default) and its new database came up holding another test profile's
+settings (`apiToken`, `defaultDirectory`, theme). The app has no code that
+copies settings between profiles, and two stale Brave tabs titled MultiZone
+were open on the shared loopback address, so a tab left over from an earlier
+profile writing its in-memory settings into the new server is the likely
+route. Unconfirmed and profile-only: one install has one data folder.
+Reset that profile's rows and set `openIn: window` before launching it.
+
+---
+
 ## 2026-11-28 (0.22) — Parallel workers, and a lighter thread
 
 **Workflow.** Test agents now run their own app instances beside the user's

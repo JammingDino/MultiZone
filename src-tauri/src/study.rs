@@ -1487,6 +1487,8 @@ pub struct Schedule {
 /// a recall grows the interval 1 day → 6 days → interval × ease. "Hard" is
 /// SM-2's quality 3, which passes but costs ease; "Easy" gets a 1.3× bonus on
 /// top, as Anki does, so it is worth pressing.
+const FIRST_EASY_DAYS: f64 = 4.0;
+
 pub fn schedule(prev: Schedule, grade: Grade) -> Schedule {
     let q = grade.quality();
     let ease = (prev.ease + (0.1 - (5.0 - q) * (0.08 + (5.0 - q) * 0.02))).max(MIN_EASE);
@@ -1495,6 +1497,8 @@ pub fn schedule(prev: Schedule, grade: Grade) -> Schedule {
     }
     let repetitions = prev.repetitions + 1;
     let mut interval_days = match repetitions {
+        // A new card known at sight waits about four days, as Anki's Easy does; ×1.3 of one day rounds back to one.
+        1 if grade == Grade::Easy => return Schedule { ease, interval_days: FIRST_EASY_DAYS, repetitions, lapses: prev.lapses },
         1 => 1.0,
         2 => 6.0,
         _ => (prev.interval_days * ease).round(),
@@ -1705,6 +1709,18 @@ mod tests {
         let easy = schedule(base, Grade::Easy).interval_days;
         assert!(hard < good && good < easy, "hard {hard} good {good} easy {easy}");
         assert!(hard > base.interval_days, "Hard still moves the card forward");
+    }
+
+    #[test]
+    fn easy_on_a_new_card_waits_four_days_and_later_steps_are_unchanged() {
+        let easy = schedule(fresh(), Grade::Easy);
+        let good = schedule(fresh(), Grade::Good);
+        assert_eq!((easy.interval_days, good.interval_days), (4.0, 1.0));
+        assert_eq!(easy.repetitions, 1);
+        // The second step is still SM-2's six days (×1.3 for Easy), whichever button came first.
+        assert_eq!(schedule(easy, Grade::Good).interval_days, 6.0);
+        assert_eq!(schedule(good, Grade::Good).interval_days, 6.0);
+        assert_eq!(schedule(good, Grade::Easy).interval_days, 8.0);
     }
 
     async fn pool() -> SqlitePool {
