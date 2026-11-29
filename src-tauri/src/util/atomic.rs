@@ -28,20 +28,8 @@ fn target_of(path: &Path) -> PathBuf {
 /// allows. Keeps the file's permissions and refuses a read-only file, as a
 /// plain write would.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let target = target_of(path);
+    let (target, dir, tmp) = stage(path)?;
     let old = fs::metadata(&target).ok();
-    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is read-only", target.display())));
-    }
-    let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
-    let tmp = dir.join(format!(
-        ".{}.mz-{}-{}.tmp",
-        name.to_string_lossy(),
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
     let staged = (|| {
         let mut f = File::options().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
@@ -63,6 +51,40 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // The rename is only durable once the folder is synced (Unix; a no-op error elsewhere).
     let _ = File::open(dir).and_then(|d| d.sync_all());
     Ok(())
+}
+
+/// The real target of a write to `path` (see [`target_of`]), its folder, and a
+/// fresh temp name beside it. Refuses a read-only target, as a plain write would.
+fn stage(path: &Path) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let target = target_of(path);
+    if fs::metadata(&target).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is read-only", target.display())));
+    }
+    let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+    let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file path"))?;
+    let tmp = dir.join(format!(".{}.mz-{}-{}.tmp", name.to_string_lossy(), std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    Ok((target, dir, tmp))
+}
+
+/// Copy `src` over `dst` the way [`write`] writes: a whole new file or the old
+/// one, never a half-copied one. Takes `src`'s permissions, as `fs::copy` does.
+pub fn copy(src: &Path, dst: &Path) -> io::Result<u64> {
+    let (target, dir, tmp) = stage(dst)?;
+    let staged = fs::copy(src, &tmp).and_then(|n| File::open(&tmp)?.sync_all().map(|_| n));
+    let n = match staged {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    if fs::rename(&tmp, &target).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return fs::copy(src, &target);
+    }
+    let _ = File::open(dir).and_then(|d| d.sync_all());
+    Ok(n)
 }
 
 /// [`write`] off the async runtime.
@@ -88,6 +110,21 @@ mod tests {
         fs::write(&f, b"old contents that are longer").unwrap();
         write(&f, b"new").unwrap();
         assert_eq!(fs::read(&f).unwrap(), b"new");
+        assert!(leftovers(tmp.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_replaces_the_target_whole_with_the_sources_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("s.sh"), tmp.path().join("d.sh"));
+        fs::write(&src, b"echo src\n").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&dst, b"old destination contents").unwrap();
+        assert_eq!(copy(&src, &dst).unwrap(), 9);
+        assert_eq!(fs::read(&dst).unwrap(), b"echo src\n");
+        assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o755);
         assert!(leftovers(tmp.path()).is_empty());
     }
 
