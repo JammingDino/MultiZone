@@ -5,6 +5,23 @@ alone. Newest first. Detail belongs in the linked docs; this is the thread.
 
 ---
 
+## 2026-11-29 (0.22) — Sunday evening: pushed, then a bug-review sweep
+
+`feat/0.21` pushed at 44ca6f7 on the user's word (a branch, not `main`, so no release). Everything since is committed and unpushed. Two workers plus me, gate (tsc, npm test, cargo test --lib, tauri 2.11.2) green after every merge.
+
+**Built or finished**
+- Streaming a long paragraph (2d67f2d): the cost was style and layout over one reveal span per character, not the parse. Words more than two 32-word runs back are plain text in an `<mz-run>`; 4× CPU p95 33 → 18 ms, worst 83 → 19–34 ms; each character still animates once (1602 starts on 1602 elements). The 1.0 Performance item is closed.
+- Probe → Plan → Teach finished (w1): prerequisite edges (a DAG, cycles dropped), Teach next respects them, known topics come back on SM-2 intervals; due reviews in the chat, the Study panel and the API.
+- macOS close and Dock (w2): the Dock icon reopens a window closed to the tray; closing main with closeToTray off quits even after the quick window existed.
+- Long press opens every right-click menu on touch screens (w1), once in shared code.
+- Settings writes (w2): a stale tab wrote its whole in-memory copy over newer settings (reproduced); now only the change is sent and the backend merges every write under one lock (`patch_setting`, PATCH /api/settings/:key).
+
+**Bugs found by review and fixed** (each reproduced first, each with a test unless layout-only): research run left "running" after a crash; memory Undo losing a capped-out memory; stray `@replay`/`@settings` tabs; scratchpad save dropping a model write; quiz blank option shifting the answer; SM-2 first Easy = Good; approval card missing for an approval asked before load; the `narrow:` variant never applying in landscape; phone cosmetics; Claude Code restarts mid-turn after a note; home-screen `/` missing project skills; relative `.mcp.json` commands; duplicate agent and server names on import; PATCH /api/window answering mid-animation and dropping a resize from full screen; raw tab/CR in tool-call JSON; legacy tool names in another case; `git commit` of earlier work counted as a change, first commits not listed; edit dropping a BOM and mangling Latin-1; Replay strip overflowing on a long run; cloned voices race.
+
+**Checked, nothing wrong**: crash resume, the corrective nudge and loop guard, fallback and probe, search/replace CRLF and ambiguity, hybrid FTS triggers, CLI images and folder, Files menu, quick assistant.
+
+**Not checked**: a real phone (long press under iOS's own selection), Windows anything, Codex (not installed), displays with different scale factors, iOS (no Xcode on the Mac mini).
+
 ## 2026-11-29 (0.21.2) — Release-candidate smoke pass on macOS
 
 The release bundle built from feat/0.21 (`npx tauri build --bundles app`,
