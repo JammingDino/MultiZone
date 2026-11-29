@@ -140,7 +140,8 @@ summarize itself, and Stop did nothing until the model had spoken.
 - [x] `closeToTray` setting, on by default (Settings → Chat → Closing the window)
 - [x] Single-instance plugin: a second launch shows the running copy instead of opening the database twice
 - [x] Seen on Windows: hide, restore from the icon, quit from the menu, relaunch while hidden
-- [ ] macOS / Linux tray behaviour (unbuilt here)
+- [x] macOS tray behaviour: the menu-bar icon (Open app window / Open in browser / Quit) needed nothing new; the Dock icon now brings the hidden window back (`RunEvent::Reopen`, which tao leaves to the app when no window is visible); with `closeToTray` off, closing the window quits even after the quick window exists (a hidden quick window used to keep a windowless process alive, on every platform) — *2026-11-29, a debug build on the Mac mini, seen with MZ Helper: X hides, Dock click and the menu's "Open app window" restore, ⌘Q quits with the window shown and with it hidden behind an open quick window, "Quit MultiZone" quits, the quick shortcut opens Quick with the main window hidden and a Dock click then brings main back beside it; `closeToTray: false` closes to quit with and without the quick window. Windows paths unchanged (the Reopen handler is macOS-only)*
+- [~] Linux tray: no code of its own — the same icon and menu, but Tauri delivers no icon clicks there, so the menu's "Open app window" is the way back. Untested (no Linux machine here)
 
 **Stop, straight away**
 - [x] The request, every stream read and the Smart-routing call are raced against the cancel flag — Stop works during prefill and before any response

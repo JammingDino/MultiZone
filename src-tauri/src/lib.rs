@@ -366,6 +366,10 @@ pub fn run() {
                     let _ = window.hide();
                     background::set_hidden(window.app_handle(), true);
                     chat_lock::window_hidden(window.app_handle());
+                } else {
+                    // The quick window, hidden rather than closed, would otherwise
+                    // keep a windowless app running once the main one is gone.
+                    window.app_handle().exit(0);
                 }
             }
             background::on_window_event(window, event);
@@ -622,6 +626,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
+            // macOS: clicking the Dock icon brings the window back from the
+            // tray, the way the menu-bar icon and a second launch do.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if _app.try_state::<AppState>().is_some() {
+                    if remote::local::browser_mode() {
+                        remote::local::open_in_browser(_app);
+                    } else {
+                        tray::show_main(_app);
+                    }
+                }
+            }
             // Terminals outlive the turn that started them by design, so nothing
             // else takes them down. On Windows a child is not killed with its
             // parent either, which would leave a dev server holding its port with

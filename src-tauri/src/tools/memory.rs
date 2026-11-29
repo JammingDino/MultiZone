@@ -489,6 +489,7 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         "scope_id": m.scope_id,
         "content": new_content,
         "previous": if changed { Value::String(m.content.clone()) } else { Value::Null },
+        "previous_source": m.source.as_deref().unwrap_or("model"),
     })
     .to_string())
 }
@@ -516,7 +517,8 @@ async fn insert(
     .await?;
 
     // The soft per-scope cap. Pinned and user-stated entries are the last to go.
-    let trimmed = sqlx::query(
+    // What it drops goes back in the result, so the chat's Undo can restore it.
+    let trimmed = sqlx::query_as::<_, Memory>(&format!(
         "DELETE FROM memories
          WHERE scope = ?1
            AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2)
@@ -524,14 +526,14 @@ async fn insert(
              SELECT id FROM memories
              WHERE scope = ?1 AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2)
              ORDER BY pinned DESC, (source = 'user') DESC, updated_at DESC LIMIT ?3
-           )",
-    )
+           )
+         RETURNING {MEMORY_COLS}"
+    ))
     .bind(scope)
     .bind(&scope_id)
     .bind(scope_limit(db).await)
-    .execute(db)
-    .await?
-    .rows_affected();
+    .fetch_all(db)
+    .await?;
 
     Ok(json!({
         "status": "ok",
@@ -541,7 +543,8 @@ async fn insert(
         "scope": scope,
         "scope_id": scope_id,
         "content": content,
-        "trimmed_oldest": trimmed,
+        "trimmed_oldest": trimmed.len(),
+        "trimmed": trimmed,
     })
     .to_string())
 }
@@ -625,6 +628,26 @@ mod tests {
 
     async fn save_json(db: &SqlitePool, chat: &str, args: Value) -> Value {
         serde_json::from_str(&save(&args, db, chat).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_the_cap_drops_comes_back_in_the_result_for_undo() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"memoryScopeLimit\":2}')")
+            .execute(&db)
+            .await
+            .unwrap();
+        for fact in ["The user drinks green tea", "The deploy target is a Raspberry Pi"] {
+            save_json(&db, "a", json!({ "content": fact })).await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let r = save_json(&db, "a", json!({ "content": "The office cat is named Biscuit" })).await;
+        assert_eq!(r["trimmed_oldest"], 1);
+        assert_eq!(r["trimmed"][0]["content"], "The user drinks green tea");
+        assert_eq!(r["trimmed"][0]["source"], "model");
+
+        let u = save_json(&db, "a", json!({ "id": r["id"], "content": "The office cat is called Biscuit" })).await;
+        assert_eq!((u["action"].as_str(), u["previous_source"].as_str()), (Some("updated"), Some("model")));
     }
 
     #[test]

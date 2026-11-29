@@ -1072,7 +1072,8 @@ async fn start_research(
 ) -> ApiResult<Response> {
     let question = body.get("question").and_then(Value::as_str).unwrap_or("").to_string();
     let n = |k: &str| body.get(k).and_then(Value::as_i64);
-    let run = crate::research::start(&st.db, &chat_id, &question, n("searches"), n("fetches")).await?;
+    let live = st.active_streams.read().await.contains_key(&chat_id);
+    let run = crate::research::start(&st.db, &chat_id, &question, n("searches"), n("fetches"), live).await?;
     crate::commands::research::announce(&st.app, &run);
     if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
         let ctx = st.engine();

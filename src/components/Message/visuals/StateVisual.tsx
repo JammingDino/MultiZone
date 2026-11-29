@@ -86,12 +86,16 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
     try {
       if (action === "added") {
         await api.deleteMemory(id);
+        // Saving it may have pushed the oldest out under the per-scope cap: put those back too.
+        for (const m of arr(result.trimmed) as Memory[]) await api.upsertMemory(m);
       } else {
         await api.upsertMemory({
           id,
           scope: (str(result.scope) || "chat") as Memory["scope"],
           scopeId: str(result.scope_id) || null,
           content: str(result.previous),
+          // The earlier wording keeps its author: undoing the model's edit doesn't make it "You said".
+          source: (str(result.previous_source) || "model") as Memory["source"],
         });
       }
       setUndone(true);

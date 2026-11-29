@@ -223,7 +223,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name})"),
     r("GET", "/api/skill-packs/root", "The managed folder installers should write to"),
     r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps those sharing a word with it, best match first"),
-    r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?}); written as the user's own"),
+    r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?, source?}); written as the user's own unless source is \"model\" (how the chat's Undo puts a model memory back)"),
     r("DELETE", "/api/memories/:id", "Delete a memory entry"),
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
@@ -2165,7 +2165,9 @@ pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) ->
 }
 
 pub async fn stop_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    let run = crate::research::stop(&st.db, &id).await?;
+    let chat_id = crate::research::get(&st.db, &id).await?.chat_id;
+    let live = st.active_streams.read().await.contains_key(&chat_id);
+    let run = crate::research::stop(&st.db, &id, live).await?;
     crate::commands::research::announce(&st.app, &run);
     Ok(Json(run).into_response())
 }
