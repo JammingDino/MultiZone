@@ -244,17 +244,35 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
             .bind(&run.id)
             .execute(&db)
             .await?;
+        // A run still going from its last firing is not started again beside
+        // itself: an interval shorter than the run would stack turns without end.
+        if in_flight().lock().map(|f| f.contains(&run.id)).unwrap_or(false) {
+            let note = format!("Skipped at {}: the previous run was still going.", Local::now().format("%H:%M"));
+            let _ = sqlx::query("UPDATE scheduled_runs SET last_error = ?1 WHERE id = ?2").bind(note).bind(&run.id).execute(&db).await;
+            let _ = app.emit("schedules-changed", serde_json::json!({ "id": run.id }));
+            continue;
+        }
         let app = app.clone();
         tauri::async_runtime::spawn(async move { fire(&app, run).await });
     }
     Ok(())
 }
 
+/// Ids of the runs firing right now.
+fn in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    SET.get_or_init(Default::default)
+}
+
 /// Fire a run now, whatever its schedule says. Also what "Run now" does.
 pub async fn fire(app: &AppHandle, run: ScheduledRun) {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let result = fire_inner(app, &run).await;
+    let _ = in_flight().lock().map(|mut f| f.insert(run.id.clone()));
+    let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(fire_inner(app, &run)))
+        .await
+        .unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into())));
+    let _ = in_flight().lock().map(|mut f| f.remove(&run.id));
     let (chat_id, error) = match result {
         Ok(chat_id) => (Some(chat_id), None),
         Err(e) => {
