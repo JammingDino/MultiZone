@@ -294,6 +294,8 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
         None,
     )
     .await;
+    // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
+    crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
     let ov = TurnOverride { note: Some(resume_note(&i)), ..Default::default() };
     let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel).await;
     super::end_turn(ctx, chat_id).await;

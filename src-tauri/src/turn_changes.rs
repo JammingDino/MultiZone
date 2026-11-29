@@ -438,6 +438,66 @@ pub async fn finish(
     files
 }
 
+/// The changed files of a turn the app did not finish, from its checkpoint
+/// (0.22): the in-memory tracker died with the app, but every file a file tool
+/// changed is in the checkpoint with what it held before. Recorded on that
+/// turn as its `files_changed`, once, when it is resumed. Files a command
+/// changed before the crash are not in the checkpoint and stay unlisted.
+pub async fn record_from_checkpoint(db: &SqlitePool, chat_id: &str, turn_id: &str) -> Vec<ChangedFile> {
+    let already: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE turn_id = ?1 AND kind = ?2")
+        .bind(turn_id)
+        .bind(EVENT_KIND)
+        .fetch_one(db)
+        .await
+        .unwrap_or(1);
+    if already > 0 {
+        return Vec::new();
+    }
+    let rows: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT f.path, f.display_path, f.existed, c.message_id FROM checkpoint_files f
+           JOIN checkpoints c ON c.id = f.checkpoint_id
+          WHERE c.chat_id = ?1 AND c.turn_id = ?2 AND c.zone_id IS NULL
+          ORDER BY f.display_path",
+    )
+    .bind(chat_id)
+    .bind(turn_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let message_id = rows.iter().find_map(|r| r.3.clone());
+    let mut files = Vec::new();
+    for (path, display_path, existed, _) in rows {
+        let exists = Path::new(&path).exists();
+        let change = match (existed != 0, exists) {
+            (false, true) => "created",
+            (true, false) => "deleted",
+            (true, true) => "changed",
+            (false, false) => continue,
+        };
+        let before = crate::checkpoints::pre_turn_bytes(db, turn_id, &path).await;
+        let after = if exists { std::fs::read(&path).ok() } else { None };
+        let (added, removed) = match before {
+            Some(b) => line_delta(b.as_deref(), after.as_deref()).map_or((None, None), |(a, r)| (Some(a), Some(r))),
+            None => (None, None),
+        };
+        files.push(ChangedFile { path, display_path, change: change.into(), added, removed, tool_call_id: None, base: None });
+    }
+    if !files.is_empty() {
+        let n = files.len();
+        crate::events::record(
+            db,
+            chat_id,
+            Some(turn_id),
+            None,
+            EVENT_KIND,
+            format!("Changed {n} file{} before MultiZone closed", if n == 1 { "" } else { "s" }),
+            Some(serde_json::json!({ "messageId": message_id, "files": files, "truncated": false })),
+        )
+        .await;
+    }
+    files
+}
+
 fn line_delta(before: Option<&[u8]>, after: Option<&[u8]>) -> Option<(usize, usize)> {
     let text = |b: Option<&[u8]>| -> Option<String> {
         match b {

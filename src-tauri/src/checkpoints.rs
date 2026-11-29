@@ -1178,6 +1178,30 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
     }
 
+    /// A crash takes a turn's in-memory change tracker with it; the resume rebuilds
+    /// the turn's changed files from its checkpoint, once.
+    #[tokio::test]
+    async fn a_crashed_turns_changed_files_come_back_from_its_checkpoint() {
+        let dir = workspace("a_crashed_turns_changed_files_come_back_from_its_checkpoint");
+        let db = pool().await;
+
+        let edited = dir.join("notes.md");
+        std::fs::write(&edited, "one\n").unwrap();
+        let created = dir.join("crash.txt");
+        for (tool, file) in [("edit", &edited), ("write", &created)] {
+            let args = json!({ "path": file.to_string_lossy() });
+            capture(&db, "chat1", "turn1", None, tool, &args, None).await.unwrap();
+            std::fs::write(file, "one\ntwo\n").unwrap();
+            record_after(&db, "chat1", "turn1", None, tool, &args, None).await.unwrap();
+        }
+
+        let files = crate::turn_changes::record_from_checkpoint(&db, "chat1", "turn1").await;
+        let mut got: Vec<_> = files.iter().map(|f| (f.change.as_str(), f.added, f.removed)).collect();
+        got.sort();
+        assert_eq!(got, vec![("changed", Some(1), Some(0)), ("created", Some(2), Some(0))]);
+        assert!(crate::turn_changes::record_from_checkpoint(&db, "chat1", "turn1").await.is_empty());
+    }
+
     /// A file the turn *created* did not exist before, so putting it back means
     /// removing it — the case a naive "write the old contents" restore misses
     /// entirely, leaving the agent's new file behind.
