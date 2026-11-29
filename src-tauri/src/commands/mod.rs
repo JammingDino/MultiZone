@@ -49,9 +49,27 @@ pub fn id_or_new(id: Option<String>) -> String {
     id.filter(|s| !s.trim().is_empty()).unwrap_or_else(new_id)
 }
 
+/// Refuse an id that is not plain letters, digits, - and _: ids end up in file
+/// names (the zone library, the mirror's `zones/<id>.json`), and one from an
+/// imported file or the API must not name a path.
+pub fn plain_id(id: &str, what: &str) -> crate::error::AppResult<()> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(crate::error::AppError::Invalid(format!("{what} id '{id}' may only contain letters, digits, - and _")));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod id_tests {
-    use super::id_or_new;
+    use super::{id_or_new, plain_id};
+
+    #[test]
+    fn an_id_that_names_a_path_is_refused() {
+        assert!(plain_id("6f1c2d3e-aaaa-bbbb-cccc-0123456789ab", "zone").is_ok());
+        for bad in ["", "../../../escape-zone", "a/b", "a\\b", ".."] {
+            assert!(plain_id(bad, "zone").is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_blank_id_means_a_new_row() {

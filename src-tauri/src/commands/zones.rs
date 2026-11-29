@@ -49,6 +49,7 @@ pub struct ZoneInput {
 #[tauri::command]
 pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResult<Zone> {
     let id = crate::commands::id_or_new(zone.id);
+    crate::commands::plain_id(&id, "zone")?;
     let now = now_ts();
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());

@@ -1,5 +1,5 @@
 use crate::commands::{new_id, now_ts};
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -87,9 +87,7 @@ fn library_dir(state: &AppState) -> PathBuf {
 /// The entry's file. The id becomes a file name, so it may not name a path:
 /// the same rule as a connector id.
 fn entry_path(dir: &std::path::Path, id: &str) -> AppResult<PathBuf> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(AppError::Invalid(format!("library id '{id}' may only contain letters, digits, - and _")));
-    }
+    crate::commands::plain_id(id, "library")?;
     Ok(dir.join(format!("{id}.json")))
 }
 
