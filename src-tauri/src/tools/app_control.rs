@@ -103,7 +103,9 @@ fn control_definition() -> Tool {
 ///   one added later is not reachable by a model by default. Loosening the
 ///   idle relock is refused where the setting is written (`FromAgent`).
 fn refusal(path: &str) -> Option<&'static str> {
-    let p = path.split('?').next().unwrap_or(path);
+    // Judge the path the router will see: the URI parser drops `?query` and `#fragment`.
+    let uri = path.parse::<axum::http::Uri>().ok();
+    let p = uri.as_ref().map_or(path, |u| u.path());
     let last = p.rsplit('/').next().unwrap_or("");
     match last {
         "messages" | "regenerate" | "regenerate-participant" | "queue" => Some(
@@ -216,6 +218,12 @@ mod tests {
         assert!(refusal("/api/chats/abc/messages?wait=true").is_some());
         assert!(refusal("/api/chats/abc/regenerate").is_some());
         assert!(refusal("/api/chats/abc/approval").is_some());
+        // A fragment is dropped before routing, so it must not hide the path.
+        let routed: axum::http::Uri = "/api/chats/abc/approval#x".parse().unwrap();
+        assert_eq!(routed.path(), "/api/chats/abc/approval");
+        assert!(refusal("/api/chats/abc/approval#x").is_some());
+        assert!(refusal("/api/chats/abc/unlock#").is_some());
+        assert!(refusal("/api/chats/abc/messages#?wait=true").is_some());
         // Chat locks: opening, removing and passwords are the user's.
         assert!(refusal("/api/chats/abc/unlock").is_some());
         assert!(refusal("/api/chats/abc/remove-lock?x=1").is_some());
