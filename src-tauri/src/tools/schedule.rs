@@ -96,7 +96,10 @@ pub async fn schedule(
             Some(t) => Some(t),
             None => return Ok(err(format!("Could not read the time '{at}'; use YYYY-MM-DD HH:MM."))),
         },
-        (None, Some(m)) => Some(crate::commands::now_ts().saturating_add(m.max(0).saturating_mul(60_000))),
+        (None, Some(m)) => match chrono::Duration::try_minutes(m.max(0)).and_then(|d| Local::now().checked_add_signed(d)) {
+            Some(t) => Some(t.timestamp_millis()),
+            None => return Ok(err("That is too far ahead.")),
+        },
         (None, None) => None,
     };
     let repeat = match s("repeat").as_deref().unwrap_or("none") {
@@ -171,4 +174,21 @@ pub async fn cancel(args: &Value, db: &SqlitePool) -> AppResult<String> {
     } else {
         err(format!("No scheduled run with id '{id}'."))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A time past what a date can hold is refused, as an interval that long is.
+    #[tokio::test]
+    async fn a_run_too_far_ahead_is_refused() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let far = schedule(&json!({ "prompt": "hi", "in_minutes": 9_000_000_000_000_000_000i64 }), &db, "c", None).await.unwrap();
+        assert!(far.contains("too far ahead"), "{far}");
+        let soon = schedule(&json!({ "prompt": "hi", "in_minutes": 5 }), &db, "c", None).await.unwrap();
+        assert!(soon.contains("\"ok\":true"), "{soon}");
+    }
 }
