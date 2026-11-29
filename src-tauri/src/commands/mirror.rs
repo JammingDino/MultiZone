@@ -374,6 +374,17 @@ struct ParsedChat {
     messages: Vec<(String, String)>, // (role, text)
 }
 
+/// The speaker of a `## Who · <date and time>` line, the header the mirror and
+/// the chat export write before each turn. Any other `## ` line is a heading
+/// inside a message. The export's date is the locale's, so the test is only that
+/// it reads as one: short, with an h:mm:ss time and at least six digits.
+fn turn_header(line: &str) -> Option<&str> {
+    let (who, date) = line.strip_prefix("## ")?.rsplit_once(" · ")?;
+    let date = date.trim();
+    let digits = date.chars().filter(char::is_ascii_digit).count();
+    (date.len() <= 40 && date.matches(':').count() == 2 && digits >= 6).then_some(who.trim())
+}
+
 /// Parse a mirrored `.md` document: YAML frontmatter + `## Who · date` blocks.
 /// Lenient — anything it can't read degrades to a sensible default.
 fn parse_markdown(src: &str) -> ParsedChat {
@@ -425,9 +436,8 @@ fn parse_markdown(src: &str) -> ParsedChat {
 
     while idx < lines.len() {
         let line = lines[idx];
-        if let Some(rest) = line.strip_prefix("## ") {
+        if let Some(who) = turn_header(line) {
             flush(&cur_role, &mut buf, &mut messages);
-            let who = rest.split('·').next().unwrap_or("").trim();
             cur_role = Some(if who.eq_ignore_ascii_case("User") {
                 "user".to_string()
             } else {
@@ -748,4 +758,23 @@ async fn sync_chat_from_parsed(
             .await?;
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heading_inside_a_reply_stays_in_the_reply() {
+        let md = "---\ntitle: T\n---\n\n# T\n\n## User · 2026-11-29 22:00:00\n\nhi\n\n\
+                  ## Helper · 2026-11-29 22:00:05\n\nRead it.\n\n## Steps\n\n1. one\n\n\
+                  ## User · 11/29/2026, 10:01:00 PM\n\nthanks\n";
+        let p = parse_markdown(md);
+        let roles: Vec<&str> = p.messages.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant", "user"]);
+        assert_eq!(p.messages[1].1, "Read it.\n\n## Steps\n\n1. one");
+        // What the mirror itself writes is a header.
+        assert_eq!(turn_header(&format!("## User · {}", fmt_date(1_764_000_000_000))), Some("User"));
+        assert_eq!(turn_header("## Step 1 · then the rest"), None);
+    }
 }
