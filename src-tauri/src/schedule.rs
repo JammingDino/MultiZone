@@ -42,7 +42,7 @@ pub struct ScheduledRun {
     pub last_run_at: Option<i64>,
     pub last_chat_id: Option<String>,
     pub last_error: Option<String>,
-    /// Shown on the run, not an error: it runs, but not as set up (its zone was deleted).
+    /// Shown on the run, not an error: a skipped firing, or a deleted zone it now runs without.
     pub notice: Option<String>,
     pub created_by_chat_id: Option<String>,
     pub created_at: i64,
@@ -250,15 +250,32 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
         // A run still going from its last firing is not started again beside
         // itself: an interval shorter than the run would stack turns without end.
         if in_flight().lock().map(|f| f.contains(&run.id)).unwrap_or(false) {
-            let note = format!("Skipped at {}: the previous run was still going.", Local::now().format("%H:%M"));
-            let _ = sqlx::query("UPDATE scheduled_runs SET last_error = ?1 WHERE id = ?2").bind(note).bind(&run.id).execute(&db).await;
+            note_skip(&db, &run.id, &Local::now().format("%H:%M").to_string()).await;
             let _ = app.emit("schedules-changed", serde_json::json!({ "id": run.id }));
             continue;
         }
+        note_skip(&db, &run.id, "").await;
         let app = app.clone();
         tauri::async_runtime::spawn(async move { fire(&app, run).await });
     }
     Ok(())
+}
+
+const SKIPPED: &str = "Skipped at ";
+
+/// Say on the run that a firing was skipped (`at` is the time), or with `at`
+/// empty clear that, as a firing that goes ahead does. A notice that isn't a
+/// skip (a deleted zone) is never overwritten or cleared here.
+async fn note_skip(db: &SqlitePool, id: &str, at: &str) {
+    let note = (!at.is_empty()).then(|| format!("{SKIPPED}{at}: the previous run was still going."));
+    let _ = sqlx::query(
+        "UPDATE scheduled_runs SET notice = ?1 WHERE id = ?2 AND (notice IS NULL OR substr(notice, 1, length(?3)) = ?3)",
+    )
+    .bind(note)
+    .bind(id)
+    .bind(SKIPPED)
+    .execute(db)
+    .await;
 }
 
 /// Move daily and weekly runs not yet due to their time in the current time
@@ -440,6 +457,27 @@ mod tests {
         assert_eq!(run.notice.as_deref(), Some("Its zone \"Night shift\" was deleted, so it runs on the default zone."));
         upsert(&db, ScheduleInput { zone_id: None, ..input }).await.unwrap();
         assert_eq!(get(&db, "r").await.unwrap().unwrap().notice, None);
+    }
+
+    /// A skip is a notice, gone at the next firing, and never replaces a
+    /// deleted zone's notice.
+    #[tokio::test]
+    async fn a_skip_is_a_notice_until_the_next_firing() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = ScheduleInput { id: Some("r".into()), name: "n".into(), prompt: "p".into(), repeat: Some("interval".into()), interval_minutes: Some(1), ..Default::default() };
+        upsert(&db, input).await.unwrap();
+        let notice = |db: SqlitePool| async move { get(&db, "r").await.unwrap().unwrap() };
+        note_skip(&db, "r", "21:48").await;
+        let run = notice(db.clone()).await;
+        assert_eq!(run.notice.as_deref(), Some("Skipped at 21:48: the previous run was still going."));
+        assert_eq!(run.last_error, None);
+        note_skip(&db, "r", "").await;
+        assert_eq!(notice(db.clone()).await.notice, None);
+        sqlx::query("UPDATE scheduled_runs SET notice = 'Its zone \"z\" was deleted, so it runs on the default zone.' WHERE id = 'r'").execute(&db).await.unwrap();
+        note_skip(&db, "r", "22:00").await;
+        note_skip(&db, "r", "").await;
+        assert!(notice(db).await.notice.unwrap().starts_with("Its zone"));
     }
 
     #[test]
