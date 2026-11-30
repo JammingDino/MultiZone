@@ -277,8 +277,14 @@ async fn mirror_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
         &zones_by_id,
     );
 
+    // A folder deleted while the app runs is made again by this write, but the
+    // watch went with the old one: watch the new one too, so edits there sync.
+    let recreated = !cfg.dir.is_dir();
     write_chat_file(&cfg.dir, &chat.id, &slugify(&chat.title), &md)?;
     mirror_zones(db, &cfg.dir).await?;
+    if recreated {
+        resync().await;
+    }
     Ok(())
 }
 
