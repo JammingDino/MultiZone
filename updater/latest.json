@@ -1,15 +1,23 @@
 {
-  "version": "0.21.1",
-  "notes": "## MultiZone v0.21.1\n\n| Installer | Description |\n|-----------|-------------|\n| `*_x64-setup.exe` | Windows installer |\n| `MultiZone-*.apk` | Android — a remote for your computer, not a second app. Pair it under Settings → Phone & remote. |\n\nExisting installs update themselves — see Settings → Data → Updates.\n\nSee the [commit history](https://github.com/JammingDino/MultiZone2/commits/main)\nfor a full list of changes since the last release.",
-  "pub_date": "2026-11-27T23:02:01.214Z",
+  "version": "0.22.1",
+  "notes": "",
+  "pub_date": "2026-11-30T00:11:35.304Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dytoL00wTGhHL1R1Z0xBQWRUc09kbUxkbGlYcUFkYjdQSlVWazNGZFUzcFRQVXg3WDR6QjY4enNyWUtraUtXK21FazlZNlJ1SXczVmdOdWx0bUdoUWdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODIwNTE3CWZpbGU6TXVsdGlab25lXzAuMjEuMV94NjQtc2V0dXAuZXhlCmtUb094bmJmM2VQSFIwR2s5UGUvUWRoZ296WURwOTBRZmVETXg2WUhiT3Z5Y1BiYmJ1MXZxOFYrUHFSY3UwbGhDeUJyaHdXdEg3Wk5hTitzVnFjcUFnPT0K",
-      "url": "https://api.github.com/repos/JammingDino/MultiZone2/releases/assets/802374974"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzhxUFZHUXBodVVpbWJjdlIrWFQ0RVFmRE1GOGQyUWlBYUVSVWlybGNJMW1SRllVdzNuT0hadkc5SE9rK3JneWo3VXh3ZS9TQ2MweTBoOW9jQ25ybWdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTk2NDMxCWZpbGU6TXVsdGlab25lXzAuMjIuMV94NjQtc2V0dXAuZXhlClFlR3ZMYU1XY0k3SWVCOVo5TkdjQWFXMG9oTkJJYzFCeEtsck11bU01bEtzMndzWEtUU3dmNkcwNXNJVWdXODF0U0p0NGxlSnBvZnZ5YVZBWHFqTUF3PT0K",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone2/releases/assets/810357538"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dytoL00wTGhHL1R1Z0xBQWRUc09kbUxkbGlYcUFkYjdQSlVWazNGZFUzcFRQVXg3WDR6QjY4enNyWUtraUtXK21FazlZNlJ1SXczVmdOdWx0bUdoUWdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODIwNTE3CWZpbGU6TXVsdGlab25lXzAuMjEuMV94NjQtc2V0dXAuZXhlCmtUb094bmJmM2VQSFIwR2s5UGUvUWRoZ296WURwOTBRZmVETXg2WUhiT3Z5Y1BiYmJ1MXZxOFYrUHFSY3UwbGhDeUJyaHdXdEg3Wk5hTitzVnFjcUFnPT0K",
-      "url": "https://api.github.com/repos/JammingDino/MultiZone2/releases/assets/802374974"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzhxUFZHUXBodVVpbWJjdlIrWFQ0RVFmRE1GOGQyUWlBYUVSVWlybGNJMW1SRllVdzNuT0hadkc5SE9rK3JneWo3VXh3ZS9TQ2MweTBoOW9jQ25ybWdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTk2NDMxCWZpbGU6TXVsdGlab25lXzAuMjIuMV94NjQtc2V0dXAuZXhlClFlR3ZMYU1XY0k3SWVCOVo5TkdjQWFXMG9oTkJJYzFCeEtsck11bU01bEtzMndzWEtUU3dmNkcwNXNJVWdXODF0U0p0NGxlSnBvZnZ5YVZBWHFqTUF3PT0K",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone2/releases/assets/810357538"
+    },
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzRmczBkMVdvcXE3ejhyYWs4b3p3L3dIVFNrUy9KTmE5NHhJWlZqeWxRL0YwQTcySk5uV0s3WmFiM1JkZ2hYQ0YrZi93YzROYWNRSHJGWHJFOWpyQWdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTk3NDg4CWZpbGU6TXVsdGlab25lLmFwcC50YXIuZ3oKVWNqaHYySW9ScUpGRS9QSEZuSVNWeFQ5M3ZMZFV0M2RveExSclBMSEJJdFpCQ2dOK0puQzRJNEt4YWNjTFdMUFE5cG1YYTIydE9zMGNqcldCeEc4QVE9PQo=",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone2/releases/assets/810404973"
+    },
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSYnU4bm5Tb212dzRmczBkMVdvcXE3ejhyYWs4b3p3L3dIVFNrUy9KTmE5NHhJWlZqeWxRL0YwQTcySk5uV0s3WmFiM1JkZ2hYQ0YrZi93YzROYWNRSHJGWHJFOWpyQWdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTk3NDg4CWZpbGU6TXVsdGlab25lLmFwcC50YXIuZ3oKVWNqaHYySW9ScUpGRS9QSEZuSVNWeFQ5M3ZMZFV0M2RveExSclBMSEJJdFpCQ2dOK0puQzRJNEt4YWNjTFdMUFE5cG1YYTIydE9zMGNqcldCeEc4QVE9PQo=",
+      "url": "https://api.github.com/repos/JammingDino/MultiZone2/releases/assets/810404973"
     }
   }
 }
