@@ -211,6 +211,11 @@ fn guess(model: &str, base_url: &str) -> Profile {
         note,
     };
 
+    // Its model names (opus, sonnet, haiku) say nothing; the provider does.
+    if base_url.trim().trim_end_matches('/').eq_ignore_ascii_case("cli://claude") {
+        return p("Claude Code", Control::Effort, levels3, true,
+            "Sent to Claude Code as --effort. Off sends nothing, and Claude Code uses its own default.".into());
+    }
     if has("gemma") {
         return p("Gemma", Control::Inline, vec![], false,
             "Gemma thinks inline in <think> tags and takes no parameter; the switch decides whether that is shown as a step.".into());

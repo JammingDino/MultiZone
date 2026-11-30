@@ -144,6 +144,15 @@ fn safe_model(model: &str) -> AppResult<Option<&str>> {
     }
 }
 
+/// The zone's effort as the CLI takes it, if it takes that level.
+fn effort(cli: Cli, e: Option<&str>) -> Option<&str> {
+    let accepted: &[&str] = match cli {
+        Cli::Claude => &["low", "medium", "high", "xhigh", "max"],
+        Cli::Codex => &["low", "medium", "high"],
+    };
+    e.filter(|e| accepted.contains(e))
+}
+
 /// Deletes the system-prompt file once the run is over.
 struct TempFile(std::path::PathBuf);
 impl Drop for TempFile {
@@ -577,7 +586,7 @@ fn user_hashes(messages: &[ChatMessage]) -> Vec<Vec<u64>> {
 }
 
 /// What a parked run was started with and cannot change afterwards: its model,
-/// tools, working folder and system prompt (the leading system messages; later
+/// effort, tools, working folder and system prompt (the leading system messages; later
 /// ones are step notes, which ride on tool results). A request that differs in
 /// any of them starts a fresh run, so a changed memory or skill list reaches it.
 fn run_key(session: &str, cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> String {
@@ -588,8 +597,9 @@ fn run_key(session: &str, cli: Cli, req: &ChatRequest, workdir: Option<&str>) ->
         .map(|m| crate::llm::responses::text_of(&m.content))
         .collect();
     format!(
-        "{session}\u{0}{cli:?}\u{0}{}\u{0}{}\u{0}{}\u{0}{:x}",
+        "{session}\u{0}{cli:?}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{:x}",
         req.model,
+        req.reasoning_effort.as_deref().unwrap_or(""),
         tools_sig(req),
         workdir.unwrap_or(""),
         hash(system)
@@ -824,6 +834,9 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             if let Some(m) = model {
                 cmd.args(["--model", m]);
             }
+            if let Some(e) = effort(cli, req.reasoning_effort.as_deref()) {
+                cmd.args(["--effort", e]);
+            }
             if let Some((url, _)) = &server {
                 let path = dir.join(format!("multizone-mcp-{}.json", uuid::Uuid::new_v4()));
                 let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url } } });
@@ -848,7 +861,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             if let Some(m) = model {
                 cmd.args(["-m", m]);
             }
-            if let Some(e) = req.reasoning_effort.as_deref().filter(|e| ["low", "medium", "high"].contains(e)) {
+            if let Some(e) = effort(cli, req.reasoning_effort.as_deref()) {
                 cmd.args(["-c", &format!("model_reasoning_effort={e}")]);
             }
             if let Some((url, _)) = &server {
@@ -1085,6 +1098,19 @@ mod tests {
         assert_eq!(side_model("cli://claude", "opus"), "haiku");
         assert_eq!(side_model("cli://codex", "gpt-5"), "gpt-5");
         assert_eq!(side_model("https://api.example.com/v1", "opus"), "opus");
+        assert_eq!(effort(Cli::Claude, Some("high")), Some("high"));
+        assert_eq!(effort(Cli::Claude, Some("minimal")), None, "not a level Claude Code takes");
+        assert_eq!(effort(Cli::Codex, Some("max")), None);
+        let r = |e: Option<&str>| {
+            let mut r = ChatRequest { model: "opus".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None,
+                tools: None, tool_choice: None, reasoning_effort: None, chat_template_kwargs: None,
+                thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true };
+            r.reasoning_effort = e.map(str::to_string);
+            run_key("c", Cli::Claude, &r, None)
+        };
+        assert_ne!(r(Some("low")), r(Some("high")), "a new effort needs a new process");
+        let c = crate::llm::thinking::controls("opus", "cli://claude", true, "high");
+        assert_eq!(c.reasoning_effort.as_deref(), Some("high"));
         assert_eq!(claude_system(String::new()), "You are a helpful assistant.", "never Claude Code's own");
         assert_eq!(claude_system("Be terse.".into()), "Be terse.");
     }
