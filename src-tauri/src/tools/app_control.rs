@@ -131,7 +131,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
 /// Normalize what the model wrote into a path this API will recognise. Models
 /// reach for a full URL about as often as a path, and refusing one over the
 /// other teaches nothing.
-fn normalize(path: &str) -> String {
+pub(crate) fn normalize(path: &str) -> String {
     let p = path.trim();
     let p = p
         .strip_prefix("http://")
