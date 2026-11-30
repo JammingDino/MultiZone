@@ -475,6 +475,8 @@ struct Run {
     /// The user messages of the request it last answered, hashed in order and
     /// grouped by turn (the run of user messages between two replies).
     users: Vec<Vec<u64>>,
+    /// That request's length and a hash of its messages (`sent_hash`).
+    sent: (usize, u64),
     /// Bumped on every park, so a stale idle timer leaves a newer run alone.
     gen: u64,
     _server: Option<(String, Server)>,
@@ -652,6 +654,29 @@ fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &Ch
     Some(Resume::User(body, new.into_iter().flat_map(image_blocks).collect()))
 }
 
+fn sent_hash(messages: &[ChatMessage]) -> u64 {
+    hash(messages.iter().map(|m| (m.role.as_str(), user_hash(m), m.tool_call_id.as_deref())).collect::<Vec<_>>())
+}
+
+/// The app's notes after a reply the run finished (a stall nudge, the project
+/// checks' result): the request it answered, the reply it wrote, then only
+/// notes. They go to the idle run as its next user message.
+fn notes_plan(sent: (usize, u64), req: &ChatRequest) -> Option<Resume> {
+    let m = &req.messages;
+    if m.len() <= sent.0 || sent_hash(&m[..sent.0]) != sent.1 {
+        return None;
+    }
+    let mut rest = &m[sent.0..];
+    if rest[0].role == "assistant" && rest[0].tool_calls.is_none() {
+        rest = &rest[1..];
+    }
+    if rest.is_empty() || !rest.iter().all(|m| m.role == "system" || is_note(m)) {
+        return None;
+    }
+    let body = rest.iter().map(|m| crate::llm::responses::text_of(&m.content)).collect::<Vec<_>>().join("\n\n");
+    Some(Resume::User(body, Vec::new()))
+}
+
 /// A message's images as Claude content blocks: a data URL as base64, any
 /// other URL by reference. Codex is sent none (its print mode takes text).
 fn image_blocks(m: &ChatMessage) -> Vec<Value> {
@@ -694,7 +719,10 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
         tracing::debug!("cli: the parked run had exited, starting a fresh run");
         return None;
     }
-    let Some(plan) = resume_plan(&run.users, &run.pending(), run.stdin.is_some(), req) else {
+    let idle = run.pending().is_empty() && run.stdin.is_some();
+    let plan = resume_plan(&run.users, &run.pending(), run.stdin.is_some(), req)
+        .or_else(|| idle.then(|| notes_plan(run.sent, req)).flatten());
+    let Some(plan) = plan else {
         tracing::debug!(parked = ?run.users, now = ?user_hashes(&req.messages), pending = run.pending().len(), "cli: the request does not follow on from the parked run, starting a fresh run");
         return None;
     };
@@ -721,6 +749,7 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
 fn park(key: String, mut run: Run, req: &ChatRequest) {
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     run.users = user_hashes(&req.messages);
+    run.sent = (req.messages.len(), sent_hash(&req.messages));
     run.gen = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let gen = run.gen;
     let Ok(mut map) = runs().lock() else { return };
@@ -877,6 +906,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         stderr,
         calls,
         users: Vec::new(),
+        sent: (0, 0),
         gen: 0,
         _server: server,
         _files: (prompt_file, mcp_file),
@@ -1306,6 +1336,28 @@ mod tests {
         assert_eq!(resume_plan(&users, &[], true, &req(deleted)), None, "a deleted message is not a dropped note");
         let kept = vec![msg("system", "s"), msg("user", "read a"), msg("user", "and c"), msg("assistant", "done"), msg("user", "and b")];
         assert_eq!(resume_plan(&users, &[], true, &req(kept)), Some(Resume::User("and b".into(), vec![])), "only the note dropped");
+    }
+
+    #[test]
+    fn a_nudge_after_a_finished_reply_goes_to_the_idle_run() {
+        let req = |m: Vec<ChatMessage>| ChatRequest {
+            model: "m".into(), messages: m, temperature: None, max_tokens: None, top_p: None, tools: None,
+            tool_choice: None, reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(),
+            thinking_ask: None, stream_options: None, stream: true,
+        };
+        let asked = vec![msg("system", "s"), msg("user", "fix the build")];
+        let sent = (asked.len(), sent_hash(&asked));
+        mark_note(&msg("user", "checks failed: 2 tests"));
+        let nudged = [asked.clone(), vec![msg("assistant", "Fixed."), msg("user", "checks failed: 2 tests")]].concat();
+        // The idle-turn check sees no new turn (notes open none), so this is the only way on.
+        assert_eq!(resume_plan(&user_hashes(&asked), &[], true, &req(nudged.clone())), None);
+        assert_eq!(notes_plan(sent, &req(nudged)), Some(Resume::User("checks failed: 2 tests".into(), vec![])));
+        let empty = [asked.clone(), vec![msg("user", "checks failed: 2 tests")]].concat();
+        assert_eq!(notes_plan(sent, &req(empty)), Some(Resume::User("checks failed: 2 tests".into(), vec![])), "an empty reply was not kept");
+        let typed = [asked.clone(), vec![msg("assistant", "Fixed."), msg("user", "thanks")]].concat();
+        assert_eq!(notes_plan(sent, &req(typed)), None, "a user's message is a new turn");
+        let edited = vec![msg("system", "s"), msg("user", "fix the tests"), msg("assistant", "Fixed."), msg("user", "checks failed: 2 tests")];
+        assert_eq!(notes_plan(sent, &req(edited)), None);
     }
 
     #[test]
