@@ -496,6 +496,9 @@ fn build_router(state: ApiState) -> Router {
         public = public
             .route("/api/local/login", post(crate::remote::local::login))
             .fallback(crate::remote::local::asset);
+    } else {
+        // The UI on the network address too, when the user asked (`apiServeUi`).
+        public = public.fallback(crate::remote::local::network_asset);
     }
     let router = public
         // Both discovery routes are unauthenticated on purpose: a caller trying
@@ -745,6 +748,9 @@ async fn health(State(st): State<ApiState>, req: axum::extract::Request) -> impl
         "tokenAccepted": token_accepted,
         "tokenKind": token_kind,
         "pairingOpen": crate::remote::pairing::status().is_some(),
+        // For a browser pairing itself: what to call the desktop, and itself.
+        "machine": crate::remote::local::machine_name(),
+        "clientAddress": peer_address(&req),
     }))
 }
 

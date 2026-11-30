@@ -18,6 +18,8 @@ import {
   leftoverArgs,
   normalizeBaseUrl,
   parsePairingLink,
+  isBrowserRemote,
+  browserDeviceName,
   singularId,
   unwrapValue,
 } from "../src/lib/remote/mapping.ts";
@@ -303,4 +305,25 @@ test("an answer that is not an object survives an annotation", () => {
   assert.equal(unwrapValue(binding, 7), 7);
   assert.equal(unwrapValue(binding, null), null);
   assert.deepEqual(unwrapValue(binding, { other: 1 }), { other: 1 });
+});
+
+test("a plain browser on the network address is a browser remote, and nothing else is", () => {
+  const page = { tauri: false, local: false, dev: false, protocol: "http:", port: "8765" };
+  assert.equal(isBrowserRemote(page), true);
+  assert.equal(isBrowserRemote({ ...page, port: "" }), true, "port 80");
+  assert.equal(isBrowserRemote({ ...page, tauri: true }), false, "the app window or the phone shell");
+  assert.equal(isBrowserRemote({ ...page, local: true }), false, "the desktop's own signed-in tab");
+  assert.equal(isBrowserRemote({ ...page, port: "8766" }), false, "the loopback listener");
+  assert.equal(isBrowserRemote({ ...page, dev: true }), false, "a Vite dev server");
+  assert.equal(isBrowserRemote({ ...page, protocol: "file:" }), false);
+});
+
+test("a browser names itself by browser and address", () => {
+  const chrome = "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+  assert.equal(browserDeviceName(chrome, "192.168.1.20"), "Chrome on 192.168.1.20");
+  assert.equal(browserDeviceName(chrome), "Chrome");
+  assert.equal(browserDeviceName(chrome + " Edg/130.0"), "Edge");
+  assert.equal(browserDeviceName("Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/131.0"), "Firefox");
+  assert.equal(browserDeviceName("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"), "Safari");
+  assert.equal(browserDeviceName("curl/8", null), "Browser");
 });

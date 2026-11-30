@@ -269,19 +269,45 @@ pub async fn asset(State(st): State<ApiState>, uri: Uri) -> Response {
     // with no index fallback.
     let path = if uri.path() == "/" { "/index.html" } else { uri.path() };
     match st.app.asset_resolver().get(path.to_string()) {
-        Some(a) => {
-            let mut res = (
-                [(header::CONTENT_TYPE, a.mime_type), (header::CACHE_CONTROL, "no-cache".into())],
-                a.bytes,
-            )
-                .into_response();
-            if let Some(csp) = a.csp_header.and_then(|c| c.parse().ok()) {
-                res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
-            }
-            res
-        }
+        Some(a) => asset_response(a.bytes, a.mime_type, a.csp_header),
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
+}
+
+/// One resolved asset as a response, with the CSP the window gets.
+/// (Parts, not `tauri::Asset`, which is non-exhaustive and so cannot be built in a test.)
+fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>) -> Response {
+    let mut res =
+        ([(header::CONTENT_TYPE, mime_type), (header::CACHE_CONTROL, "no-cache".into())], bytes).into_response();
+    if let Some(csp) = csp_header.and_then(|c| c.parse().ok()) {
+        res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
+    }
+    res
+}
+
+/// Whether the network API serves the UI for `path` (0.21): only with the LAN
+/// bind and `apiServeUi` both on, and never for an `/api/` path — so
+/// `/api/local/*`, which only the loopback listener mounts, cannot land here.
+pub fn network_serves_ui(settings: &Value, path: &str) -> bool {
+    let on = |k: &str| settings.get(k).and_then(Value::as_bool).unwrap_or(false);
+    on("apiLan") && on("apiServeUi") && path != "/api" && !path.starts_with("/api/")
+}
+
+/// The network router's fallback: the same files as the loopback listener's
+/// [`asset`], when the user has asked for them. Read per request, so a PATCH of
+/// `app_settings` applies without restarting the server.
+pub async fn network_asset(State(st): State<ApiState>, uri: Uri) -> Response {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+    let settings = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
+    if !network_serves_ui(&settings, uri.path()) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such route" }))).into_response();
+    }
+    asset(State(st), uri).await
 }
 
 #[derive(Deserialize)]
@@ -486,6 +512,27 @@ mod tests {
         }
         // An unknown machine name never matches an empty host.
         assert!(!lan_host_allowed(Some("anything"), ""));
+    }
+
+    #[test]
+    fn the_network_serves_the_ui_only_with_both_switches_and_never_an_api_path() {
+        let both = json!({ "apiLan": true, "apiServeUi": true });
+        assert!(network_serves_ui(&both, "/"));
+        assert!(network_serves_ui(&both, "/assets/index-abc.js"));
+        for off in [json!({}), json!({ "apiLan": true }), json!({ "apiServeUi": true }), json!({ "apiLan": false, "apiServeUi": true }), Value::Null] {
+            assert!(!network_serves_ui(&off, "/"), "{off}");
+        }
+        for p in ["/api/local/invoke", "/api/local/login", "/api/local", "/api", "/api/anything"] {
+            assert!(!network_serves_ui(&both, p), "{p}");
+        }
+    }
+
+    #[test]
+    fn an_asset_carries_its_csp() {
+        let res = asset_response(b"<html>".to_vec(), "text/html".into(), Some("default-src 'self'".into()));
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], "default-src 'self'");
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "text/html");
     }
 
     #[test]

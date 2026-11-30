@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { X, RefreshCw, AlertTriangle, Loader2, Copy, Check } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
-import { Toggle } from "@/components/common/Toggle";
+import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import type { ApiBindState } from "@/lib/types";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -148,6 +148,22 @@ export function ApiTab() {
         {appSettings.apiEnabled && bind?.ok && (
           <p className="mt-2 text-xs text-[var(--color-text-muted)]">Listening on <span className="font-mono">{bind.address}:{bind.port}</span>.</p>
         )}
+      </section>
+
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Network access</h3>
+        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Open MultiZone in a browser on another machine by typing this computer's address, then pair it like a phone.</p>
+        {/* Read per request by the server, so no restart: just the setting. */}
+        <ToggleRow
+          label="Serve the app to browsers"
+          description={
+            appSettings.apiLan
+              ? <>Browsers can open <span className="font-mono">{baseUrl}</span>. Each one still has to be paired before it sees anything.</>
+              : "Takes effect while remote access is on (Settings → Phone & remote)."
+          }
+          checked={appSettings.apiServeUi}
+          onChange={(v) => void setAppSettings({ apiServeUi: v })}
+        />
       </section>
 
       <section>

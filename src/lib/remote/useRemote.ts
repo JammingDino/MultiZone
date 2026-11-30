@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  browserRemoteOrigin,
   connection,
   currentSession,
   isRemote,
@@ -35,6 +36,7 @@ import {
  */
 export function isRemoteShell(): boolean {
   if (typeof navigator === "undefined") return false;
+  if (browserRemoteOrigin()) return true;
   if (typeof location !== "undefined" && new URLSearchParams(location.search).has("remote")) {
     return true;
   }

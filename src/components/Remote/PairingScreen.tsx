@@ -36,6 +36,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  browserRemoteOrigin,
   forgetConnection,
   listConnections,
   normalizeBaseUrl,
@@ -47,6 +48,7 @@ import {
   type SavedConnection,
 } from "@/lib/remote/transport";
 import { discoverDesktops, type FoundDesktop } from "@/lib/remote/discovery";
+import { browserDeviceName } from "@/lib/remote/mapping";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
 /** What the desktop should call this device. Editable, because "Pixel 8" is a
@@ -71,6 +73,13 @@ function platform(): string {
 type Step = "computers" | "code" | "name";
 
 export function PairingScreen({ onPaired }: { onPaired: () => void }) {
+  // A browser that loaded the UI from the desktop already knows its address.
+  const fixed = browserRemoteOrigin();
+  if (fixed) return <Frame><PairBrowser baseUrl={fixed} onPaired={onPaired} /></Frame>;
+  return <PairPhone onPaired={onPaired} />;
+}
+
+function PairPhone({ onPaired }: { onPaired: () => void }) {
   const [saved, setSaved] = useState<SavedConnection[]>(() => listConnections());
   const [step, setStep] = useState<Step>("computers");
   const [baseUrl, setBaseUrl] = useState("");
@@ -207,6 +216,79 @@ function Steps({ current }: { current: Step }) {
         ))}
       </div>
     </div>
+  );
+}
+
+// ─── A browser on the desktop's own address ──────────────────────────────────
+
+/**
+ * No computer to find: the page came from it. Name this browser, then the same
+ * request-a-code and enter-it step a phone uses.
+ */
+function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => void }) {
+  const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  const [machine, setMachine] = useState("");
+  const [name, setName] = useState(() => browserDeviceName(ua));
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void fetch(`${baseUrl}/api/health`)
+      .then((r) => r.json())
+      .then((h: { machine?: string; clientAddress?: string | null }) => {
+        if (h.machine) setMachine(h.machine);
+        // Only while the name is still the guess, never over what was typed.
+        setName((n) => (n === browserDeviceName(ua) ? browserDeviceName(ua, h.clientAddress) : n));
+      })
+      .catch(() => {});
+  }, [baseUrl, ua]);
+
+  return (
+    <>
+      <div className="mb-5 flex items-center gap-2.5">
+        <Monitor size={20} className="text-[var(--color-accent)]" />
+        <h1 className="text-lg font-medium">Pair this browser with {machine || "this computer"}</h1>
+      </div>
+      {error && (
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-3 py-2.5 text-sm">
+          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <ErrorNote error={error} className="min-w-0" />
+        </div>
+      )}
+      {asking ? (
+        <EnterCode
+          baseUrl={baseUrl}
+          name={name}
+          onError={setError}
+          onBack={() => setAsking(false)}
+          onPaired={onPaired}
+          unarmed={<>Open <span className="text-[var(--color-text)]">Pair a device</span> on the computer first.</>}
+        />
+      ) : (
+        <>
+          <label className="mb-1.5 block text-xs text-[var(--color-text-muted)]">
+            What the computer will call this browser
+          </label>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && name.trim()) setAsking(true);
+            }}
+            maxLength={60}
+            autoFocus
+            className="mb-5 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3 text-base outline-none focus:border-[var(--color-accent)]"
+          />
+          <button
+            onClick={() => setAsking(true)}
+            disabled={!name.trim()}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-3.5 text-base font-medium text-white disabled:opacity-40"
+          >
+            Request code <ArrowRight size={17} />
+          </button>
+        </>
+      )}
+    </>
   );
 }
 
@@ -450,12 +532,15 @@ function EnterCode({
   onError,
   onBack,
   onPaired,
+  unarmed,
 }: {
   baseUrl: string;
   name: string;
   onError: (e: string | null) => void;
   onBack: () => void;
   onPaired: () => void;
+  /** What to say when the desktop is not waiting, in place of the phone's directions. */
+  unarmed?: React.ReactNode;
 }) {
   const [code, setCode] = useState("");
   const [asking, setAsking] = useState(true);
@@ -505,6 +590,8 @@ function EnterCode({
             Your computer is now showing a six-digit code for{" "}
             <span className="text-[var(--color-text)]">{name}</span>. Type it here.
           </>
+        ) : unarmed ? (
+          unarmed
         ) : (
           <>
             Your computer is not waiting for a device yet. Open{" "}
