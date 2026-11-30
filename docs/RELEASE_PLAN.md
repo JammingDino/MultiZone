@@ -556,8 +556,8 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): fixed in 7e2f25a and 081896e
 
 **Memory (AT, BG)**
-- [ ] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide. A chat sees app + project + its own. **The agent picks the scope** for each memory it saves, and the user can move one later (decided 30 Nov) (~2 h)
-- [ ] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day)
+- [x] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide. A chat sees app + project + its own. **The agent picks the scope** for each memory it saves, and the user can move one later (decided 30 Nov) (~2 h)
+- [ ] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day) — *30 Nov: the user asked for a native take on the MCP tree-memory servers; research done, building the topic-tree design*
 
 **Locked chats (BE, BG): locking a chat locks everything**
 - [x] A locked chat's title shows as "Locked chat"
@@ -581,10 +581,10 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 **Other**
 - [x] Fallback notice (AQ): its accent colour follows the theme but differs from the theme's own accent (~20 min)
 - [x] Deep research (AU): add an "agent decides" budget, where the agent reads the task and sets its own number of searches and pages. Make it the default (~45 min)
-- [ ] Claude Code zones use more of the plan than expected. Find out why, starting from AZ's caching numbers (~60 min investigation)
-- [ ] Study cheat sheets as artifacts: an agent can make HTML or SVG files, embed them in a file the student uses, and mark it as a cheat sheet (~90 min)
+- [x] Claude Code zones use more of the plan than expected. Find out why, starting from AZ's caching numbers (~60 min investigation) — *30 Nov: nine causes found and fixed (usage double-counted, CLI respawned after ask_user/nudges/tool-less turns, task list in the system prompt, side calls on the default model, effort not passed, parked-run eviction); not yet measured against the real CLI*
+- [x] Study cheat sheets as artifacts: an agent can make HTML or SVG files, embed them in a file the student uses, and mark it as a cheat sheet (~90 min) — *30 Nov: `make_cheatsheet` takes `format: html|svg`, drawn in a sandboxed, CSP-locked frame; printing not checked*
 - [x] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min). Decided 30 Nov: open at 100% at the top-left, with **soft edge fades and a small arrow chip** on each side that has more (a click scrolls that way), and a corner button that zooms to fit
-- [ ] Open MultiZone in a browser by typing the machine's IP, maybe behind a password. Not urgent. The paired-phone web shell is the starting point
+- [ ] Open MultiZone in a browser by typing the machine's IP, maybe behind a password. Not urgent. The paired-phone web shell is the starting point — *30 Nov: the user picked pairing like a phone (no password); in progress*
 - [ ] Keep sweeping for bugs and fix what's found, as BE and BF did
 - [x] From the Windows pass: `POST /api/chats/:id/approval` sent while the approval was still being queued sometimes didn't land, and the turn waited out its 5 minutes. Check whether an early answer should be held until the approval exists (~30 min)
 - [ ] Windows items that need a person or a VM: large drop from Explorer, Win+L relock, tray icon clicks, installer and uninstall audit, the 🖥️ checklist, `multizone .` from Explorer, glass, touch
