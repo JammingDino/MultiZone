@@ -282,6 +282,10 @@ pub struct Memory {
     pub source: Option<String>,
     /// The chat it was remembered in (064): hidden while that chat is locked.
     pub origin_chat_id: Option<String>,
+    /// The topic it sits under, in the same scope; NULL at the top level (066).
+    pub parent_id: Option<String>,
+    /// Set on a topic, whose `content` is then its summary (066).
+    pub title: Option<String>,
 }
 
 /// Per-zone, per-tool call counters (0.9.3). Surfaced in the zone editor so a

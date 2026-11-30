@@ -2,8 +2,9 @@ use crate::commands::now_ts;
 use crate::db::models::Memory;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
-use crate::tools::memory::{stored_scope, visible_sql, MEMORY_COLS};
+use crate::tools::memory::{is_topic, parent_ok, stored_scope, subtree, visible_sql, MEMORY_COLS};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tauri::State;
 
@@ -26,6 +27,7 @@ async fn list(db: &SqlitePool, query: Option<&str>) -> AppResult<Vec<Memory>> {
     .bind(crate::chat_lock::hidden_chats_json(db).await?)
     .fetch_all(db)
     .await?;
+    let rows = crate::tools::memory::lifted(db, rows).await?;
     Ok(match query.map(str::trim).filter(|q| !q.is_empty()) {
         Some(q) => crate::tools::memory::search(rows, q),
         None => rows,
@@ -65,6 +67,11 @@ pub struct MemoryInput {
     /// The chat it was remembered in; kept as it is when omitted. The chat's
     /// Undo passes it back so a restored memory stays behind that chat's lock.
     pub origin_chat_id: Option<String>,
+    /// The topic it sits under, in the same scope; "" for the top level. Kept
+    /// when omitted (and cleared when the scope changes).
+    pub parent_id: Option<String>,
+    /// Makes it a topic, or renames one; `content` is then its summary.
+    pub title: Option<String>,
 }
 
 async fn fetch(state: &AppState, id: &str) -> AppResult<Memory> {
@@ -93,17 +100,43 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
         "global" => None,
         _ => memory.scope_id,
     };
+    let title = memory.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let existing = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
+    if let Some(m) = &existing {
+        if title.is_some() && !is_topic(m) {
+            return Err(AppError::Invalid("only a topic has a title".into()));
+        }
+        let moves = m.scope != scope || m.scope_id != scope_id;
+        let has_kids: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memories WHERE parent_id = ?1)")
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await?;
+        if moves && has_kids {
+            return Err(AppError::Invalid("move a topic to another scope with POST /api/memories/:id/move".into()));
+        }
+    }
+    let parent = memory.parent_id.as_deref().map(str::trim);
+    if let Some(p) = parent.filter(|p| !p.is_empty()) {
+        let topic = title.is_some() || existing.as_ref().is_some_and(is_topic);
+        parent_ok(&state.db, (scope, scope_id.as_deref()), &id, topic, p).await?.map_err(AppError::Invalid)?;
+    }
     sqlx::query(
-        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), ?7, ?8)
+        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), ?7, ?8, ?10, ?11)
          ON CONFLICT(id) DO UPDATE SET
+           parent_id = CASE WHEN ?9 THEN ?10
+                            WHEN scope IS excluded.scope AND scope_id IS excluded.scope_id THEN parent_id END,
            scope = excluded.scope,
            scope_id = excluded.scope_id,
            content = excluded.content,
            updated_at = excluded.updated_at,
            pinned = COALESCE(?6, pinned),
            source = ?7,
-           origin_chat_id = COALESCE(?8, origin_chat_id)",
+           origin_chat_id = COALESCE(?8, origin_chat_id),
+           title = COALESCE(?11, title)",
     )
     .bind(&id)
     .bind(scope)
@@ -113,6 +146,9 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     .bind(memory.pinned)
     .bind(source)
     .bind(&memory.origin_chat_id)
+    .bind(parent.is_some())
+    .bind(parent.filter(|p| !p.is_empty()))
+    .bind(title)
     .execute(&state.db)
     .await?;
     fetch(&state, &id).await
@@ -120,20 +156,62 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
 
 /// Move a memory to another scope — the user's call, after the model picked
 /// one: "app" (every chat), "project" with `scope_id` a project, or "chat"
-/// with `scope_id` a chat. Where it was remembered stays recorded, so a fact
-/// from a locked chat stays behind that chat's lock wherever it goes.
+/// with `scope_id` a chat — and under the topic `parent_id` there, or to its
+/// top level. A topic takes everything under it along. Where each was
+/// remembered stays recorded, so a fact from a locked chat stays behind that
+/// chat's lock wherever it goes.
 #[tauri::command]
 pub async fn move_memory(
     state: State<'_, AppState>,
     id: String,
     scope: String,
     scope_id: Option<String>,
+    parent_id: Option<String>,
 ) -> AppResult<Memory> {
-    move_to(&state.db, &id, &scope, scope_id.as_deref()).await?;
+    move_to(&state.db, &id, &scope, scope_id.as_deref(), parent_id.as_deref()).await?;
     fetch(&state, &id).await
 }
 
-async fn move_to(db: &SqlitePool, id: &str, scope: &str, scope_id: Option<&str>) -> AppResult<()> {
+/// File many memories under one topic (`parent_id`, which decides their
+/// scope), or with none, at the top level of the scope each is in. API only:
+/// it organises a backlog of flat memories in one call.
+pub async fn file_memories(db: &SqlitePool, ids: &[String], parent_id: Option<&str>) -> AppResult<Vec<Memory>> {
+    let parent_id = parent_id.map(str::trim).filter(|p| !p.is_empty());
+    let target = match parent_id {
+        Some(p) => {
+            ensure_visible(db, p).await?;
+            Some(
+                sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
+                    .bind(p)
+                    .fetch_optional(db)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound(format!("memory {p}")))?,
+            )
+        }
+        None => None,
+    };
+    let mut out = Vec::new();
+    for id in ids {
+        let m = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("memory {id}")))?;
+        let at = target.as_ref().unwrap_or(&m);
+        move_to(db, id, &at.scope, at.scope_id.as_deref(), parent_id).await?;
+        out.push(m.id);
+    }
+    let rows = list(db, None).await?;
+    Ok(rows.into_iter().filter(|m| out.contains(&m.id)).collect())
+}
+
+async fn move_to(
+    db: &SqlitePool,
+    id: &str,
+    scope: &str,
+    scope_id: Option<&str>,
+    parent_id: Option<&str>,
+) -> AppResult<()> {
     ensure_visible(db, id).await?;
     let scope = stored_scope(scope)
         .ok_or_else(|| AppError::Invalid(format!("scope must be app, project or chat, not {scope}")))?;
@@ -164,22 +242,46 @@ async fn move_to(db: &SqlitePool, id: &str, scope: &str, scope_id: Option<&str>)
             Some(c)
         }
     };
+    let raw = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories"))
+        .fetch_all(db)
+        .await?;
+    let Some(node) = raw.iter().find(|m| m.id == id) else {
+        return Err(AppError::NotFound(format!("memory {id}")));
+    };
+    let parent_id = parent_id.map(str::trim).filter(|p| !p.is_empty());
+    if let Some(p) = parent_id {
+        parent_ok(db, (scope, scope_id), id, is_topic(node), p).await?.map_err(AppError::Invalid)?;
+    }
+    // A topic's whole subtree lives in one scope, so it all goes.
+    let ids = if is_topic(node) { subtree(&raw, id) } else { vec![id.to_string()] };
+    let mut tx = db.begin().await?;
     // Out of a chat, that chat becomes its origin if it had none (one the user
     // typed in): it keeps that chat's lock, and can be moved back to it.
-    let done = sqlx::query(
-        "UPDATE memories SET scope = ?2, scope_id = ?3, updated_at = ?4,
+    sqlx::query(
+        "UPDATE memories SET scope = ?2, scope_id = ?3, updated_at = ?4, parent_id = ?5,
            origin_chat_id = COALESCE(origin_chat_id, CASE WHEN scope = 'chat' THEN scope_id END)
          WHERE id = ?1",
     )
-        .bind(id)
+    .bind(id)
+    .bind(scope)
+    .bind(scope_id)
+    .bind(now_ts())
+    .bind(parent_id)
+    .execute(&mut *tx)
+    .await?;
+    for under in &ids[1..] {
+        sqlx::query(
+            "UPDATE memories SET scope = ?2, scope_id = ?3,
+               origin_chat_id = COALESCE(origin_chat_id, CASE WHEN scope = 'chat' THEN scope_id END)
+             WHERE id = ?1",
+        )
+        .bind(under)
         .bind(scope)
         .bind(scope_id)
-        .bind(now_ts())
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    if done.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("memory {id}")));
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -197,14 +299,68 @@ pub async fn pin_memory(state: State<'_, AppState>, id: String, pinned: bool) ->
     fetch(&state, &id).await
 }
 
+/// Delete a memory. A topic's contents move up to where it sat.
 #[tauri::command]
 pub async fn delete_memory(state: State<'_, AppState>, id: String) -> AppResult<()> {
     ensure_visible(&state.db, &id).await?;
-    sqlx::query("DELETE FROM memories WHERE id = ?1")
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
+    crate::tools::memory::delete_node(&state.db, &id).await?;
     Ok(())
+}
+
+/// Every visible memory as a tree, one entry per scope: `{scope, scopeId,
+/// topics: [{…topic, children: [topics], facts: [facts]}], facts}`. Backs
+/// `GET /api/memories?tree=1`.
+pub async fn memory_tree(db: &SqlitePool) -> AppResult<Value> {
+    Ok(tree_json(&list(db, None).await?))
+}
+
+fn tree_json(rows: &[Memory]) -> Value {
+    fn node(rows: &[Memory], t: &Memory, left: usize) -> Value {
+        let mut v = json!(t);
+        let under = |topic: bool| -> Vec<Value> {
+            rows.iter()
+                .filter(|m| m.parent_id.as_deref() == Some(t.id.as_str()) && is_topic(m) == topic)
+                .map(|m| if topic && left > 0 { node(rows, m, left - 1) } else { json!(m) })
+                .collect()
+        };
+        v["children"] = json!(under(true));
+        v["facts"] = json!(under(false));
+        v
+    }
+    let mut places: Vec<(&str, Option<&str>)> = Vec::new();
+    for m in rows {
+        let p = (m.scope.as_str(), m.scope_id.as_deref());
+        if !places.contains(&p) {
+            places.push(p);
+        }
+    }
+    let rank = |s: &str| match s { "global" => 0, "project" => 1, _ => 2 };
+    places.sort_by_key(|p| rank(p.0));
+    let groups: Vec<Value> = places
+        .into_iter()
+        .map(|(scope, scope_id)| {
+            let here: Vec<Memory> =
+                rows.iter().filter(|m| m.scope == scope && m.scope_id.as_deref() == scope_id).cloned().collect();
+            let top = |topic: bool| here.iter().filter(move |m| m.parent_id.is_none() && is_topic(m) == topic);
+            json!({
+                "scope": scope,
+                "scopeId": scope_id,
+                "topics": top(true).map(|t| node(&here, t, crate::tools::memory::MAX_DEPTH)).collect::<Vec<_>>(),
+                "facts": top(false).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!(groups)
+}
+
+/// The topic map this chat's system prompt carries (`None` when there is no
+/// topic to show, or `memoryMap` is off), and what it costs.
+pub async fn memory_map(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
+    crate::chat_lock::ensure_open(db, chat_id).await?;
+    let all = crate::tools::memory::applicable(db, chat_id).await?;
+    let text = crate::tools::memory::topic_map(db, chat_id, &all).await?;
+    let tokens = text.as_ref().map_or(0, |t| crate::commands::usage::estimate_tokens(t.chars().count() as i64));
+    Ok(json!({ "text": text, "tokens": tokens }))
 }
 
 #[derive(Debug, Serialize)]
@@ -213,6 +369,8 @@ pub struct RecalledMemory {
     #[serde(flatten)]
     pub memory: Memory,
     pub tokens: i64,
+    /// The topics it sits under ("Release › Signing"); empty at the top level.
+    pub breadcrumb: String,
 }
 
 /// What a turn in this chat would carry from memory.
@@ -244,8 +402,15 @@ pub async fn recall_memories(
         None => crate::commands::messages::latest_user_text(&state.db, &chat_id).await,
     };
     let r = crate::tools::memory::recall(&state.db, &chat_id, &query).await?;
-    let wrap = |v: Vec<(Memory, i64)>| {
-        v.into_iter().map(|(memory, tokens)| RecalledMemory { memory, tokens }).collect()
+    let wrap = |v: Vec<(Memory, i64)>, crumbs: &[String]| {
+        v.into_iter()
+            .enumerate()
+            .map(|(i, (memory, tokens))| RecalledMemory {
+                memory,
+                tokens,
+                breadcrumb: crumbs.get(i).cloned().unwrap_or_default(),
+            })
+            .collect()
     };
     Ok(MemoryRecall {
         query,
@@ -253,8 +418,8 @@ pub async fn recall_memories(
         pinned_tokens: r.pinned_tokens,
         recalled_tokens: r.recalled_tokens,
         left_out: r.left_out,
-        pinned: wrap(r.pinned),
-        recalled: wrap(r.recalled),
+        pinned: wrap(r.pinned, &[]),
+        recalled: wrap(r.recalled, &r.crumbs),
     })
 }
 
@@ -296,25 +461,25 @@ mod tests {
     async fn the_user_moves_a_memory_between_scopes() {
         let db = pool().await;
         let id = saved(&db, "a", "Deploys go through staging", "chat").await;
-        move_to(&db, &id, "project", Some("p2")).await.unwrap();
+        move_to(&db, &id, "project", Some("p2"), None).await.unwrap();
         let m = row(&db, &id).await;
         assert_eq!((m.scope.as_str(), m.scope_id.as_deref()), ("project", Some("p2")));
         let in_c = crate::tools::memory::applicable(&db, "c").await.unwrap();
         assert!(in_c.iter().any(|m| m.id == id), "now project two's");
         assert!(crate::tools::memory::applicable(&db, "a").await.unwrap().is_empty(), "and no longer chat a's");
 
-        move_to(&db, &id, "app", Some("ignored")).await.unwrap();
+        move_to(&db, &id, "app", Some("ignored"), None).await.unwrap();
         let m = row(&db, &id).await;
         assert_eq!((m.scope.as_str(), m.scope_id), ("global", None));
-        move_to(&db, &id, "chat", Some("c")).await.unwrap();
+        move_to(&db, &id, "chat", Some("c"), None).await.unwrap();
         assert_eq!(row(&db, &id).await.scope_id.as_deref(), Some("c"));
         assert_eq!(row(&db, &id).await.origin_chat_id.as_deref(), Some("a"), "where it was learnt stays recorded");
 
-        assert!(move_to(&db, &id, "project", None).await.is_err(), "a project needs its id");
-        assert!(move_to(&db, &id, "project", Some("nope")).await.is_err());
-        assert!(move_to(&db, &id, "chat", Some("nope")).await.is_err());
-        assert!(move_to(&db, &id, "everywhere", None).await.is_err());
-        assert!(move_to(&db, &id, "chat", Some("mv-locked")).await.is_err(), "not into a chat you can't open");
+        assert!(move_to(&db, &id, "project", None, None).await.is_err(), "a project needs its id");
+        assert!(move_to(&db, &id, "project", Some("nope"), None).await.is_err());
+        assert!(move_to(&db, &id, "chat", Some("nope"), None).await.is_err());
+        assert!(move_to(&db, &id, "everywhere", None, None).await.is_err());
+        assert!(move_to(&db, &id, "chat", Some("mv-locked"), None).await.is_err(), "not into a chat you can't open");
     }
 
     #[tokio::test]
@@ -328,7 +493,7 @@ mod tests {
         assert!(!ids.contains(&hidden), "not what a locked chat remembered");
         assert!(list(&db, Some("Bluebird")).await.unwrap().is_empty(), "search neither");
         assert!(ensure_visible(&db, &hidden).await.is_err(), "nor can it be pinned, moved or deleted");
-        assert!(move_to(&db, &hidden, "chat", Some("a")).await.is_err());
+        assert!(move_to(&db, &hidden, "chat", Some("a"), None).await.is_err());
         assert!(ensure_visible(&db, &mine).await.is_ok());
     }
 
@@ -339,10 +504,66 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        move_to(&db, "typed", "app", None).await.unwrap();
+        move_to(&db, "typed", "app", None, None).await.unwrap();
         assert_eq!(row(&db, "typed").await.origin_chat_id.as_deref(), Some("a"));
-        move_to(&db, "typed", "chat", Some("c")).await.unwrap();
-        move_to(&db, "typed", "app", None).await.unwrap();
+        move_to(&db, "typed", "chat", Some("c"), None).await.unwrap();
+        move_to(&db, "typed", "app", None, None).await.unwrap();
         assert_eq!(row(&db, "typed").await.origin_chat_id.as_deref(), Some("a"), "the first origin stays");
+    }
+
+    async fn topic(db: &SqlitePool, chat: &str, title: &str, path: &str, scope: &str) -> String {
+        let r: serde_json::Value = serde_json::from_str(
+            &crate::tools::memory::save(&json!({"title": title, "content": "", "scope": scope, "topic": path}), db, chat)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        r["id"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_topic_moves_with_everything_under_it_and_files_in_bulk() {
+        let db = pool().await;
+        let release = topic(&db, "a", "Release", "", "project").await;
+        let signing = topic(&db, "a", "Signing", "Release", "project").await;
+        let fact = saved(&db, "a", "Notarise with the team key", "project").await;
+        sqlx::query("UPDATE memories SET parent_id = ?1 WHERE id = ?2").bind(&signing).bind(&fact).execute(&db).await.unwrap();
+
+        move_to(&db, &release, "app", None, None).await.unwrap();
+        for id in [&release, &signing, &fact] {
+            assert_eq!(row(&db, id).await.scope, "global", "the whole subtree moved");
+        }
+        assert_eq!(row(&db, &fact).await.parent_id.as_deref(), Some(signing.as_str()), "and kept its shape");
+        // Not under itself, and not under a topic of another scope.
+        assert!(move_to(&db, &release, "app", None, Some(&signing)).await.is_err());
+        let other = topic(&db, "c", "Postgres", "", "project").await;
+        assert!(move_to(&db, &fact, "app", None, Some(&other)).await.is_err());
+
+        let loose: Vec<String> = [
+            saved(&db, "c", "Backups run nightly", "project").await,
+            saved(&db, "c", "Vacuum weekly", "project").await,
+        ]
+        .into();
+        let filed = file_memories(&db, &loose, Some(&other)).await.unwrap();
+        assert!(filed.iter().all(|m| m.parent_id.as_deref() == Some(other.as_str())), "{filed:?}");
+        let back = file_memories(&db, &loose[..1], None).await.unwrap();
+        assert_eq!(back[0].parent_id, None);
+        assert_eq!(back[0].scope_id.as_deref(), Some("p2"), "the top level of its own scope");
+
+        // The tree the API serves.
+        let tree = tree_json(&list(&db, None).await.unwrap());
+        let app = tree.as_array().unwrap().iter().find(|g| g["scope"] == "global").unwrap();
+        assert_eq!(app["topics"][0]["title"], "Release");
+        assert_eq!(app["topics"][0]["children"][0]["facts"][0]["content"], "Notarise with the team key");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_topic_from_the_manager_keeps_its_facts() {
+        let db = pool().await;
+        let t = topic(&db, "a", "Release", "", "app").await;
+        let fact = saved(&db, "a", "Tag before building", "app").await;
+        sqlx::query("UPDATE memories SET parent_id = ?1 WHERE id = ?2").bind(&t).bind(&fact).execute(&db).await.unwrap();
+        crate::tools::memory::delete_node(&db, &t).await.unwrap();
+        assert_eq!(row(&db, &fact).await.parent_id, None);
     }
 }

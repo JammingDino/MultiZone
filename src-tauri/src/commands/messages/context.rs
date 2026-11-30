@@ -531,10 +531,11 @@ pub async fn build_system_snippets(
         }
     }
 
-    // Pinned memories (global → project → chat). The rest are recalled per
-    // turn by relevance and sent as a note after the message (see
-    // `tools::memory`), so this block changes only when a pin or a pinned
-    // entry does. Still late, for that occasional change.
+    // Pinned memories (global → project → chat), then the topic map (topics
+    // made before this chat began). The rest are recalled per turn by
+    // relevance and sent as a note after the message (see `tools::memory`),
+    // so this block changes only when a pin, a pinned entry or an older topic
+    // does. Still late, for that occasional change.
     if let Some(block) = crate::tools::memory::build_memory_block(db, chat_id).await? {
         snippets.push((SnippetKind::Memory, block));
     }

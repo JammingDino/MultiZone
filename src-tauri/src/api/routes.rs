@@ -222,10 +222,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/skills/commands", "Every enabled skill a prompt can invoke as /name; `name` is the word to type (spaces in a skill's name become hyphens)"),
     r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name})"),
     r("GET", "/api/skill-packs/root", "The managed folder installers should write to"),
-    r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps those sharing a word with it, best match first"),
-    r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?, source?}); written as the user's own unless source is \"model\" (how the chat's Undo puts a model memory back)"),
-    r("DELETE", "/api/memories/:id", "Delete a memory entry"),
-    r("POST", "/api/memories/:id/move", "Move a memory to another scope: {scope: \"app\"} for every chat, {scope: \"project\", scopeId} for one project's chats, {scope: \"chat\", scopeId} for one chat"),
+    r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps the facts sharing a word with it (or with their topic path), best match first; ?tree=1 nests them instead: [{scope, scopeId, topics: [{…topic, children, facts}], facts}]"),
+    r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?, source?, parentId?, title?}); a title makes it a topic, whose content is its summary; parentId files it under a topic of the same scope (\"\" for the top level); written as the user's own unless source is \"model\" (how the chat's Undo puts a model memory back)"),
+    r("DELETE", "/api/memories/:id", "Delete a memory entry; a topic's contents move up to where it sat"),
+    r("POST", "/api/memories/:id/move", "Move a memory to another scope, and under a topic there or to its top level: {scope: \"app\"} for every chat, {scope: \"project\", scopeId} for one project's chats, {scope: \"chat\", scopeId} for one chat, plus parentId?; a topic takes everything under it along"),
+    r("POST", "/api/memories/file", "File many memories at once: {ids: [...], parentId} puts them under that topic (in its scope); with no parentId, at the top level of their own scope"),
+    r("GET", "/api/chats/:id/memories/map", "The memory topic map this chat's system prompt carries ({text, tokens}; text null when there is none): app and project top-level topics made before the chat started"),
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
     r("GET", "/api/mcp/servers", "MCP servers with their tools and live status"),
@@ -1893,10 +1895,21 @@ pub async fn skill_packs_root() -> ApiResult<Response> {
     Ok(Json(json!({ "root": commands::skills::skill_packs_root().await? })).into_response())
 }
 
+#[derive(Deserialize)]
+pub struct MemoryListQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    tree: Option<String>,
+}
+
 pub async fn list_memories(
     State(st): State<ApiState>,
-    Query(q): Query<SearchQuery>,
+    Query(q): Query<MemoryListQuery>,
 ) -> ApiResult<Response> {
+    if q.tree.as_deref().is_some_and(|t| matches!(t, "1" | "true")) {
+        return Ok(Json(commands::memory::memory_tree(&app_state(&st).db).await?).into_response());
+    }
     Ok(Json(commands::memory::list_memories(app_state(&st), Some(q.q)).await?).into_response())
 }
 
@@ -1915,7 +1928,27 @@ pub async fn move_memory(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let scope = required(&body, "scope")?;
-    Ok(Json(commands::memory::move_memory(app_state(&st), id, scope, s(&body, "scopeId")).await?).into_response())
+    Ok(Json(
+        commands::memory::move_memory(app_state(&st), id, scope, s(&body, "scopeId"), s(&body, "parentId")).await?,
+    )
+    .into_response())
+}
+
+pub async fn file_memories(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let ids: Vec<String> = body
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Err(crate::error::AppError::Invalid("ids must list at least one memory".into()).into());
+    }
+    let parent = s(&body, "parentId");
+    Ok(Json(commands::memory::file_memories(&app_state(&st).db, &ids, parent.as_deref()).await?).into_response())
+}
+
+pub async fn memory_map(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::memory::memory_map(&app_state(&st).db, &id).await?).into_response())
 }
 
 pub async fn recall_memories(

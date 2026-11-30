@@ -28,7 +28,14 @@ const DEFAULT_SCOPE_LIMIT: i64 = 50;
 /// turn. About a dozen one-line facts.
 pub const DEFAULT_BUDGET: i64 = 400;
 
-pub const MEMORY_COLS: &str = "id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id";
+pub const MEMORY_COLS: &str =
+    "id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title";
+
+/// Default `memoryTopicLimit`: topics per scope, which keeps the map short.
+const DEFAULT_TOPIC_LIMIT: i64 = 20;
+
+/// Topic levels a scope may nest.
+pub const MAX_DEPTH: usize = 3;
 
 /// How many characters of an id the model sees and may pass back.
 const SHORT_ID: usize = 8;
@@ -40,29 +47,29 @@ pub fn definitions() -> Vec<Tool> {
             function: ToolFunction {
                 name: "save_memory".into(),
                 description:
-                    "Call this when you learn a stable preference, decision, or piece of context \
-                     worth recalling in later turns and future chats — not for transient details. \
-                     One concise fact per entry. Pick the narrowest scope that fits; the user can \
-                     move it later. A fact close to one already saved updates it instead of \
-                     adding a copy; pass `id` to rewrite a specific memory (e.g. when it changed)."
+                    "Save a stable preference, decision or fact for later turns and chats, not \
+                     transient detail. One fact per entry, in the narrowest scope that fits; a \
+                     near-copy updates the saved one. Pass `topic` (reuse one from the topic map), \
+                     or it is filed by keyword and the result says where."
                         .into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "content": { "type": "string", "description": "The fact, as one sentence." },
+                        "content": { "type": "string", "description": "The fact, as one sentence. For a topic: its summary." },
                         "scope": {
                             "type": "string",
                             "enum": ["chat", "project", "app"],
                             "default": "chat",
-                            "description": "Who sees it. 'chat': only this conversation. 'project': every chat in this project (none: stays in this chat, the result says so). 'app': every chat."
+                            "description": "'chat': this conversation. 'project': this project's chats (none: stays in the chat). 'app': every chat."
                         },
                         "user_stated": {
                             "type": "boolean",
-                            "description": "True when the user said this themselves (\"remember that…\", \"I prefer…\"), false when you inferred it."
+                            "description": "True if the user said it, false if you inferred it."
                         },
-                        "id": { "type": "string", "description": "Id of a memory to rewrite instead of saving a new one." }
-                    },
-                    "required": ["content"]
+                        "id": { "type": "string", "description": "A memory to rewrite; with only `topic`, moves it." },
+                        "topic": { "type": "string", "description": "Topic path, e.g. \"Release/Signing\"; missing ones are made. \"\" = top level." },
+                        "title": { "type": "string", "description": "Makes a topic of this name, or with `id` renames one." }
+                    }
                 }),
             },
         },
@@ -71,17 +78,18 @@ pub fn definitions() -> Vec<Tool> {
             function: ToolFunction {
                 name: "read_memory".into(),
                 description:
-                    "The memories relevant to each message are already in your context, so call \
-                     this only to search for one that wasn't, or to list everything stored."
+                    "Memories relevant to each message are already in context. Call this to search \
+                     for others or open a topic; with neither, lists the top level."
                         .into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "Words to search for. Omit to list everything." },
+                        "query": { "type": "string", "description": "Words to search for." },
+                        "topic": { "type": "string", "description": "Topic path or id to open." },
                         "scope": {
                             "type": "string",
                             "enum": ["chat", "project", "app"],
-                            "description": "Restrict to one scope. Omit for everything that applies here."
+                            "description": "Only this scope."
                         }
                     }
                 }),
@@ -91,7 +99,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "delete_memory".into(),
-                description: "Forget a memory that is stale or wrong, by the id shown beside it.".into(),
+                description: "Forget a stale or wrong memory by its id. A deleted topic's contents move up a level.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -122,6 +130,14 @@ async fn scope_limit(db: &SqlitePool) -> i64 {
         .and_then(|n| n.as_i64())
         .filter(|n| *n > 0)
         .unwrap_or(DEFAULT_SCOPE_LIMIT)
+}
+
+async fn topic_limit(db: &SqlitePool) -> i64 {
+    app_setting(db, "memoryTopicLimit")
+        .await
+        .and_then(|n| n.as_i64())
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_TOPIC_LIMIT)
 }
 
 /// `memoryBudgetTokens`; 0 turns recall off (pinned memories still go).
@@ -201,11 +217,11 @@ pub fn visible_sql(p: usize) -> String {
 }
 
 /// Every memory that applies in a chat: global, its project's, its own —
-/// less what a locked chat keeps hidden.
+/// less what a locked chat keeps hidden, with topics lifted past what it hides.
 pub async fn applicable(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Memory>> {
     let project_id = chat_project_id(db, chat_id).await;
     let hidden = crate::chat_lock::hidden_chats_json(db).await?;
-    Ok(sqlx::query_as::<_, Memory>(&format!(
+    let rows = sqlx::query_as::<_, Memory>(&format!(
         "SELECT {MEMORY_COLS} FROM memories
          WHERE (scope = 'global'
             OR (scope = 'project' AND scope_id = ?1)
@@ -218,7 +234,24 @@ pub async fn applicable(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Memory>
     .bind(chat_id)
     .bind(hidden)
     .fetch_all(db)
-    .await?)
+    .await?;
+    lifted(db, rows).await
+}
+
+/// What one scope holds that this turn may see, newest first, topics lifted.
+async fn scope_rows(db: &SqlitePool, scope: &str, scope_id: Option<&str>) -> AppResult<Vec<Memory>> {
+    let rows = sqlx::query_as::<_, Memory>(&format!(
+        "SELECT {MEMORY_COLS} FROM memories
+         WHERE scope = ?1 AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2) AND {}
+         ORDER BY updated_at DESC",
+        visible_sql(3)
+    ))
+    .bind(scope)
+    .bind(scope_id)
+    .bind(crate::chat_lock::hidden_chats_json(db).await?)
+    .fetch_all(db)
+    .await?;
+    lifted(db, rows).await
 }
 
 /// A memory that applies in this chat, by full id or by the short prefix the
@@ -242,6 +275,357 @@ fn short(id: &str) -> &str {
 
 fn is_user(m: &Memory) -> bool {
     m.source.as_deref() == Some("user")
+}
+
+// ─── Topics ──────────────────────────────────────────────────────────────────
+//
+// A topic is a row with a title; its content is a short summary. Facts and
+// topics sit under a topic of the same scope (`parent_id`), at most
+// `MAX_DEPTH` topic levels deep. Everything that reads the tree reads it
+// *lifted*: a row whose topic this turn can't see (a locked chat's) shows
+// under the nearest topic it can, or at the top level, so a hidden topic's
+// title never surfaces and its visible contents don't vanish with it.
+
+pub fn is_topic(m: &Memory) -> bool {
+    m.title.is_some()
+}
+
+fn title(m: &Memory) -> &str {
+    m.title.as_deref().unwrap_or("")
+}
+
+/// Every row's stored parent, hidden rows included: what lifting and the
+/// structure checks climb.
+async fn parents(db: &SqlitePool) -> AppResult<HashMap<String, Option<String>>> {
+    Ok(sqlx::query_as::<_, (String, Option<String>)>("SELECT id, parent_id FROM memories")
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+/// Point each row's `parent_id` at its nearest ancestor in `visible`,
+/// climbing `parents` past the ones that aren't (hidden, or gone).
+pub fn lift(rows: &mut [Memory], parents: &HashMap<String, Option<String>>, visible: &HashSet<String>) {
+    for m in rows.iter_mut() {
+        let mut p = m.parent_id.take();
+        let mut hops = 0;
+        while let Some(id) = &p {
+            if visible.contains(id) {
+                break;
+            }
+            hops += 1;
+            // A cycle could only come from a bad hand edit; the top level ends it.
+            p = if hops > parents.len() { None } else { parents.get(id).cloned().flatten() };
+        }
+        m.parent_id = p;
+    }
+}
+
+pub async fn lifted(db: &SqlitePool, mut rows: Vec<Memory>) -> AppResult<Vec<Memory>> {
+    if rows.iter().any(|m| m.parent_id.is_some()) {
+        let visible: HashSet<String> = rows.iter().map(|m| m.id.clone()).collect();
+        lift(&mut rows, &parents(db).await?, &visible);
+    }
+    Ok(rows)
+}
+
+fn index(rows: &[Memory]) -> HashMap<&str, &Memory> {
+    rows.iter().map(|m| (m.id.as_str(), m)).collect()
+}
+
+/// `m`'s topics, top level first.
+fn ancestors<'a>(by_id: &HashMap<&str, &'a Memory>, m: &Memory) -> Vec<&'a Memory> {
+    let mut out: Vec<&Memory> = Vec::new();
+    let mut p = m.parent_id.as_deref();
+    while let Some(t) = p.and_then(|id| by_id.get(id)) {
+        if out.len() > by_id.len() {
+            break;
+        }
+        out.push(t);
+        p = t.parent_id.as_deref();
+    }
+    out.reverse();
+    out
+}
+
+/// "Release process › Signing": the topics a row sits under.
+fn crumb(chain: &[&Memory]) -> String {
+    chain.iter().map(|t| title(t)).collect::<Vec<_>>().join(" › ")
+}
+
+/// The breadcrumb of the topic `parent` (itself included), "" at the top level.
+fn crumb_at(rows: &[Memory], parent: Option<&str>) -> String {
+    let by = index(rows);
+    match parent.and_then(|id| by.get(id)) {
+        Some(t) => {
+            let mut chain = ancestors(&by, t);
+            chain.push(t);
+            crumb(&chain)
+        }
+        None => String::new(),
+    }
+}
+
+/// A topic path as the model writes it: "Release/Signing", or the breadcrumb
+/// it was shown, "Release › Signing".
+fn path_parts(path: &str) -> Vec<&str> {
+    path.split(['/', '›']).map(str::trim).filter(|s| !s.is_empty()).collect()
+}
+
+fn child_topic<'a>(rows: &'a [Memory], parent: Option<&str>, name: &str) -> Option<&'a Memory> {
+    rows.iter().find(|m| {
+        is_topic(m) && m.parent_id.as_deref() == parent && title(m).eq_ignore_ascii_case(name)
+    })
+}
+
+/// The topic at `path` among `rows` (one scope), or `None`.
+fn find_path<'a>(rows: &'a [Memory], path: &str) -> Option<&'a Memory> {
+    let mut at: Option<&Memory> = None;
+    for part in path_parts(path) {
+        at = Some(child_topic(rows, at.map(|t| t.id.as_str()), part)?);
+    }
+    at
+}
+
+/// Topic levels in `id`'s subtree, itself included; 0 for a fact.
+fn height(raw: &[Memory], id: &str, left: usize) -> usize {
+    match raw.iter().find(|m| m.id == id) {
+        Some(m) if is_topic(m) && left > 0 => {
+            1 + raw
+                .iter()
+                .filter(|c| c.parent_id.as_deref() == Some(id))
+                .map(|c| height(raw, &c.id, left - 1))
+                .max()
+                .unwrap_or(0)
+        }
+        _ => 0,
+    }
+}
+
+/// `id` and everything under it.
+pub fn subtree(raw: &[Memory], id: &str) -> Vec<String> {
+    let mut out = vec![id.to_string()];
+    let mut i = 0;
+    while i < out.len() {
+        let kids: Vec<String> = raw
+            .iter()
+            .filter(|c| c.parent_id.as_deref() == Some(out[i].as_str()) && !out.contains(&c.id))
+            .map(|c| c.id.clone())
+            .collect();
+        out.extend(kids);
+        i += 1;
+    }
+    out
+}
+
+/// May `node` (a new row when it isn't in `raw`; `topic` says which kind)
+/// go under `parent` in (scope, scope_id)? `raw` is every row, hidden ones
+/// included; `visible`, the ids this caller may see. The parent must be a
+/// visible topic of that scope, not the node or one of its own, and the
+/// nesting stays within `MAX_DEPTH`.
+pub fn check_parent(
+    raw: &[Memory],
+    visible: &HashSet<String>,
+    (scope, scope_id): (&str, Option<&str>),
+    node: &str,
+    topic: bool,
+    parent: &str,
+) -> Result<(), String> {
+    let by = index(raw);
+    let Some(p) = by
+        .get(parent)
+        .filter(|p| is_topic(p) && visible.contains(&p.id) && p.scope == scope && p.scope_id.as_deref() == scope_id)
+    else {
+        return Err(format!("no topic {parent} in that scope"));
+    };
+    let mut depth = 0;
+    let mut at = Some(*p);
+    while let Some(t) = at {
+        if t.id == node {
+            return Err("a topic can't go under itself or one of its own topics".into());
+        }
+        depth += 1;
+        if depth > raw.len() {
+            break;
+        }
+        at = t.parent_id.as_deref().and_then(|id| by.get(id).copied());
+    }
+    let own = if by.contains_key(node) { height(raw, node, MAX_DEPTH + 1) } else { topic as usize };
+    if depth + own > MAX_DEPTH {
+        return Err(format!("topics nest at most {MAX_DEPTH} deep"));
+    }
+    Ok(())
+}
+
+/// `check_parent` against the database, as the caller sees it.
+pub async fn parent_ok(
+    db: &SqlitePool,
+    place: (&str, Option<&str>),
+    node: &str,
+    topic: bool,
+    parent: &str,
+) -> AppResult<Result<(), String>> {
+    let raw = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories"))
+        .fetch_all(db)
+        .await?;
+    let visible: HashSet<String> =
+        sqlx::query_scalar(&format!("SELECT id FROM memories WHERE {}", visible_sql(1)))
+            .bind(crate::chat_lock::hidden_chats_json(db).await?)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+    Ok(check_parent(&raw, &visible, place, node, topic, parent))
+}
+
+/// Delete one memory. A topic's children (hidden ones too) move up to its
+/// parent in the same transaction, so nothing goes with it. Returns their ids.
+pub async fn delete_node(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
+    let mut tx = db.begin().await?;
+    let kids: Vec<String> = sqlx::query_scalar(
+        "UPDATE memories SET parent_id = (SELECT parent_id FROM memories WHERE id = ?1)
+         WHERE parent_id = ?1 RETURNING id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM memories WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(kids)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn new_row(
+    db: &SqlitePool,
+    (scope, scope_id): (&str, Option<&str>),
+    content: &str,
+    title: Option<&str>,
+    parent: Option<&str>,
+    user_stated: bool,
+    chat_id: &str,
+    now: i64,
+) -> AppResult<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, source, origin_chat_id, parent_id, title)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)",
+    )
+    .bind(&id)
+    .bind(scope)
+    .bind(scope_id)
+    .bind(content)
+    .bind(now)
+    .bind(if user_stated { "user" } else { "model" })
+    .bind(chat_id)
+    .bind(parent)
+    .bind(title)
+    .execute(db)
+    .await?;
+    Ok(id)
+}
+
+/// The topic at `path` in this scope, made where missing (by the model, in
+/// this chat). `Ok(Err(why))` past the depth or the topic cap, with nothing
+/// made. Returns the topic (`None`: the top level) and the ids it made.
+async fn ensure_path(
+    db: &SqlitePool,
+    rows: &[Memory],
+    place: (&str, Option<&str>),
+    path: &str,
+    chat_id: &str,
+    now: i64,
+) -> AppResult<Result<(Option<String>, Vec<String>), String>> {
+    let parts = path_parts(path);
+    if parts.len() > MAX_DEPTH {
+        return Ok(Err(format!("topics nest at most {MAX_DEPTH} deep")));
+    }
+    let mut parent: Option<String> = None;
+    let mut found = 0;
+    for part in &parts {
+        match child_topic(rows, parent.as_deref(), part) {
+            Some(t) => parent = Some(t.id.clone()),
+            None => break,
+        }
+        found += 1;
+    }
+    let missing = parts.len() - found;
+    if missing == 0 {
+        return Ok(Ok((parent, vec![])));
+    }
+    let topics = rows.iter().filter(|m| is_topic(m)).count() as i64;
+    let limit = topic_limit(db).await;
+    if topics + missing as i64 > limit {
+        return Ok(Err(format!(
+            "this scope already has {topics} of its {limit} topics: reuse one (read_memory lists them)"
+        )));
+    }
+    let mut made = Vec::new();
+    for part in &parts[found..] {
+        let id = new_row(db, place, "", Some(part), parent.as_deref(), false, chat_id, now).await?;
+        made.push(id.clone());
+        parent = Some(id);
+    }
+    Ok(Ok((parent, made)))
+}
+
+/// Where a new fact most likely belongs, by the words it shares with each
+/// topic: its title and path (counted double for its own title), its summary
+/// and the facts directly under it. Filed only on a clear match — a title or
+/// path word in common, or three words otherwise — else the top level. Also
+/// returns up to three other topics (paths) that share a word, best first, so
+/// the model can move it in the same turn.
+pub fn auto_file(rows: &[Memory], content: &str) -> (Option<String>, Vec<String>) {
+    let fact = word_set(content);
+    let topics: Vec<&Memory> = rows.iter().filter(|m| is_topic(m)).collect();
+    if topics.is_empty() || fact.is_empty() {
+        return (None, vec![]);
+    }
+    let by = index(rows);
+    let docs: Vec<(HashSet<String>, HashSet<String>, HashSet<String>)> = topics
+        .iter()
+        .map(|t| {
+            let own = word_set(title(t));
+            let mut named = own.clone();
+            for a in ancestors(&by, t) {
+                named.extend(word_set(title(a)));
+            }
+            let mut all = named.clone();
+            all.extend(word_set(&t.content));
+            for f in rows.iter().filter(|f| !is_topic(f) && f.parent_id.as_deref() == Some(t.id.as_str())) {
+                all.extend(word_set(&f.content));
+            }
+            (own, named, all)
+        })
+        .collect();
+    let mut df: HashMap<&str, f64> = HashMap::new();
+    for (_, _, all) in &docs {
+        for w in all {
+            *df.entry(w.as_str()).or_default() += 1.0;
+        }
+    }
+    let n = topics.len() as f64;
+    let mut scored: Vec<(usize, f64, bool)> = docs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (own, named, all))| {
+            let shared: Vec<&String> = fact.iter().filter(|w| all.contains(*w)).collect();
+            if shared.is_empty() {
+                return None;
+            }
+            let score: f64 = shared
+                .iter()
+                .map(|w| (1.0 + n / df[w.as_str()]).ln() * if own.contains(*w) { 2.0 } else { 1.0 })
+                .sum();
+            let clear = shared.iter().any(|w| named.contains(*w)) || shared.len() >= 3;
+            Some((i, score, clear))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let path = |i: usize| crumb_at(rows, Some(topics[i].id.as_str()));
+    let best = scored.first().filter(|s| s.2).map(|s| topics[s.0].id.clone());
+    let skip = best.is_some() as usize;
+    (best, scored.iter().skip(skip).take(3).map(|s| path(s.0)).collect())
 }
 
 // ─── Words ───────────────────────────────────────────────────────────────────
@@ -349,38 +733,69 @@ const RECALL_HEADER: &str =
 const PINNED_HEADER: &str =
     "# Memory\nPinned facts, true in every turn ([id] for save_memory/delete_memory):";
 
-/// Rank unpinned memories against a message and fill `budget` tokens, header
+const MAP_HEADER: &str = "# Memory topics (read_memory {topic} opens one)";
+
+/// Each candidate's breadcrumb and the words of its topic path (titles and
+/// summaries).
+fn paths(cands: &[Memory]) -> Vec<(String, HashSet<String>)> {
+    let by = index(cands);
+    cands
+        .iter()
+        .map(|m| {
+            let chain = ancestors(&by, m);
+            let words = chain.iter().flat_map(|t| word_set(&format!("{} {}", title(t), t.content))).collect();
+            (crumb(&chain), words)
+        })
+        .collect()
+}
+
+/// The header a group of recalled facts under one topic costs.
+fn crumb_tokens(c: &str) -> i64 {
+    if c.is_empty() { 0 } else { estimate_tokens(c.chars().count() as i64 + 2) }
+}
+
+/// Rank unpinned facts against a message and fill `budget` tokens, headers
 /// included. Returns the chosen indices into `cands`, best first, and what
 /// they cost.
 ///
-/// Score: the IDF of each message word the memory shares, ×1.5 when the user
-/// stated it. Chat-scope memories are about this conversation and stay
-/// eligible with no overlap at all, behind every match. Project and global
-/// memories need at least one shared word — that is what keeps an unrelated
-/// fact out.
+/// Score: the IDF of each message word the fact shares, plus half that for a
+/// word only its topic path has (so a message about "signing" brings in what
+/// sits under "Release › Signing"), ×1.5 when the user stated it. Chat-scope
+/// facts are about this conversation and stay eligible with no overlap at
+/// all, behind every match. Project and global ones need a shared word —
+/// that is what keeps an unrelated fact out. Topics are never candidates.
 pub fn rank(cands: &[Memory], query: &str, budget: i64) -> (Vec<usize>, i64) {
+    rank_with(cands, query, budget, true)
+}
+
+fn rank_with(cands: &[Memory], query: &str, budget: i64, chat_rides_along: bool) -> (Vec<usize>, i64) {
     let q = word_set(query);
     let sets: Vec<HashSet<String>> = cands.iter().map(|m| word_set(&m.content)).collect();
+    let paths = paths(cands);
     let mut df: HashMap<&str, f64> = HashMap::new();
-    for s in &sets {
-        for w in s {
+    let mut n = 0.0;
+    for (i, m) in cands.iter().enumerate() {
+        if is_topic(m) {
+            continue;
+        }
+        n += 1.0;
+        for w in sets[i].union(&paths[i].1) {
             *df.entry(w.as_str()).or_default() += 1.0;
         }
     }
-    let n = cands.len() as f64;
+    let idf = |w: &str| (1.0 + n / df[w]).ln();
     let mut scored: Vec<(usize, f64)> = cands
         .iter()
         .enumerate()
-        .filter(|(_, m)| !m.pinned)
+        .filter(|(_, m)| !m.pinned && !is_topic(m))
         .filter_map(|(i, m)| {
-            let hit: f64 = sets[i]
-                .iter()
-                .filter(|w| q.contains(*w))
-                .map(|w| (1.0 + n / df[w.as_str()]).ln())
-                .sum();
+            let own: f64 = sets[i].iter().filter(|w| q.contains(*w)).map(|w| idf(w)).sum();
+            let path: f64 =
+                paths[i].1.iter().filter(|w| q.contains(*w) && !sets[i].contains(*w)).map(|w| idf(w)).sum();
+            let hit = own + 0.5 * path;
             let base = if hit > 0.0 {
                 hit
-            } else if m.scope == "chat" {
+            } else if m.scope == "chat" && chat_rides_along {
                 0.01
             } else {
                 return None;
@@ -397,12 +812,17 @@ pub fn rank(cands: &[Memory], query: &str, budget: i64) -> (Vec<usize>, i64) {
     let header = estimate_tokens(RECALL_HEADER.chars().count() as i64);
     let mut used = 0i64;
     let mut picked = Vec::new();
+    let mut groups: HashSet<&str> = HashSet::new();
     for (i, _) in scored {
-        let cost = line_tokens(&cands[i]) + if picked.is_empty() { header } else { 0 };
+        let c = paths[i].0.as_str();
+        let cost = line_tokens(&cands[i])
+            + if picked.is_empty() { header } else { 0 }
+            + if groups.contains(c) { 0 } else { crumb_tokens(c) };
         // Skip one that doesn't fit and keep looking: a shorter one might.
         if used.saturating_add(cost) <= budget {
             used += cost;
             picked.push(i);
+            groups.insert(c);
         }
     }
     (picked, used)
@@ -413,12 +833,14 @@ pub fn rank(cands: &[Memory], query: &str, budget: i64) -> (Vec<usize>, i64) {
 pub struct Recall {
     pub pinned: Vec<(Memory, i64)>,
     pub recalled: Vec<(Memory, i64)>,
+    /// Each recalled fact's breadcrumb ("" at the top level), in step with it.
+    pub crumbs: Vec<String>,
     /// The pinned block, header included.
     pub pinned_tokens: i64,
-    /// The recall note, header included.
+    /// The recall note, headers included.
     pub recalled_tokens: i64,
     pub budget: i64,
-    /// Applicable memories that were neither pinned nor recalled.
+    /// Applicable facts that were neither pinned nor recalled.
     pub left_out: usize,
 }
 
@@ -427,17 +849,20 @@ pub async fn recall(db: &SqlitePool, chat_id: &str, query: &str) -> AppResult<Re
     let all = applicable(db, chat_id).await?;
     let budget = budget(db).await;
     let pinned: Vec<(Memory, i64)> =
-        all.iter().filter(|m| m.pinned).map(|m| (m.clone(), line_tokens(m))).collect();
+        all.iter().filter(|m| m.pinned && !is_topic(m)).map(|m| (m.clone(), line_tokens(m))).collect();
     let pinned_tokens = if pinned.is_empty() {
         0
     } else {
         estimate_tokens(PINNED_HEADER.chars().count() as i64) + pinned.iter().map(|(_, t)| t).sum::<i64>()
     };
     let (picked, recalled_tokens) = rank(&all, query, (budget - pinned_tokens).max(0));
+    let paths = paths(&all);
     let recalled: Vec<(Memory, i64)> =
         picked.iter().map(|&i| (all[i].clone(), line_tokens(&all[i]))).collect();
+    let facts = all.iter().filter(|m| !is_topic(m)).count();
     Ok(Recall {
-        left_out: all.len() - pinned.len() - recalled.len(),
+        left_out: facts - pinned.len() - recalled.len(),
+        crumbs: picked.iter().map(|&i| paths[i].0.clone()).collect(),
         pinned,
         recalled,
         pinned_tokens,
@@ -446,153 +871,168 @@ pub async fn recall(db: &SqlitePool, chat_id: &str, query: &str) -> AppResult<Re
     })
 }
 
-/// The per-turn note, or `None` when nothing was recalled.
+/// The per-turn note, or `None` when nothing was recalled. Facts at the top
+/// level first, then one group per topic under its breadcrumb, in the order
+/// the best of each was ranked.
 pub fn recall_note(r: &Recall) -> Option<String> {
     if r.recalled.is_empty() {
         return None;
     }
     let mut out = String::from(RECALL_HEADER);
-    for (m, _) in &r.recalled {
-        out.push('\n');
-        out.push_str(&line(m));
+    let mut groups: Vec<&str> = vec![""];
+    for c in &r.crumbs {
+        if !groups.contains(&c.as_str()) {
+            groups.push(c);
+        }
+    }
+    for g in groups {
+        if !g.is_empty() {
+            out.push_str(&format!("\n{g}:"));
+        }
+        for ((m, _), c) in r.recalled.iter().zip(&r.crumbs) {
+            if c == g {
+                out.push('\n');
+                out.push_str(&line(m));
+            }
+        }
     }
     Some(out)
 }
 
-/// The system-prompt block: pinned memories only, so it changes when the user
-/// pins or edits one and not with every message. `None` when none are pinned.
-pub async fn build_memory_block(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
-    let pinned: Vec<Memory> = applicable(db, chat_id).await?.into_iter().filter(|m| m.pinned).collect();
-    if pinned.is_empty() {
+/// The topic map: the app's and the project's top-level topics, by name, one
+/// line each. Only topics made before the chat started (`started`), so one
+/// the model makes mid-chat doesn't change that chat's system prompt — it
+/// joins the map from the next chat, and recall and `read_memory` see it at
+/// once. No counts either: they change with every fact saved.
+pub fn map_text(all: &[Memory], started: i64) -> Option<String> {
+    let line = |scope: &str, label: &str| {
+        let mut names: Vec<&str> = all
+            .iter()
+            .filter(|m| is_topic(m) && m.parent_id.is_none() && m.scope == scope && m.created_at < started)
+            .map(title)
+            .collect();
+        names.sort_by_key(|t| t.to_lowercase());
+        (!names.is_empty()).then(|| format!("{label}: {}", names.join(", ")))
+    };
+    let lines: Vec<String> = [line("global", "App"), line("project", "Project")].into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| format!("{MAP_HEADER}\n{}", lines.join("\n")))
+}
+
+/// The map this chat's system prompt carries, unless `memoryMap` is off.
+pub async fn topic_map(db: &SqlitePool, chat_id: &str, all: &[Memory]) -> AppResult<Option<String>> {
+    if app_setting(db, "memoryMap").await.and_then(|v| v.as_bool()) == Some(false) {
         return Ok(None);
     }
-    let mut out = String::from(PINNED_HEADER);
-    for m in &pinned {
-        out.push('\n');
-        out.push_str(&line(m));
+    let started: Option<i64> = sqlx::query_scalar("SELECT created_at FROM chats WHERE id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(map_text(all, started.unwrap_or(i64::MAX)))
+}
+
+/// The system-prompt block: pinned facts, then the topic map. Both change
+/// only on a pin, an edit or a new chat, not with every message. `None` when
+/// there is neither.
+pub async fn build_memory_block(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    let all = applicable(db, chat_id).await?;
+    let mut parts = Vec::new();
+    let pinned: Vec<&Memory> = all.iter().filter(|m| m.pinned && !is_topic(m)).collect();
+    if !pinned.is_empty() {
+        let mut out = String::from(PINNED_HEADER);
+        for m in pinned {
+            out.push('\n');
+            out.push_str(&line(m));
+        }
+        parts.push(out);
     }
-    Ok(Some(out))
+    parts.extend(topic_map(db, chat_id, &all).await?);
+    Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
 }
 
 // ─── Tools ───────────────────────────────────────────────────────────────────
 
+fn error(why: impl std::fmt::Display) -> AppResult<String> {
+    Ok(json!({ "error": why.to_string() }).to_string())
+}
+
 pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
-    let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if content.is_empty() {
-        return Ok(json!({ "error": "save_memory requires non-empty content" }).to_string());
-    }
+    let arg = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim);
+    let content = arg("content").unwrap_or("").to_string();
+    // A title can't hold the path separators.
+    let name = arg("title").filter(|t| !t.is_empty()).map(|t| t.replace(['/', '›'], "-"));
+    let topic = arg("topic");
     let user_stated = args.get("user_stated").and_then(Value::as_bool).unwrap_or(false);
     let now = chrono::Utc::now().timestamp_millis();
 
-    // An explicit rewrite, or the near-duplicate this would otherwise copy.
-    let (m, how) = match args.get("id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
-        Some(id) => match by_id(db, chat_id, id).await? {
-            Some(m) => (m, Overlap::Replaces),
-            None => return Ok(json!({ "error": format!("no memory with id {id}") }).to_string()),
+    // An explicit rewrite, rename or move.
+    if let Some(id) = arg("id").filter(|s| !s.is_empty()) {
+        return match by_id(db, chat_id, id).await? {
+            Some(m) => update(db, chat_id, m, &content, name.as_deref(), topic, user_stated, now, Overlap::Replaces).await,
+            None => error(format!("no memory with id {id}")),
+        };
+    }
+    let requested = arg("scope").unwrap_or("chat");
+    let (scope, scope_id, note) = resolve_scope(db, chat_id, requested).await;
+    let place = (scope.as_str(), scope_id.as_deref());
+    let rows = scope_rows(db, place.0, place.1).await?;
+
+    // A new topic, under `topic` — or the one of that name already there.
+    if let Some(name) = name {
+        let (parent, made) = match ensure_path(db, &rows, place, topic.unwrap_or(""), chat_id, now).await? {
+            Ok(x) => x,
+            Err(why) => return error(why),
+        };
+        if let Some(t) = child_topic(&rows, parent.as_deref(), &name) {
+            return update(db, chat_id, t.clone(), &content, None, None, user_stated, now, Overlap::Replaces).await;
+        }
+        let limit = topic_limit(db).await;
+        let topics = rows.iter().filter(|m| is_topic(m)).count() + made.len();
+        if topics as i64 >= limit {
+            return error(format!("this scope already has {topics} of its {limit} topics: reuse one (read_memory lists them)"));
+        }
+        let id = new_row(db, place, &content, Some(&name), parent.as_deref(), user_stated, chat_id, now).await?;
+        let rows = scope_rows(db, place.0, place.1).await?;
+        return Ok(json!({
+            "status": "ok",
+            "action": "added",
+            "id": id,
+            "short_id": short(&id),
+            "scope": scope,
+            "scope_id": scope_id,
+            "saved_to": saved_to(&scope),
+            "note": note,
+            "title": name,
+            "content": content,
+            "filed_under": crumb_at(&rows, parent.as_deref()),
+            "created_topics": made,
+        })
+        .to_string());
+    }
+
+    if content.is_empty() {
+        return error("save_memory requires non-empty content");
+    }
+    // The near-duplicate this would otherwise copy, anywhere in the scope.
+    let dup = rows.iter().filter(|m| !is_topic(m)).find_map(|m| match overlap(&content, &m.content) {
+        Overlap::None => None,
+        o => Some((m.clone(), o)),
+    });
+    if let Some((m, how)) = dup {
+        return update(db, chat_id, m, &content, None, topic, user_stated, now, how).await;
+    }
+    let (parent, made, others) = match topic {
+        Some(path) => match ensure_path(db, &rows, place, path, chat_id, now).await? {
+            Ok((p, made)) => (p, made, vec![]),
+            Err(why) => return error(why),
         },
         None => {
-            let requested = args.get("scope").and_then(|v| v.as_str()).unwrap_or("chat");
-            let (scope, scope_id, note) = resolve_scope(db, chat_id, requested).await;
-            let hidden = crate::chat_lock::hidden_chats_json(db).await?;
-            let siblings = sqlx::query_as::<_, Memory>(&format!(
-                "SELECT {MEMORY_COLS} FROM memories
-                 WHERE scope = ?1 AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2) AND {}
-                 ORDER BY updated_at DESC",
-                visible_sql(3)
-            ))
-            .bind(&scope)
-            .bind(&scope_id)
-            .bind(&hidden)
-            .fetch_all(db)
-            .await?;
-            let dup = siblings.into_iter().find_map(|m| match overlap(&content, &m.content) {
-                Overlap::None => None,
-                o => Some((m, o)),
-            });
-            match dup {
-                Some(d) => d,
-                None => return insert(db, chat_id, &scope, scope_id, &content, user_stated, now, note).await,
-            }
+            let (p, others) = auto_file(&rows, &content);
+            (p, vec![], others)
         }
     };
-    let source = if user_stated || is_user(&m) { "user" } else { "model" };
-    let changed = how == Overlap::Replaces && m.content.trim() != content;
-    let new_content = if changed { content.as_str() } else { m.content.as_str() };
-    // New wording learnt here is this chat's: it locks with it.
-    let origin = if changed { Some(chat_id) } else { m.origin_chat_id.as_deref() };
-    sqlx::query("UPDATE memories SET content = ?2, source = ?3, updated_at = ?4, origin_chat_id = ?5 WHERE id = ?1")
-        .bind(&m.id)
-        .bind(new_content)
-        .bind(source)
-        .bind(now)
-        .bind(origin)
-        .execute(db)
-        .await?;
-    Ok(json!({
-        "status": "ok",
-        "action": if changed { "updated" } else { "unchanged" },
-        "id": m.id,
-        "short_id": short(&m.id),
-        "scope": m.scope,
-        "scope_id": m.scope_id,
-        "saved_to": saved_to(&m.scope),
-        "content": new_content,
-        "previous": if changed { Value::String(m.content.clone()) } else { Value::Null },
-        "previous_source": m.source.as_deref().unwrap_or("model"),
-    })
-    .to_string())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn insert(
-    db: &SqlitePool,
-    chat_id: &str,
-    scope: &str,
-    scope_id: Option<String>,
-    content: &str,
-    user_stated: bool,
-    now: i64,
-    note: Option<&str>,
-) -> AppResult<String> {
-    let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
-        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, source, origin_chat_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
-    )
-    .bind(&id)
-    .bind(scope)
-    .bind(&scope_id)
-    .bind(content)
-    .bind(now)
-    .bind(if user_stated { "user" } else { "model" })
-    .bind(chat_id)
-    .execute(db)
-    .await?;
-
-    // The soft per-scope cap. Pinned and user-stated entries are the last to go.
-    // What it drops goes back in the result, so the chat's Undo can restore it.
-    // Only among what this turn may see: a locked chat's memories are neither
-    // counted nor dropped (nor returned) from outside it.
-    let trimmed = sqlx::query_as::<_, Memory>(&format!(
-        "DELETE FROM memories
-         WHERE scope = ?1
-           AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2)
-           AND {vis}
-           AND id NOT IN (
-             SELECT id FROM memories
-             WHERE scope = ?1 AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2) AND {vis}
-             ORDER BY pinned DESC, (source = 'user') DESC, updated_at DESC LIMIT ?3
-           )
-         RETURNING {MEMORY_COLS}",
-        vis = visible_sql(4)
-    ))
-    .bind(scope)
-    .bind(&scope_id)
-    .bind(scope_limit(db).await)
-    .bind(crate::chat_lock::hidden_chats_json(db).await?)
-    .fetch_all(db)
-    .await?;
-
+    let id = new_row(db, place, &content, None, parent.as_deref(), user_stated, chat_id, now).await?;
+    let trimmed = trim(db, place).await?;
+    let rows = scope_rows(db, place.0, place.1).await?;
     Ok(json!({
         "status": "ok",
         "action": "added",
@@ -600,50 +1040,281 @@ async fn insert(
         "short_id": short(&id),
         "scope": scope,
         "scope_id": scope_id,
-        "saved_to": saved_to(scope),
+        "saved_to": saved_to(&scope),
         "note": note,
         "content": content,
+        "filed_under": crumb_at(&rows, parent.as_deref()),
+        "other_topics": others,
+        "created_topics": made,
         "trimmed_oldest": trimmed.len(),
         "trimmed": trimmed,
     })
     .to_string())
 }
 
+/// Rewrite, rename and/or move a memory this turn can see. `how` says whether
+/// `content` replaces the saved wording or is already covered by it.
+#[allow(clippy::too_many_arguments)]
+async fn update(
+    db: &SqlitePool,
+    chat_id: &str,
+    m: Memory,
+    content: &str,
+    name: Option<&str>,
+    topic: Option<&str>,
+    user_stated: bool,
+    now: i64,
+    how: Overlap,
+) -> AppResult<String> {
+    if name.is_some() && !is_topic(&m) {
+        return error("only a topic has a title: save the fact under one with `topic`");
+    }
+    if content.is_empty() && name.is_none() && topic.is_none() {
+        return error("save_memory requires non-empty content");
+    }
+    let place = (m.scope.as_str(), m.scope_id.as_deref());
+    let mut parent = m.parent_id.clone();
+    let mut made = Vec::new();
+    if let Some(path) = topic {
+        let rows = scope_rows(db, place.0, place.1).await?;
+        (parent, made) = match ensure_path(db, &rows, place, path, chat_id, now).await? {
+            Ok(x) => x,
+            Err(why) => return error(why),
+        };
+        if let Some(p) = &parent {
+            if let Err(why) = parent_ok(db, place, &m.id, is_topic(&m), p).await? {
+                for id in &made {
+                    delete_node(db, id).await?;
+                }
+                return error(why);
+            }
+        }
+    }
+    let moved = parent != m.parent_id;
+    let changed = how == Overlap::Replaces && !content.is_empty() && m.content.trim() != content;
+    let renamed = name.is_some_and(|n| Some(n) != m.title.as_deref());
+    let source = if user_stated || is_user(&m) { "user" } else { "model" };
+    let new_content = if changed { content } else { m.content.as_str() };
+    // New wording learnt here is this chat's: it locks with it.
+    let origin = if changed || renamed { Some(chat_id) } else { m.origin_chat_id.as_deref() };
+    // `parent_id` is written only on a move: the one read here is lifted past
+    // what a locked chat hides, and writing it back would unfile it from there.
+    sqlx::query(
+        "UPDATE memories SET content = ?2, source = ?3, updated_at = ?4, origin_chat_id = ?5,
+           title = COALESCE(?6, title), parent_id = CASE WHEN ?7 THEN ?8 ELSE parent_id END
+         WHERE id = ?1",
+    )
+    .bind(&m.id)
+    .bind(new_content)
+    .bind(source)
+    .bind(now)
+    .bind(origin)
+    .bind(name)
+    .bind(moved)
+    .bind(&parent)
+    .execute(db)
+    .await?;
+    let rows = scope_rows(db, place.0, place.1).await?;
+    let action = if changed { "updated" } else if renamed { "renamed" } else if moved { "moved" } else { "unchanged" };
+    let mut out = json!({
+        "status": "ok",
+        "action": action,
+        "id": m.id,
+        "short_id": short(&m.id),
+        "scope": m.scope,
+        "scope_id": m.scope_id,
+        "saved_to": saved_to(&m.scope),
+        "content": new_content,
+        "title": name.or(m.title.as_deref()),
+        "previous": if changed { Value::String(m.content.clone()) } else { Value::Null },
+        "previous_source": m.source.as_deref().unwrap_or("model"),
+        "filed_under": crumb_at(&rows, parent.as_deref()),
+        "created_topics": made,
+    });
+    if renamed {
+        out["previous_title"] = json!(m.title);
+    }
+    if moved {
+        out["previous_parent_id"] = json!(m.parent_id);
+    }
+    Ok(out.to_string())
+}
+
+/// The soft per-scope cap, on facts only: topics are never trimmed. Pinned
+/// and user-stated facts are the last to go. A topic the model made that the
+/// trim leaves empty goes too. What it drops comes back (topics first, so
+/// they can be put back before what sat under them) for the chat's Undo.
+/// Only among what this turn may see: a locked chat's memories are neither
+/// counted nor dropped (nor returned) from outside it.
+async fn trim(db: &SqlitePool, (scope, scope_id): (&str, Option<&str>)) -> AppResult<Vec<Memory>> {
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+    let facts = sqlx::query_as::<_, Memory>(&format!(
+        "DELETE FROM memories
+         WHERE scope = ?1
+           AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2)
+           AND title IS NULL AND {vis}
+           AND id NOT IN (
+             SELECT id FROM memories
+             WHERE scope = ?1 AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2) AND title IS NULL AND {vis}
+             ORDER BY pinned DESC, (source = 'user') DESC, updated_at DESC LIMIT ?3
+           )
+         RETURNING {MEMORY_COLS}",
+        vis = visible_sql(4)
+    ))
+    .bind(scope)
+    .bind(scope_id)
+    .bind(scope_limit(db).await)
+    .bind(&hidden)
+    .fetch_all(db)
+    .await?;
+    if facts.iter().all(|m| m.parent_id.is_none()) {
+        return Ok(facts);
+    }
+    // Read before the empty topics go, so what is returned can be put back where it sat.
+    let parents = parents(db).await?;
+    let visible: HashSet<String> =
+        sqlx::query_scalar(&format!("SELECT id FROM memories WHERE {}", visible_sql(1)))
+            .bind(&hidden)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+    let left: HashSet<&str> = facts.iter().filter_map(|m| m.parent_id.as_deref()).collect();
+    let mut out = Vec::new();
+    for id in left {
+        out.extend(
+            sqlx::query_as::<_, Memory>(&format!(
+                "DELETE FROM memories
+                 WHERE id = ?1 AND title IS NOT NULL AND source = 'model' AND {}
+                   AND NOT EXISTS (SELECT 1 FROM memories c WHERE c.parent_id = ?1)
+                 RETURNING {MEMORY_COLS}",
+                visible_sql(2)
+            ))
+            .bind(id)
+            .bind(&hidden)
+            .fetch_optional(db)
+            .await?,
+        );
+    }
+    out.extend(facts);
+    lift(&mut out, &parents, &visible);
+    Ok(out)
+}
+
 pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     let scope = args.get("scope").and_then(|v| v.as_str()).map(|s| stored_scope(s).unwrap_or("chat"));
     let query = args.get("query").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
-    let mut all: Vec<Memory> =
+    let topic = args.get("topic").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    let all: Vec<Memory> =
         applicable(db, chat_id).await?.into_iter().filter(|m| scope.is_none_or(|s| m.scope == s)).collect();
+    let by = index(&all);
+    let fact = |m: &Memory| {
+        let c = crumb(&ancestors(&by, m));
+        let mut v = json!({ "id": short(&m.id), "scope": tool_scope(&m.scope), "content": m.content, "pinned": m.pinned });
+        if !c.is_empty() {
+            v["topic"] = json!(c);
+        }
+        v
+    };
     if !query.is_empty() {
-        all = search(all, query);
+        let entries: Vec<Value> = search(all.clone(), query).iter().map(fact).collect();
+        return Ok(json!({ "memories": entries, "count": entries.len() }).to_string());
     }
-    let entries: Vec<Value> = all
+
+    // Browse: a topic, or the top level of every scope.
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for m in all.iter().filter(|m| !is_topic(m)) {
+        for t in ancestors(&by, m) {
+            *counts.entry(t.id.as_str()).or_default() += 1;
+        }
+    }
+    let kids = |id: Option<&str>| -> Vec<&Memory> { all.iter().filter(|m| m.parent_id.as_deref() == id).collect() };
+    // A summary is stale once something under it changed after it was written.
+    let stale = |t: &Memory| kids(Some(&t.id)).iter().any(|c| c.updated_at > t.updated_at);
+    let topic_entry = |t: &Memory| {
+        json!({
+            "id": short(&t.id),
+            "scope": tool_scope(&t.scope),
+            "title": title(t),
+            "summary": t.content,
+            "facts": counts.get(t.id.as_str()).copied().unwrap_or(0),
+            "stale": stale(t),
+        })
+    };
+    let listing = |id: Option<&str>| {
+        let topics: Vec<Value> = kids(id).into_iter().filter(|m| is_topic(m)).map(topic_entry).collect();
+        let facts: Vec<Value> = kids(id).into_iter().filter(|m| !is_topic(m)).map(fact).collect();
+        (topics, facts)
+    };
+    if !topic.is_empty() {
+        let found = find_path(&all, topic).or_else(|| {
+            let id = topic.trim_matches(|c| c == '[' || c == ']');
+            let mut hits = all.iter().filter(|m| is_topic(m) && id.len() >= 4 && m.id.starts_with(id));
+            match (hits.next(), hits.next()) {
+                (Some(t), None) => Some(t),
+                _ => None,
+            }
+        });
+        let Some(t) = found else {
+            return error(format!("no topic {topic} (read_memory with no arguments lists them)"));
+        };
+        let (topics, facts) = listing(Some(&t.id));
+        return Ok(json!({
+            "topic": crumb_at(&all, Some(&t.id)),
+            "id": short(&t.id),
+            "scope": tool_scope(&t.scope),
+            "summary": t.content,
+            "stale": stale(t),
+            "topics": topics,
+            "memories": facts,
+            "count": facts.len(),
+        })
+        .to_string());
+    }
+    let (topics, facts) = listing(None);
+    let mut out = json!({ "topics": topics, "memories": facts, "count": facts.len() });
+    let loose: Vec<String> = ["global", "project", "chat"]
         .iter()
-        .map(|m| json!({ "id": short(&m.id), "scope": tool_scope(&m.scope), "content": m.content, "pinned": m.pinned }))
+        .filter_map(|s| {
+            let n = kids(None).iter().filter(|m| !is_topic(m) && m.scope == *s).count();
+            (n >= 10).then(|| format!("{n} in {}", tool_scope(s)))
+        })
         .collect();
-    Ok(json!({ "memories": entries, "count": entries.len() }).to_string())
+    if !loose.is_empty() {
+        out["hint"] = json!(format!(
+            "Facts sit at the top level ({}): file them under topics with save_memory {{id, topic}}.",
+            loose.join(", ")
+        ));
+    }
+    Ok(out.to_string())
 }
 
-/// Memories sharing a word with `query`, best first. Unlike recall, pins and
-/// the budget don't apply: a pinned memory that matches is still an answer.
-pub fn search(mut all: Vec<Memory>, query: &str) -> Vec<Memory> {
-    let q = word_set(query);
-    all.retain(|m| !word_set(&m.content).is_disjoint(&q));
+/// Facts sharing a word with `query` (their own, or their topic path's), best
+/// first. Unlike recall, pins and the budget don't apply: a pinned memory that
+/// matches is still an answer.
+pub fn search(all: Vec<Memory>, query: &str) -> Vec<Memory> {
     let unpinned: Vec<Memory> = all.iter().cloned().map(|m| Memory { pinned: false, ..m }).collect();
-    let (picked, _) = rank(&unpinned, query, i64::MAX);
+    let (picked, _) = rank_with(&unpinned, query, i64::MAX, false);
     picked.into_iter().map(|i| all[i].clone()).collect()
 }
 
 pub async fn delete(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
     if id.is_empty() {
-        return Ok(json!({ "error": "delete_memory requires an id" }).to_string());
+        return error("delete_memory requires an id");
     }
     let Some(m) = by_id(db, chat_id, id).await? else {
-        return Ok(json!({ "error": format!("no memory with id {id}") }).to_string());
+        return error(format!("no memory with id {id}"));
     };
-    sqlx::query("DELETE FROM memories WHERE id = ?1").bind(&m.id).execute(db).await?;
-    Ok(json!({ "status": "ok", "deleted": 1, "content": m.content }).to_string())
+    let seen: HashSet<String> = applicable(db, chat_id).await?.into_iter().map(|m| m.id).collect();
+    let lifted: Vec<String> =
+        delete_node(db, &m.id).await?.into_iter().filter(|k| seen.contains(k)).map(|k| short(&k).to_string()).collect();
+    let mut out = json!({ "status": "ok", "deleted": 1, "content": m.content });
+    if is_topic(&m) {
+        out["title"] = json!(m.title);
+        out["moved_up"] = json!(lifted);
+    }
+    Ok(out.to_string())
 }
 
 #[cfg(test)]
@@ -662,6 +1333,8 @@ mod tests {
             pinned: false,
             source: None,
             origin_chat_id: None,
+            parent_id: None,
+            title: None,
         }
     }
 
@@ -909,5 +1582,188 @@ mod tests {
         let block = build_memory_block(&db, "b").await.unwrap().unwrap();
         assert!(block.contains("Always answer briefly") && !block.contains("Release step"));
         assert!(recall_note(&r).unwrap().contains("Release step"));
+    }
+
+    async fn rows(db: &SqlitePool, chat: &str) -> Vec<Memory> {
+        applicable(db, chat).await.unwrap()
+    }
+
+    fn named<'a>(rows: &'a [Memory], title: &str) -> &'a Memory {
+        rows.iter().find(|m| m.title.as_deref() == Some(title)).unwrap_or_else(|| panic!("no topic {title}"))
+    }
+
+    #[tokio::test]
+    async fn a_topic_path_is_made_once_and_reused() {
+        let db = pool().await;
+        let r = save_json(&db, "a", json!({"content": "Notarise with the team key", "scope": "project", "topic": "Release process/Signing"})).await;
+        assert_eq!(r["filed_under"], "Release process › Signing");
+        assert_eq!(r["created_topics"].as_array().unwrap().len(), 2);
+        // The breadcrumb it was shown, in another case, finds the same topics.
+        let again = save_json(&db, "b", json!({"content": "Sign the Windows build with the EV cert", "scope": "project", "topic": "release process › signing"})).await;
+        assert_eq!(again["created_topics"].as_array().unwrap().len(), 0);
+        let all = rows(&db, "a").await;
+        let signing = named(&all, "Signing");
+        assert_eq!(signing.parent_id.as_deref(), Some(named(&all, "Release process").id.as_str()));
+        assert_eq!(all.iter().filter(|m| m.parent_id.as_deref() == Some(signing.id.as_str())).count(), 2);
+
+        let deep = save_json(&db, "a", json!({"content": "x y z", "scope": "project", "topic": "A/B/C/D"})).await;
+        assert!(deep["error"].as_str().unwrap().contains("deep"), "{deep}");
+        // A topic can't go under one of its own.
+        let release = named(&all, "Release process").id.clone();
+        let cyc = save_json(&db, "a", json!({"id": release, "topic": "Release process/Signing"})).await;
+        assert!(cyc["error"].is_string(), "{cyc}");
+        // Renaming and moving.
+        let ren = save_json(&db, "a", json!({"id": signing.id, "title": "Code signing"})).await;
+        assert_eq!((ren["action"].as_str(), ren["previous_title"].as_str()), (Some("renamed"), Some("Signing")));
+        let fact = all.iter().find(|m| m.content.contains("EV cert")).unwrap();
+        let mv = save_json(&db, "a", json!({"id": fact.id, "topic": ""})).await;
+        assert_eq!((mv["action"].as_str(), mv["filed_under"].as_str()), (Some("moved"), Some("")));
+        assert_eq!(mv["previous_parent_id"], json!(signing.id));
+        // A title on a fact is refused.
+        assert!(save_json(&db, "a", json!({"id": fact.id, "title": "Nope"})).await["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn the_topic_cap_holds() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"memoryTopicLimit\":2}')")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(save_json(&db, "a", json!({"title": "One", "content": "", "scope": "app"})).await["action"], "added");
+        let over = save_json(&db, "a", json!({"content": "A fact", "scope": "app", "topic": "Two/Three"})).await;
+        assert!(over["error"].as_str().unwrap().contains("reuse"), "{over}");
+        assert_eq!(rows(&db, "a").await.len(), 1, "nothing half-made");
+        // Saving a topic that exists finds it instead of counting against the cap.
+        let same = save_json(&db, "a", json!({"title": "one", "content": "The first topic", "scope": "app"})).await;
+        assert_eq!(same["action"], "updated");
+    }
+
+    #[tokio::test]
+    async fn a_fact_without_a_topic_is_filed_by_its_words() {
+        let db = pool().await;
+        save_json(&db, "a", json!({"title": "Release process", "content": "How builds are shipped", "scope": "app"})).await;
+        save_json(&db, "a", json!({"title": "Coding style", "content": "", "scope": "app"})).await;
+        let r = save_json(&db, "a", json!({"content": "Release notes go in CHANGELOG.md", "scope": "app"})).await;
+        assert_eq!(r["filed_under"], "Release process");
+        let loose = save_json(&db, "a", json!({"content": "The office cat is called Biscuit", "scope": "app"})).await;
+        assert_eq!(loose["filed_under"], "", "no clear match: the top level");
+        // One summary word in common is not enough.
+        let weak = save_json(&db, "a", json!({"content": "Builds of the docs site are slow", "scope": "app"})).await;
+        assert_eq!(weak["filed_under"], "");
+        assert_eq!(weak["other_topics"], json!(["Release process"]), "but it is offered");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_topic_lifts_what_was_under_it() {
+        let db = pool().await;
+        let f = save_json(&db, "a", json!({"content": "Notarise with the team key", "scope": "app", "topic": "Release/Signing"})).await;
+        let all = rows(&db, "a").await;
+        let (release, signing) = (named(&all, "Release").id.clone(), named(&all, "Signing").id.clone());
+        let d: Value = serde_json::from_str(&delete(&json!({"id": signing}), &db, "a").await.unwrap()).unwrap();
+        assert_eq!(d["moved_up"], json!([f["short_id"]]));
+        let fact = rows(&db, "a").await.into_iter().find(|m| m.id == f["id"]).unwrap();
+        assert_eq!(fact.parent_id.as_deref(), Some(release.as_str()));
+        delete_node(&db, &release).await.unwrap();
+        let left = rows(&db, "a").await;
+        assert_eq!(left.len(), 1, "the fact outlives both topics");
+        assert_eq!(left[0].parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_locked_chats_topic_hides_and_its_visible_contents_show_one_level_up() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, project_id, lock_kind, created_at, updated_at) VALUES ('tree-locked', 'L', 'p1', 'chat', 1, 1)")
+            .execute(&db)
+            .await
+            .unwrap();
+        save_json(&db, "a", json!({"title": "Work", "content": "", "scope": "project"})).await;
+        let secret = save_json(&db, "tree-locked", json!({"title": "Bluebird launch", "content": "", "scope": "project", "topic": "Work"})).await;
+        save_json(&db, "tree-locked", json!({"title": "Hidden top", "content": "", "scope": "app"})).await;
+        // A fact remembered outside the locked chat, filed under its topic.
+        let fact = save_json(&db, "a", json!({"content": "The demo runs on Thursday", "scope": "project"})).await;
+        sqlx::query("UPDATE memories SET parent_id = ?1 WHERE id = ?2")
+            .bind(secret["id"].as_str().unwrap())
+            .bind(fact["id"].as_str().unwrap())
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE chats SET created_at = ?1 WHERE id = 'b'").bind(i64::MAX / 2).execute(&db).await.unwrap();
+
+        let b = rows(&db, "b").await;
+        assert!(!b.iter().any(|m| m.title.as_deref().is_some_and(|t| t.contains("Bluebird") || t.contains("Hidden"))), "{b:?}");
+        let shown = b.iter().find(|m| m.id == fact["id"]).unwrap();
+        assert_eq!(shown.parent_id.as_deref(), Some(named(&b, "Work").id.as_str()), "under the nearest topic it may see");
+        let map = map_text(&b, i64::MAX).unwrap();
+        assert!(map.contains("Work") && !map.contains("Hidden") && !map.contains("Bluebird"), "{map}");
+        let r = recall(&db, "b", "when is the demo").await.unwrap();
+        assert_eq!(r.crumbs, vec!["Work".to_string()]);
+        let read: Value = serde_json::from_str(&super::read(&json!({"topic": "Work"}), &db, "b").await.unwrap()).unwrap();
+        assert_eq!(read["memories"][0]["content"], "The demo runs on Thursday");
+        assert_eq!(read["topics"], json!([]));
+        // Nor can a turn outside file anything under it.
+        let id = secret["id"].as_str().unwrap();
+        assert!(parent_ok(&db, ("project", Some("p1")), "new", false, id).await.unwrap().is_err());
+
+        crate::chat_lock::tests_support::open_session("tree-locked");
+        let open = rows(&db, "b").await;
+        assert_eq!(open.iter().find(|m| m.id == fact["id"]).unwrap().parent_id.as_deref(), Some(id), "back where it was filed");
+    }
+
+    #[tokio::test]
+    async fn the_map_lists_only_topics_older_than_the_chat() {
+        let db = pool().await;
+        save_json(&db, "a", json!({"title": "Release process", "content": "", "scope": "app"})).await;
+        save_json(&db, "a", json!({"title": "Build", "content": "", "scope": "project"})).await;
+        save_json(&db, "a", json!({"title": "Signing", "content": "", "scope": "app", "topic": "Release process"})).await;
+        save_json(&db, "a", json!({"title": "This chat", "content": "", "scope": "chat"})).await;
+        // Chat a began before any of them: its system prompt stays as it was.
+        assert!(topic_map(&db, "a", &rows(&db, "a").await).await.unwrap().is_none());
+        assert!(build_memory_block(&db, "a").await.unwrap().is_none());
+        sqlx::query("UPDATE chats SET created_at = ?1 WHERE id = 'b'").bind(i64::MAX / 2).execute(&db).await.unwrap();
+        let map = topic_map(&db, "b", &rows(&db, "b").await).await.unwrap().unwrap();
+        assert_eq!(map, format!("{MAP_HEADER}\nApp: Release process\nProject: Build"), "top level only, no chat topics");
+        assert!(build_memory_block(&db, "b").await.unwrap().unwrap().contains("Project: Build"));
+        sqlx::query("UPDATE settings SET value = '{\"memoryMap\":false}' WHERE key = 'app_settings'").execute(&db).await.unwrap();
+        sqlx::query("INSERT OR IGNORE INTO settings (key, value) VALUES ('app_settings', '{\"memoryMap\":false}')").execute(&db).await.unwrap();
+        assert!(topic_map(&db, "b", &rows(&db, "b").await).await.unwrap().is_none(), "memoryMap off");
+    }
+
+    #[tokio::test]
+    async fn recall_finds_a_fact_by_its_topic_and_groups_it_under_the_breadcrumb() {
+        let db = pool().await;
+        save_json(&db, "a", json!({"content": "Use the team API key, not the personal one", "scope": "project", "topic": "Release process/Signing"})).await;
+        save_json(&db, "a", json!({"content": "Signing happens on the Mac mini", "scope": "project"})).await;
+        save_json(&db, "a", json!({"content": "The office plant needs water", "scope": "project"})).await;
+        let r = recall(&db, "b", "how does signing work?").await.unwrap();
+        let got: Vec<&str> = r.recalled.iter().map(|(m, _)| m.content.as_str()).collect();
+        assert!(got.contains(&"Use the team API key, not the personal one"), "no shared word, but its path matches: {got:?}");
+        assert!(!got.iter().any(|c| c.contains("plant")));
+        let note = recall_note(&r).unwrap();
+        assert!(note.contains("\nRelease process › Signing:\n- ["), "{note}");
+        // The group header is paid for: what fits without it doesn't with it.
+        let all = rows(&db, "b").await;
+        let i = all.iter().position(|m| m.content.starts_with("Use the team")).unwrap();
+        let bare = estimate_tokens(RECALL_HEADER.chars().count() as i64) + line_tokens(&all[i]);
+        let only: Vec<Memory> = all.iter().filter(|m| m.title.is_some() || m.id == all[i].id).cloned().collect();
+        assert_eq!(rank(&only, "signing", bare).0.len(), 0, "the breadcrumb header counts against the budget");
+        assert_eq!(rank(&only, "signing", bare + crumb_tokens("Release process › Signing")).0.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_trim_that_empties_a_model_topic_takes_it_and_returns_it_first() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"memoryScopeLimit\":1}')")
+            .execute(&db)
+            .await
+            .unwrap();
+        save_json(&db, "a", json!({"content": "The user drinks green tea", "scope": "app", "topic": "Drinks"})).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let r = save_json(&db, "a", json!({"content": "The office cat is called Biscuit", "scope": "app", "topic": ""})).await;
+        let trimmed = r["trimmed"].as_array().unwrap();
+        assert_eq!(trimmed.len(), 2, "{r}");
+        assert_eq!(trimmed[0]["title"], "Drinks");
+        assert_eq!(trimmed[1]["parentId"], trimmed[0]["id"], "so Undo puts it back under it");
+        assert_eq!(rows(&db, "a").await.len(), 1);
     }
 }
