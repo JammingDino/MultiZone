@@ -113,8 +113,14 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         return Some("writing a file is what the `write` and `edit` tools are for — they keep the user's edit rules");
     }
     let last = p.rsplit('/').next().unwrap_or("");
+    // Firing a schedule runs its turn now; Teach next sends one (its `send` is in the body, unseen here).
+    let fires_schedule = last == "run" && p.starts_with("/api/schedules/");
     match last {
-        "messages" | "regenerate" | "regenerate-participant" | "queue" => Some(
+        _ if fires_schedule => Some(
+            "running a turn from inside a turn is what the `subchat` tool is for — \
+             it runs under the user's supervision and streams where they can see it",
+        ),
+        "messages" | "regenerate" | "regenerate-participant" | "queue" | "study-teach" => Some(
             "running a turn from inside a turn is what the `subchat` tool is for — \
              it runs under the user's supervision and streams where they can see it",
         ),
@@ -234,6 +240,9 @@ mod tests {
         assert!(refusal("POST", "/api/chats/abc/unlock").is_some());
         assert!(refusal("POST", "/api/chats/abc/remove-lock?x=1").is_some());
         assert!(refusal("POST", "/api/settings/app-password").is_some());
+        // A scheduled run or a Teach next step is a turn too.
+        assert!(refusal("POST", "/api/schedules/s1/run").is_some());
+        assert!(refusal("POST", "/api/chats/abc/study-teach").is_some());
         // Locking itself is allowed.
         assert!(refusal("POST", "/api/chats/abc/lock").is_none());
         // Everything else is the API's business, not this file's.
