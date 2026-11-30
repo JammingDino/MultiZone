@@ -1140,6 +1140,8 @@ export interface AppSettings {
    * Deep research (0.22.x): the budget `/research` gives one agent — searches,
    * page reads — and how much of each page reaches the model.
    */
+  /** "auto": the agent sets its own budget under a ceiling of 20 searches / 15 pages; "fixed": the two numbers below. */
+  researchBudget: "auto" | "fixed";
   researchSearches: number;
   researchFetches: number;
   researchExcerptChars: number;
@@ -1698,6 +1700,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   changedFilesShow: "dropdown",
   quickAssistant: true,
   quickShortcut: "CmdOrCtrl+Shift+Space",
+  researchBudget: "auto",
   researchSearches: 8,
   researchFetches: 6,
   researchExcerptChars: 1500,

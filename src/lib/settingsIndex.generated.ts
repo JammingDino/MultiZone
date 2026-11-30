@@ -208,6 +208,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Deep research",
     "description": "Type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice.",
     "keywords": [
+      "Agent decides",
+      "It sets a budget to fit the question, up to 20 searches and 15 pages",
+      "Fixed",
+      "The same budget for every question",
       "Searches",
       "Pages read",
       "Characters kept per page"

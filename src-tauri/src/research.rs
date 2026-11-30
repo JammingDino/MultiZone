@@ -38,6 +38,10 @@ use sqlx::SqlitePool;
 pub const DEFAULT_SEARCHES: i64 = 8;
 pub const DEFAULT_FETCHES: i64 = 6;
 pub const DEFAULT_EXCERPT_CHARS: usize = 1500;
+/// The ceiling when the agent sets its own budget (`researchBudget: "auto"`,
+/// the default): it may ask for less, never more.
+pub const AUTO_SEARCHES: i64 = 20;
+pub const AUTO_FETCHES: i64 = 15;
 /// A budget past this is not "a small budget" any more, and a typo of 500
 /// should not become 500 requests.
 pub const MAX_BUDGET: i64 = 50;
@@ -78,10 +82,12 @@ pub struct ResearchRun {
     pub answer_message_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The agent sets its own budget, under the ceiling it started with.
+    pub auto_budget: bool,
 }
 
 const COLS: &str = "id, chat_id, turn_id, question, status, max_searches, max_fetches, searches, fetches, \
-                    queries, sources, sub_questions, notes, stop_reason, answer_message_id, created_at, updated_at";
+                    queries, sources, sub_questions, notes, stop_reason, answer_message_id, created_at, updated_at, auto_budget";
 
 // ── Budget accounting ─────────────────────────────────────────────────────────
 
@@ -153,6 +159,12 @@ async fn app_settings(db: &SqlitePool) -> Value {
         .ok()
         .flatten();
     raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+}
+
+/// Whether the agent sets its own budget: `researchBudget` is "auto" (the
+/// default) or "fixed".
+pub fn auto_from(settings: &Value) -> bool {
+    settings.get("researchBudget").and_then(Value::as_str) != Some("fixed")
 }
 
 /// `researchSearches`, `researchFetches`, `researchExcerptChars`, with defaults.
@@ -235,7 +247,13 @@ pub async fn start(
         }
         close_interrupted(db, chat_id, "").await;
     }
-    let (ds, df, _) = defaults_from(&app_settings(db).await);
+    let settings = app_settings(db).await;
+    // A caller naming its own budget gets exactly that; otherwise the setting.
+    let auto = max_searches.is_none() && max_fetches.is_none() && auto_from(&settings);
+    let (ds, df) = match defaults_from(&settings) {
+        _ if auto => (AUTO_SEARCHES, AUTO_FETCHES),
+        (s, f, _) => (s, f),
+    };
     let budget = |v: Option<i64>, d: i64, what: &str| -> AppResult<i64> {
         match v {
             None => Ok(d),
@@ -253,8 +271,8 @@ pub async fn start(
         .await?;
     let id = new_id();
     sqlx::query(
-        "INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        "INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, created_at, updated_at, auto_budget)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
     )
     .bind(&id)
     .bind(chat_id)
@@ -262,6 +280,7 @@ pub async fn start(
     .bind(ms)
     .bind(mf)
     .bind(now)
+    .bind(auto)
     .execute(db)
     .await?;
     get(db, &id).await
@@ -375,7 +394,12 @@ fn note_definition() -> Tool {
                 "properties": {
                     "sub_questions": { "type": "array", "items": { "type": "string" }, "description": "Replaces the plan." },
                     "note": { "type": "string", "description": "One finding, in your own words." },
-                    "sources": { "type": "array", "items": { "type": "integer" }, "description": "The page numbers the note rests on." }
+                    "sources": { "type": "array", "items": { "type": "integer" }, "description": "The page numbers the note rests on." },
+                    "budget": {
+                        "type": "object",
+                        "properties": { "searches": { "type": "integer" }, "pages": { "type": "integer" } },
+                        "description": "What this question needs, when the brief asks you to set it. Can only lower the budget."
+                    }
                 }
             }),
         },
@@ -384,6 +408,24 @@ fn note_definition() -> Tool {
 
 /// The instructions a research turn starts with.
 pub fn brief(run: &ResearchRun) -> String {
+    if run.auto_budget {
+        return format!(
+            "This is a research run on the question in the user's message. You set its budget: at most \
+             {s} searches and {f} page reads, and spend only what the question needs.\n\nWork like this:\n\
+             1. Call research_note with the sub_questions the answer depends on and your `budget` \
+             ({{\"searches\": n, \"pages\": n}}). Size it to the question: one fact needs one or two \
+             searches and a page or two; comparing options or surveying a field needs more. You can't raise it later.\n\
+             2. For each sub-question, smart_search, then smart_fetch the one or two most promising pages. \
+             A page already read is never read again. Search snippets are leads, not sources: read a page \
+             before you rely on it.\n\
+             3. After each page, research_note what it establishes, with its page number.\n\
+             4. Stop as soon as your notes answer the question, or when the budget runs out, and write \
+             the answer. Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
+             list of the pages you read is added under your answer for you, so do not write one.",
+            s = run.max_searches,
+            f = run.max_fetches,
+        );
+    }
     format!(
         "This is a research run on the question in the user's message, on a fixed budget: {s} \
          searches and {f} page reads.\n\nWork like this:\n\
@@ -541,6 +583,13 @@ async fn note(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<Str
     if let Some(list) = args.get("sub_questions").and_then(Value::as_array) {
         subs = list.iter().filter(|q| q.as_str().is_some_and(|s| !s.trim().is_empty())).cloned().collect();
     }
+    // The agent's own budget: only ever lower, and never below what is spent.
+    let (mut max_s, mut max_f) = (run.max_searches, run.max_fetches);
+    if let Some(b) = args.get("budget") {
+        let lower = |want: Option<i64>, max: i64, spent: i64| want.map_or(max, |n| n.max(spent).max(1).min(max));
+        max_s = lower(b.get("searches").and_then(Value::as_i64), max_s, run.searches);
+        max_f = lower(b.get("pages").and_then(Value::as_i64), max_f, run.fetches);
+    }
     if let Some(text) = args.get("note").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
         let read = ResearchRun::list(&run.sources).len() as i64;
         let cited: Vec<i64> = args
@@ -550,14 +599,19 @@ async fn note(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<Str
             .unwrap_or_default();
         notes.push(json!({ "text": text.trim(), "sources": cited }));
     }
-    sqlx::query("UPDATE research_runs SET sub_questions = ?2, notes = ?3, updated_at = ?4 WHERE id = ?1")
-        .bind(&run.id)
-        .bind(Value::Array(subs.clone()).to_string())
-        .bind(Value::Array(notes.clone()).to_string())
-        .bind(now_ts())
-        .execute(db)
-        .await?;
-    Ok(json!({ "ok": true, "sub_questions": subs.len(), "notes": notes.len(), "budget": run.budget().line() }).to_string())
+    sqlx::query(
+        "UPDATE research_runs SET sub_questions = ?2, notes = ?3, updated_at = ?4, max_searches = ?5, max_fetches = ?6 WHERE id = ?1",
+    )
+    .bind(&run.id)
+    .bind(Value::Array(subs.clone()).to_string())
+    .bind(Value::Array(notes.clone()).to_string())
+    .bind(now_ts())
+    .bind(max_s)
+    .bind(max_f)
+    .execute(db)
+    .await?;
+    let budget = Budget { max_searches: max_s, max_fetches: max_f, ..run.budget() };
+    Ok(json!({ "ok": true, "sub_questions": subs.len(), "notes": notes.len(), "budget": budget.line() }).to_string())
 }
 
 /// After a step: when the budget is spent, the note that turns the next step
@@ -739,6 +793,30 @@ mod tests {
         ]);
         assert_eq!(list, "\n\n**Sources**\n\n- [1] [A draft](https://a.example/x)\n- [2] [B](https://b.example/)");
         assert_eq!(same_page("https://b.example/#top"), same_page("https://b.example"));
+    }
+
+    #[tokio::test]
+    async fn by_default_the_agent_sets_its_own_budget_under_the_ceiling() {
+        let db = pool().await;
+        let run = start(&db, "c1", "How tall is Everest?", None, None, false).await.unwrap();
+        assert!(run.auto_budget);
+        assert_eq!((run.max_searches, run.max_fetches), (AUTO_SEARCHES, AUTO_FETCHES));
+        assert!(brief(&run).contains("You set its budget"));
+        begin(&db, "c1", "t1").await.unwrap();
+        let (_, r) = handle(&db, "c1", "research_note", &json!({ "sub_questions": ["height"], "budget": { "searches": 2, "pages": 1 } })).await.unwrap();
+        assert_eq!((r.max_searches, r.max_fetches), (2, 1));
+        // Asking for more later doesn't raise it; zero or less is one.
+        let (out, r) = handle(&db, "c1", "research_note", &json!({ "budget": { "searches": 40, "pages": -3 } })).await.unwrap();
+        assert_eq!((r.max_searches, r.max_fetches), (2, 1));
+        assert!(out.contains("searches 0/2 · pages 0/1"), "{out}");
+
+        // A caller naming a budget, or the fixed setting, gets the old fixed run.
+        let named = start(&db, "c1", "q", Some(3), None, false).await.unwrap();
+        assert!(!named.auto_budget);
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"researchBudget\":\"fixed\"}')").execute(&db).await.unwrap();
+        let fixed = start(&db, "c1", "q", None, None, false).await.unwrap();
+        assert_eq!((fixed.auto_budget, fixed.max_searches, fixed.max_fetches), (false, DEFAULT_SEARCHES, DEFAULT_FETCHES));
+        assert!(!brief(&fixed).contains("You set its budget"));
     }
 
     #[tokio::test]

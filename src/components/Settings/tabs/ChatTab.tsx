@@ -53,7 +53,19 @@ export function ChatTab() {
           Type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs
           out, then answers with numbered sources. A page is never read twice.
         </p>
+        <div className="mb-3">
+          <OptionCards
+            value={appSettings.researchBudget === "fixed" ? "fixed" : "auto"}
+            onChange={(researchBudget) => setAppSettings({ researchBudget })}
+            options={[
+              ["auto", "Agent decides", "It sets a budget to fit the question, up to 20 searches and 15 pages"],
+              ["fixed", "Fixed", "The same budget for every question"],
+            ]}
+          />
+        </div>
         <div className="flex flex-wrap items-start gap-6">
+          {appSettings.researchBudget === "fixed" && (
+            <>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-[var(--color-text-muted)]">Searches</span>
             <NumberField value={appSettings.researchSearches} min={1} max={50} onCommit={(v) => setAppSettings({ researchSearches: v })} />
@@ -62,6 +74,8 @@ export function ChatTab() {
             <span className="text-xs text-[var(--color-text-muted)]">Pages read</span>
             <NumberField value={appSettings.researchFetches} min={1} max={50} onCommit={(v) => setAppSettings({ researchFetches: v })} />
           </label>
+            </>
+          )}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-[var(--color-text-muted)]">Characters kept per page</span>
             <NumberField value={appSettings.researchExcerptChars} min={300} max={8000} onCommit={(v) => setAppSettings({ researchExcerptChars: v })} />
