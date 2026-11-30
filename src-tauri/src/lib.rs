@@ -311,6 +311,9 @@ pub fn run() {
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
+                // Encrypts locked chats nobody has open (0.21), first of all
+                // any a crash left decrypted.
+                chat_lock::start_sealer(handle.clone());
                 // A SIGTERM (logout, `kill`, a service manager) ends the process
                 // without Tauri's Exit event, leaving terminals running; quit the
                 // normal way instead so they are stopped.
@@ -667,6 +670,10 @@ pub fn run() {
             // no window left to stop it from.
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(tools::terminal::shutdown_all());
+                // A chat left unlocked must not stay decrypted on disk after quitting.
+                if let Some(st) = _app.try_state::<AppState>() {
+                    tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
+                }
                 local_stt::shutdown();
             }
         });

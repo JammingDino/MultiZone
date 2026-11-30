@@ -76,6 +76,12 @@ sha2 = "0.10"
 # Chat-lock password hashing (0.20): PBKDF2 is a loop over HMAC-SHA256, written
 # out in `chat_lock` over this and `sha2`. Already in the tree via sqlx.
 hmac = "0.12"
+# Chat-lock encryption (0.21): a locked chat's messages, title and files are
+# sealed to an X25519 key whose secret only a password unwraps, so locking needs
+# no password and unlocking needs it (see `chat_lock`). HKDF is already in the tree.
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
 
 uuid = { version = "1.11", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
