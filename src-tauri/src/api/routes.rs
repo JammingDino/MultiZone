@@ -302,6 +302,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, and custom CSS. Validated, and says what is wrong with a patch it rejects"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
     r("POST", "/api/mirror/import", "Import a markdown chat file as a new chat"),
+    r("GET", "/api/mirror/old", "Count the app's copies left in a folder the mirror used to write to (?dir=)"),
+    r("DELETE", "/api/mirror/old", "Delete the app's copies from a folder the mirror used to write to (?dir=)"),
 ];
 
 /// How the API covers one Tauri command.
@@ -894,7 +896,7 @@ pub async fn delete_chat(
 ) -> ApiResult<StatusCode> {
     // A locked chat needs its password: `{"password": "…"}` in the body.
     let password = body.as_ref().and_then(|b| b.get("password")).and_then(Value::as_str).map(String::from);
-    commands::chats::delete_chat(app_state(&st), id, password).await?;
+    commands::chats::delete_chat(st.app.clone(), app_state(&st), id, password).await?;
     Ok(NO_CONTENT)
 }
 
