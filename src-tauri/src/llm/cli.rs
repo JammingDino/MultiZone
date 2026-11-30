@@ -1411,6 +1411,32 @@ mod tests {
         assert_eq!(notes_plan(sent, &req(edited)), None);
     }
 
+    /// A steer is stored as typed (text plus hidden parts) but reached the
+    /// model as a note; marked in its stored shape, the next turn's history,
+    /// where it sits mid-turn, still follows on.
+    #[test]
+    fn a_stored_steer_marked_as_a_note_does_not_break_the_next_turn() {
+        let req = |m: Vec<ChatMessage>| ChatRequest {
+            model: "m".into(), messages: m, temperature: None, max_tokens: None, top_p: None, tools: None,
+            tool_choice: None, reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(),
+            thinking_ask: None, stream_options: None, stream: true,
+        };
+        let stored = vec![ContentPart::Text { text: "use b".into() }, ContentPart::HiddenText { text: "[file b]".into() }];
+        mark_note(&ChatMessage { content: Some(MessageContent::Parts(stored)), ..msg("user", "") });
+        mark_note(&msg("user", "sent while working: use b")); // the note it was delivered as
+        let mut result = msg("tool", "A");
+        result.tool_call_id = Some("t1".into());
+        let mut called = msg("assistant", "");
+        called.tool_calls = Some(vec![ToolCall { id: "t1".into(), call_type: "function".into(),
+            function: FunctionCall { name: "read".into(), arguments: "{}".into() } }]);
+        let answered = vec![msg("system", "s"), msg("user", "read a"), called.clone(), result.clone(), msg("user", "sent while working: use b"), msg("assistant", "done")];
+        let users = user_hashes(&answered);
+        // History unhides the hidden part, as `build_message_history` does.
+        let unhidden = ChatMessage { content: Some(MessageContent::Parts(vec![ContentPart::Text { text: "use b".into() }, ContentPart::Text { text: "[file b]".into() }])), ..msg("user", "") };
+        let next = vec![msg("system", "s"), msg("user", "read a"), called, result, unhidden, msg("assistant", "done"), msg("user", "thanks")];
+        assert_eq!(resume_plan(&users, &[], true, &req(next)), Some(Resume::User("thanks".into(), vec![])));
+    }
+
     #[test]
     fn a_run_mid_turn_is_the_last_to_be_evicted() {
         let (a, b, c) = ("a".to_string(), "b".to_string(), "c".to_string());
