@@ -1981,6 +1981,14 @@ fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<Str
     Some(lines.join("\n"))
 }
 
+/// The approved plan as this turn's task list (0.12.0), under the zone whose
+/// tools filed it. A note, not a system snippet: its step statuses change as
+/// the plan runs, and a changed system prompt costs every provider its prefix
+/// cache and a CLI zone its whole process, every turn.
+async fn task_list_note(db: &SqlitePool, chat_id: &str, zone_id: &str) -> Option<String> {
+    crate::plans::active_plan(db, chat_id, Some(zone_id)).await.map(|p| crate::plans::task_list_block(&p))
+}
+
 /// Tools are withheld on the final step so the model has no option but to
 /// answer. Every other step offers the full set — except a planning turn's
 /// last step, which keeps exactly the tools that end it properly (see
@@ -2309,6 +2317,16 @@ async fn run_participant_turn_inner(
             if let Some(note) = crate::tools::memory::recall_note(&r) {
                 push_system_note(&mut api_messages, note);
                 let n = api_messages.len();
+                api_messages.swap(n - 1, n - 2);
+            }
+        }
+    }
+
+    if !planning {
+        if let Some(note) = task_list_note(&ctx.db, chat_id, &zone.id).await {
+            push_system_note(&mut api_messages, note);
+            let n = api_messages.len();
+            if n >= 2 && api_messages[n - 2].role == "user" {
                 api_messages.swap(n - 1, n - 2);
             }
         }
@@ -4742,9 +4760,13 @@ mod tests {
             .unwrap();
         crate::plans::approve(&pool, &plan.id, None, false).await.unwrap();
 
+        let note = task_list_note(&pool, "c1", &zone.id).await.expect("no task list for the turn");
+        assert!(note.contains("## The approved plan") && note.contains("Write plan-z.txt"), "{note}");
+        // Not in the system prompt, whose bytes must not change as steps are
+        // ticked off; nor does the prompt offer planning beside it.
         let prompt = system_prompt_for(&pool, &zone).await;
-        assert!(prompt.contains("## The approved plan"), "no task list in the prompt");
-        assert!(prompt.contains("Write plan-z.txt"));
+        assert!(!prompt.contains("Write plan-z.txt"));
+        assert!(!prompt.contains("enter_plan_mode"), "the offer gives way to the plan");
     }
 
     // ── Zones talking to each other ──────────────────────────────────────────

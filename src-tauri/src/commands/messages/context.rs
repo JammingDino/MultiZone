@@ -44,8 +44,6 @@ pub enum SnippetKind {
     Memory,
     /// Plan mode is on: what planning means and how to end it (0.12.0).
     PlanMode,
-    /// The plan the user approved, as this turn's task list (0.12.0).
-    TaskList,
     /// Planning is available but off: what it is for, and when to reach for it
     /// (0.14.6).
     PlanOffer,
@@ -74,7 +72,6 @@ impl SnippetKind {
             Self::Memory => "Memories",
             Self::Identity => "Multi-zone identity",
             Self::PlanMode => "Plan mode",
-            Self::TaskList => "Approved plan",
             Self::PlanOffer => "Planning available",
             Self::Trust => "Trust and refusals",
         }
@@ -398,10 +395,9 @@ pub async fn build_system_snippets(
     // exclusive by construction: approving a plan is what clears the mode.
     if chat.map_or(false, |c| c.plan_mode) {
         snippets.push((SnippetKind::PlanMode, crate::plans::plan_mode_preamble()));
-    // Under the zone the tools ran in, as `exit_plan_mode` filed it — `None`
-    // never matched, so an approved plan never reached the turn executing it.
-    } else if let Some(plan) = crate::plans::active_plan(db, chat_id, Some(zone.id.as_str())).await {
-        snippets.push((SnippetKind::TaskList, crate::plans::task_list_block(&plan)));
+    // An approved plan is the turn's task list, sent as a note after the
+    // history (see `task_list_note`); it takes the offer's place here too.
+    } else if crate::plans::active_plan(db, chat_id, Some(zone.id.as_str())).await.is_some() {
     } else if !zone_tool_ids.is_empty()
         && !is_perspective
         && crate::plans::PlanEntry::load(db, chat_id, zone.approvals.as_deref()).await != crate::plans::PlanEntry::Manual
