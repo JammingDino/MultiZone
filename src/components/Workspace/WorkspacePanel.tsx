@@ -10,7 +10,8 @@ import { Toggle } from "@/components/common/Toggle";
 import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
 import { approveAndRun } from "@/components/Chat/PlanStrip";
-import type { PlanEntry } from "@/lib/types";
+import type { Plan, PlanEntry } from "@/lib/types";
+import { parsePlanSteps } from "@/lib/types";
 import { ReviewQueue } from "@/components/Chat/ReviewQueue";
 import { TerminalPanel } from "@/components/Chat/TerminalPanel";
 import { ContextPanel } from "./ContextPanel";
@@ -326,6 +327,49 @@ function PlanSection({ chatId }: { chatId: string }) {
           No plan in progress. Ask for one, or type <span className="font-mono">/plan</span>.
         </p>
       )}
+      <PastPlans plans={plans ?? []} chatId={chatId} />
     </>
+  );
+}
+
+const PAST_LABEL: Record<string, string> = { done: "Finished", superseded: "Replaced", rejected: "Declined" };
+
+/** Finished, replaced and declined plans stay on view, greyed out, newest
+ *  first, so a replacement can be compared with what it replaced (30 Nov
+ *  review, BD 5). Read-only: a past plan is a record, not a control. */
+function PastPlans({ plans, chatId }: { plans: Plan[]; chatId: string }) {
+  const past = plans
+    .filter((p) => p.chatId === chatId && !p.parentPlanId && p.status in PAST_LABEL)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  if (past.length === 0) return null;
+  return (
+    <section data-past-plans className="mt-3 opacity-60">
+      <h4 className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Past plans</h4>
+      <ul className="flex flex-col gap-1">
+        {past.map((p) => {
+          const steps = parsePlanSteps(p);
+          const done = steps.filter((s) => s.status === "done").length;
+          return (
+            <li key={p.id}>
+              <details className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
+                <summary className="cursor-pointer">
+                  <span>{p.title || "Untitled plan"}</span>
+                  <span className="block pl-3 text-[var(--color-text-muted)]">
+                    {PAST_LABEL[p.status]} · {done} of {steps.length} done · {new Date(p.updatedAt).toLocaleDateString()}
+                  </span>
+                </summary>
+                <ol className="mt-1 list-decimal pl-5">
+                  {steps.map((s) => (
+                    <li key={s.id} className={s.status === "skipped" ? "line-through" : ""}>
+                      {s.step}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

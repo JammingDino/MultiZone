@@ -550,7 +550,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] A proposed plan that nobody approves stays visible. Waiting for approval is the same as waiting for the next message, so it doesn't expire (~30 min, BD 1)
 - [x] The planner is told its tools, so it plans no steps it can't run (BD 2). Landed in 500ba98
 - [ ] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3)
-- [ ] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
+- [x] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
 - [x] Keep all three ways to approve. Only fix the strip's Approve that once did nothing (BD 6). 7e2f25a: approving reloads the plan, so the strip no longer looks idle until the run's end; 44ca6f7: only the waiting draft can be approved
 - [ ] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7)
 - [x] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): fixed in 7e2f25a and 081896e
