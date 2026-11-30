@@ -2163,7 +2163,8 @@ export interface PendingApproval {
   requestedAt: number;
   /** Seconds before the call denies itself. A queue without this reads a
    *  timeout as a bug. */
-  expiresInSecs: number;
+  /** null: waits until answered (asking to plan first). */
+  expiresInSecs: number | null;
 }
 
 /** What the checkpoint store is holding, for Settings → Data (0.10.0). */

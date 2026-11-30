@@ -329,6 +329,13 @@ pub struct EngineCtx {
 /// some other number would be worse than showing nothing.
 pub const APPROVAL_TIMEOUT_SECS: u64 = 300;
 
+/// How long this call's approval waits, or `None` to wait like any question.
+/// Asking to plan first is the turn waiting for the user's next input, so it
+/// does not expire (30 Nov review, BD 1); Stop still ends it.
+pub fn approval_timeout(tool: &str) -> Option<u64> {
+    (tool != "enter_plan_mode").then_some(APPROVAL_TIMEOUT_SECS)
+}
+
 /// The pending-approval map: approval key → the call waiting on an answer.
 ///
 /// Named, because it is threaded through `AppState`, `EngineCtx` and the API's
@@ -376,8 +383,9 @@ pub struct PendingApprovalView {
     /// Seconds until the five-minute wait gives up and denies this call. A
     /// phone showing a queue needs to say which of these is about to expire —
     /// "denied because nobody answered" is a real outcome and reads like a bug
-    /// unless the countdown was visible.
-    pub expires_in_secs: i64,
+    /// unless the countdown was visible. `None` for a call that waits until
+    /// answered (`approval_timeout`).
+    pub expires_in_secs: Option<i64>,
 }
 
 /// What the user said when asked to approve a tool call.
@@ -660,8 +668,8 @@ pub async fn pending_approvals(
 /// up or once nothing awaits its answer (its turn ended without taking it out),
 /// so a banner cannot outlive the question it asks.
 fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<PendingApprovalView> {
-    let deadline = |p: &PendingApproval| p.requested_at + APPROVAL_TIMEOUT_SECS as i64 * 1000;
-    map.retain(|_, p| !p.responder.is_closed() && now < deadline(p));
+    let deadline = |p: &PendingApproval| approval_timeout(&p.tool).map(|t| p.requested_at + t as i64 * 1000);
+    map.retain(|_, p| !p.responder.is_closed() && deadline(p).map_or(true, |d| now < d));
     let mut out: Vec<PendingApprovalView> = map
         .iter()
         .map(|(key, p)| PendingApprovalView {
@@ -672,7 +680,7 @@ fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<P
             arguments: p.arguments.clone(),
             diff: p.diff.clone(),
             requested_at: p.requested_at,
-            expires_in_secs: ((p.requested_at + APPROVAL_TIMEOUT_SECS as i64 * 1000 - now) / 1000).max(0),
+            expires_in_secs: deadline(p).map(|d| ((d - now) / 1000).max(0)),
         })
         .collect();
     out.sort_by_key(|v| v.requested_at);
@@ -3389,14 +3397,12 @@ async fn run_participant_turn_inner(
                     diff,
                 });
 
-                let result = match tokio::time::timeout(
-                    tokio::time::Duration::from_secs(APPROVAL_TIMEOUT_SECS),
-                    rx,
-                )
-                .await
-                {
-                    Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
-                    Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
+                let result = match approval_timeout(&tc.function.name) {
+                    Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
+                        Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
+                        Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
+                    },
+                    None => rx.await.unwrap_or(ApprovalAnswer::denied()),
                 };
 
                 ctx.tool_approvals.lock().await.remove(&approval_key);
@@ -4293,18 +4299,24 @@ mod approval_queue_tests {
         let now = 1_000_000_000;
         let mut map = HashMap::new();
         let mut keep = Vec::new();
-        for (key, age_secs, awaited) in [("live", 10, true), ("orphan", 10, false), ("expired", 301, true)] {
+        for (key, tool, age_secs, awaited) in [
+            ("live", "write_file", 10, true),
+            ("orphan", "write_file", 10, false),
+            ("expired", "write_file", 301, true),
+            ("plan", "enter_plan_mode", 3600, true),
+        ] {
             let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
             if awaited { keep.push(rx) } else { drop(rx) }
             map.insert(key.to_string(), PendingApproval {
-                chat_id: key.into(), zone_id: None, tool: "enter_plan_mode".into(), arguments: "{}".into(),
+                chat_id: key.into(), zone_id: None, tool: tool.into(), arguments: "{}".into(),
                 diff: None, requested_at: now - age_secs * 1000, responder: tx,
             });
         }
         let shown = live_approvals(&mut map, now);
-        assert_eq!(shown.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(), ["live"]);
-        assert_eq!(shown[0].expires_in_secs, 290);
-        assert_eq!(map.len(), 1, "and they leave the map, not just the view");
+        assert_eq!(shown.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(), ["plan", "live"]);
+        assert_eq!(shown[0].expires_in_secs, None, "asking to plan first waits like a question");
+        assert_eq!(shown[1].expires_in_secs, Some(290));
+        assert_eq!(map.len(), 2, "and the dropped ones leave the map, not just the view");
     }
 }
 

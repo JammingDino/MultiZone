@@ -196,7 +196,8 @@ function summarize(item: PendingApproval): string {
   return "no preview";
 }
 
-function formatRemaining(secs: number): string {
+function formatRemaining(secs: number | null): string {
+  if (secs === null) return "waiting for you";
   if (secs <= 0) return "expiring";
   if (secs < 60) return `${secs}s left`;
   return `${Math.floor(secs / 60)}m ${secs % 60}s left`;

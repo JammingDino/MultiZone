@@ -547,7 +547,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 
 **Plan mode (AN, BD)**
 - [ ] Once a plan is approved, it moves out of the strip above the composer into the Plan panel by itself, so the chat gets the biggest uninterrupted view (~45 min)
-- [ ] A proposed plan that nobody approves stays visible. Waiting for approval is the same as waiting for the next message, so it doesn't expire (~30 min, BD 1)
+- [x] A proposed plan that nobody approves stays visible. Waiting for approval is the same as waiting for the next message, so it doesn't expire (~30 min, BD 1)
 - [ ] The planner is told its tools, so it plans no steps it can't run (BD 2). Check whether w2 already landed it
 - [ ] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3)
 - [ ] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
@@ -560,33 +560,33 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [ ] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day)
 
 **Locked chats (BE, BG): locking a chat locks everything**
-- [ ] A locked chat's title shows as "Locked chat"
-- [ ] Study sets, level checks, memories, folders and citations that came from a locked chat are locked with it
+- [x] A locked chat's title shows as "Locked chat"
+- [x] Study sets, level checks, memories, folders and citations that came from a locked chat are locked with it
 - [ ] Encrypt a chat when it's locked (decided 30 Nov): its messages, title and files are encrypted at lock and decrypted at unlock, with a key from the app password. Search and recall skip it while it's locked, and a forgotten password loses the chat (~half a day)
-- [ ] Deleting a locked chat asks for the password
+- [x] Deleting a locked chat asks for the password
 - [ ] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
 
 **Security calls decided (BG, BI)**
 - [ ] Paired devices may list and revoke each other. A paired device can do everything the API can. No change needed
 - [ ] `/api/health` stays as it is. No change
-- [ ] Importing a settings file brings **all** of its settings, network and approval keys included, and the **API token** too (decided 30 Nov). Only this machine's folder paths stay local. The import screen warns that the file's author then knows your token
+- [x] Importing a settings file brings **all** of its settings, network and approval keys included, and the **API token** too (decided 30 Nov). Only this machine's folder paths stay local. The import screen warns that the file's author then knows your token
 - [ ] Shell wrappers (`bash -c`, `eval`, `sudo`, `env`, `xargs`) past deny rules: no extra asking. Propose ways to predict or deny them and go through them with the user before building any
-- [ ] Host-header check (decided 30 Nov): answer only requests addressed to localhost, this machine's own IPs, its hostname or `.local` name. Browser access from another computer by IP keeps working, and a DNS-rebinding page's domain is refused
-- [ ] `app_control` adding MCP servers, importing connectors from a URL or changing a provider's address counts as shell or web for approval. The user agreed another check doesn't hurt (~45 min)
+- [x] Host-header check (decided 30 Nov): answer only requests addressed to localhost, this machine's own IPs, its hostname or `.local` name. Browser access from another computer by IP keeps working, and a DNS-rebinding page's domain is refused
+- [x] `app_control` adding MCP servers, importing connectors from a URL or changing a provider's address counts as shell or web for approval. The user agreed another check doesn't hurt (~45 min)
 - [ ] Keep the rule that agents can't change the rules that gate them, as the user agreed
 - [ ] HTML viewer: the user thinks it's lower risk, because it only opens files an agent hands over or the user's own. Leave out the CSP. Consider letting a page load from its project folder again, so `../shared/style.css` works
-- [ ] Mirror folder deleted while the app runs: watch it again straight away (~20 min)
-- [ ] Knowledge base honours `.gitignore`: add the `ignore` crate (~45 min, BH)
+- [x] Mirror folder deleted while the app runs: watch it again straight away (~20 min)
+- [x] Knowledge base honours `.gitignore`: add the `ignore` crate (~45 min, BH)
 
 **Other**
-- [ ] Fallback notice (AQ): its accent colour follows the theme but differs from the theme's own accent (~20 min)
-- [ ] Deep research (AU): add an "agent decides" budget, where the agent reads the task and sets its own number of searches and pages. Make it the default (~45 min)
+- [x] Fallback notice (AQ): its accent colour follows the theme but differs from the theme's own accent (~20 min)
+- [x] Deep research (AU): add an "agent decides" budget, where the agent reads the task and sets its own number of searches and pages. Make it the default (~45 min)
 - [ ] Claude Code zones use more of the plan than expected. Find out why, starting from AZ's caching numbers (~60 min investigation)
 - [ ] Study cheat sheets as artifacts: an agent can make HTML or SVG files, embed them in a file the student uses, and mark it as a cheat sheet (~90 min)
 - [ ] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min)
 - [ ] Open MultiZone in a browser by typing the machine's IP, maybe behind a password. Not urgent. The paired-phone web shell is the starting point
 - [ ] Keep sweeping for bugs and fix what's found, as BE and BF did
-- [ ] From the Windows pass: `POST /api/chats/:id/approval` sent while the approval was still being queued sometimes didn't land, and the turn waited out its 5 minutes. Check whether an early answer should be held until the approval exists (~30 min)
+- [x] From the Windows pass: `POST /api/chats/:id/approval` sent while the approval was still being queued sometimes didn't land, and the turn waited out its 5 minutes. Check whether an early answer should be held until the approval exists (~30 min)
 - [ ] Windows items that need a person or a VM: large drop from Explorer, Win+L relock, tray icon clicks, installer and uninstall audit, the 🖥️ checklist, `multizone .` from Explorer, glass, touch
 
 ---
