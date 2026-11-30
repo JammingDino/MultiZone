@@ -583,7 +583,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] Deep research (AU): add an "agent decides" budget, where the agent reads the task and sets its own number of searches and pages. Make it the default (~45 min)
 - [ ] Claude Code zones use more of the plan than expected. Find out why, starting from AZ's caching numbers (~60 min investigation)
 - [ ] Study cheat sheets as artifacts: an agent can make HTML or SVG files, embed them in a file the student uses, and mark it as a cheat sheet (~90 min)
-- [ ] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min). Decided 30 Nov: open at 100% at the top-left, with **soft edge fades and a small arrow chip** on each side that has more (a click scrolls that way), and a corner button that zooms to fit
+- [x] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min). Decided 30 Nov: open at 100% at the top-left, with **soft edge fades and a small arrow chip** on each side that has more (a click scrolls that way), and a corner button that zooms to fit
 - [ ] Open MultiZone in a browser by typing the machine's IP, maybe behind a password. Not urgent. The paired-phone web shell is the starting point
 - [ ] Keep sweeping for bugs and fix what's found, as BE and BF did
 - [x] From the Windows pass: `POST /api/chats/:id/approval` sent while the approval was still being queued sometimes didn't land, and the turn waited out its 5 minutes. Check whether an early answer should be held until the approval exists (~30 min)

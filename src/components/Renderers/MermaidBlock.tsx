@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import type { Mermaid } from "mermaid";
 import {
   Loader2, GitBranch, Wand2, ZoomIn, ZoomOut, RotateCcw, Move,
-  ChevronsUpDown, ChevronsDownUp, Maximize2, Minimize2,
+  ChevronsUpDown, ChevronsDownUp, Maximize2, Minimize2, Shrink,
+  ChevronLeft, ChevronRight, ChevronUp, ChevronDown,
 } from "lucide-react";
 import { useApp } from "@/store/app";
 import { usePaneChatId } from "@/lib/paneChat";
@@ -441,6 +442,13 @@ function MermaidViewport({ svg }: { svg: string }) {
   // Height of the taller canvas, in px — sized to the diagram it is showing
   // (see `applyBaseline`). Null until the mode has been opened once.
   const [tallHeight, setTallHeight] = useState<number | null>(null);
+  // Inline, a diagram wider than the column opens at its own size rather than
+  // shrunk to fit (30 Nov review, BC); this is the box height that view needs.
+  const [inlineHeight, setInlineHeight] = useState<number | null>(null);
+  // Which sides have more of the diagram past the edge, for the fades and chips.
+  const [more, setMore] = useState({ left: false, right: false, top: false, bottom: false });
+  // Laid-out width ÷ own width: the label reads 100% at the diagram's own size.
+  const [ratio, setRatio] = useState(1);
 
   /**
    * The view this mode starts in — what "Reset view" returns to, and what
@@ -466,12 +474,26 @@ function MermaidViewport({ svg }: { svg: string }) {
       setZoom((z) => (Math.abs(z - next) < 0.001 ? z : next));
       setPan((p) => (p.x === 0 && p.y === 0 ? p : { x: 0, y: 0 }));
     };
-    if (!fullscreen && !expanded) {
-      set(1);
-      return;
-    }
     const v = viewportRef.current;
     const c = contentRef.current;
+    if (!fullscreen && !expanded) {
+      // 100% is the SVG's own width (its viewBox); the column shrank it to
+      // `clientWidth`. Scale back up and pin the top-left corner in view.
+      const svgEl = c?.querySelector("svg");
+      const natural = svgEl?.viewBox?.baseVal?.width ?? 0;
+      const shown = svgEl?.clientWidth ?? 0;
+      const z = c && svgEl && shown > 0 && natural > shown * 1.05 ? Math.min(natural / shown, MAX_ZOOM) : 1;
+      if (z === 1 || !c || !svgEl) {
+        set(1);
+        setInlineHeight(null);
+        return;
+      }
+      setZoom(z);
+      // The transform scales about the centre, so the top-left moved out by (z-1)/2 of each side.
+      setPan({ x: ((z - 1) * c.offsetWidth) / 2, y: ((z - 1) * c.offsetHeight) / 2 });
+      setInlineHeight(Math.min(600, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
+      return;
+    }
     if (!v || !c) return;
     // Layout sizes — the transform we are about to change doesn't affect them,
     // so this doesn't compound across calls. The SVG's, not the full-width box's.
@@ -506,6 +528,36 @@ function MermaidViewport({ svg }: { svg: string }) {
   }, [applyBaseline, svg]);
 
   const reset = applyBaseline;
+  /** Inline: the whole diagram in the column, as it used to open. */
+  const fitInline = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setInlineHeight(null);
+  }, []);
+
+  // After every move, which sides still hide part of the diagram. Measured once
+  // the 80ms transform transition has settled.
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const v = viewportRef.current?.getBoundingClientRect();
+      const svgEl = contentRef.current?.querySelector("svg");
+      const d = svgEl?.getBoundingClientRect();
+      if (!v || !d || !svgEl) return;
+      const natural = svgEl.viewBox?.baseVal?.width ?? 0;
+      setRatio(natural > 0 && svgEl.clientWidth > 0 ? svgEl.clientWidth / natural : 1);
+      const next = { left: d.left < v.left - 4, right: d.right > v.right + 4, top: d.top < v.top - 4, bottom: d.bottom > v.bottom + 4 };
+      setMore((m) => (m.left === next.left && m.right === next.right && m.top === next.top && m.bottom === next.bottom ? m : next));
+    }, 120);
+    return () => window.clearTimeout(id);
+  }, [zoom, pan, svg, expanded, fullscreen, inlineHeight]);
+  /** Bring more of the diagram in from that side: most of a viewport's worth. */
+  const panToward = (side: "left" | "right" | "top" | "bottom") => {
+    const v = viewportRef.current;
+    if (!v) return;
+    const dx = side === "left" ? 1 : side === "right" ? -1 : 0;
+    const dy = side === "top" ? 1 : side === "bottom" ? -1 : 0;
+    setPan((p) => ({ x: p.x + dx * v.clientWidth * 0.6, y: p.y + dy * v.clientHeight * 0.6 }));
+  };
 
   /**
    * Zoom to `next` while keeping the screen point (clientX, clientY) anchored
@@ -652,7 +704,9 @@ function MermaidViewport({ svg }: { svg: string }) {
       <div
         ref={viewportRef}
         className={`flex justify-center overflow-hidden px-3 pb-6 pt-10 select-none [&_svg]:mx-auto [&_svg]:block [&_svg]:max-w-full [&_svg]:!bg-transparent ${
-          framed ? "items-center" : ""
+          // Inline, the content keeps the drawing's height rather than stretching to the box,
+          // so scaling about its centre and pinning the top-left agree (BC).
+          framed ? "items-center" : "items-start"
         } ${fullscreen ? "min-h-0 flex-1" : ""}`}
         style={{
           touchAction: "none",
@@ -661,7 +715,7 @@ function MermaidViewport({ svg }: { svg: string }) {
           // at all for a diagram that is already shorter than it — which is
           // most of them, since the SVG lays itself out to the column width —
           // so raising it was the reason the button appeared to be dead.
-          height: expanded && !fullscreen && tallHeight != null ? tallHeight : undefined,
+          height: expanded && !fullscreen && tallHeight != null ? tallHeight : !framed && inlineHeight != null ? inlineHeight : undefined,
           maxHeight: framed ? undefined : "600px",
         }}
         onWheel={onWheel}
@@ -689,14 +743,19 @@ function MermaidViewport({ svg }: { svg: string }) {
           <ZoomOut size={12} />
         </ZoomButton>
         <span className="px-1 font-mono text-[10px] tabular-nums">
-          {Math.round(zoom * 100)}%
+          {Math.round(zoom * ratio * 100)}%
         </span>
         <ZoomButton title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
           <ZoomIn size={12} />
         </ZoomButton>
-        <ZoomButton title="Reset view" onClick={reset}>
+        <ZoomButton title={framed ? "Reset view" : "Back to 100%"} onClick={reset}>
           <RotateCcw size={12} />
         </ZoomButton>
+        {!framed && (
+          <ZoomButton title="Fit the whole diagram" onClick={fitInline}>
+            <Shrink size={12} />
+          </ZoomButton>
+        )}
         <span className="mx-0.5 h-4 w-px bg-[var(--color-border)]" />
         {/* Height is only worth offering while the diagram is in the thread —
             fullscreen is already as tall as the window goes. */}
@@ -715,6 +774,10 @@ function MermaidViewport({ svg }: { svg: string }) {
           {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
         </ZoomButton>
       </div>
+      {/* There is more past this edge: a soft fade, and a chip that brings it in. */}
+      {(["left", "right", "top", "bottom"] as const).map((side) =>
+        more[side] ? <MoreHint key={side} side={side} onClick={() => panToward(side)} /> : null,
+      )}
       <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] opacity-50">
         <Move size={10} /> drag to pan · ctrl+wheel or pinch to zoom
         {fullscreen && " · esc to exit"}
@@ -757,6 +820,34 @@ function MermaidViewport({ svg }: { svg: string }) {
           </div>,
           document.body,
         )}
+    </>
+  );
+}
+
+const HINT_PLACE = {
+  left: { fade: "inset-y-0 left-0 w-8 bg-gradient-to-r", chip: "left-1 top-1/2 -translate-y-1/2", Icon: ChevronLeft },
+  right: { fade: "inset-y-0 right-0 w-8 bg-gradient-to-l", chip: "right-1 top-1/2 -translate-y-1/2", Icon: ChevronRight },
+  top: { fade: "inset-x-0 top-0 h-8 bg-gradient-to-b", chip: "left-1/2 top-1 -translate-x-1/2", Icon: ChevronUp },
+  bottom: { fade: "inset-x-0 bottom-0 h-8 bg-gradient-to-t", chip: "bottom-1 left-1/2 -translate-x-1/2", Icon: ChevronDown },
+} as const;
+
+/** "More this way": the edge fades into the page, and a small chip pans toward it. */
+function MoreHint({ side, onClick }: { side: keyof typeof HINT_PLACE; onClick: () => void }) {
+  const { fade, chip, Icon } = HINT_PLACE[side];
+  return (
+    <>
+      <div className={`pointer-events-none absolute ${fade} from-[var(--color-bg)] to-transparent opacity-80`} />
+      <button
+        type="button"
+        onClick={onClick}
+        title={`More to the ${side === "top" ? "top" : side === "bottom" ? "bottom" : side}`}
+        aria-label={`Show more to the ${side}`}
+        className={`absolute ${chip} flex items-center gap-0.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)]/90 px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] opacity-70 backdrop-blur transition hover:opacity-100`}
+      >
+        {side === "left" && <Icon size={10} />}
+        more
+        {side !== "left" && <Icon size={10} />}
+      </button>
     </>
   );
 }
