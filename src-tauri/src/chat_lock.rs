@@ -587,14 +587,19 @@ pub async fn ensure_reachable(db: &SqlitePool, from: Option<&str>, target: &str)
     }
 }
 
-/// Blank what a chat row says about its contents (the compaction summary) for
-/// every chat under a lock — unless `session` and the user has it open.
+/// What a locked chat is called in every list until it is unlocked.
+pub const LOCKED_TITLE: &str = "Locked chat";
+
+/// Blank what a chat row says about its contents (its title and compaction
+/// summary) for every chat under a lock — unless `session` and the user has it
+/// open. Only list reads come through here; a rename writes its own title.
 pub async fn redact(db: &SqlitePool, chats: &mut [crate::db::models::Chat], session: bool) -> AppResult<()> {
     let locked = locked_chats(db).await?;
     for c in chats.iter_mut() {
         if let Some(root) = locked.get(&c.id) {
             if !(session && is_unlocked(root)) {
                 c.context_summary = None;
+                c.title = LOCKED_TITLE.into();
             }
         }
     }
@@ -940,6 +945,28 @@ mod tests {
         sqlx::query("DELETE FROM chats WHERE id IN ('a', 'b')").execute(&db).await.unwrap();
         assert_eq!(lock_root(&db, "a-2").await.unwrap().as_deref(), Some("a-2"));
         assert_eq!(lock_root(&db, "b-1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_locked_chat_lists_as_locked_chat_until_it_is_opened() {
+        let db = pool().await;
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = 'a'").execute(&db).await.unwrap();
+        let list = |db: SqlitePool| async move {
+            let mut rows: Vec<crate::db::models::Chat> =
+                sqlx::query_as("SELECT * FROM chats ORDER BY id").fetch_all(&db).await.unwrap();
+            redact(&db, &mut rows, false).await.unwrap();
+            rows.into_iter().map(|c| (c.id, c.title)).collect::<Vec<_>>()
+        };
+        let got = list(db.clone()).await;
+        assert_eq!(got, vec![
+            ("a".into(), LOCKED_TITLE.into()),
+            ("a-branch".into(), LOCKED_TITLE.into()),
+            ("a-sub".into(), LOCKED_TITLE.into()),
+            ("b".into(), "b".to_string()),
+        ]);
+        // Redacting a read never writes: the stored title is untouched.
+        let stored: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert_eq!(stored, "a");
     }
 
     #[tokio::test]

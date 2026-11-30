@@ -47,6 +47,7 @@ function dropTranscripts(root: string) {
     for (const c of s.chats) if (lockRoot(s.chats, c.id) === root) delete messagesByChat[c.id];
     return { messagesByChat };
   });
+  void useApp.getState().refreshChats();
 }
 
 /** Close a lock ("Lock now", or just after locking) — everywhere it is open. */
@@ -123,7 +124,11 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
     setBusy(true);
     setError(null);
     try {
-      if (await api.unlockChat(root, password)) setUnlocked(root, true);
+      if (await api.unlockChat(root, password)) {
+        setUnlocked(root, true);
+        // Lists call a locked chat "Locked chat"; fetch them again for its real title.
+        void useApp.getState().refreshChats();
+      }
       else setError("Wrong password.");
     } catch (err) {
       setError(errorText(err));
