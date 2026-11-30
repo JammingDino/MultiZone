@@ -199,6 +199,9 @@ pub struct TurnOverride {
     /// Defaults to false, so the seam is opt-in: the subchat tools set it, and
     /// every user-facing path gets the honest answer by doing nothing.
     pub agent_driven: bool,
+    /// Nobody is at the window for this turn: a scheduled run, or an API caller
+    /// waiting on the reply. Approvals keep their time limit (`approval_timeout`).
+    pub unattended: bool,
     /// A note appended to this turn's request and never stored — what a
     /// resumed run is told about the interruption (0.22.0).
     pub note: Option<String>,
@@ -331,9 +334,12 @@ pub const APPROVAL_TIMEOUT_SECS: u64 = 300;
 
 /// How long this call's approval waits, or `None` to wait like any question.
 /// Asking to plan first is the turn waiting for the user's next input, so it
-/// does not expire (30 Nov review, BD 1); Stop still ends it.
-pub fn approval_timeout(tool: &str) -> Option<u64> {
-    (tool != "enter_plan_mode").then_some(APPROVAL_TIMEOUT_SECS)
+/// does not expire (30 Nov review, BD 1); Stop still ends it. A turn nobody
+/// is at the window for (a scheduled run, a sub-agent, an API caller waiting
+/// on the reply) keeps the limit, or it would hold its run, its schedule or
+/// its leader forever.
+pub fn approval_timeout(tool: &str, unattended: bool) -> Option<u64> {
+    (unattended || tool != "enter_plan_mode").then_some(APPROVAL_TIMEOUT_SECS)
 }
 
 /// The pending-approval map: approval key → the call waiting on an answer.
@@ -362,6 +368,8 @@ pub struct PendingApproval {
     /// What the call would do to a file, when that is a thing it does.
     pub diff: Option<crate::diffs::FileDiff>,
     pub requested_at: i64,
+    /// How long it waits (`approval_timeout`), so the queue's countdown is the turn's.
+    pub timeout_secs: Option<u64>,
     /// Where the answer goes. Consumed by whoever answers first.
     pub responder: oneshot::Sender<ApprovalAnswer>,
 }
@@ -668,7 +676,7 @@ pub async fn pending_approvals(
 /// up or once nothing awaits its answer (its turn ended without taking it out),
 /// so a banner cannot outlive the question it asks.
 fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<PendingApprovalView> {
-    let deadline = |p: &PendingApproval| approval_timeout(&p.tool).map(|t| p.requested_at + t as i64 * 1000);
+    let deadline = |p: &PendingApproval| p.timeout_secs.map(|t| p.requested_at + t as i64 * 1000);
     map.retain(|_, p| !p.responder.is_closed() && deadline(p).map_or(true, |d| now < d));
     let mut out: Vec<PendingApprovalView> = map
         .iter()
@@ -1013,6 +1021,7 @@ pub async fn send_message(
         // A person is on the other end of this one, including when they send
         // into a subchat a leader started.
         agent_driven: false,
+        unattended: false,
         note: None,
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
@@ -1851,6 +1860,8 @@ struct TurnParticipant {
     /// turn rather than a person. Decides whether `ask_user` survives in a
     /// subchat — see the strip site below.
     agent_driven: bool,
+    /// Carried from [`TurnOverride::unattended`].
+    unattended: bool,
     /// Another zone's `ask_zone` question, when this participant is answering
     /// one in its own lane. Appended to the request, never stored.
     consult_note: Option<String>,
@@ -1896,6 +1907,7 @@ async fn run_agentic_loop(
         persp_zone_id: None,
         allow_zone_switch: !ov.is_active() && is_zone_mode,
         agent_driven: ov.agent_driven,
+        unattended: ov.unattended,
         consult_note: ov.note.clone(),
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
@@ -2151,6 +2163,7 @@ async fn run_participant_turn_inner(
         persp_zone_id,
         allow_zone_switch,
         agent_driven,
+        unattended,
         consult_note,
     } = participant;
     let persp = persp_zone_id.as_deref();
@@ -3377,6 +3390,7 @@ async fn run_participant_turn_inner(
                 // Registered before it is announced, so the queue a remote
                 // client reads can never be missing a call the stream has
                 // already told it about.
+                let timeout_secs = approval_timeout(&tc.function.name, unattended || agent_driven);
                 ctx.tool_approvals.lock().await.insert(
                     approval_key.clone(),
                     PendingApproval {
@@ -3386,6 +3400,7 @@ async fn run_participant_turn_inner(
                         arguments: tc.function.arguments.clone(),
                         diff: diff.clone(),
                         requested_at: now_ts(),
+                        timeout_secs,
                         responder: tx,
                     },
                 );
@@ -3397,7 +3412,7 @@ async fn run_participant_turn_inner(
                     diff,
                 });
 
-                let result = match approval_timeout(&tc.function.name) {
+                let result = match timeout_secs {
                     Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
                         Ok(answer) => answer.unwrap_or(ApprovalAnswer::denied()),
                         Err(_) => ApprovalAnswer { unanswered: true, ..ApprovalAnswer::denied() },
@@ -4042,6 +4057,7 @@ async fn run_perspective(
         allow_zone_switch: false,
         // A perspective zone answers the user's own message, never a leader's.
         agent_driven: false,
+        unattended: false,
         consult_note: None,
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
@@ -4067,6 +4083,7 @@ pub fn run_consult<'a>(
             persp_zone_id: Some(format!("{zone_id}~{consult_id}")),
             allow_zone_switch: false,
             agent_driven: false,
+            unattended: false,
             consult_note: Some(note),
         };
         run_participant_turn(ctx, sink, chat_id, participant, cancel).await
@@ -4283,7 +4300,7 @@ mod approval_answer_tests {
         let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
         gate.lock().await.insert(approval_key("c", None), PendingApproval {
             chat_id: "c".into(), zone_id: None, tool: "bash".into(), arguments: "{}".into(),
-            diff: None, requested_at: 0, responder: tx,
+            diff: None, requested_at: 0, timeout_secs: Some(APPROVAL_TIMEOUT_SECS), responder: tx,
         });
         assert!(answer_approval(&gate, "c", None, true, None).await);
         assert!(rx.await.unwrap().approved, "the call that was asked gets the answer");
@@ -4304,12 +4321,13 @@ mod approval_queue_tests {
             ("orphan", "write_file", 10, false),
             ("expired", "write_file", 301, true),
             ("plan", "enter_plan_mode", 3600, true),
+            ("plan-unattended", "enter_plan_mode", 301, true),
         ] {
             let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
             if awaited { keep.push(rx) } else { drop(rx) }
             map.insert(key.to_string(), PendingApproval {
                 chat_id: key.into(), zone_id: None, tool: tool.into(), arguments: "{}".into(),
-                diff: None, requested_at: now - age_secs * 1000, responder: tx,
+                diff: None, requested_at: now - age_secs * 1000, timeout_secs: approval_timeout(tool, key == "plan-unattended"), responder: tx,
             });
         }
         let shown = live_approvals(&mut map, now);
@@ -4317,6 +4335,7 @@ mod approval_queue_tests {
         assert_eq!(shown[0].expires_in_secs, None, "asking to plan first waits like a question");
         assert_eq!(shown[1].expires_in_secs, Some(290));
         assert_eq!(map.len(), 2, "and the dropped ones leave the map, not just the view");
+        assert!(!map.contains_key("plan-unattended"), "a scheduled or sub-agent turn's plan question keeps the limit");
     }
 }
 

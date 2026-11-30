@@ -994,6 +994,8 @@ async fn send_message(
     let turn = TurnOverride {
         zone_id: body.override_zone_id.clone(),
         model: body.override_model.clone(),
+        // A caller blocked on `?wait=true` is a script, not someone at the window.
+        unattended: q.wait,
         ..TurnOverride::default()
     };
     let parts = resolve_parts(body)?;

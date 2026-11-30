@@ -394,7 +394,8 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<String> {
     ];
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
-    run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await?;
+    // Nobody is at the window for a scheduled run: approvals keep their limit.
+    run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride { unattended: true, ..Default::default() }).await?;
     Ok(chat_id)
 }
 
