@@ -131,6 +131,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   list_zones: { method: "GET", path: "/api/zones" },
   lock_chat: { method: "POST", path: "/api/chats/:id/lock" },
   mirror_all_chats: { method: "POST", path: "/api/mirror", unwrap: "mirrored" },
+  move_memory: { method: "POST", path: "/api/memories/:id/move" },
   old_mirror_copies: { method: "GET", path: "/api/mirror/old", unwrap: "count" },
   open_pairing: { method: "POST", path: "/api/pairing" },
   pairing_status: { method: "GET", path: "/api/pairing" },

@@ -924,7 +924,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "memory",
     "tabLabel": "Memory",
     "heading": "Memory",
-    "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them.",
+    "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them. Each lives in one place: the app (every chat), a project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it. What a locked chat remembered stays hidden until the chat is opened.",
     "keywords": [
       "Let the model save memories",
       "Off, it can still read and forget them, and only you add new ones.",

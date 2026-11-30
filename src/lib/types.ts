@@ -788,7 +788,7 @@ export function mcpToolEnableId(serverId: string, toolName: string): string {
 /** A model-managed long-term memory entry. */
 export interface Memory {
   id: string;
-  /** "global" | "project" | "chat" */
+  /** "global" (shown as App: every chat) | "project" | "chat" */
   scope: "global" | "project" | "chat";
   /** Owning project/chat id; null for global. */
   scopeId: string | null;
@@ -800,6 +800,8 @@ export interface Memory {
   /** "user" when the user stated it or typed it in; "model" (or null, before
    *  0.22) when the model inferred it. */
   source: "user" | "model" | null;
+  /** The chat it was remembered in, if any: hidden while that chat is locked. */
+  originChatId?: string | null;
 }
 
 /** What a turn in a chat carries from memory (`recall_memories`). */

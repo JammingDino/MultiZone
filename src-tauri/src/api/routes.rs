@@ -225,6 +225,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps those sharing a word with it, best match first"),
     r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?, source?}); written as the user's own unless source is \"model\" (how the chat's Undo puts a model memory back)"),
     r("DELETE", "/api/memories/:id", "Delete a memory entry"),
+    r("POST", "/api/memories/:id/move", "Move a memory to another scope: {scope: \"app\"} for every chat, {scope: \"project\", scopeId} for one project's chats, {scope: \"chat\", scopeId} for one chat"),
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
     r("GET", "/api/mcp/servers", "MCP servers with their tools and live status"),
@@ -530,6 +531,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("memory::upsert_memory", Route("POST /api/memories")),
     ("memory::delete_memory", Route("DELETE /api/memories/:id")),
     ("memory::pin_memory", Route("POST /api/memories/:id/pin")),
+    ("memory::move_memory", Route("POST /api/memories/:id/move")),
     ("memory::recall_memories", Route("GET /api/chats/:id/memories/recall")),
     ("mcp::list_mcp_servers", Route("GET /api/mcp/servers")),
     ("mcp::upsert_mcp_server", Route("POST /api/mcp/servers")),
@@ -1905,6 +1907,15 @@ pub async fn pin_memory(
 ) -> ApiResult<Response> {
     let pinned = b(&body, "pinned").unwrap_or(true);
     Ok(Json(commands::memory::pin_memory(app_state(&st), id, pinned).await?).into_response())
+}
+
+pub async fn move_memory(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let scope = required(&body, "scope")?;
+    Ok(Json(commands::memory::move_memory(app_state(&st), id, scope, s(&body, "scopeId")).await?).into_response())
 }
 
 pub async fn recall_memories(
