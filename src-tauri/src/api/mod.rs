@@ -791,7 +791,8 @@ async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
     .await
     .map_err(AppError::from)?;
     let mut rows = rows;
-    crate::chat_lock::redact(&st.db, &mut rows, false).await?;
+    // A tab or device that unlocked a chat sees its title; the token never holds an unlock.
+    crate::chat_lock::redact(&st.db, &mut rows, true).await?;
     Ok(Json(rows))
 }
 

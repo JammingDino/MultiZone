@@ -1294,6 +1294,19 @@ mod tests {
             ("a-sub".into(), LOCKED_TITLE.into()),
             ("b".into(), "b".to_string()),
         ]);
+        // A tab that opened it sees the title; the token, and other tabs, still don't.
+        let tab = Holder::Browser("tab-1".into());
+        sessions(|s| s.open(&tab, "a", Instant::now()));
+        let titled = |db: SqlitePool, h: Holder| async move {
+            let mut rows: Vec<crate::db::models::Chat> =
+                sqlx::query_as("SELECT * FROM chats WHERE id = 'a'").fetch_all(&db).await.unwrap();
+            as_holder(h, redact(&db, &mut rows, true)).await.unwrap();
+            rows.remove(0).title
+        };
+        assert_eq!(titled(db.clone(), tab.clone()).await, "a");
+        assert_eq!(titled(db.clone(), Holder::Nobody).await, LOCKED_TITLE);
+        assert_eq!(titled(db.clone(), Holder::Browser("tab-2".into())).await, LOCKED_TITLE);
+        sessions(|s| s.close_root("a"));
         // Redacting a read never writes: the stored title is untouched.
         let stored: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = 'a'").fetch_one(&db).await.unwrap();
         assert_eq!(stored, "a");
