@@ -233,8 +233,22 @@ impl Translator {
                                 _ => vec![],
                             })
                         }
+                        // This message's own usage: `message_start` has the
+                        // input side, `message_delta` fills in the output.
+                        Some("message_start") => {
+                            self.usage = Some(ev["message"]["usage"].clone());
+                            Ok(vec![])
+                        }
                         Some("message_delta") => {
-                            self.usage = Some(ev["usage"].clone());
+                            let u = self.usage.get_or_insert_with(|| json!({}));
+                            if !u.is_object() {
+                                *u = json!({});
+                            }
+                            for (k, x) in ev["usage"].as_object().into_iter().flatten() {
+                                if !x.is_null() {
+                                    u[k] = x.clone();
+                                }
+                            }
                             Ok(vec![])
                         }
                         // The end of a message that called tools: the app runs
@@ -259,7 +273,10 @@ impl Translator {
                         let msg = v["result"].as_str().unwrap_or("Claude Code reported an error");
                         return Err(msg.to_string());
                     }
-                    let u = &v["usage"];
+                    // `result`'s usage totals every API call since the last
+                    // user message, and the steps before this one were already
+                    // booked from their own messages: book only this one.
+                    let u = self.usage.as_ref().unwrap_or(&v["usage"]);
                     let cached = n(u, "cache_read_input_tokens");
                     let prompt = n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + cached;
                     Ok(vec![finish(), usage(prompt, cached, n(u, "output_tokens"))])
@@ -1097,6 +1114,15 @@ mod tests {
         let u = u.usage.unwrap();
         assert_eq!((u.prompt_tokens, u.cached_prompt_tokens(), u.completion_tokens), (17, 5, 7));
         assert!(t.done);
+
+        // After tool steps, `result` totals them all; only this message is booked.
+        let mut t = Translator::default();
+        let ev = |e: Value| json!({ "type": "stream_event", "event": e });
+        t.line(Cli::Claude, &ev(json!({"type":"message_start","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":0,"output_tokens":1}}}))).unwrap();
+        t.line(Cli::Claude, &ev(json!({"type":"message_delta","usage":{"input_tokens":null,"output_tokens":20}}))).unwrap();
+        let out = t.line(Cli::Claude, &json!({"type":"result","is_error":false,"usage":{"input_tokens":3000,"output_tokens":60}})).unwrap();
+        let u = serde_json::from_value::<StreamChunk>(out[1].clone()).unwrap().usage.unwrap();
+        assert_eq!((u.prompt_tokens, u.completion_tokens), (1000, 20));
 
         let err = json!({"type":"result","is_error":true,"result":"Not logged in"});
         assert_eq!(Translator::default().line(Cli::Claude, &err).unwrap_err(), "Not logged in");
