@@ -574,7 +574,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] Host-header check (decided 30 Nov): answer only requests addressed to localhost, this machine's own IPs, its hostname or `.local` name. Browser access from another computer by IP keeps working, and a DNS-rebinding page's domain is refused
 - [x] `app_control` adding MCP servers, importing connectors from a URL or changing a provider's address counts as shell or web for approval. The user agreed another check doesn't hurt (~45 min)
 - [x] Keep the rule that agents can't change the rules that gate them, as the user agreed
-- [ ] HTML viewer: the user thinks it's lower risk, because it only opens files an agent hands over or the user's own. Leave out the CSP. Consider letting a page load from its project folder again, so `../shared/style.css` works
+- [x] HTML viewer: the user thinks it’s lower risk, because it only opens files an agent hands over or the user's own. Leave out the CSP. Consider letting a page load from its project folder again, so `../shared/style.css` works
 - [x] Mirror folder deleted while the app runs: watch it again straight away (~20 min)
 - [x] Knowledge base honours `.gitignore`: add the `ignore` crate (~45 min, BH)
 

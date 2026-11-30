@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Code2, Eye, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
 import * as api from "@/lib/tauri";
+import { useApp } from "@/store/app";
 import { formatBytes } from "@/lib/format";
 import { Markdown } from "@/components/Renderers/Markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
@@ -471,6 +472,17 @@ function ImagePreview({
  */
 function usePreviewUrl(path: string, savedAt?: number | null): string | null | undefined {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
+  // The project the file is in: a page there may load from the whole project folder.
+  const project = useApp((s) => {
+    const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+    const file = norm(path);
+    return (
+      s.projects
+        .map((p) => p.directory && norm(p.directory))
+        .filter((d): d is string => !!d && file.startsWith(d + "/"))
+        .sort((a, b) => b.length - a.length)[0] ?? null
+    );
+  });
   useEffect(() => {
     const u = api.previewUrl(path);
     if (!u) {
@@ -479,9 +491,9 @@ function usePreviewUrl(path: string, savedAt?: number | null): string | null | u
     }
     let live = true;
     const versioned = savedAt === undefined ? u : `${u}${u.includes("?") ? "&" : "?"}v=${savedAt ?? 0}`;
-    void api.allowPreview(path).catch(() => {}).finally(() => { if (live) setUrl(versioned); });
+    void api.allowPreview(path, project).catch(() => {}).finally(() => { if (live) setUrl(versioned); });
     return () => { live = false; };
-  }, [path, savedAt]);
+  }, [path, savedAt, project]);
   return url;
 }
 

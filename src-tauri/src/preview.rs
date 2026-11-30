@@ -28,6 +28,10 @@
 //! when a served page asks for something in its own folder or below, never a
 //! dot-folder, judged by the `Referer` the page cannot forge. Anything else is
 //! refused, including a page that sends no Referer.
+//!
+//! A page the window opened from inside a project reaches the whole project
+//! folder instead (30 Nov review: a report's `../shared/style.css` works), still
+//! never a dot-folder — so `.git` and `.env` stay out.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -83,15 +87,22 @@ pub fn path_of(uri_path: &str) -> Option<PathBuf> {
 
 /// Files the window has opened in the viewer, by canonical path.
 static OPENED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// Pages opened from inside a project, and that project's folder: what they may load from.
+static PROJECT_ROOTS: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
 
-/// The window is about to show `path`: serve it from now on.
+/// The window is about to show `path`: serve it from now on. `project` is the
+/// folder of the project it was opened from; ignored unless it holds `path`.
 #[tauri::command]
-pub fn allow_preview(path: String) {
-    if let Ok(p) = Path::new(&path).canonicalize() {
-        let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-        if !opened.contains(&p) {
-            opened.push(p);
-        }
+pub fn allow_preview(path: String, project: Option<String>) {
+    let Ok(p) = Path::new(&path).canonicalize() else { return };
+    if let Some(root) = project.and_then(|r| Path::new(&r).canonicalize().ok()).filter(|r| p.starts_with(r)) {
+        let mut roots = PROJECT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        roots.retain(|(page, _)| page != &p);
+        roots.push((p.clone(), root));
+    }
+    let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    if !opened.contains(&p) {
+        opened.push(p);
     }
 }
 
@@ -108,7 +119,9 @@ fn allowed(referer: &str, path: &Path) -> bool {
         .map(|rest| rest.split(['?', '#']).next().unwrap_or(""))
         .and_then(path_of);
     let Some(page) = page else { return false };
-    let Some(root) = page.parent().and_then(|d| d.canonicalize().ok()) else { return false };
+    let page = page.canonicalize().unwrap_or(page);
+    let project = PROJECT_ROOTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| p == &page).map(|(_, r)| r.clone());
+    let Some(root) = project.or_else(|| page.parent().and_then(|d| d.canonicalize().ok())) else { return false };
     target.strip_prefix(&root).is_ok_and(|rel| {
         !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
     })
@@ -190,9 +203,31 @@ mod tests {
         assert!(!allowed("https://evil.example/", &root.join("site/chart.png")));
         assert!(!allowed("tauri://localhost/", &root.join("secret.txt")), "a claimed origin is not a grant");
         // What the window opened is served to whoever asks, a page included.
-        allow_preview(root.join("secret.txt").to_string_lossy().into());
+        allow_preview(root.join("secret.txt").to_string_lossy().into(), None);
         assert!(allowed("", &root.join("secret.txt")));
         assert!(allowed(&page, &root.join("secret.txt")));
+    }
+
+    #[test]
+    fn a_page_opened_from_a_project_reaches_the_project_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for f in ["proj/site/index.html", "proj/shared/style.css", "proj/.env", "outside.txt"] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+        }
+        let page_path = root.join("proj/site/index.html");
+        let page = format!("mzfile://localhost{}", page_path.to_string_lossy().replace('\\', "/"));
+        assert!(!allowed(&page, &root.join("proj/shared/style.css")), "not before it is opened from the project");
+        allow_preview(page_path.to_string_lossy().into(), Some(root.join("proj").to_string_lossy().into()));
+        assert!(allowed(&page, &root.join("proj/shared/style.css")), "../shared/style.css");
+        assert!(!allowed(&page, &root.join("proj/.env")), "a dot-file stays out");
+        assert!(!allowed(&page, &root.join("outside.txt")), "outside the project");
+        // A project that doesn't hold the page grants nothing extra.
+        let other = root.join("proj/site/index.html");
+        allow_preview(other.to_string_lossy().into(), Some(root.join("elsewhere").to_string_lossy().into()));
+        assert!(allowed(&page, &root.join("proj/shared/style.css")), "an unrelated project leaves the first grant alone");
     }
 
     #[test]
@@ -229,7 +264,7 @@ mod tests {
         let ask = |path: &str| Request::builder().uri(format!("http://mzfile.localhost{path}")).body(Vec::new()).unwrap();
         // Not opened by the window, and nobody vouching for it: refused.
         assert_eq!(serve(ask(&url_path)).status(), StatusCode::FORBIDDEN);
-        allow_preview(file.to_string_lossy().into());
+        allow_preview(file.to_string_lossy().into(), None);
         let res = serve(ask(&url_path));
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");

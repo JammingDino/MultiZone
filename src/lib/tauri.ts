@@ -559,7 +559,7 @@ export const openPath = (path: string) => invoke<void>("open_path", { path });
  */
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
 /** Let the viewer load `path` over `mzfile` (see `previewUrl`): it serves only what the window opened. */
-export const allowPreview = (path: string) => invoke<void>("allow_preview", { path });
+export const allowPreview = (path: string, project?: string | null) => invoke<void>("allow_preview", { path, project: project ?? null });
 
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });
