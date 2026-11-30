@@ -9,7 +9,8 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
-import { chatOf, chatTab, closeTab, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, revealSection, sectionOf } from "@/lib/tabLayout";
+import { chatOf, chatTab, closeTab, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, revealSection, sectionOf } from "@/lib/tabLayout";
+import { PlanTab } from "./PlanTab";
 import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
@@ -240,6 +241,7 @@ export function ChatPanel() {
           // A locked chat's pane is its unlock screen until it is opened (0.20).
           if (id) return <LockGate chatId={id}><ChatPane chatId={id} /></LockGate>;
           if (isStudyTab(tab)) return <StudyTab tab={tab} />;
+          if (planOf(tab)) return <PlanTab tab={tab} />;
           if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
           return (
             <div className="mz-view-in flex min-h-0 flex-1 flex-col">

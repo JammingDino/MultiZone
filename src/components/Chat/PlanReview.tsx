@@ -59,11 +59,14 @@ export function PlanReview({
   busy,
   onApprove,
   onReject,
+  full,
 }: {
   plan: Plan;
   busy?: boolean;
   onApprove: (steps: PlanStep[], edited: boolean) => void;
   onReject: () => void;
+  /** In a tab of its own (BD 7): every step at once by default, and no ceiling. */
+  full?: boolean;
 }) {
   const original = useMemo(() => parsePlanSteps(plan), [plan]);
   const [steps, setSteps] = useState<PlanStep[]>(original);
@@ -74,7 +77,9 @@ export function PlanReview({
   const [onContext, setOnContext] = useState(false);
   // Paged or all-at-once. Persisted: someone who prefers the whole list should
   // not have to say so again on the next plan.
-  const [listView, setListView] = usePersistentBool("planReviewList", false);
+  const [storedList, setStoredList] = usePersistentBool("planReviewList", false);
+  const [tabList, setTabList] = useState(true);
+  const [listView, setListView] = full ? [tabList, setTabList] : [storedList, setStoredList];
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const context = plan.context?.trim() || "";
@@ -136,7 +141,7 @@ export function PlanReview({
     setEditingId(id);
     setCursorId(id);
     setOnContext(false);
-    if (listView) setListView(false);
+    if (listView && !full) setListView(false);
   }
 
   const canApprove = steps.length > 0 && steps.every((s) => s.step.trim().length > 0);
@@ -146,7 +151,11 @@ export function PlanReview({
     /* A floor as well as a ceiling: without one the card resizes on every page
        turn — tall for a step with three screens of specification, short for the
        next one — and the Approve button moves under the pointer between them. */
-    <div className="flex max-h-[min(46vh,560px)] min-h-[15rem] flex-col overflow-hidden rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-panel)]">
+    <div
+      className={`flex flex-col overflow-hidden rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-panel)] ${
+        full ? "min-h-0 flex-1" : "max-h-[min(46vh,560px)] min-h-[15rem]"
+      }`}
+    >
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="shrink-0 border-b border-[var(--color-border)] px-3 pb-2 pt-2.5">
         <div className="flex items-start gap-2">
@@ -204,7 +213,33 @@ export function PlanReview({
           definite, so `min-h-0 flex-1` gets the height `h-full` only appeared
           to. */}
       <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-2.5">
-        {listView ? (
+        {listView && full ? (
+          // The tab has the room the panel lacks: every step's whole page, one column.
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+            {context && (
+              <div>
+                <SectionLabel icon={<BookOpen size={11} />} text="Context, assumptions and open questions" />
+                <Markdown source={context} className="mz-plan-prose" fontSize="0.78rem" plainTables />
+              </div>
+            )}
+            {steps.map((s, i) => (
+              <div key={s.id} data-plan-step className="flex flex-col border-t border-[var(--color-border)] pt-3">
+                {editingId === s.id ? (
+                  <StepEditor step={s} index={i} onChange={(fields) => patch(s.id, fields)} onDone={() => setEditingId(null)} />
+                ) : (
+                  <StepPage
+                    step={s}
+                    index={i}
+                    count={steps.length}
+                    onEdit={() => setEditingId(s.id)}
+                    onMove={(d) => move(i, d)}
+                    onRemove={() => remove(s.id)}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        ) : listView ? (
           <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
             {steps.map((s, i) => (
               <li key={s.id}>

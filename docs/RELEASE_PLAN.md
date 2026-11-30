@@ -552,7 +552,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3). Decided 30 Nov: a **live card** in place of the "Proposed a plan" line, with the title, goal, a status chip that follows the plan (Waiting → Running 2/5 → Finished), a progress bar and Open plan
 - [x] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
 - [x] Keep all three ways to approve. Only fix the strip's Approve that once did nothing (BD 6). 7e2f25a: approving reloads the plan, so the strip no longer looks idle until the run's end; 44ca6f7: only the waiting draft can be approved
-- [ ] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7). Decided 30 Nov: **a full tab** beside the chat, like a file, with every step's full detail in one column and approve, edit and stop there too
+- [x] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7). Decided 30 Nov: **a full tab** beside the chat, like a file, with every step's full detail in one column and approve, edit and stop there too
 - [x] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): fixed in 7e2f25a and 081896e
 
 **Memory (AT, BG)**

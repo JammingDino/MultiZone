@@ -25,6 +25,10 @@ export const chatOf = (tab: string | undefined): string | null =>
 export const studySetTab = (setId: string) => `study:set:${setId}`;
 export const studyReviewTab = (projectId: string) => `study:review:${projectId}`;
 export const isStudyTab = (tab: string) => tab.startsWith("study:");
+/** A chat's plan in a tab of its own (BD 7): `plan:<chat id>`. */
+export const planTab = (chatId: string) => `plan:${chatId}`;
+export const planOf = (tab: string | undefined): string | null =>
+  tab?.startsWith("plan:") && tab.length > 5 ? tab.slice(5) : null;
 /** What a study tab shows, or null for any other tab. */
 export function studyOf(tab: string): { kind: "set" | "review"; id: string } | null {
   const m = /^study:(set|review):(.+)$/.exec(tab);
@@ -51,7 +55,7 @@ export const isPanelTab = (tab: string) => tab === SIDEBAR_TAB || tab.startsWith
  */
 export const SETTINGS_TAB = "@settings";
 export const isFileTab = (tab: string) =>
-  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !isPanelTab(tab);
+  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !isPanelTab(tab);
 /**
  * A tab that is not a chat but belongs to one — a file, a study set. Bringing
  * it forward keeps the chat it was opened from as the active one, so the
@@ -275,7 +279,7 @@ export function isTabId(t: string): boolean {
   // Only these `@` ids are tabs: `@replay:…`, `@projects` and `@settings:<page>` are overlays, and a window
   // built before it knew them stored them as tabs, which then drew as files that do not exist.
   if (t.startsWith("@")) return AT_TABS.includes(t) || WS_SECTIONS.some((s) => t === sectionTab(s));
-  return /^(chat:|study:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
+  return /^(chat:|study:|plan:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
 /**

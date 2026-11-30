@@ -10,6 +10,7 @@ import { Toggle } from "@/components/common/Toggle";
 import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
 import { approveAndRun } from "@/components/Chat/PlanStrip";
+import { openBeside, planTab } from "@/lib/tabLayout";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { ReviewQueue } from "@/components/Chat/ReviewQueue";
@@ -236,6 +237,7 @@ function PlanSection({ chatId }: { chatId: string }) {
   const plans = useApp((s) => s.planTreeByChat[chatId]);
   const rejectPlan = useApp((s) => s.rejectPlan);
   const [planBusy, setPlanBusy] = useState(false);
+  const updateTabLayout = useApp((s) => s.updateTabLayout);
   const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "stopped"].includes(p.status));
   const planMode = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.planMode);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
@@ -318,6 +320,14 @@ function PlanSection({ chatId }: { chatId: string }) {
           }}
         />
       ) : null}
+      {(pendingPlan || livePlans.length > 0) && (
+        <button
+          onClick={() => updateTabLayout((l) => openBeside(l, planTab(chatId)))}
+          className="mt-1 text-[11px] text-[var(--color-accent)] hover:underline"
+        >
+          Open in a tab
+        </button>
+      )}
       <div className={pendingPlan ? "mt-2" : ""}>
         <TaskPanel chatId={chatId} streaming={isStreaming} full />
       </div>

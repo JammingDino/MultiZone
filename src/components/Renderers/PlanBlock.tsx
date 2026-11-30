@@ -13,6 +13,7 @@ import {
 import type { PlanStep as ArtifactStep } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { useApp } from "@/store/app";
+import { openBeside, planTab } from "@/lib/tabLayout";
 import { Markdown } from "./Markdown";
 
 export interface PlanStep {
@@ -260,13 +261,13 @@ export function planCardStatus(status: string | undefined, done: number, total: 
  * A filed plan's card in the transcript (30 Nov review, BD 3): where the plan
  * is, so a reader (and a model scrolling back) finds it in the chat. Its status
  * follows the plan's row, which the chat reloads with every tool result; the
- * steps as proposed fold under it, and Open plan goes to the Plan panel.
+ * steps as proposed fold under it, and Open plan opens it in a tab (BD 7).
  */
 export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
   const proposal = toPlanProposal(result);
   const planId: string | undefined = typeof result?.planId === "string" ? result.planId : undefined;
   const row = useApp((s) => (planId ? s.planTreeByChat[chatId]?.find((p) => p.id === planId) : undefined));
-  const focusWorkspace = useApp((s) => s.focusWorkspace);
+  const updateTabLayout = useApp((s) => s.updateTabLayout);
   const [open, setOpen] = useState(false);
   if (!proposal) return null;
   const steps = row ? parsePlanSteps(row) : proposal.steps;
@@ -310,7 +311,11 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
         >
           {open ? "Hide" : "Show"} {proposal.steps.length} step{proposal.steps.length === 1 ? "" : "s"}
         </button>
-        <button onClick={() => focusWorkspace("plan")} className="shrink-0 text-[var(--color-accent)] hover:underline">
+        <button
+          onClick={() => updateTabLayout((l) => openBeside(l, planTab(chatId)))}
+          title="Open the plan in a tab beside the chat"
+          className="shrink-0 text-[var(--color-accent)] hover:underline"
+        >
           Open plan
         </button>
       </div>
