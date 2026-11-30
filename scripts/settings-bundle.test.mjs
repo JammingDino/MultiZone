@@ -23,3 +23,41 @@ test("a truncated, foreign or newer file is refused", () => {
   assert.throws(() => parseSettingsBundle("{}"), /isn't a MultiZone settings export/);
   assert.throws(() => parseSettingsBundle(JSON.stringify({ kind: "multizone.settings", version: 99 })), /newer/);
 });
+
+import { riskyImportChanges, changesApi } from "../src/lib/settingsBundleFile.ts";
+
+test("an import that opens the API to the network says so, change by change", () => {
+  const current = { apiEnabled: false, apiLan: false, apiBindAddress: "", apiDiscovery: false, apiToken: "a" };
+  const { network } = riskyImportChanges({ apiEnabled: true, apiLan: true, apiBindAddress: "10.0.0.5", apiDiscovery: true }, current);
+  assert.equal(network.length, 4);
+  assert.match(network.join(" "), /Turns on/);
+  assert.match(network.join(" "), /on your network/);
+  assert.match(network.join(" "), /10\.0\.0\.5/);
+  assert.match(network.join(" "), /Announces/);
+  // The same values as now, or keys the file leaves out, are not changes.
+  assert.deepEqual(riskyImportChanges({ apiEnabled: false }, current).network, []);
+  assert.deepEqual(riskyImportChanges({}, { ...current, apiEnabled: true }).network, []);
+  assert.equal(changesApi({ apiToken: "b" }, current), true);
+  assert.equal(changesApi({ apiToken: "a", zoneLibraryPageSize: 9 }, current), false);
+});
+
+test("an import that loosens approvals lists what it loosens, and tightening is quiet", () => {
+  const current = {
+    autoApproveLevel: "safe",
+    protectGit: true,
+    planEntry: "ask",
+    approvals: { categories: { shell: false }, shellAllow: ["git status"], shellDeny: ["git push"], editAllow: [], editDeny: ["/etc"] },
+  };
+  const loose = riskyImportChanges({
+    autoApproveLevel: "all",
+    protectGit: false,
+    planEntry: "auto",
+    approvals: { categories: { edit: true }, shellAllow: ["git status", "rm"], shellDeny: [], editAllow: ["/"] },
+  }, current).approvals.join("\n");
+  for (const re of [/approve every tool/, /edit tools without asking/, /Stops always asking about shell/, /`rm`/, /Stops refusing these commands: `git push`/, /Edits these paths without asking: `\/`/, /Stops refusing edits in: `\/etc`/, /\.git/, /plan mode/]) {
+    assert.match(loose, re);
+  }
+  assert.doesNotMatch(loose, /git status/);
+  const tight = riskyImportChanges({ autoApproveLevel: "none", protectGit: true, approvals: { ...current.approvals, shellDeny: ["git push", "curl"] } }, current);
+  assert.deepEqual(tight.approvals, []);
+});
