@@ -556,22 +556,22 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [ ] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): confirm they're fixed
 
 **Memory (AT, BG)**
-- [ ] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide (~2 h)
+- [ ] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide. A chat sees app + project + its own. **The agent picks the scope** for each memory it saves, and the user can move one later (decided 30 Nov) (~2 h)
 - [ ] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day)
 
 **Locked chats (BE, BG): locking a chat locks everything**
 - [ ] A locked chat's title shows as "Locked chat"
 - [ ] Study sets, level checks, memories, folders and citations that came from a locked chat are locked with it
-- [ ] Encrypt locked content at rest, so neither a paired phone nor a database viewer can read it. Needs a design: key from the app password, what stays searchable (~half a day)
+- [ ] Encrypt a chat when it's locked (decided 30 Nov): its messages, title and files are encrypted at lock and decrypted at unlock, with a key from the app password. Search and recall skip it while it's locked, and a forgotten password loses the chat (~half a day)
 - [ ] Deleting a locked chat asks for the password
 - [ ] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
 
 **Security calls decided (BG, BI)**
 - [ ] Paired devices may list and revoke each other. A paired device can do everything the API can. No change needed
 - [ ] `/api/health` stays as it is. No change
-- [ ] Importing a settings file brings **all** of its settings, network and approval keys included. The token and this machine's folders stay local-only: ask the user to confirm that
+- [ ] Importing a settings file brings **all** of its settings, network and approval keys included, and the **API token** too (decided 30 Nov). Only this machine's folder paths stay local. The import screen warns that the file's author then knows your token
 - [ ] Shell wrappers (`bash -c`, `eval`, `sudo`, `env`, `xargs`) past deny rules: no extra asking. Propose ways to predict or deny them and go through them with the user before building any
-- [ ] Host-header check: the user didn't follow the question. Explain DNS rebinding more simply next time, then ask again
+- [ ] Host-header check (decided 30 Nov): answer only requests addressed to localhost, this machine's own IPs, its hostname or `.local` name. Browser access from another computer by IP keeps working, and a DNS-rebinding page's domain is refused
 - [ ] `app_control` adding MCP servers, importing connectors from a URL or changing a provider's address counts as shell or web for approval. The user agreed another check doesn't hurt (~45 min)
 - [ ] Keep the rule that agents can't change the rules that gate them, as the user agreed
 - [ ] HTML viewer: the user thinks it's lower risk, because it only opens files an agent hands over or the user's own. Leave out the CSP. Consider letting a page load from its project folder again, so `../shared/style.css` works
