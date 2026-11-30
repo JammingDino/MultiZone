@@ -139,8 +139,9 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
          plausible distractors drawn from the same material, an explanation that cites.\n\
          - `make_cheatsheet` when they want a cheat sheet, summary sheet or formula sheet: one \
          dense Markdown page — short headed sections, tables, bullet lists, key formulas — that \
-         they keep open beside the chat. Pass `set_id` to revise one that exists rather than \
-         making a second.\n\
+         they keep open beside the chat; an HTML or SVG page (`format`) when a diagram or a \
+         colour-coded layout says it better. Pass `set_id` to revise one that exists rather \
+         than making a second.\n\
          - `study_progress` to see what has been missed before deciding what to teach or quiz \
          next.{mind_map}\n\
          - `scratchpad_write` to put a diagram or working notes on the project's scratchpad, \
@@ -1306,6 +1307,34 @@ fn sheet_body(body: &str) -> AppResult<String> {
     })
 }
 
+/// An HTML or SVG cheat sheet's body: a Markdown page that is one fenced block,
+/// ```html or ```svg. Kept that way, everything that stores, lists, edits,
+/// exports and hides a sheet takes it unchanged, and the app draws the fence
+/// in a sandboxed frame (src/lib/sheetFrame.ts). The fence is longer than any
+/// run of backticks inside, so the content cannot close it early. Refused
+/// rather than cut when too long: a cut would lose the closing fence.
+pub fn framed_sheet(format: &str, content: &str) -> AppResult<String> {
+    if !matches!(format, "html" | "svg") {
+        return Err(AppError::Invalid(format!("format must be markdown, html or svg, not {format:?}")));
+    }
+    let content = content.trim();
+    if content.is_empty() {
+        return Err(AppError::Invalid("a cheat sheet needs some content".into()));
+    }
+    if format == "svg" && !content.to_ascii_lowercase().contains("<svg") {
+        return Err(AppError::Invalid("an svg sheet needs an <svg> element".into()));
+    }
+    let longest = content.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let body = format!("{fence}{format}\n{content}\n{fence}");
+    if body.chars().count() > MAX_SHEET_CHARS {
+        return Err(AppError::Invalid(format!(
+            "the sheet passes {MAX_SHEET_CHARS} characters: make it shorter"
+        )));
+    }
+    Ok(body)
+}
+
 pub async fn create_cheatsheet(
     db: &SqlitePool,
     project_id: &str,
@@ -1933,6 +1962,33 @@ mod tests {
         .await
         .unwrap();
         assert!(update_cheatsheet(&db, &quiz.set.id, None, None, "x", None).await.is_err(), "a quiz is not a sheet");
+    }
+
+    #[tokio::test]
+    async fn an_html_or_svg_sheet_is_kept_as_a_cheat_sheet_in_a_fence_it_cannot_close() {
+        let db = pool().await;
+        let chat = "html-sheet-chat";
+        sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, 't', 'p', 0, 0)")
+            .bind(chat).execute(&db).await.unwrap();
+        // Content that tries to end the fence and carry on as Markdown.
+        let html = "<table><tr><td>V = IR</td></tr></table>\n```\n\n<script>alert(1)</script>";
+        let body = framed_sheet("html", html).unwrap();
+        assert_eq!(body, format!("````html\n{html}\n````"), "a fence longer than any run inside");
+        let sheet = create_cheatsheet(&db, "p", Some(chat), "Circuits", &body).await.unwrap();
+        let read = get_set(&db, &sheet.set.id).await.unwrap();
+        assert_eq!(read.kind, "cheatsheet");
+        assert_eq!(set_detail(&db, &sheet.set.id).await.unwrap().body.as_deref(), Some(body.as_str()));
+
+        assert!(framed_sheet("svg", "<svg viewBox='0 0 1 1'/>").unwrap().starts_with("```svg\n<svg"));
+        assert!(framed_sheet("svg", "<p>not a picture</p>").is_err());
+        assert!(framed_sheet("pdf", "x").is_err());
+        assert!(framed_sheet("html", "  ").is_err());
+        assert!(framed_sheet("html", &"x".repeat(MAX_SHEET_CHARS)).is_err(), "refused, not cut open");
+
+        // Locked with its chat, like every other set.
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = ?1").bind(chat).execute(&db).await.unwrap();
+        assert!(overview(&db, "p").await.unwrap().sets.is_empty());
+        assert!(get_set(&db, &sheet.set.id).await.is_err());
     }
 
     #[tokio::test]

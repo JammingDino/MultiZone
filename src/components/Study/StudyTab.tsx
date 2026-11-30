@@ -21,12 +21,14 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { studyOf } from "@/lib/tabLayout";
 import { usePersistentChoice } from "@/lib/uiState";
+import { sheetFrame } from "@/lib/sheetFrame";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import {
   Flashcard,
   ProbeBlock,
   QuestionCard,
   SourceLine,
+  SheetBody,
   StudyMarkdown,
   askAboutQuestion,
   formatInterval,
@@ -687,12 +689,14 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
   }
 
   const fontSize = density === "compact" ? "12.5px" : "14px";
+  // An HTML or SVG sheet lays itself out: no columns or text size to choose.
+  const framed = useMemo(() => sheetFrame(body) !== null, [body]);
   const updated = detail.updatedAt ? new Date(detail.updatedAt).toLocaleString() : null;
 
   return (
     <Frame
       meta={updated ? `Updated ${updated}` : undefined}
-      wide={cols !== "1"}
+      wide={framed || cols !== "1"}
       actions={
         editing ? (
           <>
@@ -710,23 +714,27 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
           </>
         ) : (
           <>
-            <ToolButton onClick={() => setCols("1")} active={cols === "1"} title="One column">
-              <Rows3 size={12} />
-            </ToolButton>
-            <ToolButton onClick={() => setCols("2")} active={cols === "2"} title="Two columns">
-              <Columns2 size={12} />
-            </ToolButton>
-            <ToolButton onClick={() => setCols("3")} active={cols === "3"} title="Three columns">
-              <Columns3 size={12} />
-            </ToolButton>
-            <ToolButton
-              onClick={() => setDensity(density === "compact" ? "comfortable" : "compact")}
-              active={density === "compact"}
-              title="Compact text"
-            >
-              Aa
-            </ToolButton>
-            <span className="mx-1 h-4 w-px bg-[var(--color-border)]" />
+            {!framed && (
+              <>
+                <ToolButton onClick={() => setCols("1")} active={cols === "1"} title="One column">
+                  <Rows3 size={12} />
+                </ToolButton>
+                <ToolButton onClick={() => setCols("2")} active={cols === "2"} title="Two columns">
+                  <Columns2 size={12} />
+                </ToolButton>
+                <ToolButton onClick={() => setCols("3")} active={cols === "3"} title="Three columns">
+                  <Columns3 size={12} />
+                </ToolButton>
+                <ToolButton
+                  onClick={() => setDensity(density === "compact" ? "comfortable" : "compact")}
+                  active={density === "compact"}
+                  title="Compact text"
+                >
+                  Aa
+                </ToolButton>
+                <span className="mx-1 h-4 w-px bg-[var(--color-border)]" />
+              </>
+            )}
             <ToolButton onClick={copy} title="Copy the sheet as Markdown">
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </ToolButton>
@@ -768,7 +776,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
               className="min-h-[60vh] resize-none rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-3 font-mono text-xs leading-relaxed text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
             />
             <div className="hidden overflow-y-auto rounded border border-dashed border-[var(--color-border)] p-3 lg:block">
-              <StudyMarkdown source={draft} fontSize="12.5px" />
+              <SheetBody source={draft} fontSize="12.5px" height="60vh" />
             </div>
           </div>
           {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
@@ -776,8 +784,8 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
       ) : (
         // Up to `cols` columns, none narrower than 260px: a sheet in a narrow
         // pane falls back to fewer rather than squeezing.
-        <div ref={sheetRef} className="mz-sheet" style={{ columns: `${cols} 260px`, columnGap: "1.75rem" }}>
-          <StudyMarkdown source={body} fontSize={fontSize} />
+        <div ref={sheetRef} className="mz-sheet" style={framed ? undefined : { columns: `${cols} 260px`, columnGap: "1.75rem" }}>
+          <SheetBody source={body} fontSize={fontSize} height="calc(100vh - 12rem)" />
         </div>
       )}
     </Frame>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -16,6 +16,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { studySetTab } from "@/lib/tabLayout";
 import { studyMath } from "@/lib/studyMath";
+import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import type { StudyGrade, StudyProbe, StudyQuestion } from "@/lib/types";
 import { MermaidBlock } from "./MermaidBlock";
 import { Markdown } from "./Markdown";
@@ -112,6 +113,50 @@ export function formatInterval(ms: number): string {
  */
 export function StudyMarkdown({ source, className, fontSize }: { source: string; className?: string; fontSize?: string }) {
   return <Markdown source={studyMath(source)} className={className} fontSize={fontSize} />;
+}
+
+/** The theme's page colours, read again whenever the theme changes. */
+function useThemeColours() {
+  const theme = useApp((s) => s.theme);
+  const read = () => {
+    const css = getComputedStyle(document.documentElement);
+    return { bg: css.getPropertyValue("--color-bg"), text: css.getPropertyValue("--color-text") };
+  };
+  const [colours, setColours] = useState(read);
+  useEffect(() => {
+    // A frame later: the app writes the theme's variables in its own effect, which runs after this one.
+    const id = requestAnimationFrame(() =>
+      setColours((was) => {
+        const now = read();
+        return now.bg === was.bg && now.text === was.text ? was : now;
+      }),
+    );
+    return () => cancelAnimationFrame(id);
+  }, [theme]);
+  return colours;
+}
+
+/**
+ * A sheet's body: Markdown, or — for an HTML or SVG sheet — its page in a
+ * sandboxed frame that runs no scripts and loads nothing (lib/sheetFrame).
+ * The frame cannot report its own height without a script, so it is given one.
+ */
+export function SheetBody({ source, fontSize, height }: { source: string; fontSize?: string; height: string }) {
+  const frame = useMemo(() => sheetFrame(source), [source]);
+  const colours = useThemeColours();
+  const doc = useMemo(() => frame && frameDoc(frame.source, colours), [frame, colours]);
+  if (!doc) return <StudyMarkdown source={source} fontSize={fontSize} />;
+  return (
+    <iframe
+      // A new frame per document: a sandboxed frame keeps showing its first srcdoc when the attribute changes.
+      key={doc}
+      title="Cheat sheet"
+      sandbox=""
+      srcDoc={doc}
+      style={{ height }}
+      className="block w-full rounded border-0 bg-[var(--color-bg)]"
+    />
+  );
 }
 
 export function SourceLine({ source }: { source: string | null }) {
@@ -724,7 +769,7 @@ export function CheatsheetBlock({
           expanded ? "" : "max-h-72"
         }`}
       >
-        <StudyMarkdown source={markdown} fontSize="13px" />
+        <SheetBody source={markdown} fontSize="13px" height={expanded ? "70vh" : "18rem"} />
         {!expanded && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--color-bg)] to-transparent" />
         )}

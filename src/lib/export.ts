@@ -45,6 +45,7 @@ import {
 } from "@/lib/exportTrace";
 import { toPlanData } from "@/components/Renderers/PlanBlock";
 import { toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
+import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import { renderMermaidSvg } from "@/components/Renderers/MermaidBlock";
 import { renderPlotSvg, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
 import { renderChartSvg, toChartData, type ChartTheme } from "@/lib/chart";
@@ -780,6 +781,12 @@ function renderStudyVisual(name: string, body: any, accent: string, p: Palette):
   if (name === "make_cheatsheet") {
     const sheet = toSheetData(body);
     if (!sheet) return "";
+    // An HTML/SVG sheet as its page, in the same locked frame the app draws it in.
+    const frame = sheetFrame(sheet.markdown);
+    if (frame) {
+      return `<div><div style="font-weight:600;margin-bottom:6px">${escapeHtml(sheet.title)} · cheat sheet</div>
+      <iframe sandbox="" style="display:block;width:100%;height:480px;border:1px solid ${p.border};border-radius:6px" srcdoc="${escapeHtml(frameDoc(frame.source, { bg: p.panel, text: p.text }))}"></iframe></div>`;
+    }
     return `<div><div style="font-weight:600;margin-bottom:6px">${escapeHtml(sheet.title)} · cheat sheet</div>
       <div style="white-space:pre-wrap;padding:8px 10px;border:1px solid ${p.border};border-radius:6px;font-size:12px">${escapeHtml(sheet.markdown)}</div></div>`;
   }
