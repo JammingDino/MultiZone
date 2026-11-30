@@ -1633,7 +1633,7 @@ async fn route_zone_id(
     );
 
     let req = ChatRequest {
-        model,
+        model: crate::llm::cli::side_model(&provider.base_url, &model),
         messages: vec![ChatMessage {
             role: "user".into(),
             content: Some(MessageContent::Text(prompt)),
@@ -1993,6 +1993,37 @@ fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<Str
     Some(lines.join("\n"))
 }
 
+/// The approved plan as this turn's task list (0.12.0), under the zone whose
+/// tools filed it. A note, not a system snippet: its step statuses change as
+/// the plan runs, and a changed system prompt costs every provider its prefix
+/// cache and a CLI zone its whole process, every turn.
+async fn task_list_note(db: &SqlitePool, chat_id: &str, zone_id: &str) -> Option<String> {
+    crate::plans::active_plan(db, chat_id, Some(zone_id)).await.map(|p| crate::plans::task_list_block(&p))
+}
+
+/// Tools are withheld on the final step so the model has no option but to
+/// answer. Every other step offers the full set — except a planning turn's
+/// last step, which keeps exactly the tools that end it properly (see
+/// `plan_endgame`). A CLI provider keeps them all: its process was started with
+/// the tool set, so a different one starts a fresh CLI on the whole transcript,
+/// and the next turn another; the final-step note already says to answer.
+fn step_tools(tools: &[Tool], final_step: bool, plan_endgame: bool, cli: bool) -> Option<Vec<Tool>> {
+    if tools.is_empty() {
+        None
+    } else if cli || !final_step {
+        Some(tools.to_vec())
+    } else if plan_endgame {
+        let filing: Vec<Tool> = tools
+            .iter()
+            .filter(|t| matches!(t.function.name.as_str(), "exit_plan_mode" | "draft_plan_step"))
+            .cloned()
+            .collect();
+        if filing.is_empty() { None } else { Some(filing) }
+    } else {
+        None
+    }
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -2082,6 +2113,15 @@ async fn deliver_steers(
         .fetch_one(&ctx.db)
         .await?;
         sink.emit(chat_id, StreamPayload::SteerDelivered { id: p.id.clone(), message: &msg });
+        // The model got it as the note below, not as this message, so a CLI
+        // run's next turn must not count it as a turn it never saw.
+        crate::llm::cli::mark_note(&ChatMessage {
+            role: "user".into(),
+            content: Some(MessageContent::Parts(content)),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        });
         push_system_note(
             api_messages,
             format!(
@@ -2299,6 +2339,16 @@ async fn run_participant_turn_inner(
             if let Some(note) = crate::tools::memory::recall_note(&r) {
                 push_system_note(&mut api_messages, note);
                 let n = api_messages.len();
+                api_messages.swap(n - 1, n - 2);
+            }
+        }
+    }
+
+    if !planning {
+        if let Some(note) = task_list_note(&ctx.db, chat_id, &zone.id).await {
+            push_system_note(&mut api_messages, note);
+            let n = api_messages.len();
+            if n >= 2 && api_messages[n - 2].role == "user" {
                 api_messages.swap(n - 1, n - 2);
             }
         }
@@ -2558,26 +2608,15 @@ async fn run_participant_turn_inner(
             },
         );
 
-        // Tools are withheld on the final step so the model has no option
-        // but to answer. Every other step offers the full set — except a
-        // planning turn's last step, which keeps exactly the tools that end
-        // it properly (see `plan_endgame`).
-        let step_tools = if tools.is_empty() {
-            None
-        } else if plan_endgame {
-            let filing: Vec<Tool> = tools
-                .iter()
-                .filter(|t| matches!(t.function.name.as_str(), "exit_plan_mode" | "draft_plan_step"))
-                .cloned()
-                .collect();
-            if filing.is_empty() { None } else { Some(filing) }
-        } else if final_step {
-            None
-        } else {
-            Some(tools.clone())
-        };
-        let (req, parse_inline_think) =
-            step_request(&ctx.db, &zone, &provider, api_messages.clone(), step_tools).await;
+        let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).is_some();
+        let (req, parse_inline_think) = step_request(
+            &ctx.db,
+            &zone,
+            &provider,
+            api_messages.clone(),
+            step_tools(&tools, final_step, plan_endgame, cli),
+        )
+        .await;
 
         // The last thing before the request goes out, deliberately: `req` is
         // fully assembled here, so measuring it counts the system prompt, the
@@ -4456,6 +4495,19 @@ mod tests {
         tools.iter().map(|t| t.function.name.as_str()).collect()
     }
 
+    #[test]
+    fn a_cli_keeps_its_tools_on_the_last_step() {
+        let tools = vec![tool_named("read_file"), tool_named("exit_plan_mode")];
+        let n = |t: Option<Vec<Tool>>| t.map(|t| t.len());
+        assert_eq!(n(step_tools(&tools, false, false, false)), Some(2));
+        assert_eq!(n(step_tools(&tools, true, false, false)), None, "an API model is made to answer");
+        assert_eq!(n(step_tools(&tools, true, true, false)), Some(1), "planning keeps the filing tools");
+        // A different tool set would start the CLI over on the whole transcript.
+        assert_eq!(n(step_tools(&tools, true, false, true)), Some(2));
+        assert_eq!(n(step_tools(&tools, true, true, true)), Some(2));
+        assert_eq!(n(step_tools(&[], true, false, true)), None);
+    }
+
     /// The bug that made plan mode unreachable for most chats: `enter_plan_mode`
     /// was offered only to a zone holding a mutating tool, so a Quick chat on a
     /// search-and-read zone — the exact setup someone asks for a report plan in
@@ -4736,9 +4788,13 @@ mod tests {
             .unwrap();
         crate::plans::approve(&pool, &plan.id, None, false).await.unwrap();
 
+        let note = task_list_note(&pool, "c1", &zone.id).await.expect("no task list for the turn");
+        assert!(note.contains("## The approved plan") && note.contains("Write plan-z.txt"), "{note}");
+        // Not in the system prompt, whose bytes must not change as steps are
+        // ticked off; nor does the prompt offer planning beside it.
         let prompt = system_prompt_for(&pool, &zone).await;
-        assert!(prompt.contains("## The approved plan"), "no task list in the prompt");
-        assert!(prompt.contains("Write plan-z.txt"));
+        assert!(!prompt.contains("Write plan-z.txt"));
+        assert!(!prompt.contains("enter_plan_mode"), "the offer gives way to the plan");
     }
 
     // ── Zones talking to each other ──────────────────────────────────────────
