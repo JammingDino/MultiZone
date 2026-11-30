@@ -94,19 +94,33 @@ pub fn definitions() -> Vec<Tool> {
                     page the user keeps open beside the chat while they study. Short headed \
                     sections, tables, bullet lists and key formulas; no padding. It is saved to the \
                     project and the user can edit it. Pass `set_id` to revise an existing sheet \
-                    in place instead of making another."
+                    in place instead of making another. Markdown suits most sheets; when the \
+                    layout is the point (a labelled diagram, a colour-coded formula table, a \
+                    grid of cards) set `format` to \"html\" or \"svg\" and write the page \
+                    yourself in `content`. It is drawn in a locked frame: self-contained, inline \
+                    CSS only, no scripts, no external URLs, fonts or images (data: images are \
+                    fine). Leave the background to the app's theme or set one on body."
                     .into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "Short name, e.g. the topic or chapter." },
+                        "format": {
+                            "type": "string",
+                            "enum": ["markdown", "html", "svg"],
+                            "description": "markdown (the default) in `markdown`; html or svg in `content`."
+                        },
                         "markdown": {
                             "type": "string",
                             "description": "The whole sheet. `##` headings per section; math as $…$ and $$…$$ with backslashes doubled in JSON; cite sources as (file name) where it helps."
                         },
+                        "content": {
+                            "type": "string",
+                            "description": "For format html: the page's HTML (a body fragment or a whole document) with a <style> block. For svg: one <svg> element with a viewBox."
+                        },
                         "set_id": { "type": "string", "description": "An existing cheat sheet to replace, from an earlier make_cheatsheet result." }
                     },
-                    "required": ["title", "markdown"]
+                    "required": ["title"]
                 }),
             },
         },
@@ -254,8 +268,22 @@ pub async fn make_cheatsheet(args: &Value, db: &SqlitePool, chat_id: &str) -> Ap
         Err(refusal) => return Ok(refusal),
     };
     let title = args.get("title").and_then(Value::as_str).unwrap_or("");
-    let Some(markdown) = args.get("markdown").and_then(Value::as_str) else {
-        return Ok(invalid("markdown is required"));
+    let format = args.get("format").and_then(Value::as_str).map(str::trim).unwrap_or("markdown");
+    let text = |key: &str| args.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let framed;
+    let markdown = match format {
+        "" | "markdown" => match text("markdown") {
+            Some(m) => m,
+            None => return Ok(invalid("markdown is required")),
+        },
+        // Either field: a model that puts its HTML in `markdown` still gets an HTML sheet.
+        _ => match study::framed_sheet(format, text("content").or_else(|| text("markdown")).unwrap_or("")) {
+            Ok(body) => {
+                framed = body;
+                &framed
+            }
+            Err(e) => return Ok(invalid(e)),
+        },
     };
     let set_id = args.get("set_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let out = match set_id {
