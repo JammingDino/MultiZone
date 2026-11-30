@@ -954,9 +954,9 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
         Some(run) => run,
         None => spawn(cli, req, workdir).await?,
     };
-    // Only a request with tools is a chat's own turn; a title or a summary
-    // asked of the same chat is answered and let go.
-    let keep = req.tools.as_ref().is_some_and(|t| !t.is_empty());
+    // Only a chat's own turn streams (a zone with no tools too); a title, a
+    // summary or the router's pick asked of the same chat is answered and let go.
+    let keep = req.stream;
     let messages = req.clone();
 
     struct St {
