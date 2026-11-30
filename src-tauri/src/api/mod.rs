@@ -515,7 +515,7 @@ fn build_router(state: ApiState) -> Router {
     // UI's own files — is served to it.
     let router = match state.local_port {
         Some(_) => router.layer(middleware::from_fn_with_state(state.clone(), crate::remote::local::host_check)),
-        None => router,
+        None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
 }

@@ -127,6 +127,50 @@ pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
     host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
 }
 
+/// The network API's rule, looser than the browser listener's: it is reached
+/// from other machines, by IP or by this machine's name. DNS rebinding needs a
+/// domain the attacker controls, so an IP literal, `localhost` and this
+/// machine's own name (bare or `.local`) are safe; any other name is refused.
+/// No Host header at all is a script, never a browser.
+pub fn lan_host_allowed(host: Option<&str>, machine: &str) -> bool {
+    let Some(host) = host else { return true };
+    let host = host.trim().to_ascii_lowercase();
+    // Strip the port: "[::1]:8765" → "::1", "a.local:8765" → "a.local".
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host.as_str(), |(h, p)| if p.chars().all(|c| c.is_ascii_digit()) { h } else { host.as_str() }),
+    };
+    if name.parse::<std::net::IpAddr>().is_ok() || name == "localhost" {
+        return true;
+    }
+    let machine = machine.to_ascii_lowercase();
+    let bare = name.strip_suffix(".local").unwrap_or(name);
+    !machine.is_empty() && (bare == machine || bare == machine.strip_suffix(".local").unwrap_or(&machine))
+}
+
+/// This machine's network name, read once.
+pub fn machine_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .ok()
+            .or_else(|| {
+                let out = std::process::Command::new("hostname").output().ok()?;
+                Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            })
+            .unwrap_or_default()
+    })
+}
+
+pub async fn lan_host_check(req: Request, next: Next) -> Response {
+    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok());
+    if !lan_host_allowed(host, machine_name()) {
+        return (StatusCode::MISDIRECTED_REQUEST, "wrong host").into_response();
+    }
+    next.run(req).await
+}
+
 pub async fn host_check(State(st): State<ApiState>, req: Request, next: Next) -> Response {
     let port = st.local_port.unwrap_or(0);
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok());
@@ -414,6 +458,34 @@ mod tests {
         l.mint(t0);
         l.mint(t0 + CODE_TTL + Duration::from_secs(1));
         assert_eq!(l.codes.len(), 1);
+    }
+
+    #[test]
+    fn the_network_api_takes_ips_and_its_own_name_but_not_a_rebound_domain() {
+        for ok in [
+            None,
+            Some("127.0.0.1:8765"),
+            Some("192.168.1.3:8765"),
+            Some("192.168.1.3"),
+            Some("[::1]:8765"),
+            Some("localhost:8765"),
+            Some("Mac-mini:8765"),
+            Some("mac-mini.local:8765"),
+        ] {
+            assert!(lan_host_allowed(ok, "Mac-mini"), "{ok:?}");
+        }
+        assert!(lan_host_allowed(Some("mac-mini.local"), "Mac-mini.local"));
+        for bad in [
+            Some("evil.example:8765"),
+            Some("localhost.evil.example:8765"),
+            Some("mac-mini.evil.example"),
+            Some("192.168.1.3.nip.io:8765"),
+            Some(""),
+        ] {
+            assert!(!lan_host_allowed(bad, "Mac-mini"), "{bad:?}");
+        }
+        // An unknown machine name never matches an empty host.
+        assert!(!lan_host_allowed(Some("anything"), ""));
     }
 
     #[test]
