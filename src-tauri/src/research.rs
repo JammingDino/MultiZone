@@ -585,7 +585,8 @@ async fn note(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<Str
     }
     // The agent's own budget: only ever lower, and never below what is spent.
     let (mut max_s, mut max_f) = (run.max_searches, run.max_fetches);
-    if let Some(b) = args.get("budget") {
+    // A Fixed budget is the user's: only an "Agent decides" run may move it.
+    if let Some(b) = args.get("budget").filter(|_| run.auto_budget) {
         let lower = |want: Option<i64>, max: i64, spent: i64| want.map_or(max, |n| n.max(spent).max(1).min(max));
         max_s = lower(b.get("searches").and_then(Value::as_i64), max_s, run.searches);
         max_f = lower(b.get("pages").and_then(Value::as_i64), max_f, run.fetches);
@@ -817,6 +818,13 @@ mod tests {
         let fixed = start(&db, "c1", "q", None, None, false).await.unwrap();
         assert_eq!((fixed.auto_budget, fixed.max_searches, fixed.max_fetches), (false, DEFAULT_SEARCHES, DEFAULT_FETCHES));
         assert!(!brief(&fixed).contains("You set its budget"));
+        // And a fixed run's budget is not the agent's to move.
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c2', 't', 0, 0)").execute(&db).await.unwrap();
+        let other = start(&db, "c2", "q", None, None, false).await.unwrap();
+        assert!(!other.auto_budget);
+        begin(&db, "c2", "t2").await.unwrap();
+        let (_, r) = handle(&db, "c2", "research_note", &json!({ "budget": { "searches": 1, "pages": 1 } })).await.unwrap();
+        assert_eq!((r.max_searches, r.max_fetches), (DEFAULT_SEARCHES, DEFAULT_FETCHES));
     }
 
     #[tokio::test]
