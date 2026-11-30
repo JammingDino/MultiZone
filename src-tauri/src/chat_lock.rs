@@ -1295,18 +1295,21 @@ mod tests {
             ("b".into(), "b".to_string()),
         ]);
         // A tab that opened it sees the title; the token, and other tabs, still don't.
-        let tab = Holder::Browser("tab-1".into());
-        sessions(|s| s.open(&tab, "a", Instant::now()));
+        // Its own chat: the session table is shared with tests running alongside.
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('redact-tab', 'redact-tab', 'app', 0, 0)")
+            .execute(&db).await.unwrap();
+        let tab = Holder::Browser("redact-tab-1".into());
+        sessions(|s| s.open(&tab, "redact-tab", Instant::now()));
         let titled = |db: SqlitePool, h: Holder| async move {
             let mut rows: Vec<crate::db::models::Chat> =
-                sqlx::query_as("SELECT * FROM chats WHERE id = 'a'").fetch_all(&db).await.unwrap();
+                sqlx::query_as("SELECT * FROM chats WHERE id = 'redact-tab'").fetch_all(&db).await.unwrap();
             as_holder(h, redact(&db, &mut rows, true)).await.unwrap();
             rows.remove(0).title
         };
-        assert_eq!(titled(db.clone(), tab.clone()).await, "a");
+        assert_eq!(titled(db.clone(), tab.clone()).await, "redact-tab");
         assert_eq!(titled(db.clone(), Holder::Nobody).await, LOCKED_TITLE);
-        assert_eq!(titled(db.clone(), Holder::Browser("tab-2".into())).await, LOCKED_TITLE);
-        sessions(|s| s.close_root("a"));
+        assert_eq!(titled(db.clone(), Holder::Browser("redact-tab-2".into())).await, LOCKED_TITLE);
+        sessions(|s| s.close_root("redact-tab"));
         // Redacting a read never writes: the stored title is untouched.
         let stored: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = 'a'").fetch_one(&db).await.unwrap();
         assert_eq!(stored, "a");
