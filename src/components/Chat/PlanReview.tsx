@@ -68,7 +68,9 @@ export function PlanReview({
   /** In a tab of its own (BD 7): every step at once by default, and no ceiling. */
   full?: boolean;
 }) {
-  const original = useMemo(() => parsePlanSteps(plan), [plan]);
+  // Keyed on the plan and its saved steps, not the object: a reload of the
+  // same plan (the plan tab opening) must not throw away edits made here.
+  const original = useMemo(() => parsePlanSteps(plan), [plan.id, plan.steps]); // eslint-disable-line react-hooks/exhaustive-deps
   const [steps, setSteps] = useState<PlanStep[]>(original);
   const [editingId, setEditingId] = useState<string | null>(null);
   // Which step is on screen. Held by id rather than index so reordering the

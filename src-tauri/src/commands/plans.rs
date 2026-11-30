@@ -18,6 +18,7 @@ pub async fn set_chat_plan_mode(
     chat_id: String,
     on: bool,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     plans::set_plan_mode(&state.db, &chat_id, on).await?;
     crate::events::record(
         &state.db,
@@ -41,6 +42,7 @@ pub async fn set_chat_plan_entry(
     chat_id: String,
     entry: Option<String>,
 ) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let entry = entry.filter(|e| !e.is_empty());
     if let Some(e) = entry.as_deref() {
         if plans::PlanEntry::from_key(e).is_none() {
@@ -62,6 +64,7 @@ pub async fn set_chat_plan_entry(
 
 #[tauri::command]
 pub async fn list_plans(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Plan>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     plans::list_for_chat(&state.db, &chat_id).await
 }
 
@@ -70,6 +73,7 @@ pub async fn list_plans(state: State<'_, AppState>, chat_id: String) -> AppResul
 /// from the live stream could not.
 #[tauri::command]
 pub async fn pending_plan(state: State<'_, AppState>, chat_id: String) -> AppResult<Option<Plan>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(plans::pending_draft(&state.db, &chat_id).await)
 }
 
@@ -87,6 +91,7 @@ pub async fn approve_plan(
     edited: bool,
 ) -> AppResult<Plan> {
     let parsed: Option<Vec<PlanStep>> = steps.as_ref().map(|s| plans::sanitize_steps(s));
+    crate::chat_lock::ensure_open(&state.db, &plans::get(&state.db, &plan_id).await?.chat_id).await?;
     let plan = plans::approve(&state.db, &plan_id, parsed.as_deref(), edited).await?;
     crate::events::record(
         &state.db,
@@ -110,6 +115,7 @@ pub async fn approve_plan(
 #[tauri::command]
 pub async fn reject_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<()> {
     let plan = plans::get(&state.db, &plan_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
     plans::set_status(&state.db, &plan_id, "rejected").await?;
     plans::set_plan_mode(&state.db, &plan.chat_id, true).await?;
     crate::events::record(
@@ -134,7 +140,9 @@ pub async fn update_plan_steps(
     steps: Vec<Value>,
 ) -> AppResult<Plan> {
     let parsed = plans::sanitize_steps(&steps);
-    let before = plans::get(&state.db, &plan_id).await?.parsed_steps().len();
+    let current = plans::get(&state.db, &plan_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &current.chat_id).await?;
+    let before = current.parsed_steps().len();
     plans::write_steps(&state.db, &plan_id, &parsed).await?;
     // An edit to a plan still waiting is the user's version of it (0.22.1:
     // the plan strip saves as it goes), so approving it later — by button or
@@ -168,6 +176,7 @@ pub async fn update_plan_steps(
 /// option and threw away everything in flight.
 #[tauri::command]
 pub async fn request_plan_stop(state: State<'_, AppState>, plan_id: String) -> AppResult<()> {
+    crate::chat_lock::ensure_open(&state.db, &plans::get(&state.db, &plan_id).await?.chat_id).await?;
     plans::request_stop(&state.db, &plan_id).await?;
     if let Ok(plan) = plans::get(&state.db, &plan_id).await {
         crate::events::record(
@@ -188,6 +197,7 @@ pub async fn request_plan_stop(state: State<'_, AppState>, plan_id: String) -> A
 /// plan and its sub-agents' in one list, which the UI renders as a tree.
 #[tauri::command]
 pub async fn plan_tree(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Plan>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     plans::tree_for_chat(&state.db, &chat_id).await
 }
 

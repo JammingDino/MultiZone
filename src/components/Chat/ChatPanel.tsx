@@ -241,7 +241,8 @@ export function ChatPanel() {
           // A locked chat's pane is its unlock screen until it is opened (0.20).
           if (id) return <LockGate chatId={id}><ChatPane chatId={id} /></LockGate>;
           if (isStudyTab(tab)) return <StudyTab tab={tab} />;
-          if (planOf(tab)) return <PlanTab tab={tab} />;
+          // A chat's plan is the chat's: behind the same unlock screen.
+          if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
           if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
           return (
             <div className="mz-view-in flex min-h-0 flex-1 flex-col">
