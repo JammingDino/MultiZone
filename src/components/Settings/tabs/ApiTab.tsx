@@ -6,6 +6,8 @@ import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import type { ApiBindState } from "@/lib/types";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { currentSession, isLocalBrowser } from "@/lib/remote/transport";
+import { isRemoteShell } from "@/lib/remote/useRemote";
 
 export function ApiTab() {
   const appSettings = useApp((s) => s.appSettings);
@@ -20,13 +22,16 @@ export function ApiTab() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const refreshBind = () => api.apiBindState().then(setBind).catch(reportError("Couldn't read the API server state"));
+  // A browser tab or a remote can't read the bind (window-only); a remote is on the API's own address.
+  const inBrowser = isLocalBrowser() || isRemoteShell();
+  const refreshBind = () =>
+    inBrowser ? Promise.resolve() : api.apiBindState().then(setBind).catch(reportError("Couldn't read the API server state"));
   useEffect(() => { void refreshBind(); }, []);
 
   // The address it is *actually* bound to, not the one it used to always be.
   // Falling back to loopback matches what an un-bound server would be if it
   // came up, and never overstates reach.
-  const baseUrl = `http://${bind?.address || "127.0.0.1"}:${appSettings.apiPort ?? 8765}`;
+  const baseUrl = (isRemoteShell() && currentSession()?.baseUrl) || `http://${bind?.address || "127.0.0.1"}:${appSettings.apiPort ?? 8765}`;
   const parsedPort = parseInt(portInput, 10);
   const portInvalid = !Number.isFinite(parsedPort) || parsedPort < 1 || parsedPort > 65535;
 
