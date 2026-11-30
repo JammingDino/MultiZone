@@ -63,6 +63,21 @@ impl Cli {
     }
 }
 
+/// The model for a small side request (a title, the Smart router's pick) on
+/// this provider: Claude Code's smallest, rather than the zone's own.
+pub fn side_model(base_url: &str, model: &str) -> String {
+    match Cli::from_base_url(base_url) {
+        Some(Cli::Claude) => "haiku".into(),
+        _ => model.into(),
+    }
+}
+
+/// With no system prompt Claude Code uses its own, which is long and written
+/// for an agent with tools this app never gives it.
+fn claude_system(system: String) -> String {
+    if system.trim().is_empty() { "You are a helpful assistant.".into() } else { system }
+}
+
 /// The conversation as one prompt. A CLI in print mode takes a single message,
 /// so earlier turns are written out as a transcript ahead of the last one.
 /// Returns (system prompt, prompt).
@@ -819,14 +834,12 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
                 cmd.arg("--allowedTools=mcp__multizone");
                 mcp_file = Some(TempFile(path));
             }
-            if !system.trim().is_empty() {
-                // A file, not an argument: system prompts outgrow Windows'
-                // 32K command line.
-                let path = dir.join(format!("multizone-cli-{}.txt", uuid::Uuid::new_v4()));
-                std::fs::write(&path, &system)?;
-                cmd.arg("--system-prompt-file").arg(&path);
-                prompt_file = Some(TempFile(path));
-            }
+            // A file, not an argument: system prompts outgrow Windows' 32K
+            // command line.
+            let path = dir.join(format!("multizone-cli-{}.txt", uuid::Uuid::new_v4()));
+            std::fs::write(&path, claude_system(system.clone()))?;
+            cmd.arg("--system-prompt-file").arg(&path);
+            prompt_file = Some(TempFile(path));
             // A tool call waits on the bridge for as long as an approval takes.
             cmd.env("MCP_TOOL_TIMEOUT", "86400000");
         }
@@ -1069,6 +1082,11 @@ mod tests {
         assert_eq!(safe_model("default").unwrap(), None);
         assert_eq!(safe_model("claude-opus-5-5[1m]").unwrap(), Some("claude-opus-5-5[1m]"));
         assert!(safe_model("sonnet & calc").is_err(), "cmd.exe metacharacters");
+        assert_eq!(side_model("cli://claude", "opus"), "haiku");
+        assert_eq!(side_model("cli://codex", "gpt-5"), "gpt-5");
+        assert_eq!(side_model("https://api.example.com/v1", "opus"), "opus");
+        assert_eq!(claude_system(String::new()), "You are a helpful assistant.", "never Claude Code's own");
+        assert_eq!(claude_system("Be terse.".into()), "Be terse.");
     }
 
     fn with_image(role: &str, text: &str, url: &str) -> ChatMessage {

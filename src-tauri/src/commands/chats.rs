@@ -1027,7 +1027,7 @@ pub async fn generate_title(
     });
 
     let req = ChatRequest {
-        model: zone.model.clone(),
+        model: crate::llm::cli::side_model(&provider.base_url, &zone.model),
         messages,
         temperature: Some(0.4),
         max_tokens: Some(TITLE_MAX_TOKENS),

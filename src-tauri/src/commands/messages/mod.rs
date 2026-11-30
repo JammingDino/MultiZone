@@ -1624,7 +1624,7 @@ async fn route_zone_id(
     );
 
     let req = ChatRequest {
-        model,
+        model: crate::llm::cli::side_model(&provider.base_url, &model),
         messages: vec![ChatMessage {
             role: "user".into(),
             content: Some(MessageContent::Text(prompt)),
