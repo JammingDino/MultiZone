@@ -621,12 +621,25 @@ pub async fn respond_tool_approval(
     approved: bool,
     hunks: Option<Vec<usize>>,
 ) -> AppResult<()> {
-    let key = approval_key(&chat_id, zone_id.as_deref());
-    let mut map = state.tool_approvals.lock().await;
-    if let Some(pending) = map.remove(&key) {
-        let _ = pending.responder.send(ApprovalAnswer { approved, hunks, unanswered: false });
-    }
+    answer_approval(&state.tool_approvals, &chat_id, zone_id.as_deref(), approved, hunks).await;
     Ok(())
+}
+
+/// Answer the call waiting in `chat_id`; `false` when none is (not asked yet,
+/// already answered, or expired). Never held for later: an early answer must
+/// not approve a call its sender hasn't seen.
+pub async fn answer_approval(
+    gate: &ApprovalGate,
+    chat_id: &str,
+    zone_id: Option<&str>,
+    approved: bool,
+    hunks: Option<Vec<usize>>,
+) -> bool {
+    let key = approval_key(chat_id, zone_id);
+    match gate.lock().await.remove(&key) {
+        Some(pending) => pending.responder.send(ApprovalAnswer { approved, hunks, unanswered: false }).is_ok(),
+        None => false,
+    }
 }
 
 /// Every tool call currently blocked on the user, newest request last.
@@ -4250,6 +4263,25 @@ mod inherit_tests {
         assert_eq!(runs_on(&pool, "z").await, ("p2".into(), "second-default".into()));
         zone(&pool, "pinned", Some("p2"), "exact").await;
         assert_eq!(runs_on(&pool, "pinned").await, ("p2".into(), "exact".into()));
+    }
+}
+
+#[cfg(test)]
+mod approval_answer_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_with_nothing_waiting_says_so_and_is_not_kept_for_later() {
+        let gate: ApprovalGate = Default::default();
+        assert!(!answer_approval(&gate, "c", None, true, None).await, "nothing asked yet");
+        let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
+        gate.lock().await.insert(approval_key("c", None), PendingApproval {
+            chat_id: "c".into(), zone_id: None, tool: "bash".into(), arguments: "{}".into(),
+            diff: None, requested_at: 0, responder: tx,
+        });
+        assert!(answer_approval(&gate, "c", None, true, None).await);
+        assert!(rx.await.unwrap().approved, "the call that was asked gets the answer");
+        assert!(!answer_approval(&gate, "c", None, true, None).await, "and only once");
     }
 }
 

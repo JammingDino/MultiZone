@@ -174,7 +174,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
-    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval; `hunks` narrows a file change"),
+    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval; `hunks` narrows a file change. 404 when nothing is waiting yet (or any more): wait for it and try again"),
     r("POST", "/api/chats/:id/queue", "Queue a message to reach the model at the next step boundary"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
@@ -1465,14 +1465,17 @@ pub async fn respond_approval(
         .get("hunks")
         .and_then(|h| h.as_array())
         .map(|a| a.iter().filter_map(|v| v.as_u64().map(|n| n as usize)).collect());
-    commands::messages::respond_tool_approval(
-        app_state(&st),
-        id,
-        s(&body, "zoneId"),
-        b(&body, "approved").unwrap_or(false),
-        hunks,
-    )
-    .await?;
+    // A script answering before the turn asks used to get a 204 for an
+    // answer that went nowhere; it is told, so it can wait and try again.
+    let zone = s(&body, "zoneId");
+    if !commands::messages::answer_approval(&st.tool_approvals, &id, zone.as_deref(), b(&body, "approved").unwrap_or(false), hunks).await {
+        return Err(crate::error::AppError::NotFound(
+            "no tool call is waiting for approval in this chat: it hasn't been asked yet, \
+             or was already answered or expired (GET /api/approvals lists what is waiting)"
+                .into(),
+        )
+        .into());
+    }
     Ok(NO_CONTENT)
 }
 
