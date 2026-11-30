@@ -1,0 +1,64 @@
+// The three places a memory can live (30 Nov): the app (every chat), a project
+// (its chats), a chat (only that conversation). The Memory Manager groups by
+// them and offers moves between them.
+import type { Memory } from "./types";
+
+type Named = { id: string; name: string };
+type Titled = { id: string; title: string };
+
+export const scopeKey = (scope: Memory["scope"], scopeId: string | null) =>
+  scope === "global" ? "global:" : `${scope}:${scopeId ?? ""}`;
+
+export function scopeLabel(m: Pick<Memory, "scope" | "scopeId">, projects: Named[], chats: Titled[]): string {
+  if (m.scope === "global") return "App · every chat";
+  if (m.scope === "project") return `Project · ${projects.find((p) => p.id === m.scopeId)?.name ?? "unknown"}`;
+  return `Chat · ${chats.find((c) => c.id === m.scopeId)?.title ?? "unknown"}`;
+}
+
+export interface MemoryGroup {
+  key: string;
+  label: string;
+  memories: Memory[];
+}
+
+/** App first, then projects, then chats, each by name; within a group the
+ *  order given is kept (pinned first, or best search match first). */
+export function groupMemories(memories: Memory[], projects: Named[], chats: Titled[]): MemoryGroup[] {
+  const groups = new Map<string, MemoryGroup>();
+  for (const m of memories) {
+    const key = scopeKey(m.scope, m.scopeId);
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { key, label: scopeLabel(m, projects, chats), memories: [] }));
+    g.memories.push(m);
+  }
+  const rank = (k: string) => (k.startsWith("global:") ? 0 : k.startsWith("project:") ? 1 : 2);
+  return [...groups.values()].sort((a, b) => rank(a.key) - rank(b.key) || a.label.localeCompare(b.label));
+}
+
+export interface MoveTarget {
+  value: string;
+  label: string;
+  scope: Memory["scope"];
+  scopeId: string | null;
+}
+
+/** Where a memory can go: the app, any project, or the chat it belongs to or
+ *  was remembered in (not every chat: that list is long, and a fact rarely
+ *  belongs to a conversation other than the one it came from). The current
+ *  place is always among them. */
+export function moveTargets(m: Memory, projects: Named[], chats: Titled[]): MoveTarget[] {
+  const out: MoveTarget[] = [{ value: scopeKey("global", null), label: "App · every chat", scope: "global", scopeId: null }];
+  for (const p of projects) {
+    out.push({ value: scopeKey("project", p.id), label: `Project · ${p.name}`, scope: "project", scopeId: p.id });
+  }
+  if (m.scope === "project" && !projects.some((p) => p.id === m.scopeId)) {
+    out.push({ value: scopeKey("project", m.scopeId), label: scopeLabel(m, projects, chats), scope: "project", scopeId: m.scopeId });
+  }
+  const chatIds = [m.scope === "chat" ? m.scopeId : null, m.originChatId ?? null];
+  for (const id of new Set(chatIds.filter((x): x is string => !!x))) {
+    const known = chats.find((c) => c.id === id);
+    if (!known && id !== m.scopeId) continue;
+    out.push({ value: scopeKey("chat", id), label: `Chat · ${known?.title ?? "unknown"}`, scope: "chat", scopeId: id });
+  }
+  return out;
+}
