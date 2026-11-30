@@ -228,10 +228,16 @@ fn find_break(chars: &[char], from: usize, to: usize) -> Option<usize> {
 /// Recursively collect indexable files under `root`, skipping noise directories,
 /// hidden entries, oversized files, and whatever `.gitignore` / `.ignore` files
 /// leave out (the `ignore` crate, ripgrep's walker) — in a git repo or not.
+/// Only ignore files inside `root` count: a `.gitignore` above it, the user's
+/// global excludes or a repo's `.git/info/exclude` (a `*` in `~/.gitignore`
+/// is common) would otherwise empty a knowledge base the user pointed at.
 fn collect_files(root: &Path) -> Vec<PathBuf> {
     let walker = ignore::WalkBuilder::new(root)
         .hidden(true) // dotfiles and dot-folders, as before
         .require_git(false)
+        .parents(false)
+        .git_global(false)
+        .git_exclude(false)
         .filter_entry(|e| {
             let is_dir = e.file_type().is_some_and(|t| t.is_dir());
             !(is_dir && e.depth() > 0 && SKIP_DIRS.contains(&e.file_name().to_string_lossy().as_ref()))
@@ -852,5 +858,18 @@ mod tests {
             .collect();
         got.sort();
         assert_eq!(got, ["keep.md", "sub/also.md"]);
+    }
+
+    #[test]
+    fn an_ignore_file_above_the_knowledge_base_does_not_empty_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(".gitignore"), "*\n").unwrap();
+        let root = tmp.path().join("kb");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("a.md"), "x").unwrap();
+        std::fs::write(root.join("sub/b.md"), "x").unwrap();
+        std::fs::write(root.join(".gitignore"), "sub/\n").unwrap();
+        let got: Vec<PathBuf> = collect_files(&root);
+        assert_eq!(got, [root.join("a.md")], "the KB's own .gitignore still applies");
     }
 }
