@@ -849,6 +849,8 @@ export const getDbStats = () => invoke<DbStats>("get_db_stats");
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
+export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
+export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
 /** Read a mirrored `.md` file back into the DB as a new chat. */
 export const importChatFromMarkdown = (path: string) =>
   invoke<Chat>("import_chat_from_markdown", { path });

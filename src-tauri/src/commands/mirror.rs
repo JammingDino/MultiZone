@@ -345,7 +345,73 @@ fn remove_chat_files(dir: &Path, chat_id: &str) -> Vec<String> {
         .collect()
 }
 
+/// The app's own files in a mirror folder: `<slug>--<chat id>.md` for a chat
+/// this database has, and `zones/<zone id>.json` for a zone it has. Anything
+/// else in the folder is the user's and is never listed.
+fn own_files(dir: &Path, chat_ids: &std::collections::HashSet<String>, zone_ids: &std::collections::HashSet<String>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let id = name.strip_suffix(".md").and_then(|n| n.rsplit_once("--")).map(|(_, id)| id);
+        if id.is_some_and(|id| chat_ids.contains(id)) && e.path().is_file() {
+            out.push(e.path());
+        }
+    }
+    for e in std::fs::read_dir(dir.join("zones")).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.strip_suffix(".json").is_some_and(|id| zone_ids.contains(id)) && e.path().is_file() {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+async fn own_files_in(db: &SqlitePool, dir: &str) -> AppResult<Vec<PathBuf>> {
+    let dir = dir.trim();
+    if dir.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Never the folder in use: its copies are the live mirror, not leftovers.
+    if let Some(cfg) = read_config(db).await {
+        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        };
+        if same(&cfg.dir, Path::new(dir)) {
+            return Err(crate::error::AppError::Other("That is the folder chats are mirrored to now.".into()));
+        }
+    }
+    let chats: std::collections::HashSet<String> = sqlx::query_scalar("SELECT id FROM chats").fetch_all(db).await?.into_iter().collect();
+    let zones: std::collections::HashSet<String> = sqlx::query_scalar("SELECT id FROM zones").fetch_all(db).await?.into_iter().collect();
+    Ok(own_files(Path::new(dir), &chats, &zones))
+}
+
 // ─── Commands ────────────────────────────────────────────────────────────────
+
+/// How many of the app's copies a folder the mirror used to write to still
+/// holds — asked after the mirror moves, so Settings can offer to clean up.
+#[tauri::command]
+pub async fn old_mirror_copies(state: State<'_, AppState>, dir: String) -> AppResult<usize> {
+    Ok(own_files_in(&state.db, &dir).await?.len())
+}
+
+/// Delete the app's copies from a folder the mirror used to write to: each
+/// chat's `.md` and the zone exports, then `zones/` and the folder itself if
+/// that leaves them empty. The user's own files there are left alone.
+#[tauri::command]
+pub async fn delete_old_mirror_copies(state: State<'_, AppState>, dir: String) -> AppResult<usize> {
+    let files = own_files_in(&state.db, &dir).await?;
+    let mut deleted = 0;
+    for f in &files {
+        if std::fs::remove_file(f).is_ok() {
+            deleted += 1;
+        }
+    }
+    let dir = Path::new(dir.trim());
+    let _ = std::fs::remove_dir(dir.join("zones")); // only succeeds when empty
+    let _ = std::fs::remove_dir(dir);
+    Ok(deleted)
+}
 
 /// Re-mirror every chat (plus the zone exports). Invoked when the user turns
 /// the feature on or changes the output directory, so existing chats are
@@ -786,6 +852,24 @@ async fn sync_chat_from_parsed(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_apps_own_copies_count_as_leftovers() {
+        let dir = std::env::temp_dir().join(format!("mz-old-mirror-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("zones")).unwrap();
+        for f in ["a-chat--c1.md", "gone--c9.md", "notes.md", "my--plan.md", "zones/z1.json", "zones/mine.json"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<std::collections::HashSet<_>>();
+        let mut found: Vec<String> = super::own_files(&dir, &ids(&["c1", "c2"]), &ids(&["z1"]))
+            .iter()
+            .map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect();
+        found.sort();
+        assert_eq!(found, ["a-chat--c1.md", "zones/z1.json"], "a chat or zone this app doesn't have, and the user's files, stay");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[cfg(unix)]

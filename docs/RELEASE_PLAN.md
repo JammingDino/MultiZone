@@ -564,7 +564,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] Study sets, level checks, memories, folders and citations that came from a locked chat are locked with it
 - [ ] Encrypt a chat when it's locked (decided 30 Nov): its messages, title and files are encrypted at lock and decrypted at unlock, with a key from the app password. Search and recall skip it while it's locked, and a forgotten password loses the chat (~half a day)
 - [x] Deleting a locked chat asks for the password
-- [ ] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
+- [x] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
 
 **Security calls decided (BG, BI)**
 - [ ] Paired devices may list and revoke each other. A paired device can do everything the API can. No change needed

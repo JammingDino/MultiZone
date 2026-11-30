@@ -606,6 +606,8 @@ pub fn run() {
             commands::settings::get_db_stats,
             commands::settings::reset_database,
             commands::mirror::mirror_all_chats,
+            commands::mirror::old_mirror_copies,
+            commands::mirror::delete_old_mirror_copies,
             commands::mirror::import_chat_from_markdown,
             commands::attachments::upload_attachment,
             commands::attachments::save_pdf_attachment,

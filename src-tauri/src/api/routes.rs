@@ -568,6 +568,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings::set_setting", Route("PUT /api/settings/:key")),
     ("settings::patch_setting", Route("PATCH /api/settings/:key -> value")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
+    ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
+    ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
     ("mirror::import_chat_from_markdown", Route("POST /api/mirror/import")),
 
     // ── Deliberately GUI-only ────────────────────────────────────────────────
@@ -2474,6 +2476,30 @@ pub async fn patch_theme(
 pub async fn mirror_all(State(st): State<ApiState>) -> ApiResult<Response> {
     let n = commands::mirror::mirror_all_chats(app_state(&st)).await?;
     Ok(Json(json!({ "mirrored": n })).into_response())
+}
+
+/// `?dir=` — the app's copies left in a folder the mirror used to write to.
+pub async fn old_mirror_copies(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let dir = q.get("dir").cloned().unwrap_or_default();
+    let n = commands::mirror::old_mirror_copies(app_state(&st), dir).await?;
+    Ok(Json(json!({ "count": n })).into_response())
+}
+
+/// `{dir}` (body or `?dir=`) — delete those copies; the user's own files stay.
+pub async fn delete_old_mirror_copies(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    body: Option<Json<Value>>,
+) -> ApiResult<Response> {
+    let dir = body
+        .and_then(|Json(b)| b.get("dir").and_then(|v| v.as_str()).map(str::to_string))
+        .or_else(|| q.get("dir").cloned())
+        .unwrap_or_default();
+    let n = commands::mirror::delete_old_mirror_copies(app_state(&st), dir).await?;
+    Ok(Json(json!({ "deleted": n })).into_response())
 }
 
 pub async fn import_markdown(

@@ -476,6 +476,7 @@ fn build_router(state: ApiState) -> Router {
         // The other half of the frontend's one seam: `listen`, as a stream.
         .route("/api/events", get(events::events))
         .route("/api/mirror", post(h::mirror_all))
+        .route("/api/mirror/old", get(h::old_mirror_copies).delete(h::delete_old_mirror_copies))
         .route("/api/mirror/import", post(h::import_markdown));
     // Mounted on the browser listener only, so neither `app_control` (which
     // routes through this same function) nor a paired phone has the route.

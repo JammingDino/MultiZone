@@ -35,6 +35,8 @@ export function DataTab() {
   const [mirrorBusy, setMirrorBusy] = useState(false);
   const [mirrorMsg, setMirrorMsg] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  // After the mirror moves: the old folder and how many of the app's copies it still holds.
+  const [oldMirror, setOldMirror] = useState<{ dir: string; count: number } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -63,11 +65,20 @@ export function DataTab() {
     if (on && mirrorDir) await runFullMirror();
   }
 
+  /** Point the mirror somewhere else (or nowhere), then offer to clear the old folder. */
+  async function moveMirror(next: string) {
+    const previous = mirrorDir;
+    await setAppSettings({ markdownMirrorDir: next });
+    if (next && mirrorOn) await runFullMirror();
+    if (!previous || previous === next) return;
+    const count = await api.oldMirrorCopies(previous).catch(() => 0);
+    setOldMirror(count > 0 ? { dir: previous, count } : null);
+  }
+
   async function pickMirrorDir() {
     const selected = await open({ directory: true, multiple: false });
     if (typeof selected !== "string") return;
-    await setAppSettings({ markdownMirrorDir: selected });
-    if (mirrorOn) await runFullMirror();
+    await moveMirror(selected);
   }
 
   async function importMarkdown() {
@@ -213,7 +224,7 @@ export function DataTab() {
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
               <span className="truncate font-mono text-xs" title={mirrorDir}>{mirrorDir}</span>
               <button
-                onClick={() => setAppSettings({ markdownMirrorDir: "" })}
+                onClick={() => void moveMirror("")}
                 className="ml-auto shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               >
                 <X size={12} />
@@ -223,6 +234,31 @@ export function DataTab() {
             <span className="text-xs text-[var(--color-text-muted)]">No output folder set</span>
           )}
         </div>
+
+        {oldMirror && (
+          <div data-old-mirror className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
+            <span className="min-w-0 flex-1">
+              The old folder <span className="font-mono" title={oldMirror.dir}>{oldMirror.dir}</span> still has{" "}
+              {oldMirror.count} file{oldMirror.count === 1 ? "" : "s"} the mirror wrote there. Delete them? Your own files
+              there stay.
+            </span>
+            <button
+              onClick={() =>
+                api
+                  .deleteOldMirrorCopies(oldMirror.dir)
+                  .then((n) => setMirrorMsg(`Deleted ${n} file${n === 1 ? "" : "s"} from the old folder.`))
+                  .catch(reportError("Couldn't delete the old copies"))
+                  .finally(() => setOldMirror(null))
+              }
+              className="rounded border border-[var(--color-danger)]/50 px-2 py-1 text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+            >
+              Delete them
+            </button>
+            <button onClick={() => setOldMirror(null)} className="rounded px-2 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+              Keep
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button
