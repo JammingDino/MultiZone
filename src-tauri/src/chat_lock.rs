@@ -587,6 +587,15 @@ pub async fn ensure_reachable(db: &SqlitePool, from: Option<&str>, target: &str)
     }
 }
 
+/// The chats the code running now may not see (under a lock its holder hasn't
+/// opened), as a JSON array, for project-wide reads that would otherwise count
+/// or list what came out of them: `chat_id NOT IN (SELECT value FROM json_each(?))`.
+pub async fn hidden_chats_json(db: &SqlitePool) -> AppResult<String> {
+    let locked = locked_chats(db).await?;
+    let ids: Vec<&String> = locked.iter().filter(|(_, root)| !is_unlocked(root)).map(|(id, _)| id).collect();
+    Ok(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
+}
+
 /// What a locked chat is called in every list until it is unlocked.
 pub const LOCKED_TITLE: &str = "Locked chat";
 

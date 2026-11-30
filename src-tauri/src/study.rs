@@ -838,10 +838,16 @@ const SET_COLS: &str = "s.id, s.project_id, s.chat_id, s.kind, s.title, s.create
        SELECT a.correct FROM study_attempts a WHERE a.question_id = q.id
        ORDER BY a.answered_at DESC LIMIT 1) = 1) AS correct";
 
+/// A set made in a chat under a lock its viewer hasn't opened: left out of
+/// every project-wide read, so locking a chat locks what came out of it.
+const VISIBLE_SET: &str = "(s.chat_id IS NULL OR s.kind = 'scratchpad' OR s.chat_id NOT IN (SELECT value FROM json_each(?3)))";
+
 pub async fn get_set(db: &SqlitePool, set_id: &str) -> AppResult<StudySet> {
-    sqlx::query_as::<_, StudySet>(&format!("SELECT {SET_COLS} FROM study_sets s WHERE s.id = ?2"))
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+    sqlx::query_as::<_, StudySet>(&format!("SELECT {SET_COLS} FROM study_sets s WHERE s.id = ?2 AND {VISIBLE_SET}"))
         .bind(now_ts())
         .bind(set_id)
+        .bind(hidden)
         .fetch_optional(db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("study set {set_id}")))
@@ -849,25 +855,31 @@ pub async fn get_set(db: &SqlitePool, set_id: &str) -> AppResult<StudySet> {
 
 pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverview> {
     let now = now_ts();
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
     let sets = sqlx::query_as::<_, StudySet>(&format!(
-        "SELECT {SET_COLS} FROM study_sets s WHERE s.project_id = ?2 ORDER BY s.created_at DESC"
+        "SELECT {SET_COLS} FROM study_sets s WHERE s.project_id = ?2 AND {VISIBLE_SET} ORDER BY s.created_at DESC"
     ))
     .bind(now)
     .bind(project_id)
+    .bind(&hidden)
     .fetch_all(db)
     .await?;
     let (due_count, card_count): (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(due_at <= ?1), 0), COUNT(*) FROM study_cards WHERE project_id = ?2",
+        "SELECT COALESCE(SUM(due_at <= ?1), 0), COUNT(*) FROM study_cards WHERE project_id = ?2
+         AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?3)))",
     )
     .bind(now)
     .bind(project_id)
+    .bind(&hidden)
     .fetch_one(db)
     .await?;
     let next_due_at: Option<i64> = sqlx::query_scalar(
-        "SELECT MIN(due_at) FROM study_cards WHERE project_id = ?2 AND due_at > ?1",
+        "SELECT MIN(due_at) FROM study_cards WHERE project_id = ?2 AND due_at > ?1
+         AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?3)))",
     )
     .bind(now)
     .bind(project_id)
+    .bind(&hidden)
     .fetch_one(db)
     .await?;
     let (mut reviews, mut next_review_at) = (Vec::new(), None::<i64>);
@@ -909,18 +921,24 @@ pub async fn coverage(db: &SqlitePool, project_id: &str) -> AppResult<Vec<Source
             .bind(project_id)
             .fetch_all(db)
             .await?;
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
     let item_sources: Vec<String> = sqlx::query_scalar(
-        "SELECT source FROM study_cards WHERE project_id = ?1 AND source IS NOT NULL
-         UNION ALL SELECT source FROM study_questions WHERE project_id = ?1 AND source IS NOT NULL",
+        "SELECT source FROM study_cards WHERE project_id = ?1 AND source IS NOT NULL AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?2)))
+         UNION ALL SELECT source FROM study_questions WHERE project_id = ?1 AND source IS NOT NULL AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?2)))",
     )
     .bind(project_id)
+    .bind(&hidden)
     .fetch_all(db)
     .await?;
+    // A locked chat's citations don't count until it is opened.
     let rows: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT m.chat_id, m.role, m.content FROM messages m JOIN chats c ON c.id = m.chat_id
-         WHERE c.project_id = ?1 AND m.role IN ('assistant', 'tool') ORDER BY m.chat_id, m.created_at, m.rowid",
+         WHERE c.project_id = ?1 AND m.role IN ('assistant', 'tool')
+           AND m.chat_id NOT IN (SELECT value FROM json_each(?2))
+         ORDER BY m.chat_id, m.created_at, m.rowid",
     )
     .bind(project_id)
+    .bind(&hidden)
     .fetch_all(db)
     .await?;
     let mut cited: std::collections::HashMap<String, i64> = Default::default();
@@ -1049,13 +1067,16 @@ pub async fn set_detail(db: &SqlitePool, set_id: &str) -> AppResult<StudySetDeta
 
 /// Cards due now across the project, most overdue first.
 pub async fn due_cards(db: &SqlitePool, project_id: &str, limit: i64) -> AppResult<Vec<StudyCard>> {
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
     Ok(sqlx::query_as::<_, StudyCard>(&format!(
         "SELECT {CARD_COLS} FROM study_cards WHERE project_id = ?1 AND due_at <= ?2
+           AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?4)))
          ORDER BY due_at, ordinal LIMIT ?3"
     ))
     .bind(project_id)
     .bind(now_ts())
     .bind(limit.clamp(1, 500))
+    .bind(hidden)
     .fetch_all(db)
     .await?)
 }
@@ -1596,22 +1617,26 @@ pub async fn answer_question(db: &SqlitePool, question_id: &str, chosen: i64) ->
 /// the weak spots, not a score.
 pub async fn progress_report(db: &SqlitePool, project_id: &str) -> AppResult<serde_json::Value> {
     let ov = overview(db, project_id).await?;
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
     let missed: Vec<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT q.question, s.title,
            (SELECT COUNT(*) FROM study_attempts a WHERE a.question_id = q.id AND a.correct = 0) AS wrong,
            (SELECT COUNT(*) FROM study_attempts a WHERE a.question_id = q.id) AS total
          FROM study_questions q JOIN study_sets s ON s.id = q.set_id
-         WHERE q.project_id = ?1 AND wrong > 0
+         WHERE q.project_id = ?1 AND wrong > 0 AND q.set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?2)))
          ORDER BY wrong DESC, total LIMIT 15",
     )
     .bind(project_id)
+    .bind(&hidden)
     .fetch_all(db)
     .await?;
     let lapsed: Vec<(String, i64)> = sqlx::query_as(
         "SELECT front, lapses FROM study_cards WHERE project_id = ?1 AND lapses > 0
+           AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?2)))
          ORDER BY lapses DESC, ease LIMIT 15",
     )
     .bind(project_id)
+    .bind(&hidden)
     .fetch_all(db)
     .await?;
     Ok(serde_json::json!({
@@ -1754,6 +1779,32 @@ mod tests {
         assert!(same_source("CH1.md p.3", "notes/ch1.md"));
         assert!(same_source("ch1.md#intro", "notes/ch1.md"));
         assert!(!same_source("ch10.md", "notes/ch1.md"));
+    }
+
+    #[tokio::test]
+    async fn a_locked_chats_study_sets_cards_and_citations_stay_out_until_it_is_opened() {
+        let db = pool().await;
+        let chat = "study-locked-chat";
+        sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, 't', 'p', 0, 0)")
+            .bind(chat).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('d1', 'p', 'notes.md', 'notes.md', 'h', 0)")
+            .execute(&db).await.unwrap();
+        let card = || vec![NewCard { front: "Q".into(), back: "A".into(), source: Some("notes.md".into()) }];
+        let deck = create_deck(&db, "p", Some(chat), "Locked deck", &card()).await.unwrap();
+        create_deck(&db, "p", None, "Open deck", &card()).await.unwrap();
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = ?1").bind(chat).execute(&db).await.unwrap();
+
+        let ov = overview(&db, "p").await.unwrap();
+        assert_eq!(ov.sets.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Open deck"]);
+        assert_eq!((ov.card_count, ov.due_count), (1, 1));
+        assert_eq!(ov.sources[0].items, 1, "only the open deck's card counts");
+        assert_eq!(due_cards(&db, "p", 50).await.unwrap().len(), 1);
+        assert!(get_set(&db, &deck.set.id).await.is_err(), "not handed out by its id either");
+
+        crate::chat_lock::tests_support::open_session(chat);
+        let ov = overview(&db, "p").await.unwrap();
+        assert_eq!((ov.sets.len(), ov.card_count, ov.sources[0].items), (2, 2, 2));
+        assert!(get_set(&db, &deck.set.id).await.is_ok());
     }
 
     #[tokio::test]

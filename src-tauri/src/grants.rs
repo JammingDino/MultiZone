@@ -184,11 +184,15 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<ChatPath>> {
 /// the Home screen's "recent folders". Only what live chats hold, since a
 /// deleted chat takes its grants with it.
 pub async fn recent_folders(db: &SqlitePool, limit: usize) -> AppResult<Vec<String>> {
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
     let rows: Vec<(String,)> = sqlx::query_as(
         // Every distinct folder, not a fixed few: folders deleted since must not
         // crowd out older ones that still exist. One row per folder granted.
-        "SELECT path FROM chat_paths WHERE is_dir = 1 GROUP BY path ORDER BY MAX(created_at) DESC, path",
+        // A locked chat's folders stay out until it is opened.
+        "SELECT path FROM chat_paths WHERE is_dir = 1 AND chat_id NOT IN (SELECT value FROM json_each(?1))
+         GROUP BY path ORDER BY MAX(created_at) DESC, path",
     )
+    .bind(hidden)
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(|(p,)| p).filter(|p| Path::new(p).is_dir()).take(limit).collect())
@@ -424,6 +428,19 @@ mod tests {
         }
         drop((gone1, gone2));
         assert_eq!(recent_folders(&db, 1).await.unwrap(), vec![grants_path(kept.path())]);
+    }
+
+    #[tokio::test]
+    async fn a_locked_chats_folders_stay_out_of_recent_folders() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('grants-locked', 't', 'app', 0, 0)")
+            .execute(&db).await.unwrap();
+        let (open, secret) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        grant(&db, "top", &s(open.path()), "drop").await.unwrap();
+        grant(&db, "grants-locked", &s(secret.path()), "drop").await.unwrap();
+        assert_eq!(recent_folders(&db, 5).await.unwrap(), vec![grants_path(open.path())]);
+        crate::chat_lock::tests_support::open_session("grants-locked");
+        assert_eq!(recent_folders(&db, 5).await.unwrap().len(), 2);
     }
 
     /// A path the way `grant` stores it.
