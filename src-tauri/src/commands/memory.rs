@@ -164,7 +164,13 @@ async fn move_to(db: &SqlitePool, id: &str, scope: &str, scope_id: Option<&str>)
             Some(c)
         }
     };
-    let done = sqlx::query("UPDATE memories SET scope = ?2, scope_id = ?3, updated_at = ?4 WHERE id = ?1")
+    // Out of a chat, that chat becomes its origin if it had none (one the user
+    // typed in): it keeps that chat's lock, and can be moved back to it.
+    let done = sqlx::query(
+        "UPDATE memories SET scope = ?2, scope_id = ?3, updated_at = ?4,
+           origin_chat_id = COALESCE(origin_chat_id, CASE WHEN scope = 'chat' THEN scope_id END)
+         WHERE id = ?1",
+    )
         .bind(id)
         .bind(scope)
         .bind(scope_id)
@@ -324,5 +330,19 @@ mod tests {
         assert!(ensure_visible(&db, &hidden).await.is_err(), "nor can it be pinned, moved or deleted");
         assert!(move_to(&db, &hidden, "chat", Some("a")).await.is_err());
         assert!(ensure_visible(&db, &mine).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_typed_in_chat_memory_moved_out_remembers_its_chat() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at) VALUES ('typed', 'chat', 'a', 'x', 1, 1)")
+            .execute(&db)
+            .await
+            .unwrap();
+        move_to(&db, "typed", "app", None).await.unwrap();
+        assert_eq!(row(&db, "typed").await.origin_chat_id.as_deref(), Some("a"));
+        move_to(&db, "typed", "chat", Some("c")).await.unwrap();
+        move_to(&db, "typed", "app", None).await.unwrap();
+        assert_eq!(row(&db, "typed").await.origin_chat_id.as_deref(), Some("a"), "the first origin stays");
     }
 }
