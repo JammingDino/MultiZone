@@ -1,7 +1,7 @@
 // Memory Manager: memories grouped by where they live, and where each may move.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupMemories, moveTargets } from "../src/lib/memoryScopes.ts";
+import { breadcrumb, groupMemories, moveTargets, topicOptions, treeOf } from "../src/lib/memoryScopes.ts";
 
 const projects = [{ id: "p2", name: "Zeta" }, { id: "p1", name: "Alpha" }];
 const chats = [{ id: "a", title: "Login page" }, { id: "b", title: "Billing" }];
@@ -24,4 +24,28 @@ test("a memory can move to the app, any project, or its own chat", () => {
   assert.deepEqual(values(mem("y", "global", null, { originChatId: "b" })), ["global:", "project:p2", "project:p1", "chat:b"]);
   // A deleted origin chat is not offered; a project not in the list still shows as where it is.
   assert.deepEqual(values(mem("z", "project", "gone", { originChatId: "deleted" })), ["global:", "project:p2", "project:p1", "project:gone"]);
+});
+
+test("a scope's memories nest under their topics, with counts and stale flags", () => {
+  const t = (id, title, parentId = null, updatedAt = 5) => mem(id, "global", null, { title, parentId, updatedAt });
+  const rows = [
+    t("rel", "Release"),
+    t("sig", "Signing", "rel"),
+    mem("f1", "global", null, { parentId: "sig", updatedAt: 9 }),
+    mem("f2", "global", null, { parentId: "rel" }),
+    mem("f3", "global", null, { parentId: "hidden-topic" }),
+    t("art", "Art"),
+  ];
+  const tree = treeOf(rows);
+  assert.deepEqual(tree.topics.map((n) => n.topic.title), ["Art", "Release"]);
+  assert.deepEqual(tree.facts.map((m) => m.id), ["f3"], "a topic not in the list: shown at the top");
+  const rel = tree.topics[1];
+  assert.equal(rel.count, 2);
+  assert.deepEqual(rel.facts.map((m) => m.id), ["f2"]);
+  assert.equal(rel.topics[0].stale, true, "f1 changed after Signing's summary");
+  assert.equal(rel.stale, false);
+  assert.equal(breadcrumb(rows[2], rows), "Release › Signing");
+  // Release can't go under itself or Signing; a fact can go under any topic of its scope.
+  assert.deepEqual(topicOptions(rows[0], rows).map((o) => o.label), ["Art"]);
+  assert.deepEqual(topicOptions(rows[3], rows).map((o) => o.label), ["Art", "Release", "Release › Signing"]);
 });

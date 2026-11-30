@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
-import { Pin, PinOff, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderPlus, Pin, PinOff, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import type { Memory } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
-import { groupMemories, moveTargets, scopeKey } from "@/lib/memoryScopes";
+import { breadcrumb, groupMemories, isTopic, moveTargets, scopeKey, topicOptions, treeOf, type TopicNode } from "@/lib/memoryScopes";
 import { ToggleRow } from "@/components/common/Toggle";
 import { NumberField } from "../controls";
+
+const selectCls =
+  "min-w-0 max-w-[16rem] truncate rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[10px] font-medium text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]";
+const textBtn = "rounded px-2 py-0.5 text-[11px] hover:bg-[var(--color-panel-hover)]";
 
 export function MemoryTab() {
   const appSettings = useApp((s) => s.appSettings);
@@ -17,6 +21,8 @@ export function MemoryTab() {
   const chats = useApp((s) => s.chats);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [draftTitle, setDraftTitle] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   // Search runs server-side, with the same word matching recall uses, so what
   // it finds is what a message about those words would bring in.
@@ -38,10 +44,15 @@ export function MemoryTab() {
     return () => { live = false; clearTimeout(t); };
   }, [query, memories]);
 
-  async function saveEdit(id: string) {
-    const m = memories.find((x) => x.id === id);
-    if (!m) return;
-    await api.upsertMemory({ id, scope: m.scope, scopeId: m.scopeId, content: draft });
+  function startEdit(m: Memory) {
+    setEditingId(m.id);
+    setDraft(m.content);
+    setDraftTitle(m.title ?? "");
+  }
+
+  async function saveEdit(m: Memory) {
+    const title = isTopic(m) ? draftTitle.trim() || m.title : undefined;
+    await api.upsertMemory({ id: m.id, scope: m.scope, scopeId: m.scopeId, content: draft, title });
     setEditingId(null);
     await refreshMemories();
   }
@@ -58,15 +69,185 @@ export function MemoryTab() {
     await refreshMemories();
   }
 
+  async function file(m: Memory, parentId: string) {
+    await api.moveMemory(m.id, m.scope, m.scopeId, parentId || null);
+    await refreshMemories();
+  }
+
+  async function newTopic(sample: Memory) {
+    const t = await api.upsertMemory({ scope: sample.scope, scopeId: sample.scopeId, content: "", title: "New topic" });
+    await refreshMemories();
+    startEdit(t);
+  }
+
   async function togglePin(m: Memory) {
     await api.pinMemory(m.id, !m.pinned);
     await refreshMemories();
   }
 
+  const toggle = (id: string) =>
+    setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
   const limit = typeof appSettings.memoryScopeLimit === "number" ? appSettings.memoryScopeLimit : 50;
   const budget = typeof appSettings.memoryBudgetTokens === "number" ? appSettings.memoryBudgetTokens : 400;
+  const topicLimit = typeof appSettings.memoryTopicLimit === "number" ? appSettings.memoryTopicLimit : 20;
   const shown = found ?? memories;
   const groups = groupMemories(shown, projects, chats);
+  const facts = memories.filter((m) => !isTopic(m)).length;
+
+  const editButtons = (m: Memory) =>
+    editingId === m.id ? (
+      <>
+        <button onClick={() => saveEdit(m).catch(reportError("Couldn't save the memory"))} className={`${textBtn} text-[var(--color-accent)]`}>Save</button>
+        <button onClick={() => setEditingId(null)} className={`${textBtn} text-[var(--color-text-muted)]`}>Cancel</button>
+      </>
+    ) : (
+      <button onClick={() => startEdit(m)} className={`${textBtn} text-[var(--color-text-muted)]`}>{isTopic(m) ? "Rename" : "Edit"}</button>
+    );
+
+  const deleteButton = (m: Memory) => (
+    <button
+      onClick={() => remove(m.id).catch(reportError("Couldn't delete the memory"))}
+      className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"
+      title={isTopic(m) ? "Delete the topic; what is under it moves up a level" : "Delete"}
+      aria-label={isTopic(m) ? "Delete topic" : "Delete memory"}
+    >
+      <Trash2 size={12} />
+    </button>
+  );
+
+  const topicSelect = (m: Memory) => {
+    const options = topicOptions(m, memories);
+    if (options.length === 0) return null;
+    return (
+      <select
+        value={m.parentId && options.some((o) => o.id === m.parentId) ? m.parentId : ""}
+        onChange={(e) => file(m, e.target.value).catch(reportError("Couldn't file the memory"))}
+        aria-label="Topic"
+        title="File under a topic"
+        className={selectCls}
+      >
+        <option value="">No topic</option>
+        {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+    );
+  };
+
+  const factRow = (m: Memory, crumb?: string) => (
+    <div key={m.id} data-memory-id={m.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <select
+            value={scopeKey(m.scope, m.scopeId)}
+            onChange={(e) => move(m, e.target.value).catch(reportError("Couldn't move the memory"))}
+            aria-label="Who sees this memory"
+            title="Move: who sees this memory"
+            className={selectCls}
+          >
+            {moveTargets(m, projects, chats).map((t) => (
+              <option key={t.value} value={t.value}>{t.label}</option>
+            ))}
+          </select>
+          {topicSelect(m)}
+          {m.pinned && <span className="shrink-0 text-[10px] font-medium text-[var(--color-accent)]">Pinned</span>}
+          {m.source === "user" && (
+            <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]" title="You stated this, so it ranks first">
+              You said
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {editButtons(m)}
+          <button
+            onClick={() => togglePin(m).catch(reportError("Couldn't pin the memory"))}
+            className={`rounded p-1 hover:bg-[var(--color-panel-hover)] ${m.pinned ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
+            title={m.pinned ? "Unpin: send only when a message is about it" : "Pin: send with every message"}
+            aria-label={m.pinned ? "Unpin memory" : "Pin memory"}
+            aria-pressed={m.pinned}
+          >
+            {m.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+          </button>
+          {deleteButton(m)}
+        </div>
+      </div>
+      {crumb && <div className="mb-0.5 text-[10px] text-[var(--color-text-muted)]">{crumb}</div>}
+      {editingId === m.id ? (
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          rows={3}
+          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
+        />
+      ) : (
+        <div className="text-xs text-[var(--color-text)]">{m.content}</div>
+      )}
+    </div>
+  );
+
+  const topicRow = (n: TopicNode) => {
+    const t = n.topic;
+    const open = !collapsed.has(t.id);
+    return (
+      <div key={t.id} data-memory-topic={t.id} className="flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5">
+          <button
+            onClick={() => toggle(t.id)}
+            aria-expanded={open}
+            aria-label={`${open ? "Collapse" : "Expand"} ${t.title}`}
+            className="mt-0.5 shrink-0 rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          >
+            {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+          <div className="min-w-0 flex-1">
+            {editingId === t.id ? (
+              <div className="flex flex-col gap-1">
+                <input
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  aria-label="Topic name"
+                  className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
+                />
+                <textarea
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  rows={2}
+                  placeholder="A one-line summary of what is under it"
+                  aria-label="Topic summary"
+                  className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
+                />
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text)]">
+                  <span className="truncate">{t.title}</span>
+                  <span className="font-normal text-[var(--color-text-muted)]">({n.count})</span>
+                  {n.stale && (
+                    <span
+                      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-accent)]"
+                      title="Something under it changed after its summary was written"
+                      aria-label="Summary out of date"
+                    />
+                  )}
+                </div>
+                {t.content && <div className="text-[11px] text-[var(--color-text-muted)]">{t.content}</div>}
+              </>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {topicSelect(t)}
+            {editButtons(t)}
+            {deleteButton(t)}
+          </div>
+        </div>
+        {open && (n.topics.length > 0 || n.facts.length > 0) && (
+          <div className="ml-3 flex flex-col gap-2 border-l border-[var(--color-border)] pl-3">
+            {n.topics.map(topicRow)}
+            {n.facts.map((m) => factRow(m))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -76,13 +257,20 @@ export function MemoryTab() {
           Facts zones with the <span className="font-mono">Memory</span> tool save. Pinned ones go with every
           message; the rest only when a message is about them. Each lives in one place: the app (every chat), a
           project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it.
-          What a locked chat remembered stays hidden until the chat is opened.
+          Facts can sit under topics, which the model files them into. What a locked chat remembered stays hidden
+          until the chat is opened.
         </p>
         <ToggleRow
           label="Let the model save memories"
           description="Off, it can still read and forget them, and only you add new ones."
           checked={appSettings.memoryAutoSave !== false}
           onChange={(v) => setAppSettings({ memoryAutoSave: v })}
+        />
+        <ToggleRow
+          label="Topic map in the system prompt"
+          description="Lists the app's and the project's top-level topics, so the model can open one and file new facts under it. Topics made during a chat join the map from the next chat."
+          checked={appSettings.memoryMap !== false}
+          onChange={(v) => setAppSettings({ memoryMap: v })}
         />
         <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
           <div className="flex items-center gap-2">
@@ -93,15 +281,20 @@ export function MemoryTab() {
             <span className="text-[var(--color-text-muted)]">Max entries per scope</span>
             <NumberField value={limit} min={1} onCommit={(v) => setAppSettings({ memoryScopeLimit: v })} />
           </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[var(--color-text-muted)]">Max topics per scope</span>
+            <NumberField value={topicLimit} min={1} onCommit={(v) => setAppSettings({ memoryTopicLimit: v })} />
+          </div>
         </div>
         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-          Pinned memories count against the budget first. Past the entry cap, the oldest unpinned ones go.
+          Pinned memories count against the budget first. Past the entry cap, the oldest unpinned facts go; topics
+          never do. Past the topic cap, the model is told to reuse one.
         </p>
       </section>
 
       <section>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-medium">Stored memories ({found ? `${found.length} of ${memories.length}` : memories.length})</h3>
+          <h3 className="text-sm font-medium">Stored memories ({found ? `${found.length} of ${facts}` : facts})</h3>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -116,72 +309,30 @@ export function MemoryTab() {
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            {groups.map((g) => (
-              <div key={g.key} data-memory-scope={g.key} className="flex flex-col gap-2">
-                <h4 className="text-xs font-medium text-[var(--color-text-muted)]">
-                  {g.label} <span className="font-normal">({g.memories.length})</span>
-                </h4>
-                {g.memories.map((m) => (
-                  <div key={m.id} data-memory-id={m.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <select
-                          value={scopeKey(m.scope, m.scopeId)}
-                          onChange={(e) => move(m, e.target.value).catch(reportError("Couldn't move the memory"))}
-                          aria-label="Who sees this memory"
-                          title="Move: who sees this memory"
-                          className="min-w-0 max-w-[16rem] truncate rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[10px] font-medium text-[var(--color-text-muted)] outline-none focus:border-[var(--color-accent)]"
-                        >
-                          {moveTargets(m, projects, chats).map((t) => (
-                            <option key={t.value} value={t.value}>{t.label}</option>
-                          ))}
-                        </select>
-                        {m.pinned && (
-                          <span className="shrink-0 text-[10px] font-medium text-[var(--color-accent)]">Pinned</span>
-                        )}
-                        {m.source === "user" && (
-                          <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]" title="You stated this, so it ranks first">
-                            You said
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {editingId === m.id ? (
-                          <>
-                            <button onClick={() => saveEdit(m.id).catch(reportError("Couldn't save the memory"))} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]">Save</button>
-                            <button onClick={() => setEditingId(null)} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-                          </>
-                        ) : (
-                          <button onClick={() => { setEditingId(m.id); setDraft(m.content); }} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
-                        )}
-                        <button
-                          onClick={() => togglePin(m).catch(reportError("Couldn't pin the memory"))}
-                          className={`rounded p-1 hover:bg-[var(--color-panel-hover)] ${m.pinned ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
-                          title={m.pinned ? "Unpin: send only when a message is about it" : "Pin: send with every message"}
-                          aria-label={m.pinned ? "Unpin memory" : "Pin memory"}
-                          aria-pressed={m.pinned}
-                        >
-                          {m.pinned ? <PinOff size={12} /> : <Pin size={12} />}
-                        </button>
-                        <button onClick={() => remove(m.id).catch(reportError("Couldn't delete the memory"))} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete" aria-label="Delete memory">
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </div>
-                    {editingId === m.id ? (
-                      <textarea
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        rows={3}
-                        className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
-                      />
-                    ) : (
-                      <div className="text-xs text-[var(--color-text)]">{m.content}</div>
+            {groups.map((g) => {
+              const tree = found ? null : treeOf(g.memories);
+              return (
+                <div key={g.key} data-memory-scope={g.key} className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-medium text-[var(--color-text-muted)]">
+                      {g.label} <span className="font-normal">({g.memories.filter((m) => !isTopic(m)).length})</span>
+                    </h4>
+                    {!found && (
+                      <button
+                        onClick={() => newTopic(g.memories[0]).catch(reportError("Couldn't add the topic"))}
+                        className={`${textBtn} flex items-center gap-1 text-[var(--color-text-muted)]`}
+                        title="Add a topic to file this scope's memories under"
+                      >
+                        <FolderPlus size={12} /> New topic
+                      </button>
                     )}
                   </div>
-                ))}
-              </div>
-            ))}
+                  {tree
+                    ? <>{tree.topics.map(topicRow)}{tree.facts.map((m) => factRow(m))}</>
+                    : g.memories.map((m) => factRow(m, breadcrumb(m, memories)))}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

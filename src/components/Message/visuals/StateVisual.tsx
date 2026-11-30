@@ -30,14 +30,22 @@ export function MemoryVisual({
 }) {
   if (name === "read_memory") {
     const memories = arr(result.memories);
-    if (memories.length === 0) {
+    const topics = arr(result.topics);
+    if (memories.length === 0 && topics.length === 0) {
       return <Line icon={Brain}>Nothing remembered for this scope yet.</Line>;
     }
     return (
-      <Frame icon={Brain} title="Recalled" count={`${memories.length}`}>
+      <Frame icon={Brain} title={str(result.topic) || "Recalled"} count={`${memories.length}`}>
+        {topics.map((t: any, i) => (
+          <div key={`t${i}`} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 text-[11px] last:border-0">
+            <span className="font-medium text-[var(--color-text)]">{str(t.title)}</span>
+            <span className="text-[var(--color-text-muted)]"> ({String(t.facts ?? 0)}){str(t.summary) && ` · ${str(t.summary)}`}</span>
+          </div>
+        ))}
         {memories.map((m: any, i) => (
           <div key={i} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 last:border-0">
             <Scope scope={str(m.scope)} />
+            {str(m.topic) && <span className="ml-1 text-[10px] text-[var(--color-text-muted)]">{str(m.topic)}</span>}
             <div className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text)]">
               {str(m.content)}
             </div>
@@ -77,27 +85,37 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
   const action = str(result.action) || "added";
   const content = str(result.content);
   const id = str(result.id);
-  if (!content || !id) return null;
+  if ((!content && !str(result.title)) || !id) return null;
+  const filed = str(result.filed_under);
   const label =
-    action === "updated" ? "Updated memory" : action === "unchanged" ? "Already remembered" : "Remembered";
+    action === "updated" ? "Updated memory"
+      : action === "unchanged" ? "Already remembered"
+        : action === "renamed" ? "Renamed topic"
+          : action === "moved" ? "Filed memory"
+            : str(result.title) ? "New topic" : "Remembered";
 
   async function undo() {
     setBusy(true);
     try {
       if (action === "added") {
         await api.deleteMemory(id);
-        // Saving it may have pushed the oldest out under the per-scope cap: put those back too.
+        // Saving it may have pushed the oldest out under the per-scope cap: put those back too
+        // (topics come first, so what sat under them has somewhere to go back to).
         for (const m of arr(result.trimmed) as Memory[]) await api.upsertMemory(m);
       } else {
         await api.upsertMemory({
           id,
           scope: (str(result.scope) || "chat") as Memory["scope"],
           scopeId: str(result.scope_id) || null,
-          content: str(result.previous),
+          content: action === "updated" ? str(result.previous) : content,
           // The earlier wording keeps its author: undoing the model's edit doesn't make it "You said".
           source: (str(result.previous_source) || "model") as Memory["source"],
+          ...("previous_title" in result ? { title: str(result.previous_title) } : {}),
+          ...("previous_parent_id" in result ? { parentId: str(result.previous_parent_id) } : {}),
         });
       }
+      // Topics made on the way there go too, deepest first (each is empty once what it held is gone).
+      for (const t of [...(arr(result.created_topics) as string[])].reverse()) await api.deleteMemory(t).catch(() => {});
       setUndone(true);
       useApp.getState().refreshMemories().catch(() => {});
     } catch (e) {
@@ -110,16 +128,16 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
   return (
     <div data-memory-line={action} className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
       <Brain size={11} className="shrink-0" />
-      <span className="min-w-0 truncate" title={content}>
-        {undone ? "Undone: " : `${label}: `}
-        <span className={undone ? "line-through" : "text-[var(--color-text)]"}>{content}</span>
+      <span className="min-w-0 truncate" title={filed ? `${content} (in ${filed})` : content}>
+        {undone ? "Undone: " : `${label}${filed ? ` in ${filed}` : ""}: `}
+        <span className={undone ? "line-through" : "text-[var(--color-text)]"}>{str(result.title) || content}</span>
       </span>
-      {action !== "unchanged" && !undone && str(result.previous) !== content && (
+      {action !== "unchanged" && !undone && (action !== "updated" || str(result.previous) !== content) && (
         <button
           onClick={undo}
           disabled={busy}
           className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
-          title={action === "added" ? "Forget this memory" : "Put back the earlier wording"}
+          title={action === "added" ? "Forget this memory" : action === "updated" ? "Put back the earlier wording" : "Put it back as it was"}
         >
           Undo
         </button>

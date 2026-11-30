@@ -802,6 +802,10 @@ export interface Memory {
   source: "user" | "model" | null;
   /** The chat it was remembered in, if any: hidden while that chat is locked. */
   originChatId?: string | null;
+  /** The topic it sits under, in the same scope; null at the top level. */
+  parentId?: string | null;
+  /** Set on a topic, whose `content` is then its summary. */
+  title?: string | null;
 }
 
 /** What a turn in a chat carries from memory (`recall_memories`). */
@@ -1431,6 +1435,12 @@ export interface AppSettings {
   /** Whether the model may save memories by itself. Off, it can still read
    *  and forget them; only the user adds. */
   memoryAutoSave: boolean;
+  /** Whether the system prompt lists the app's and the project's top-level
+   *  memory topics (those made before the chat began), so the model can open
+   *  one with read_memory and file new facts under it. */
+  memoryMap: boolean;
+  /** Most topics a scope may hold; the model is told to reuse one past it. */
+  memoryTopicLimit: number;
   /** Set once the built-in skill templates have been seeded, so it never repeats. */
   seededSkills: boolean;
   /**
@@ -1762,6 +1772,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   memoryScopeLimit: 50,
   memoryBudgetTokens: 400,
   memoryAutoSave: true,
+  memoryMap: true,
+  memoryTopicLimit: 20,
   seededSkills: false,
   seededSkillsVersion: 0,
   skillPackDirs: [],
