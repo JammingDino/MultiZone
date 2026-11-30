@@ -1207,6 +1207,11 @@ export interface AppSettings {
   /** Advertise over mDNS so a phone need not be told the address at all. */
   apiDiscovery: boolean;
   /**
+   * Serve the UI itself on the network address too (0.21), while `apiLan` is
+   * on, so a browser can open it by IP and pair like a phone. Read per request.
+   */
+  apiServeUi: boolean;
+  /**
    * Which tool safety classes are auto-approved without showing an approval prompt.
    * "all"           — approve everything (default, preserves old behavior)
    * "safe_moderate" — auto-approve safe (0) and moderate (1); prompt for dangerous (2)
@@ -1724,6 +1729,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   apiLan: false,
   apiBindAddress: "",
   apiDiscovery: true,
+  apiServeUi: false,
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
   protectGit: true,

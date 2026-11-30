@@ -33,6 +33,7 @@ import { GUI_ONLY, ROUTE_MAP } from "./routeMap.generated";
 import {
   buildRequest,
   errorMessage,
+  isBrowserRemote,
   normalizeBaseUrl,
   parsePairingLink,
   STREAMING,
@@ -117,6 +118,23 @@ const localBrowser =
   !("__TAURI_INTERNALS__" in window) &&
   (loginParams() !== null || storedLocal() !== null);
 
+/** A plain browser that loaded the UI from the desktop's network address: a
+ *  remote like a phone, paired the same way, with its own origin as the desktop. */
+const browserRemote =
+  typeof window !== "undefined" &&
+  isBrowserRemote({
+    tauri: "__TAURI_INTERNALS__" in window,
+    local: localBrowser,
+    dev: import.meta.env.DEV,
+    protocol: location.protocol,
+    port: location.port,
+  });
+
+/** The desktop's address when this page is a browser remote, else null. */
+export function browserRemoteOrigin(): string | null {
+  return browserRemote ? location.origin : null;
+}
+
 /** True when this page is a browser tab the desktop app opened on itself. */
 export function isLocalBrowser(): boolean {
   return localBrowser;
@@ -180,7 +198,7 @@ function endLocal() {
  * plugin call (window chrome, notifications, the updater) is refused, and
  * those callers already treat a refusal as "not available here".
  */
-if (localBrowser) {
+if (localBrowser || browserRemote) {
   (window as any).__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
     plugins: { path: { sep: "\\", delimiter: ";" } },
@@ -391,7 +409,7 @@ export async function invoke<T>(command: string, args: Record<string, any> = {})
   if (!session) {
     // The shim above sends commands back here, so falling through to the
     // shell's `invoke` from a browser would go round in a circle.
-    if (localBrowser) throw new Error("This browser tab is no longer signed in to MultiZone.");
+    if (localBrowser || browserRemote) throw new Error("This browser tab is no longer signed in to MultiZone.");
     return tauriInvoke<T>(command, args);
   }
 
@@ -480,7 +498,7 @@ export function listen<T>(
   event: string,
   handler: (e: { payload: T }) => void,
 ): Promise<UnlistenFn> {
-  if (!session && !localBrowser) return tauriListen<T>(event, handler);
+  if (!session && !localBrowser && !browserRemote) return tauriListen<T>(event, handler);
 
   const set = handlers.get(event) ?? new Set<Handler>();
   set.add(handler as Handler);
@@ -591,6 +609,8 @@ async function runEventStream() {
         else if (session) forgetConnection(session.deviceId);
         session = null;
         streamStarted = false;
+        // Said after the session is gone, so the screen re-reads it and pairs again.
+        announceConnection();
         return;
       }
       if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);

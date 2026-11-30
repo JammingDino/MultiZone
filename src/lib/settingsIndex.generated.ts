@@ -1035,6 +1035,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "api",
     "tabLabel": "API",
+    "heading": "Network access",
+    "description": "Open MultiZone in a browser on another machine by typing this computer's address, then pair it like a phone.",
+    "keywords": [
+      "Serve the app to browsers",
+      "Browsers can open",
+      ". Each one still has to be paired before it sees anything.",
+      "Takes effect while remote access is on (Settings → Phone & remote)."
+    ]
+  },
+  {
+    "tab": "api",
+    "tabLabel": "API",
     "heading": "Port",
     "description": "Base URL:",
     "keywords": [

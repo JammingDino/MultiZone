@@ -150,6 +150,41 @@ export function appendQuery(url: URL, args: Record<string, unknown>) {
   }
 }
 
+/** The loopback listener's port (`remote::local::PREFERRED_PORT`). */
+export const LOOPBACK_UI_PORT = "8766";
+
+/**
+ * A plain browser that loaded the UI from the desktop's network address
+ * (`apiServeUi`, 0.21): outside the shell, not the desktop's own signed-in tab,
+ * not the loopback listener and not a dev server. It pairs with its own origin.
+ */
+export function isBrowserRemote(p: {
+  tauri: boolean;
+  local: boolean;
+  dev: boolean;
+  protocol: string;
+  port: string;
+}): boolean {
+  return !p.tauri && !p.local && !p.dev && /^https?:$/.test(p.protocol) && p.port !== LOOPBACK_UI_PORT;
+}
+
+/** What a browser calls itself when it pairs: "Chrome on 192.168.1.20", or
+ *  just "Chrome" when the desktop could not say where the request came from. */
+export function browserDeviceName(userAgent: string, address?: string | null): string {
+  const browser = /Edg\//.test(userAgent)
+    ? "Edge"
+    : /OPR\//.test(userAgent)
+      ? "Opera"
+      : /Firefox\//.test(userAgent)
+        ? "Firefox"
+        : /Chrom(e|ium)\//.test(userAgent)
+          ? "Chrome"
+          : /Safari\//.test(userAgent)
+            ? "Safari"
+            : "Browser";
+  return address ? `${browser} on ${address}` : browser;
+}
+
 /** `192.168.1.5`, `192.168.1.5:8765` and `http://192.168.1.5:8765/` all mean
  *  the same thing to a person typing an address, so they mean it here too. */
 export function normalizeBaseUrl(input: string): string {
