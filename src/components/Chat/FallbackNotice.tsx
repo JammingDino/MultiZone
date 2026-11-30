@@ -47,9 +47,9 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
       data-fallback-notice
       role="status"
       title={down.lastProbeError ?? down.error}
-      className="absolute left-1/2 top-2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-amber-500/40 bg-[var(--color-panel)] py-1 pl-3 pr-1 text-xs text-[var(--color-text-muted)] shadow-sm"
+      className="absolute left-1/2 top-2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] py-1 pl-3 pr-1 text-xs text-[var(--color-text-muted)] shadow-sm"
     >
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-notice)]" />
       <span className="min-w-0 truncate">
         Answered by <span className="font-medium text-[var(--color-text)]">{down.fallbackName}</span>:{" "}
         {down.zoneName} isn't responding

@@ -55,6 +55,14 @@ html.light {
   --viz-4: #eda100;
 }
 
+/* A second colour that follows the theme without being its accent: the accent's
+   lightness and chroma, 150° round the hue (a blue theme gets an amber-orange).
+   For "someone else answered" notices. Amber where relative colours aren't known. */
+html { --color-notice: #f59e0b; }
+@supports (color: oklch(from red l c h)) {
+  html { --color-notice: oklch(from var(--color-accent) l c calc(h + 150)); }
+}
+
 html,
 body,
 #root {
