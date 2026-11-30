@@ -749,6 +749,19 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
         return Err(AppError::Invalid(NOT_FOR_THE_TOKEN.into()));
     }
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(true) };
+    let ok = password_checks(db, holder, &root, password).await?;
+    if ok {
+        sessions(|s| s.open(holder, &root, Instant::now()));
+    }
+    Ok(ok)
+}
+
+/// Whether `password` opens `root`'s lock, a remote holder's guesses counted
+/// and throttled as for unlocking, without opening it.
+async fn password_checks(db: &SqlitePool, holder: &Holder, root: &str, password: &str) -> AppResult<bool> {
+    if *holder == Holder::Nobody {
+        return Err(AppError::Invalid(NOT_FOR_THE_TOKEN.into()));
+    }
     if holder.remote() {
         if let Err(wait) = guesses(|g| g.claim(holder, Instant::now())) {
             return Err(AppError::Invalid(format!(
@@ -757,12 +770,9 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
             )));
         }
     }
-    let ok = password_opens(db, &root, password).await?;
-    if ok {
-        if holder.remote() {
-            guesses(|g| g.succeeded(holder));
-        }
-        sessions(|s| s.open(holder, &root, Instant::now()));
+    let ok = password_opens(db, root, password).await?;
+    if ok && holder.remote() {
+        guesses(|g| g.succeeded(holder));
     }
     Ok(ok)
 }
@@ -772,8 +782,9 @@ pub const DELETE_NEEDS_PASSWORD: &str = "This chat is locked: deleting it needs 
 
 /// Deleting a chat under a lock needs that lock's password unless the caller
 /// has it open (decided 30 Nov: a forgotten password no longer makes a chat
-/// deletable by anyone). Goes through `unlock_as`, so the static token can't,
-/// and a remote device's guesses are throttled the same as unlocking.
+/// deletable by anyone). The password is checked as `unlock_as` checks it, so
+/// the static token can't and a remote device's guesses are throttled, but the
+/// lock is not opened: deleting a branch must leave its root shut.
 pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<&str>) -> AppResult<()> {
     let holder = current_holder();
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
@@ -783,7 +794,7 @@ pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<
     let Some(pw) = password.filter(|p| !p.is_empty()) else {
         return Err(AppError::Invalid(DELETE_NEEDS_PASSWORD.into()));
     };
-    if !unlock_as(db, &holder, chat_id, pw).await? {
+    if !password_checks(db, &holder, &root, pw).await? {
         return Err(AppError::Invalid("Wrong password.".into()));
     }
     Ok(())
@@ -1001,7 +1012,11 @@ mod tests {
         assert!(none.contains("needs its password"), "{none}");
         assert!(ensure_may_delete(&db, "del-locked", Some("nope")).await.unwrap_err().to_string().contains("Wrong"));
         ensure_may_delete(&db, "del-locked", Some("pw")).await.unwrap();
+        // The password let the delete through without opening the lock.
+        assert!(!is_unlocked("del-locked"), "deleting must not open the lock");
+        assert!(ensure_may_delete(&db, "del-locked", None).await.is_err());
         // An unlocked chat, or one under no lock, needs nothing.
+        tests_support::open_session("del-locked");
         ensure_may_delete(&db, "del-locked", None).await.unwrap();
         ensure_may_delete(&db, "b", None).await.unwrap();
     }
