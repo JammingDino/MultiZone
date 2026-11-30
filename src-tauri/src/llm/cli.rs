@@ -521,7 +521,7 @@ fn runs() -> &'static std::sync::Mutex<std::collections::HashMap<String, Run>> {
         std::sync::OnceLock::new();
     RUNS.get_or_init(Default::default)
 }
-const MAX_PARKED: usize = 4;
+const MAX_PARKED: usize = 8;
 const IDLE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 fn hash<T: std::hash::Hash>(v: T) -> u64 {
@@ -769,8 +769,15 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
     Some(run)
 }
 
-/// Keep a run for the request that continues it. The oldest goes when too
-/// many are parked; an idle one goes after half an hour.
+/// Which parked run makes room: the oldest idle one, since evicting a run
+/// mid-turn (a call waiting on the bridge) restarts that turn from scratch;
+/// the oldest of all only when every one is mid-turn.
+fn evictee<'a>(runs: impl Iterator<Item = (&'a String, bool, u64)>) -> Option<String> {
+    runs.min_by_key(|&(_, waiting, gen)| (waiting, gen)).map(|(k, ..)| k.clone())
+}
+
+/// Keep a run for the request that continues it. One goes when too many are
+/// parked (see `evictee`); an idle one goes after half an hour.
 fn park(key: String, mut run: Run, req: &ChatRequest) {
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     run.users = user_hashes(&req.messages);
@@ -780,8 +787,8 @@ fn park(key: String, mut run: Run, req: &ChatRequest) {
     let Ok(mut map) = runs().lock() else { return };
     map.insert(key.clone(), run);
     while map.len() > MAX_PARKED {
-        let Some(oldest) = map.iter().min_by_key(|(_, r)| r.gen).map(|(k, _)| k.clone()) else { break };
-        map.remove(&oldest);
+        let Some(k) = evictee(map.iter().map(|(k, r)| (k, !r.pending().is_empty(), r.gen))) else { break };
+        map.remove(&k);
     }
     drop(map);
     tokio::spawn(async move {
@@ -1402,6 +1409,13 @@ mod tests {
         assert_eq!(notes_plan(sent, &req(typed)), None, "a user's message is a new turn");
         let edited = vec![msg("system", "s"), msg("user", "fix the tests"), msg("assistant", "Fixed."), msg("user", "checks failed: 2 tests")];
         assert_eq!(notes_plan(sent, &req(edited)), None);
+    }
+
+    #[test]
+    fn a_run_mid_turn_is_the_last_to_be_evicted() {
+        let (a, b, c) = ("a".to_string(), "b".to_string(), "c".to_string());
+        assert_eq!(evictee([(&a, true, 1), (&b, false, 5), (&c, false, 3)].into_iter()), Some(c.clone()), "the oldest idle one");
+        assert_eq!(evictee([(&a, true, 4), (&b, true, 2)].into_iter()), Some(b), "all mid-turn: the oldest");
     }
 
     #[test]
