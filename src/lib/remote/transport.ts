@@ -609,6 +609,8 @@ async function runEventStream() {
         else if (session) forgetConnection(session.deviceId);
         session = null;
         streamStarted = false;
+        // Said after the session is gone, so the screen re-reads it and pairs again.
+        announceConnection();
         return;
       }
       if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
