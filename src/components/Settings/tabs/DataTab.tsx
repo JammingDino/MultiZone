@@ -678,8 +678,9 @@ function ChatLocksSection() {
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
         Lock a chat from its right-click menu in the sidebar. The app password opens every chat locked
         with it, and any chat with its own password too — the way back into one whose password is
-        forgotten. A lock is not encryption: chats stay unencrypted in the database. Agents can lock a
-        chat, never unlock one or set a password.
+        forgotten. While a chat is locked and nobody has it open, its messages, title and files are
+        encrypted on disk, so a forgotten password loses the chat. Agents can lock a chat, never unlock
+        one or set a password.
       </p>
       <label className="mb-3 flex max-w-sm items-center justify-between gap-3 text-xs">
         <span>

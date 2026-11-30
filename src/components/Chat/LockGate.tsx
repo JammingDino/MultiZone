@@ -14,9 +14,9 @@ import { errorText } from "@/lib/errors";
  * refused by Rust until `unlock_chat` has said yes this session.
  */
 
-/** Said wherever a lock is set, because "locked" reads like "encrypted". */
-const NOT_ENCRYPTION =
-  "This is a lock, not encryption: the chat stays unencrypted in the app's database on disk.";
+/** Said wherever a lock is set: what is encrypted, and when (0.21, `chat_lock/seal.rs`). */
+const ENCRYPTION =
+  "While it's locked and nobody has it open, its messages, title and files are encrypted on disk, and search can't see it.";
 
 const INPUT =
   "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
@@ -229,10 +229,10 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
             </>
           )}
           <p className="text-xs text-[var(--color-text-muted)]">
-            {NOT_ENCRYPTION} Its title stays visible in the sidebar, so rename it if that says too much.
+            {ENCRYPTION}
             {mode === "chat"
-              ? " Forget this password and only the app password, if you set one, can open it."
-              : " Forget the app password and it can't be recovered; the chats can still be deleted."}
+              ? " Forget this password and only the app password can open it, if one was set before you lock it."
+              : " Forget the app password and the chat is lost: nobody can decrypt it."}
           </p>
           {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
         </div>

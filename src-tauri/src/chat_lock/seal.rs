@@ -1,0 +1,594 @@
+//! Encrypting a locked chat (0.21, decided 30 Nov): "lock the actual locked
+//! files … so that a phone can't read them and you can't just read them with
+//! the database viewer".
+//!
+//! **What is encrypted.** While a chat is locked and nobody has it open, each of
+//! its messages' `content`, `reasoning` and `tool_calls`, its attachments'
+//! `file_name` and extracted `content`, its title and compaction summary, and
+//! its attachment files on disk are ciphertext. That covers the chat's branches
+//! and sub-agent chats too — the same members [`super::LOCKED_CTE`] puts under
+//! the lock. An encrypted message is not valid JSON, so the `messages_fts`
+//! triggers drop its row and search has nothing to find; decrypting writes the
+//! JSON back and the triggers index it again. The title column holds
+//! [`super::LOCKED_TITLE`] while the real one is in `sealed_title`. Not
+//! covered: other tables that quote a chat (plans, research runs, memories,
+//! the event log) — the access checks in `chat_lock` still keep those out.
+//!
+//! **Keys.** Each lock root has an X25519 key pair (`chats.lock_public`). Its
+//! secret is never stored as it is: it is wrapped under a key derived from the
+//! chat's own password (`lock_secret`, PBKDF2 as for the hash, separate salt,
+//! then ChaCha20-Poly1305), and sealed to the app key (`lock_secret_app`). The
+//! app key is a key pair too (`app_lock.public_key`), its secret wrapped under
+//! the app password (`app_lock.secret`). So:
+//! - *locking needs no password* — an agent locks over the API, and the window
+//!   locks with the app password without asking for it — because encrypting
+//!   only needs the public key;
+//! - *unlocking needs the password*: it unwraps the root secret (an AEAD, so a
+//!   wrong password cannot produce a wrong key), which opens every value;
+//! - *changing the app password* re-wraps the one app secret; no chat is
+//!   re-encrypted;
+//! - *a forgotten password loses the chat*. The app password still opens a
+//!   per-chat lock, but only one locked while an app password existed (or
+//!   opened with its own password since then), because only that one has its
+//!   secret sealed to the app key.
+//!
+//! **Values.** `mzenc:v1:` + base64(ephemeral public ‖ nonce ‖ ciphertext):
+//! ECIES with X25519, HKDF-SHA256 and ChaCha20-Poly1305, one ephemeral key per
+//! encrypting pass and a random nonce per value. Files start with
+//! [`FILE_MAGIC`] and carry the same blob. The marker is per value, which is
+//! what makes a crash safe: a pass that stops half way leaves some values
+//! encrypted and some not, every one of them recognisable, and the next pass
+//! carries on. Every value is decrypted again before it is written, each table
+//! is updated in one transaction, each file is replaced by a rename, and an
+//! update only lands if the row still holds what was read, so a write that
+//! came in meanwhile is never overwritten.
+//!
+//! **When.** Decrypted when a holder unlocks with the password; encrypted
+//! again once no holder has it open (lock, "Lock now", idle relock, the window
+//! hidden, the screen locked, a restart). In between the data is in the clear
+//! for every holder — the phone and the window share one database — and the
+//! access checks in `chat_lock` decide who may read it, as before. The
+//! encrypting is [`super::seal_closed`], run by a sweeper every minute and
+//! woken by every close; it waits while a turn is still running in the chat.
+
+use super::{b64, derive, ITERATIONS, LOCKED_TITLE};
+use crate::error::{AppError, AppResult};
+use base64::Engine;
+use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use hkdf::Hkdf;
+use sha2::Sha256;
+use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use x25519_dalek::{PublicKey, StaticSecret};
+
+pub type Key = [u8; 32];
+
+pub const PREFIX: &str = "mzenc:v1:";
+/// No text attachment starts with a NUL, and no image format does with this.
+pub const FILE_MAGIC: &[u8] = b"\0MZENC1\0";
+const TMP_SUFFIX: &str = ".mzlock-tmp";
+const WRAP_SCHEME: &str = "pbkdf2-sha256-chacha20poly1305";
+const BLOB_HEAD: usize = 32 + 12;
+
+fn failed() -> AppError {
+    AppError::Other("chat lock: encrypting a value did not round-trip; nothing was written".into())
+}
+
+fn kdf(shared: &[u8], eph: &Key, to: &Key) -> ChaCha20Poly1305 {
+    let mut salt = [0u8; 64];
+    salt[..32].copy_from_slice(eph);
+    salt[32..].copy_from_slice(to);
+    let mut k = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(&salt), shared)
+        .expand(b"multizone chat lock v1", &mut k)
+        .expect("32 bytes is a valid HKDF length");
+    ChaCha20Poly1305::new(&k.into())
+}
+
+/// A fresh key pair: (secret, public).
+pub fn new_keypair() -> (Key, Key) {
+    let secret = StaticSecret::from(rand::random::<Key>());
+    let public = PublicKey::from(&secret).to_bytes();
+    (secret.to_bytes(), public)
+}
+
+pub fn public_of(secret: &Key) -> Key {
+    PublicKey::from(&StaticSecret::from(*secret)).to_bytes()
+}
+
+pub fn is_sealed(v: &str) -> bool {
+    v.starts_with(PREFIX)
+}
+
+/// Encrypts to one public key; one ephemeral key for the whole pass.
+pub struct Sealer {
+    eph: Key,
+    cipher: ChaCha20Poly1305,
+}
+
+impl Sealer {
+    pub fn to(public: &Key) -> AppResult<Sealer> {
+        let eph_secret = StaticSecret::from(rand::random::<Key>());
+        let eph = PublicKey::from(&eph_secret).to_bytes();
+        let shared = eph_secret.diffie_hellman(&PublicKey::from(*public));
+        if !shared.was_contributory() {
+            return Err(AppError::Other("chat lock: the stored public key is not a usable key".into()));
+        }
+        Ok(Sealer { eph, cipher: kdf(shared.as_bytes(), &eph, public) })
+    }
+
+    /// ephemeral public ‖ nonce ‖ ciphertext, opened again before it is returned.
+    pub fn seal_bytes(&self, plain: &[u8]) -> AppResult<Vec<u8>> {
+        let nonce: [u8; 12] = rand::random();
+        let n = Nonce::from_slice(&nonce);
+        let ct = self.cipher.encrypt(n, plain).map_err(|_| failed())?;
+        if self.cipher.decrypt(n, ct.as_slice()).ok().as_deref() != Some(plain) {
+            return Err(failed());
+        }
+        let mut out = Vec::with_capacity(BLOB_HEAD + ct.len());
+        out.extend_from_slice(&self.eph);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+
+    pub fn seal(&self, plain: &str) -> AppResult<String> {
+        Ok(format!("{PREFIX}{}", b64().encode(self.seal_bytes(plain.as_bytes())?)))
+    }
+
+    /// `v` encrypted, unless it already is (or is absent).
+    fn seal_opt(&self, v: &Option<String>) -> AppResult<Option<String>> {
+        match v {
+            Some(s) if !is_sealed(s) => self.seal(s).map(Some),
+            other => Ok(other.clone()),
+        }
+    }
+}
+
+/// Decrypts with a root's secret, deriving each pass's key once.
+pub struct Opener {
+    secret: StaticSecret,
+    public: Key,
+    ciphers: HashMap<Key, ChaCha20Poly1305>,
+}
+
+impl Opener {
+    pub fn new(secret: &Key) -> Opener {
+        Opener { secret: StaticSecret::from(*secret), public: public_of(secret), ciphers: HashMap::new() }
+    }
+
+    pub fn open_bytes(&mut self, blob: &[u8]) -> Option<Vec<u8>> {
+        if blob.len() < BLOB_HEAD + 16 {
+            return None;
+        }
+        let eph: Key = blob[..32].try_into().ok()?;
+        let (secret, public) = (&self.secret, &self.public);
+        let cipher = self
+            .ciphers
+            .entry(eph)
+            .or_insert_with(|| kdf(secret.diffie_hellman(&PublicKey::from(eph)).as_bytes(), &eph, public));
+        cipher.decrypt(Nonce::from_slice(&blob[32..BLOB_HEAD]), &blob[BLOB_HEAD..]).ok()
+    }
+
+    /// The plaintext of an encrypted value; `None` when it is not one, or does
+    /// not open with this key.
+    pub fn open(&mut self, v: &str) -> Option<String> {
+        let blob = b64().decode(v.strip_prefix(PREFIX)?).ok()?;
+        String::from_utf8(self.open_bytes(&blob)?).ok()
+    }
+
+    /// For a column: decrypted where it can be, as it was otherwise; counts
+    /// what would not open.
+    fn open_opt(&mut self, v: &Option<String>, failures: &mut usize) -> Option<String> {
+        match v {
+            Some(s) if is_sealed(s) => match self.open(s) {
+                Some(p) => Some(p),
+                None => {
+                    *failures += 1;
+                    v.clone()
+                }
+            },
+            other => other.clone(),
+        }
+    }
+}
+
+// ─── Wrapping a secret under a password ───────────────────────────────────────
+
+/// `secret` under a key derived from `password`: `scheme$iters$salt$nonce$ct`.
+/// Slow (the PBKDF2): call off the async workers.
+pub fn wrap(secret: &Key, password: &str) -> String {
+    let salt: [u8; 16] = rand::random();
+    let nonce: [u8; 12] = rand::random();
+    let kek = derive(password.as_bytes(), &salt, ITERATIONS);
+    let ct = ChaCha20Poly1305::new(&kek.into())
+        .encrypt(Nonce::from_slice(&nonce), secret.as_slice())
+        .expect("encrypting 32 bytes cannot fail");
+    format!("{WRAP_SCHEME}${ITERATIONS}${}${}${}", b64().encode(salt), b64().encode(nonce), b64().encode(ct))
+}
+
+/// The secret, if `password` is the one it was wrapped under. Slow.
+pub fn unwrap(stored: &str, password: &str) -> Option<Key> {
+    let mut parts = stored.split('$');
+    let (Some(WRAP_SCHEME), Some(iters), Some(salt), Some(nonce), Some(ct), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let iters = iters.parse::<u32>().ok().filter(|i| *i > 0)?;
+    let (salt, nonce, ct) = (b64().decode(salt).ok()?, b64().decode(nonce).ok()?, b64().decode(ct).ok()?);
+    if nonce.len() != 12 {
+        return None;
+    }
+    let kek = derive(password.as_bytes(), &salt, iters);
+    let plain = ChaCha20Poly1305::new(&kek.into()).decrypt(Nonce::from_slice(&nonce), ct.as_slice()).ok()?;
+    plain.try_into().ok()
+}
+
+pub fn encode_key(k: &Key) -> String {
+    b64().encode(k)
+}
+
+pub fn decode_key(s: &str) -> Option<Key> {
+    b64().decode(s).ok()?.try_into().ok()
+}
+
+// ─── A lock root's data ───────────────────────────────────────────────────────
+
+/// `t`: the chat and every descendant under its lock — the same members
+/// `LOCKED_CTE` gives it. A descendant with a lock of its own is its own root.
+const MEMBERS: &str = "WITH RECURSIVE t(id) AS (
+       SELECT ?1
+       UNION
+       SELECT c.id FROM chats c JOIN t ON c.parent_chat_id = t.id WHERE c.lock_kind IS NULL
+     )";
+
+/// An attachment row of a member (`a`), by its chat or its message's chat.
+fn mine(a: &str) -> String {
+    format!("({a}.chat_id IN t OR {a}.message_id IN (SELECT id FROM messages WHERE chat_id IN t))")
+}
+
+fn sealed_sql(col: &str) -> String {
+    format!("substr({col}, 1, {}) = '{PREFIX}'", PREFIX.len())
+}
+
+fn plain_sql(col: &str) -> String {
+    format!("({col} IS NOT NULL AND substr({col}, 1, {}) != '{PREFIX}')", PREFIX.len())
+}
+
+/// The files on disk behind an attachment path: the file, or a PDF's pages.
+fn files_at(path: &str) -> Vec<PathBuf> {
+    let p = Path::new(path);
+    if p.is_file() {
+        return vec![p.to_path_buf()];
+    }
+    let Ok(dir) = std::fs::read_dir(p) else { return Vec::new() };
+    dir.filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|f| f.is_file() && !f.to_string_lossy().ends_with(TMP_SUFFIX))
+        .collect()
+}
+
+/// Write `bytes` over `f` by a rename, so a crash leaves the old file or the
+/// new one, never half of either.
+fn replace(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = f.as_os_str().to_owned();
+    tmp.push(TMP_SUFFIX);
+    let tmp = PathBuf::from(tmp);
+    {
+        use std::io::Write;
+        let mut w = std::fs::File::create(&tmp)?;
+        w.write_all(bytes)?;
+        w.sync_all()?;
+    }
+    std::fs::rename(&tmp, f)
+}
+
+async fn public_key(db: &SqlitePool, root: &str) -> AppResult<Option<Key>> {
+    let v: Option<Option<String>> =
+        sqlx::query_scalar("SELECT lock_public FROM chats WHERE id = ?1").bind(root).fetch_optional(db).await?;
+    Ok(v.flatten().as_deref().and_then(decode_key))
+}
+
+type MsgRow = (String, Option<String>, Option<String>, Option<String>);
+type AttRow = (String, Option<String>, Option<String>);
+type ChatRow = (String, String, Option<String>, Option<String>, Option<String>);
+
+/// Encrypt whatever of `root`'s data is still in the clear. Nothing to do for
+/// a root with no key yet (locked before 0.21, until its password is typed).
+pub async fn seal_root(db: &SqlitePool, root: &str) -> AppResult<()> {
+    let Some(public) = public_key(db, root).await? else { return Ok(()) };
+    let s = Sealer::to(&public)?;
+
+    // A file another chat outside the lock also uses (a branch made before the
+    // lock) stays as it is: that chat shows the same file in the clear anyway,
+    // and encrypting it would break it there.
+    let paths: Vec<String> = sqlx::query_scalar(&format!(
+        "{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}
+           AND NOT EXISTS (SELECT 1 FROM attachments b WHERE b.storage_path = a.storage_path AND NOT IFNULL({}, 0))",
+        mine("a"),
+        mine("b"),
+    ))
+    .bind(root)
+    .fetch_all(db)
+    .await?;
+    // One unreadable file must not keep the rest of the chat in the clear.
+    for f in paths.iter().flat_map(|p| files_at(p)) {
+        let sealed = std::fs::read(&f).map_err(AppError::from).and_then(|data| {
+            if data.starts_with(FILE_MAGIC) {
+                return Ok(());
+            }
+            let mut out = FILE_MAGIC.to_vec();
+            out.extend(s.seal_bytes(&data)?);
+            Ok(replace(&f, &out)?)
+        });
+        if let Err(e) = sealed {
+            tracing::warn!("chat lock: could not encrypt {}: {e}", f.display());
+        }
+    }
+
+    let mut tx = db.begin().await?;
+    let rows: Vec<MsgRow> = sqlx::query_as(&format!(
+        "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
+          WHERE chat_id IN t AND ({} OR {} OR {})",
+        plain_sql("content"),
+        plain_sql("reasoning"),
+        plain_sql("tool_calls"),
+    ))
+    .bind(root)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, content, reasoning, tool_calls) in rows {
+        sqlx::query(
+            "UPDATE messages SET content = ?1, reasoning = ?2, tool_calls = ?3
+              WHERE id = ?4 AND content IS ?5 AND reasoning IS ?6 AND tool_calls IS ?7",
+        )
+        .bind(s.seal_opt(&content)?)
+        .bind(s.seal_opt(&reasoning)?)
+        .bind(s.seal_opt(&tool_calls)?)
+        .bind(&id)
+        .bind(&content)
+        .bind(&reasoning)
+        .bind(&tool_calls)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let rows: Vec<AttRow> = sqlx::query_as(&format!(
+        "{MEMBERS} SELECT a.id, a.file_name, a.content FROM attachments a WHERE {} AND ({} OR {})",
+        mine("a"),
+        plain_sql("a.file_name"),
+        plain_sql("a.content"),
+    ))
+    .bind(root)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, name, content) in rows {
+        sqlx::query("UPDATE attachments SET file_name = ?1, content = ?2 WHERE id = ?3 AND file_name IS ?4 AND content IS ?5")
+            .bind(s.seal_opt(&name)?)
+            .bind(s.seal_opt(&content)?)
+            .bind(&id)
+            .bind(&name)
+            .bind(&content)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // A title or summary written while it was encrypted is the newer one, so
+    // it replaces the encrypted copy.
+    let rows: Vec<ChatRow> = sqlx::query_as(&format!(
+        "{MEMBERS} SELECT id, title, context_summary, sealed_title, sealed_summary FROM chats
+          WHERE id IN t AND (title != ?2 OR context_summary IS NOT NULL)"
+    ))
+    .bind(root)
+    .bind(LOCKED_TITLE)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, title, summary, sealed_title, sealed_summary) in rows {
+        let sealed_title = if title != LOCKED_TITLE { Some(s.seal(&title)?) } else { sealed_title };
+        let sealed_summary = match &summary {
+            Some(v) => Some(s.seal(v)?),
+            None => sealed_summary,
+        };
+        sqlx::query(
+            "UPDATE chats SET title = ?1, context_summary = NULL, sealed_title = ?2, sealed_summary = ?3
+              WHERE id = ?4 AND title IS ?5 AND context_summary IS ?6",
+        )
+        .bind(LOCKED_TITLE)
+        .bind(sealed_title)
+        .bind(sealed_summary)
+        .bind(&id)
+        .bind(&title)
+        .bind(&summary)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Decrypt everything of `root`'s that `secret` opens. Returns how many values
+/// would not open (left as they are, so nothing is lost by trying).
+pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult<usize> {
+    let mut o = Opener::new(secret);
+    let mut failures = 0;
+
+    let paths: Vec<String> =
+        sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))
+            .bind(root)
+            .fetch_all(db)
+            .await?;
+    for f in paths.iter().flat_map(|p| files_at(p)) {
+        let Ok(data) = std::fs::read(&f) else {
+            failures += 1;
+            continue;
+        };
+        if let Some(blob) = data.strip_prefix(FILE_MAGIC) {
+            match o.open_bytes(blob).map(|plain| replace(&f, &plain)) {
+                Some(Ok(())) => {}
+                _ => failures += 1,
+            }
+        }
+    }
+
+    let mut tx = db.begin().await?;
+    let rows: Vec<MsgRow> = sqlx::query_as(&format!(
+        "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
+          WHERE chat_id IN t AND ({} OR {} OR {})",
+        sealed_sql("content"),
+        sealed_sql("reasoning"),
+        sealed_sql("tool_calls"),
+    ))
+    .bind(root)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, content, reasoning, tool_calls) in rows {
+        sqlx::query(
+            "UPDATE messages SET content = ?1, reasoning = ?2, tool_calls = ?3
+              WHERE id = ?4 AND content IS ?5 AND reasoning IS ?6 AND tool_calls IS ?7",
+        )
+        .bind(o.open_opt(&content, &mut failures))
+        .bind(o.open_opt(&reasoning, &mut failures))
+        .bind(o.open_opt(&tool_calls, &mut failures))
+        .bind(&id)
+        .bind(&content)
+        .bind(&reasoning)
+        .bind(&tool_calls)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let rows: Vec<AttRow> = sqlx::query_as(&format!(
+        "{MEMBERS} SELECT a.id, a.file_name, a.content FROM attachments a WHERE {} AND ({} OR {})",
+        mine("a"),
+        sealed_sql("a.file_name"),
+        sealed_sql("a.content"),
+    ))
+    .bind(root)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, name, content) in rows {
+        sqlx::query("UPDATE attachments SET file_name = ?1, content = ?2 WHERE id = ?3 AND file_name IS ?4 AND content IS ?5")
+            .bind(o.open_opt(&name, &mut failures))
+            .bind(o.open_opt(&content, &mut failures))
+            .bind(&id)
+            .bind(&name)
+            .bind(&content)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let rows: Vec<ChatRow> = sqlx::query_as(&format!(
+        "{MEMBERS} SELECT id, title, context_summary, sealed_title, sealed_summary FROM chats
+          WHERE id IN t AND (sealed_title IS NOT NULL OR sealed_summary IS NOT NULL)"
+    ))
+    .bind(root)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, title, summary, sealed_title, sealed_summary) in rows {
+        // Restored over the placeholder only: a newer value written meanwhile wins.
+        let (title_out, sealed_title_out) = match sealed_title.as_deref() {
+            Some(v) if title == LOCKED_TITLE => match o.open(v) {
+                Some(p) => (p, None),
+                None => {
+                    failures += 1;
+                    (title.clone(), sealed_title.clone())
+                }
+            },
+            _ => (title.clone(), None),
+        };
+        let (summary_out, sealed_summary_out) = match sealed_summary.as_deref() {
+            Some(v) if summary.is_none() => match o.open(v) {
+                Some(p) => (Some(p), None),
+                None => {
+                    failures += 1;
+                    (None, sealed_summary.clone())
+                }
+            },
+            _ => (summary.clone(), None),
+        };
+        sqlx::query(
+            "UPDATE chats SET title = ?1, sealed_title = ?2, context_summary = ?3, sealed_summary = ?4
+              WHERE id = ?5 AND title IS ?6 AND context_summary IS ?7",
+        )
+        .bind(title_out)
+        .bind(sealed_title_out)
+        .bind(summary_out)
+        .bind(sealed_summary_out)
+        .bind(&id)
+        .bind(&title)
+        .bind(&summary)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    if failures > 0 {
+        tracing::warn!("chat lock: {failures} encrypted value(s) under {root} did not open with its key; left as they are");
+    }
+    Ok(failures)
+}
+
+/// Whether any of `chat_id`'s data (as a lock root) is encrypted. Its key must
+/// not change while any is: whatever is still encrypted would stop opening.
+pub async fn has_sealed(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
+    let n: i64 = sqlx::query_scalar(&format!(
+        "{MEMBERS} SELECT
+           (SELECT COUNT(*) FROM messages WHERE chat_id IN t AND ({} OR {} OR {}))
+         + (SELECT COUNT(*) FROM attachments a WHERE {} AND ({} OR {}))
+         + (SELECT COUNT(*) FROM chats WHERE id IN t AND (sealed_title IS NOT NULL OR sealed_summary IS NOT NULL))",
+        sealed_sql("content"),
+        sealed_sql("reasoning"),
+        sealed_sql("tool_calls"),
+        mine("a"),
+        sealed_sql("a.file_name"),
+        sealed_sql("a.content"),
+    ))
+    .bind(chat_id)
+    .fetch_one(db)
+    .await?;
+    if n > 0 {
+        return Ok(true);
+    }
+    let paths: Vec<String> =
+        sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))
+            .bind(chat_id)
+            .fetch_all(db)
+            .await?;
+    Ok(paths.iter().flat_map(|p| files_at(p)).any(|f| {
+        use std::io::Read;
+        let mut head = [0u8; 8];
+        std::fs::File::open(&f).and_then(|mut r| r.read_exact(&mut head)).is_ok() && head == FILE_MAGIC
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_opens_with_its_key_and_no_other() {
+        let (secret, public) = new_keypair();
+        let s = Sealer::to(&public).unwrap();
+        let a = s.seal("the roof is colorsteel").unwrap();
+        let b = s.seal("the roof is colorsteel").unwrap();
+        assert!(is_sealed(&a) && !a.contains("colorsteel"));
+        assert_ne!(a, b, "a nonce per value");
+        assert_eq!(Opener::new(&secret).open(&a).as_deref(), Some("the roof is colorsteel"));
+        let (other, _) = new_keypair();
+        assert_eq!(Opener::new(&other).open(&a), None);
+        // Tampering is caught, never decrypted into something else.
+        let mut bad = a.clone();
+        bad.replace_range(a.len() - 3.., "AAA");
+        assert_eq!(Opener::new(&secret).open(&bad), None);
+        assert_eq!(Opener::new(&secret).open("plain text"), None);
+    }
+
+    #[test]
+    fn a_wrapped_secret_opens_only_with_its_password() {
+        let (secret, _) = new_keypair();
+        let w = wrap(&secret, "correct horse");
+        assert_eq!(unwrap(&w, "correct horse"), Some(secret));
+        assert_eq!(unwrap(&w, "correct hors"), None);
+        assert_ne!(w, wrap(&secret, "correct horse"), "salted");
+        for bad in ["", "x$1$a$b$c", &format!("{w}$more")] {
+            assert_eq!(unwrap(bad, "correct horse"), None, "{bad}");
+        }
+    }
+}
