@@ -594,8 +594,9 @@ fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &Ch
     let text = |m: &ChatMessage| crate::llm::responses::text_of(&m.content);
     if !pending.is_empty() {
         // Same user messages; after the message that made the calls, only
-        // their results and system notes.
-        if now != users {
+        // their results, system notes and — when the turn ended on the call
+        // (`ask_user`, a filed plan) — the user's reply, one new turn's worth.
+        if now != users && !(now.len() == users.len() + 1 && now[..users.len()] == *users) {
             return None;
         }
         let last_call = req.messages.iter().rposition(|m| m.tool_calls.is_some())?;
@@ -609,21 +610,28 @@ fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &Ch
         }
         let mut results = Vec::new();
         let mut notes = Vec::new();
+        let mut reply = Vec::new();
         for m in &req.messages[last_call + 1..] {
             match m.role.as_str() {
-                "tool" => results.push((m.tool_call_id.clone()?, text(m))),
+                "tool" if reply.is_empty() => results.push((m.tool_call_id.clone()?, text(m))),
                 // The app's mid-turn notes (a failed step, a stall, the last
                 // steps) are user messages it marked as notes.
                 "system" => notes.push(text(m)),
                 "user" if is_note(m) => notes.push(text(m)),
+                // A tool result cannot carry images: those take a fresh run.
+                "user" if !results.is_empty() && image_blocks(m).is_empty() => reply.push(text(m)),
                 _ => return None,
             }
         }
-        if results.len() != pending.len() {
+        if results.len() != pending.len() || reply.is_empty() != (now == users) {
             return None;
         }
-        if let (Some(last), false) = (results.last_mut(), notes.is_empty()) {
+        let last = results.last_mut()?;
+        if !notes.is_empty() {
             last.1.push_str(&format!("\n\n<system_note>\n{}\n</system_note>", notes.join("\n\n")));
+        }
+        if !reply.is_empty() {
+            last.1.push_str(&format!("\n\n<user_reply>\n{}\n</user_reply>", reply.join("\n\n")));
         }
         return Some(Resume::Results(results));
     }
@@ -1255,8 +1263,17 @@ mod tests {
             resume_plan(&users, &pending, true, &req(failed)),
             Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\nthe read failed: fix the path\n</system_note>".into())])),
         );
-        let steered = [base.clone(), vec![called.clone(), result.clone(), msg("user", "stop")]].concat();
-        assert_eq!(resume_plan(&users, &pending, true, &req(steered)), None, "a new user message mid-turn");
+        // The turn ended on the call (`ask_user`): the user's answer rides on
+        // the result rather than restarting the CLI with the whole transcript.
+        let answered = [base.clone(), vec![called.clone(), result.clone(), msg("user", "b, not a")]].concat();
+        assert_eq!(
+            resume_plan(&users, &pending, true, &req(answered)),
+            Some(Resume::Results(vec![("t1".into(), "A\n\n<user_reply>\nb, not a\n</user_reply>".into())])),
+        );
+        let shown = [base.clone(), vec![called.clone(), result.clone(), with_image("user", "this one", "data:image/png;base64,AA")]].concat();
+        assert_eq!(resume_plan(&users, &pending, true, &req(shown)), None, "images take a fresh run");
+        let twice = [base.clone(), vec![called.clone(), result.clone(), msg("assistant", "?"), msg("user", "b")]].concat();
+        assert_eq!(resume_plan(&users, &pending, true, &req(twice)), None, "a reply the run never saw");
         let edited = vec![msg("system", "s"), msg("user", "read b"), called.clone(), result.clone()];
         assert_eq!(resume_plan(&users, &pending, true, &req(edited)), None, "an edited message");
 
