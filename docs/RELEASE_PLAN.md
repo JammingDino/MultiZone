@@ -562,7 +562,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 **Locked chats (BE, BG): locking a chat locks everything**
 - [x] A locked chat's title shows as "Locked chat"
 - [x] Study sets, level checks, memories, folders and citations that came from a locked chat are locked with it
-- [ ] Encrypt a chat when it's locked (decided 30 Nov): its messages, title and files are encrypted at lock and decrypted at unlock, with a key from the app password. Search and recall skip it while it's locked, and a forgotten password loses the chat (~half a day)
+- [x] Encrypt a chat when it's locked (decided 30 Nov): its messages, title and files are encrypted at lock and decrypted at unlock, with a key from the app password. Search and recall skip it while it's locked, and a forgotten password loses the chat (~half a day). Done in `chat_lock/seal.rs`: encrypted whenever nobody has it open (lock, Lock now, idle, quit), decrypted for everyone while any holder has it open; changing the app password re-wraps one key; a per-chat lock is recoverable by the app password only if one was set when it was locked (or it has been opened with its own password since)
 - [x] Deleting a locked chat asks for the password
 - [ ] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
 
