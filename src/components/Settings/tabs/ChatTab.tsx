@@ -252,7 +252,7 @@ export function ApprovalsTab() {
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Command rules</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">One prefix per line. Longest match wins.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">One prefix per line. Longest match wins. A command run through <code>sudo</code>, <code>bash -c</code>, <code>xargs</code> or <code>find -exec</code> is judged too, and a line whose commands can’t be read (<code>python3 -c</code>, <code>| sh</code>) is never run unasked by an allow.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <PrefixList
             label="Run without asking"
