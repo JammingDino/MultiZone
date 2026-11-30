@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -22,6 +22,7 @@ import { parsePlanSteps } from "@/lib/types";
 import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
+import { phoneNow } from "@/lib/mobileLayout";
 import { RiskChip } from "./PlanReview";
 
 /** Approve a waiting plan and start the run — the button's path, shared with
@@ -32,10 +33,11 @@ export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[
   await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
 }
 
-/** The plan the strip shows: the one waiting on the user, else this chat's
- *  own plan that is running or stopped. A finished plan leaves the strip. */
-export function stripPlan(pending: Plan | null, tree: Plan[] | undefined, chatId: string): Plan | null {
-  if (pending) return pending;
+/** The plan the strip shows: the one waiting on the user, else (with no side
+ *  panel to hold it, i.e. on a phone) this chat's own plan that is running or
+ *  stopped. A finished plan leaves the strip. */
+export function stripPlan(pending: Plan | null, tree: Plan[] | undefined, chatId: string, side: boolean): Plan | null {
+  if (pending || side) return pending;
   const live = (tree ?? []).filter(
     (p) => p.chatId === chatId && !p.parentPlanId && ["approved", "executing", "stopped"].includes(p.status),
   );
@@ -60,7 +62,11 @@ export function stripPlan(pending: Plan | null, tree: Plan[] | undefined, chatId
 export function PlanStrip({ chatId }: { chatId: string }) {
   const pending = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const tree = useApp((s) => s.planTreeByChat[chatId]);
-  const plan = stripPlan(pending, tree, chatId);
+  // On a desktop an approved plan moves to the Plan panel, so the chat keeps
+  // the biggest view (30 Nov review, AN); a phone has no side to move it to.
+  const side = !phoneNow();
+  const plan = stripPlan(pending, tree, chatId, side);
+  const waited = useRef<string | null>(null);
   const messages = useApp((s) => s.messagesByChat[chatId]);
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
   const byMessage = useApp((s) => s.appSettings.planApproveByMessage);
@@ -79,6 +85,15 @@ export function PlanStrip({ chatId }: { chatId: string }) {
     const users = (messages ?? []).filter((m) => m.role === "user" && !m.zoneId);
     return users.at(-1)?.createdAt ?? 0;
   }, [messages]);
+
+  // The waiting plan just left: if it is now running, open the Plan panel.
+  useEffect(() => {
+    if (pending) waited.current = pending.id;
+    else if (side && waited.current && stripPlan(null, tree, chatId, false)?.id === waited.current) {
+      waited.current = null;
+      focusWorkspace("plan");
+    }
+  }, [pending, tree, chatId, side, focusWorkspace]);
 
   if (!plan) return null;
   const draft = plan.status === "draft";

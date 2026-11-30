@@ -546,14 +546,14 @@ Planned with the user on 2026-11-28 from the review of 0.21.x. Estimates are **a
 The user reviewed every card on the overnight review page on 2026-11-30. Hands-on testing of AM, AO, AP, AR, AT and BB waits for a build. Nothing below is started. General rule from this review: **take as much load off the agent as possible.** Plumbing such as writes taking turns stays hidden, so the agent never has to think about it.
 
 **Plan mode (AN, BD)**
-- [ ] Once a plan is approved, it moves out of the strip above the composer into the Plan panel by itself, so the chat gets the biggest uninterrupted view (~45 min)
+- [x] Once a plan is approved, it moves out of the strip above the composer into the Plan panel by itself, so the chat gets the biggest uninterrupted view (~45 min)
 - [x] A proposed plan that nobody approves stays visible. Waiting for approval is the same as waiting for the next message, so it doesn't expire (~30 min, BD 1)
-- [ ] The planner is told its tools, so it plans no steps it can't run (BD 2). Check whether w2 already landed it
+- [x] The planner is told its tools, so it plans no steps it can't run (BD 2). Landed in 500ba98
 - [ ] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3)
 - [ ] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
-- [ ] Keep all three ways to approve. Only fix the strip's Approve that once did nothing (BD 6)
+- [x] Keep all three ways to approve. Only fix the strip's Approve that once did nothing (BD 6). 7e2f25a: approving reloads the plan, so the strip no longer looks idle until the run's end; 44ca6f7: only the waiting draft can be approved
 - [ ] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7)
-- [ ] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): confirm they're fixed
+- [x] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): fixed in 7e2f25a and 081896e
 
 **Memory (AT, BG)**
 - [ ] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide. A chat sees app + project + its own. **The agent picks the scope** for each memory it saves, and the user can move one later (decided 30 Nov) (~2 h)
