@@ -280,6 +280,8 @@ pub struct Memory {
     pub pinned: bool,
     /// 'user' | 'model'; NULL on rows from before 058 (read as 'model').
     pub source: Option<String>,
+    /// The chat it was remembered in (064): hidden while that chat is locked.
+    pub origin_chat_id: Option<String>,
 }
 
 /// Per-zone, per-tool call counters (0.9.3). Surfaced in the zone editor so a

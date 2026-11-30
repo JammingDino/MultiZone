@@ -413,6 +413,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/memories", get(h::list_memories).post(h::upsert_memory))
         .route("/api/memories/:id", axum::routing::delete(h::delete_memory))
         .route("/api/memories/:id/pin", post(h::pin_memory))
+        .route("/api/memories/:id/move", post(h::move_memory))
         .route("/api/chats/:id/memories/recall", get(h::recall_memories))
         .route("/api/mcp/servers", get(h::list_mcp_servers).post(h::upsert_mcp_server))
         .route("/api/mcp/servers/:id", axum::routing::delete(h::delete_mcp_server))

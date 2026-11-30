@@ -672,7 +672,7 @@ async fn dispatch_inner(
         "wsl_exec" => wsl::run(args, chat_id).await,
         "save_memory" => memory::save(args, db, chat_id).await,
         "read_memory" => memory::read(args, db, chat_id).await,
-        "delete_memory" => memory::delete(args, db).await,
+        "delete_memory" => memory::delete(args, db, chat_id).await,
         "load_skill" => skills::run(args, db, project_dir.map(std::path::Path::new)).await,
         "create_skill" => skills::create(args, db, caller_zone_id).await,
         "update_skill" => skills::update(args, db).await,
