@@ -20,7 +20,7 @@ import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import { toChartData } from "@/lib/chart";
 import { MermaidBlock, type MermaidAutoFix } from "@/components/Renderers/MermaidBlock";
 import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
-import { PlanBlock, PlanProposalBlock, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
+import { PlanBlock, PlanCard, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
 import { CheatsheetBlock, FlashcardDeckBlock, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
 import { RememberedLine } from "./visuals/StateVisual";
@@ -456,7 +456,7 @@ function renderToolOutput(
   name: string,
   args: any,
   resultText: string | null,
-  _chatId: string,
+  chatId: string,
   onMermaidError?: () => void,
   mermaidAutoFix?: MermaidAutoFix,
 ): React.ReactNode {
@@ -511,8 +511,7 @@ function renderToolOutput(
     return <RememberedLine result={parsed} />;
   }
   if (name === "exit_plan_mode") {
-    const proposal = toPlanProposal(parsed);
-    return proposal ? <PlanProposalBlock {...proposal} /> : null;
+    return toPlanProposal(parsed) ? <PlanCard chatId={chatId} result={parsed} /> : null;
   }
   if (name === "present_file") {
     if (typeof parsed.path !== "string") return null;

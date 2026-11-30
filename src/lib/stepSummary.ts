@@ -16,6 +16,7 @@ const VISUAL_TOOLS = new Set([
   "plot_function",
   "render_chart",
   "update_plan",
+  "exit_plan_mode",
   "present_file",
   "draw_diagram",
   "make_flashcards",

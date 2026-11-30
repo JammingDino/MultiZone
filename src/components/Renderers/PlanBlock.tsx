@@ -11,6 +11,8 @@ import {
   Minus,
 } from "lucide-react";
 import type { PlanStep as ArtifactStep } from "@/lib/types";
+import { parsePlanSteps } from "@/lib/types";
+import { useApp } from "@/store/app";
 import { Markdown } from "./Markdown";
 
 export interface PlanStep {
@@ -227,4 +229,96 @@ export function toPlanProposal(parsed: any): {
     steps,
     awaiting: parsed.status === "waiting_for_user",
   };
+}
+
+/** The plan's state in words, from its row (or, before the row has loaded,
+ *  from the filed result). `live` is a plan still waiting or running. */
+export function planCardStatus(status: string | undefined, done: number, total: number): { label: string; live: boolean } {
+  switch (status) {
+    case "draft":
+    case "waiting_for_user":
+      return { label: "Waiting for you", live: true };
+    case "drafting":
+      return { label: "Drafting", live: true };
+    case "approved":
+    case "executing":
+      return { label: `Running ${done}/${total}`, live: true };
+    case "stopped":
+      return { label: `Stopped at ${done}/${total}`, live: false };
+    case "done":
+      return { label: "Finished", live: false };
+    case "superseded":
+      return { label: "Replaced", live: false };
+    case "rejected":
+      return { label: "Declined", live: false };
+    default:
+      return { label: "Proposed", live: false };
+  }
+}
+
+/**
+ * A filed plan's card in the transcript (30 Nov review, BD 3): where the plan
+ * is, so a reader (and a model scrolling back) finds it in the chat. Its status
+ * follows the plan's row, which the chat reloads with every tool result; the
+ * steps as proposed fold under it, and Open plan goes to the Plan panel.
+ */
+export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
+  const proposal = toPlanProposal(result);
+  const planId: string | undefined = typeof result?.planId === "string" ? result.planId : undefined;
+  const row = useApp((s) => (planId ? s.planTreeByChat[chatId]?.find((p) => p.id === planId) : undefined));
+  const focusWorkspace = useApp((s) => s.focusWorkspace);
+  const [open, setOpen] = useState(false);
+  if (!proposal) return null;
+  const steps = row ? parsePlanSteps(row) : proposal.steps;
+  const done = steps.filter((s) => s.status === "done").length;
+  const { label, live } = planCardStatus(row?.status ?? result.status, done, steps.length);
+  const title = row?.title || proposal.title || "Plan";
+  const goal = row?.goal ?? proposal.goal;
+  return (
+    <div
+      data-plan-card
+      className={`rounded-lg border bg-[var(--color-panel)] px-3 py-2 text-xs ${
+        live ? "border-[var(--color-accent)]/40" : "border-[var(--color-border)] opacity-70"
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
+        <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text)]">{title}</span>
+        <span
+          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+            live ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"
+          }`}
+        >
+          {label}
+        </span>
+      </div>
+      {goal && <div className="mt-0.5 pl-5 text-[var(--color-text-muted)]">{goal}</div>}
+      <div className="mt-2 flex items-center gap-3 pl-5">
+        <div
+          className="h-1 min-w-0 flex-1 overflow-hidden rounded bg-[var(--color-border)]"
+          role="progressbar"
+          aria-label="Steps done"
+          aria-valuenow={done}
+          aria-valuemax={steps.length}
+        >
+          <div className="h-full bg-[var(--color-accent)]" style={{ width: `${steps.length ? (done / steps.length) * 100 : 0}%` }} />
+        </div>
+        <button
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        >
+          {open ? "Hide" : "Show"} {proposal.steps.length} step{proposal.steps.length === 1 ? "" : "s"}
+        </button>
+        <button onClick={() => focusWorkspace("plan")} className="shrink-0 text-[var(--color-accent)] hover:underline">
+          Open plan
+        </button>
+      </div>
+      {open && (
+        <div className="mt-2 border-t border-[var(--color-border)] pt-2">
+          <PlanProposalBlock {...proposal} awaiting={false} />
+        </div>
+      )}
+    </div>
+  );
 }
