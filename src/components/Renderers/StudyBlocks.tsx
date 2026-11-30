@@ -118,13 +118,19 @@ export function StudyMarkdown({ source, className, fontSize }: { source: string;
 /** The theme's page colours, read again whenever the theme changes. */
 function useThemeColours() {
   const theme = useApp((s) => s.theme);
-  const [colours, setColours] = useState({ bg: "", text: "" });
+  const read = () => {
+    const css = getComputedStyle(document.documentElement);
+    return { bg: css.getPropertyValue("--color-bg"), text: css.getPropertyValue("--color-text") };
+  };
+  const [colours, setColours] = useState(read);
   useEffect(() => {
     // A frame later: the app writes the theme's variables in its own effect, which runs after this one.
-    const id = requestAnimationFrame(() => {
-      const css = getComputedStyle(document.documentElement);
-      setColours({ bg: css.getPropertyValue("--color-bg"), text: css.getPropertyValue("--color-text") });
-    });
+    const id = requestAnimationFrame(() =>
+      setColours((was) => {
+        const now = read();
+        return now.bg === was.bg && now.text === was.text ? was : now;
+      }),
+    );
     return () => cancelAnimationFrame(id);
   }, [theme]);
   return colours;
@@ -142,6 +148,8 @@ export function SheetBody({ source, fontSize, height }: { source: string; fontSi
   if (!doc) return <StudyMarkdown source={source} fontSize={fontSize} />;
   return (
     <iframe
+      // A new frame per document: a sandboxed frame keeps showing its first srcdoc when the attribute changes.
+      key={doc}
       title="Cheat sheet"
       sandbox=""
       srcDoc={doc}
