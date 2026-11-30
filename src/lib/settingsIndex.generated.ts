@@ -494,7 +494,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "approvals",
     "tabLabel": "Approvals",
     "heading": "Command rules",
-    "description": "One prefix per line. Longest match wins.",
+    "description": "One prefix per line. Longest match wins. A command run through sudo, bash -c, xargs or find -exec is judged too, and a line whose commands can’t be read (python3 -c, | sh) is never run unasked by an allow.",
     "keywords": [
       "Run without asking",
       "git status npm run test ls",
