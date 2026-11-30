@@ -13,14 +13,13 @@ export const BUNDLE_VERSION = 2;
 /**
  * App-settings keys deliberately dropped on export. Paths are machine-local and
  * may not even exist on the other side, the seeding flags describe what *this*
- * install has already done for itself, and the API token is a local secret that
- * should be regenerated per machine.
+ * install has already done for itself. The API token travels (the user's call,
+ * 30 Nov: an import brings all of someone's settings); both dialogs say so.
  */
 export const LOCAL_ONLY_SETTINGS = [
   "defaultDirectory",      // filesystem path — each install defaults it to Downloads
   "markdownMirrorDir",     // filesystem path
   "sttInputDevice",        // a microphone that exists on this machine
-  "apiToken",              // local secret; regenerate on the other machine
   "seededStarterZones",    // one-time seeding bookkeeping
   "seededLibrary",
   "seededSkills",

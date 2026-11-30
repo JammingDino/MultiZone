@@ -1153,7 +1153,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Keys are left out; you'll re-enter them on the other machine.",
       "Choose what to include",
       "Preferences",
-      "send key, tool approval, layout, voice…",
+      "send key, tool approval, layout, voice, and your API token: share the file only with people you'd let use your API",
       "Appearance",
       "theme, colours, fonts",
       "what the model has remembered about you",

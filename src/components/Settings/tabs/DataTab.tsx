@@ -532,7 +532,7 @@ function SettingsTransferSection() {
           <div className="flex flex-col gap-1.5">
             <CheckLine
               label="Preferences"
-              hint="send key, tool approval, layout, voice…"
+              hint="send key, tool approval, layout, voice, and your API token: share the file only with people you'd let use your API"
               checked={sel.preferences}
               onChange={(v) => setSel((s) => ({ ...s, preferences: v }))}
             />

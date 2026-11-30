@@ -164,6 +164,19 @@ export function ImportSettingsDialog() {
               </div>
             )}
 
+            {plan.includePreferences && typeof pending.bundle.appSettings.apiToken === "string" && (
+              <div className="mt-3 flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
+                <AlertTriangle size={14} className="mt-px shrink-0 text-amber-500" />
+                <div>
+                  <div className="font-medium">This file sets your API token</div>
+                  <div className="mt-0.5 text-[var(--color-text-muted)]">
+                    Whoever wrote it knows the token, so they can use your API if they can reach it.
+                    You can make a new one afterwards in Settings → API → Regenerate.
+                  </div>
+                </div>
+              </div>
+            )}
+
             <p className="mt-3 text-xs text-[var(--color-text-muted)]">
               {plan.includePreferences && plan.includeTheme
                 ? "Preferences and theme are applied too. "

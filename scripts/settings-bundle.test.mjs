@@ -9,6 +9,8 @@ test("an import drops the keys an export never writes, and keeps the rest", () =
   const b = parseSettingsBundle(file({ apiToken: "known", markdownMirrorDir: "/tmp/x", defaultDirectory: "/tmp/y", zoneLibraryPageSize: 12 }));
   for (const k of LOCAL_ONLY_SETTINGS) assert.equal(k in b.appSettings, false, k);
   assert.equal(b.appSettings.zoneLibraryPageSize, 12);
+  // The token travels (decided 30 Nov); this machine's folders don't.
+  assert.equal(b.appSettings.apiToken, "known");
 });
 
 test("a settings blob that is not an object imports as no preferences", () => {
