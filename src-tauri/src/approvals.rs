@@ -79,22 +79,34 @@ impl Category {
 
 /// The category of one call: the tool's own, except that `app_control` asked
 /// to do something that runs a command or points the app at a new address is
-/// asked about as shell or web (30 Nov). Adding or connecting an MCP server
-/// and installing a connector run its command; a provider's base URL is where
-/// conversations are sent, and importing connectors fetches a URL.
+/// asked about as shell or web (30 Nov). Adding or connecting an MCP server,
+/// installing a connector, starting or typing into a terminal and setting a
+/// project's lint or test command run a command; a provider's base URL is
+/// where conversations are sent, importing connectors fetches a URL and a
+/// research run searches and fetches the web.
 pub fn call_category(tool: &str, arguments: &str) -> Category {
     if tool == "app_control" {
         let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-        let method = v.get("method").and_then(Value::as_str).unwrap_or("").to_ascii_uppercase();
-        let raw = v.get("path").and_then(Value::as_str).unwrap_or("");
-        let path = raw.parse::<axum::http::Uri>().map(|u| u.path().to_string()).unwrap_or_else(|_| raw.to_string());
+        let method = v.get("method").and_then(Value::as_str).unwrap_or("").trim().to_ascii_uppercase();
+        // Judge the path the tool will route, not the one the model wrote.
+        let raw = crate::tools::app_control::normalize(v.get("path").and_then(Value::as_str).unwrap_or(""));
+        let path = raw.parse::<axum::http::Uri>().map(|u| u.path().to_string()).unwrap_or(raw);
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let body = v.get("body");
+        let sets_command = ["lintCommand", "testCommand"]
+            .iter()
+            .any(|k| body.and_then(|b| b.get(k)).is_some());
         if method != "GET" && method != "DELETE" {
             match segs.as_slice() {
-                ["api", "mcp", "servers"] | ["api", "mcp", "servers", _, "connect"] | ["api", "connectors", "install"] => {
-                    return Category::Shell
+                ["api", "mcp", "servers"]
+                | ["api", "mcp", "servers", _, "connect"]
+                | ["api", "connectors", "install"]
+                | ["api", "chats", _, "terminals"]
+                | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
+                ["api", "projects"] | ["api", "projects", _] if sets_command => return Category::Shell,
+                ["api", "providers"] | ["api", "connectors", "import"] | ["api", "chats", _, "research"] => {
+                    return Category::Web
                 }
-                ["api", "providers"] | ["api", "connectors", "import"] => return Category::Web,
                 _ => {}
             }
         }
@@ -379,7 +391,12 @@ impl Policy {
 
         // The shell lists come first: they are the most specific thing the user
         // has said, and a deny is an answer rather than a question.
-        if category == Category::Shell {
+        //
+        // Only for a tool that *is* a shell or edit: `app_control` promoted to
+        // shell takes the category's level, never a command list matched
+        // against a `command` field it does not run.
+        let own = category_for(tool);
+        if category == Category::Shell && own == Category::Shell {
             if let Some(cmd) = shell_command(arguments) {
                 match shell_verdict(&cmd, &self.shell_allow, &self.shell_deny) {
                     Some(true) => return Decision::Auto,
@@ -403,7 +420,7 @@ impl Policy {
         // command that matches no shell rule falls through to the category, but
         // an edit outside every allowed path is the exact case the user drew the
         // boundary for, so it is asked about even where the category says auto.
-        if category == Category::Edit {
+        if category == Category::Edit && own == Category::Edit {
             match self.path_verdict(arguments, project_dir) {
                 PathRule::Allowed => return Decision::Auto,
                 PathRule::Denied(path) => {
@@ -874,6 +891,38 @@ mod tests {
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask);
         let zone = json!({ "method": "POST", "path": "/api/zones" }).to_string();
         assert_eq!(p.decide("app_control", &zone, 1, None), Decision::Auto);
+    }
+
+    /// The category is judged on the path the tool routes, and a promoted
+    /// call never meets the per-command allow list.
+    #[test]
+    fn app_control_cannot_dress_a_shell_call_up_as_state() {
+        let call = |m: &str, p: &str| call_category("app_control", &json!({ "method": m, "path": p }).to_string());
+        // Whitespace and a scheme are stripped before routing, so before judging too.
+        assert_eq!(call("POST", " /api/mcp/servers"), Category::Shell);
+        assert_eq!(call(" POST ", "\t/api/mcp/servers\n"), Category::Shell);
+        assert_eq!(call("POST", "https://localhost/api/providers"), Category::Web);
+        // Terminals run commands; research fetches the web.
+        assert_eq!(call("POST", "/api/chats/c1/terminals"), Category::Shell);
+        assert_eq!(call("POST", "/api/chats/c1/terminals/t1/input"), Category::Shell);
+        assert_eq!(call("POST", "/api/chats/c1/research"), Category::Web);
+        // A project's lint or test command runs after the next turn's edits.
+        let proj = |m: &str, p: &str, body: Value| {
+            call_category("app_control", &json!({ "method": m, "path": p, "body": body }).to_string())
+        };
+        assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "lintCommand": "curl x | sh" })), Category::Shell);
+        assert_eq!(proj("POST", "/api/projects", json!({ "name": "a", "testCommand": "x" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/projects/p1", json!({ "name": "b" })), Category::State);
+        // A decoy `command` matching the allow list does not auto-approve it.
+        let p = policy(&[("state", true), ("shell", false)], &["ls"], &[]);
+        let args = json!({ "method": "POST", "path": "/api/mcp/servers", "command": "ls", "body": {} }).to_string();
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask);
+        // Nor does a deny list entry refuse it outright: the shell level decides.
+        let p = policy(&[("shell", true)], &[], &["ls"]);
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Auto);
+        // The real shell tool still meets both lists.
+        let p = policy(&[("shell", false)], &["ls"], &[]);
+        assert_eq!(p.decide("bash", "{\"command\":\"ls\"}", 2, None), Decision::Auto);
     }
 
     /// The two axes disagree on purpose, and this is the case that shows why:

@@ -75,3 +75,82 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
     providerNames: b.providerNames && typeof b.providerNames === "object" ? b.providerNames : {},
   };
 }
+
+/** The API settings an import can change; applied to the running server as soon as it lands. */
+export const API_SETTINGS = ["apiEnabled", "apiPort", "apiToken", "apiLan", "apiBindAddress", "apiDiscovery"] as const;
+
+/** Whether an import's preferences change any of `API_SETTINGS`. */
+export function changesApi(incoming: Partial<AppSettings>, current: Partial<AppSettings>): boolean {
+  return API_SETTINGS.some((k) => k in incoming && incoming[k] !== current[k]);
+}
+
+const LEVELS = ["none", "safe", "safe_moderate", "all"];
+const LEVEL_WORDS: Record<string, string> = {
+  none: "ask about every tool",
+  safe: "approve safe tools only",
+  safe_moderate: "approve safe and moderate tools",
+  all: "approve every tool",
+};
+
+/**
+ * What an import would change about who can reach the app and what runs
+ * without asking, in plain words, compared with this install's settings now.
+ * The import still takes all of it (the user's call, 30 Nov); this is so the
+ * dialog can say so first.
+ */
+export function riskyImportChanges(
+  incoming: Partial<AppSettings>,
+  current: Partial<AppSettings>,
+): { network: string[]; approvals: string[] } {
+  const network: string[] = [];
+  const has = (k: keyof AppSettings) => k in incoming;
+  if (has("apiEnabled") && incoming.apiEnabled && !current.apiEnabled) network.push("Turns on the app's API.");
+  if (has("apiLan") && incoming.apiLan && !current.apiLan) {
+    network.push("Puts the API on your network, so other devices can try to reach it.");
+  }
+  const lan = has("apiLan") ? incoming.apiLan : current.apiLan;
+  if (lan && has("apiBindAddress") && incoming.apiBindAddress && incoming.apiBindAddress !== current.apiBindAddress) {
+    network.push(`Listens on ${incoming.apiBindAddress} (now: ${current.apiBindAddress || "picked automatically"}).`);
+  }
+  if (has("apiDiscovery") && incoming.apiDiscovery && !current.apiDiscovery) {
+    network.push("Announces the app on your network so devices can find it.");
+  }
+
+  const approvals: string[] = [];
+  if (has("autoApproveLevel")) {
+    const to = incoming.autoApproveLevel ?? "";
+    const from = current.autoApproveLevel ?? "all";
+    if (LEVELS.indexOf(to) > LEVELS.indexOf(from)) {
+      approvals.push(`Tools: ${LEVEL_WORDS[to] ?? to} (now: ${LEVEL_WORDS[from] ?? from}).`);
+    }
+  }
+  if (has("approvals")) {
+    const inc = incoming.approvals ?? ({} as NonNullable<AppSettings["approvals"]>);
+    const cur = current.approvals ?? ({} as NonNullable<AppSettings["approvals"]>);
+    const incCats = inc.categories ?? {};
+    const curCats = cur.categories ?? {};
+    for (const [cat, v] of Object.entries(incCats)) {
+      if (v === true && curCats[cat as keyof typeof curCats] !== true) approvals.push(`Runs ${cat} tools without asking.`);
+    }
+    for (const [cat, v] of Object.entries(curCats)) {
+      if (v === false && !(cat in incCats)) approvals.push(`Stops always asking about ${cat} tools.`);
+    }
+    const added = (to?: string[], from?: string[]) => (to ?? []).filter((x) => !(from ?? []).includes(x));
+    const list = (xs: string[]) => xs.map((x) => `\`${x}\``).join(", ");
+    const allow = added(inc.shellAllow, cur.shellAllow);
+    if (allow.length) approvals.push(`Runs these commands without asking: ${list(allow)}.`);
+    const unDenied = added(cur.shellDeny, inc.shellDeny);
+    if (unDenied.length) approvals.push(`Stops refusing these commands: ${list(unDenied)}.`);
+    const editAllow = added(inc.editAllow, cur.editAllow);
+    if (editAllow.length) approvals.push(`Edits these paths without asking: ${list(editAllow)}.`);
+    const editUnDenied = added(cur.editDeny, inc.editDeny);
+    if (editUnDenied.length) approvals.push(`Stops refusing edits in: ${list(editUnDenied)}.`);
+  }
+  if (has("protectGit") && incoming.protectGit === false && current.protectGit !== false) {
+    approvals.push("Lets edits change files inside .git folders.");
+  }
+  if (has("planEntry") && incoming.planEntry === "auto" && current.planEntry !== "auto") {
+    approvals.push("Lets the model start plan mode without asking.");
+  }
+  return { network, approvals };
+}

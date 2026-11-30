@@ -665,6 +665,16 @@ pub async fn hidden_chats_json(db: &SqlitePool) -> AppResult<String> {
     Ok(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
 }
 
+/// The same for a model's turn in `chat_id`: every locked chat but those
+/// under that chat's own lock root, opened in the window or not. The window
+/// opening chat A is the user reading A, not a model in chat B being allowed to.
+pub async fn hidden_chats_json_for(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    let locked = locked_chats(db).await?;
+    let own = locked.get(chat_id);
+    let ids: Vec<&String> = locked.iter().filter(|(_, root)| Some(*root) != own).map(|(id, _)| id).collect();
+    Ok(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
+}
+
 /// What a locked chat is called in every list until it is unlocked.
 pub const LOCKED_TITLE: &str = "Locked chat";
 
@@ -937,19 +947,8 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
         return Err(AppError::Invalid(NOT_FOR_THE_TOKEN.into()));
     }
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(true) };
-    if holder.remote() {
-        if let Err(wait) = guesses(|g| g.claim(holder, Instant::now())) {
-            return Err(AppError::Invalid(format!(
-                "too many wrong passwords from here; try again in {} s",
-                wait.as_secs().max(1)
-            )));
-        }
-    }
     let _g = CRYPT.lock().await;
-    let Some(key) = open_key(db, &root, password).await? else { return Ok(false) };
-    if holder.remote() {
-        guesses(|g| g.succeeded(holder));
-    }
+    let Some(key) = password_checks(db, holder, &root, password).await? else { return Ok(false) };
     // Decrypted before the unlock opens, so no reader meets ciphertext; a
     // value that would not open stays as it is, and the rest still opens.
     if let Some(key) = key {
@@ -959,13 +958,41 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
     Ok(true)
 }
 
+/// What `password` opens on `root`'s lock (as `open_key`), a remote holder's
+/// guesses counted and throttled as for unlocking, without opening it or
+/// decrypting anything. The caller holds `CRYPT`: `open_key` may key an old lock.
+async fn password_checks(
+    db: &SqlitePool,
+    holder: &Holder,
+    root: &str,
+    password: &str,
+) -> AppResult<Option<Option<seal::Key>>> {
+    if *holder == Holder::Nobody {
+        return Err(AppError::Invalid(NOT_FOR_THE_TOKEN.into()));
+    }
+    if holder.remote() {
+        if let Err(wait) = guesses(|g| g.claim(holder, Instant::now())) {
+            return Err(AppError::Invalid(format!(
+                "too many wrong passwords from here; try again in {} s",
+                wait.as_secs().max(1)
+            )));
+        }
+    }
+    let key = open_key(db, root, password).await?;
+    if key.is_some() && holder.remote() {
+        guesses(|g| g.succeeded(holder));
+    }
+    Ok(key)
+}
+
 /// Asked for when a chat under a closed lock is deleted without a password.
 pub const DELETE_NEEDS_PASSWORD: &str = "This chat is locked: deleting it needs its password.";
 
 /// Deleting a chat under a lock needs that lock's password unless the caller
 /// has it open (decided 30 Nov: a forgotten password no longer makes a chat
-/// deletable by anyone). Goes through `unlock_as`, so the static token can't,
-/// and a remote device's guesses are throttled the same as unlocking.
+/// deletable by anyone). The password is checked as `unlock_as` checks it, so
+/// the static token can't and a remote device's guesses are throttled, but the
+/// lock is not opened: deleting a branch must leave its root shut.
 pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<&str>) -> AppResult<()> {
     let holder = current_holder();
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
@@ -975,7 +1002,8 @@ pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<
     let Some(pw) = password.filter(|p| !p.is_empty()) else {
         return Err(AppError::Invalid(DELETE_NEEDS_PASSWORD.into()));
     };
-    if !unlock_as(db, &holder, chat_id, pw).await? {
+    let _g = CRYPT.lock().await;
+    if password_checks(db, &holder, &root, pw).await?.is_none() {
         return Err(AppError::Invalid("Wrong password.".into()));
     }
     Ok(())
@@ -1240,7 +1268,11 @@ mod tests {
         assert!(none.contains("needs its password"), "{none}");
         assert!(ensure_may_delete(&db, "del-locked", Some("nope")).await.unwrap_err().to_string().contains("Wrong"));
         ensure_may_delete(&db, "del-locked", Some("pw")).await.unwrap();
+        // The password let the delete through without opening the lock.
+        assert!(!is_unlocked("del-locked"), "deleting must not open the lock");
+        assert!(ensure_may_delete(&db, "del-locked", None).await.is_err());
         // An unlocked chat, or one under no lock, needs nothing.
+        tests_support::open_session("del-locked");
         ensure_may_delete(&db, "del-locked", None).await.unwrap();
         ensure_may_delete(&db, "b", None).await.unwrap();
     }

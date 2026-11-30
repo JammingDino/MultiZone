@@ -167,7 +167,7 @@ impl Drop for Advertisement {
 /// mDNS instance names may not contain a dot — it is the label separator, and a
 /// hostname like `levi-pc.local` would otherwise produce a record nothing can
 /// resolve.
-fn sanitize_instance(name: &str) -> String {
+pub(crate) fn sanitize_instance(name: &str) -> String {
     let cleaned: String = name
         .trim()
         .chars()

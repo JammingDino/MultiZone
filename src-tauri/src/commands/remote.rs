@@ -282,6 +282,13 @@ pub async fn stop_advertising(app: &AppHandle) {
 
 /// This machine's name, for the mDNS instance label. Falls back rather than
 /// failing: an unnamed machine should still be discoverable.
+/// The mDNS instance name `advertise` publishes (its host is this plus
+/// `.local`), so the host check can accept it.
+pub fn mdns_instance() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| discovery::sanitize_instance(&hostname()))
+}
+
 fn hostname() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))

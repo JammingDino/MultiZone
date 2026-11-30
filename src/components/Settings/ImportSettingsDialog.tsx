@@ -12,8 +12,10 @@ import {
   type ImportResult,
   type PlanRow,
 } from "@/lib/settingsBundle";
+import { changesApi, riskyImportChanges } from "@/lib/settingsBundleFile";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import * as api from "@/lib/tauri";
 
 /**
  * Confirmation step for a settings import, wherever it was raised from —
@@ -37,6 +39,7 @@ export function ImportSettingsDialog() {
   const refreshSkills = useApp((s) => s.refreshSkills);
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
   const refreshMemories = useApp((s) => s.refreshMemories);
+  const appSettings = useApp((s) => s.appSettings);
 
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -67,6 +70,10 @@ export function ImportSettingsDialog() {
   }, [pending]);
 
   const summary = useMemo(() => (plan ? summarizePlan(plan) : null), [plan]);
+  const risky = useMemo(
+    () => (pending ? riskyImportChanges(pending.bundle.appSettings, appSettings) : { network: [], approvals: [] }),
+    [pending, appSettings],
+  );
 
   if (!pending) return null;
 
@@ -74,7 +81,23 @@ export function ImportSettingsDialog() {
     if (!plan || !pending) return;
     setBusy(true);
     try {
+      const before = useApp.getState().appSettings;
       const r = await applySettingsBundle(pending.bundle, plan, setAppSettings, setTheme);
+      // The server holds the token and bind it started with; restart it on
+      // the imported ones so the saved settings and the running API agree.
+      if (plan.includePreferences && changesApi(pending.bundle.appSettings, before)) {
+        const s = useApp.getState().appSettings;
+        try {
+          let token = s.apiToken;
+          if (s.apiEnabled && !token) {
+            token = await api.generateApiToken();
+            await setAppSettings({ apiToken: token });
+          }
+          await api.applyApiSettings(s.apiEnabled, s.apiPort, token, s.apiLan, s.apiBindAddress, s.apiDiscovery);
+        } catch (e) {
+          r.failures.push(`API server: ${errorText(e)}. The imported API settings apply after a restart.`);
+        }
+      }
       await Promise.all([
         refreshProviders(),
         refreshZones(),
@@ -171,10 +194,27 @@ export function ImportSettingsDialog() {
                   <div className="font-medium">This file sets your API token</div>
                   <div className="mt-0.5 text-[var(--color-text-muted)]">
                     Whoever wrote it knows the token, so they can use your API if they can reach it.
-                    You can make a new one afterwards in Settings → API → Regenerate.
+                    The running API switches to it as soon as you import. You can make a new one
+                    afterwards in Settings → API → Regenerate.
                   </div>
                 </div>
               </div>
+            )}
+
+            {plan.includePreferences && risky.network.length > 0 && (
+              <RiskBox
+                title="This file changes who can reach the app"
+                lines={risky.network}
+                after="These take effect as soon as you import."
+              />
+            )}
+
+            {plan.includePreferences && risky.approvals.length > 0 && (
+              <RiskBox
+                title="This file lets more run without asking you"
+                lines={risky.approvals}
+                after="You can change these afterwards in Settings → Approvals."
+              />
             )}
 
             <p className="mt-3 text-xs text-[var(--color-text-muted)]">
@@ -222,6 +262,21 @@ export function ImportSettingsDialog() {
         )}
       </div>
     </Modal>
+  );
+}
+
+function RiskBox({ title, lines, after }: { title: string; lines: string[]; after: string }) {
+  return (
+    <div className="mt-3 flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
+      <AlertTriangle size={14} className="mt-px shrink-0 text-amber-500" />
+      <div>
+        <div className="font-medium">{title}</div>
+        <ul className="mt-0.5 list-inside list-disc text-[var(--color-text-muted)]">
+          {lines.map((l, i) => <li key={i}>{l}</li>)}
+        </ul>
+        <div className="mt-0.5 text-[var(--color-text-muted)]">{after}</div>
+      </div>
+    </div>
   );
 }
 
