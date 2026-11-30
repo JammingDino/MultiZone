@@ -842,8 +842,22 @@ const SET_COLS: &str = "s.id, s.project_id, s.chat_id, s.kind, s.title, s.create
 /// every project-wide read, so locking a chat locks what came out of it.
 const VISIBLE_SET: &str = "(s.chat_id IS NULL OR s.kind = 'scratchpad' OR s.chat_id NOT IN (SELECT value FROM json_each(?3)))";
 
+/// The locked chats a reader may not see: the window's (`None`) or a model's
+/// turn in a chat (`Some`), which sees no other chat's lock even while open.
+async fn hidden_for(db: &SqlitePool, viewer: Option<&str>) -> AppResult<String> {
+    match viewer {
+        Some(chat_id) => crate::chat_lock::hidden_chats_json_for(db, chat_id).await,
+        None => crate::chat_lock::hidden_chats_json(db).await,
+    }
+}
+
 pub async fn get_set(db: &SqlitePool, set_id: &str) -> AppResult<StudySet> {
-    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+    get_set_as(db, set_id, None).await
+}
+
+/// [`get_set`] for a reader; see [`hidden_for`].
+pub async fn get_set_as(db: &SqlitePool, set_id: &str, viewer: Option<&str>) -> AppResult<StudySet> {
+    let hidden = hidden_for(db, viewer).await?;
     sqlx::query_as::<_, StudySet>(&format!("SELECT {SET_COLS} FROM study_sets s WHERE s.id = ?2 AND {VISIBLE_SET}"))
         .bind(now_ts())
         .bind(set_id)
@@ -854,8 +868,12 @@ pub async fn get_set(db: &SqlitePool, set_id: &str) -> AppResult<StudySet> {
 }
 
 pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverview> {
+    overview_as(db, project_id, None).await
+}
+
+async fn overview_as(db: &SqlitePool, project_id: &str, viewer: Option<&str>) -> AppResult<StudyOverview> {
     let now = now_ts();
-    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+    let hidden = hidden_for(db, viewer).await?;
     let sets = sqlx::query_as::<_, StudySet>(&format!(
         "SELECT {SET_COLS} FROM study_sets s WHERE s.project_id = ?2 AND {VISIBLE_SET} ORDER BY s.created_at DESC"
     ))
@@ -902,7 +920,7 @@ pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverv
         card_count,
         next_due_at,
         sets,
-        sources: coverage(db, project_id).await?,
+        sources: coverage(db, project_id, viewer).await?,
         reviews,
         next_review_at,
     })
@@ -915,13 +933,13 @@ pub async fn overview(db: &SqlitePool, project_id: &str) -> AppResult<StudyOverv
 /// shortcut: every overview re-reads the project's assistant and tool messages;
 /// fine for a study project's few chats, worth a recorded citation table if an
 /// overview of a long-lived project starts to show up in timings.
-pub async fn coverage(db: &SqlitePool, project_id: &str) -> AppResult<Vec<SourceCoverage>> {
+pub async fn coverage(db: &SqlitePool, project_id: &str, viewer: Option<&str>) -> AppResult<Vec<SourceCoverage>> {
     let paths: Vec<String> =
         sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1 ORDER BY path")
             .bind(project_id)
             .fetch_all(db)
             .await?;
-    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+    let hidden = hidden_for(db, viewer).await?;
     let item_sources: Vec<String> = sqlx::query_scalar(
         "SELECT source FROM study_cards WHERE project_id = ?1 AND source IS NOT NULL AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?2)))
          UNION ALL SELECT source FROM study_questions WHERE project_id = ?1 AND source IS NOT NULL AND set_id NOT IN (SELECT id FROM study_sets WHERE kind <> 'scratchpad' AND chat_id IN (SELECT value FROM json_each(?2)))",
@@ -1615,9 +1633,12 @@ pub async fn answer_question(db: &SqlitePool, question_id: &str, chosen: i64) ->
 /// What the model is told when it asks how the learner is doing: the deck
 /// totals, and the questions and cards they have actually struggled with —
 /// the weak spots, not a score.
-pub async fn progress_report(db: &SqlitePool, project_id: &str) -> AppResult<serde_json::Value> {
-    let ov = overview(db, project_id).await?;
-    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+///
+/// `chat_id` is the chat the model is answering in: no other chat's lock is
+/// opened to it, even one the user has open in the window.
+pub async fn progress_report(db: &SqlitePool, project_id: &str, chat_id: &str) -> AppResult<serde_json::Value> {
+    let ov = overview_as(db, project_id, Some(chat_id)).await?;
+    let hidden = hidden_for(db, Some(chat_id)).await?;
     let missed: Vec<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT q.question, s.title,
            (SELECT COUNT(*) FROM study_attempts a WHERE a.question_id = q.id AND a.correct = 0) AS wrong,
@@ -1807,6 +1828,30 @@ mod tests {
         assert!(get_set(&db, &deck.set.id).await.is_ok());
     }
 
+    /// Open in the window is the user reading it: a model answering in
+    /// another chat still sees none of it, while one in a branch of it does.
+    #[tokio::test]
+    async fn a_model_in_another_chat_does_not_see_an_opened_locks_study_data() {
+        let db = pool().await;
+        let (a, branch, b) = ("study-open-a", "study-open-a-branch", "study-open-b");
+        for (id, parent) in [(a, None), (branch, Some(a)), (b, None)] {
+            sqlx::query("INSERT INTO chats (id, title, project_id, parent_chat_id, created_at, updated_at) VALUES (?1, 't', 'p', ?2, 0, 0)")
+                .bind(id).bind(parent).execute(&db).await.unwrap();
+        }
+        let card = || vec![NewCard { front: "Q".into(), back: "A".into(), source: None }];
+        let deck = create_deck(&db, "p", Some(a), "A's deck", &card()).await.unwrap();
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = ?1").bind(a).execute(&db).await.unwrap();
+        crate::chat_lock::tests_support::open_session(a);
+
+        assert_eq!(overview(&db, "p").await.unwrap().sets.len(), 1, "the window sees it while open");
+        let in_b = progress_report(&db, "p", b).await.unwrap();
+        assert_eq!((in_b["cards"].as_i64(), in_b["sets"].as_array().unwrap().len()), (Some(0), 0));
+        assert!(get_set_as(&db, &deck.set.id, Some(b)).await.is_err());
+        let in_branch = progress_report(&db, "p", branch).await.unwrap();
+        assert_eq!(in_branch["cards"].as_i64(), Some(1));
+        assert!(get_set_as(&db, &deck.set.id, Some(a)).await.is_ok());
+    }
+
     #[tokio::test]
     async fn coverage_marks_a_source_studied_once_a_card_names_it() {
         let db = pool().await;
@@ -1872,7 +1917,7 @@ mod tests {
 
         let set = get_set(&db, &quiz.set.id).await.unwrap();
         assert_eq!((set.answered, set.correct), (1, 1));
-        let report = progress_report(&db, "p").await.unwrap();
+        let report = progress_report(&db, "p", "c").await.unwrap();
         assert_eq!(report["missed_questions"][0]["wrong"], 1);
     }
 

@@ -596,6 +596,16 @@ pub async fn hidden_chats_json(db: &SqlitePool) -> AppResult<String> {
     Ok(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
 }
 
+/// The same for a model's turn in `chat_id`: every locked chat but those
+/// under that chat's own lock root, opened in the window or not. The window
+/// opening chat A is the user reading A, not a model in chat B being allowed to.
+pub async fn hidden_chats_json_for(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    let locked = locked_chats(db).await?;
+    let own = locked.get(chat_id);
+    let ids: Vec<&String> = locked.iter().filter(|(_, root)| Some(*root) != own).map(|(id, _)| id).collect();
+    Ok(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()))
+}
+
 /// What a locked chat is called in every list until it is unlocked.
 pub const LOCKED_TITLE: &str = "Locked chat";
 

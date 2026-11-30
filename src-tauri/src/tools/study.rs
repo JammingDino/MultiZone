@@ -198,6 +198,10 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
         let [q] = questions.as_slice() else {
             return Ok(invalid("a check question is exactly one question"));
         };
+        // Another chat's lock stays shut to this turn, open in the window or not.
+        if let Err(e) = study::get_set_as(db, set_id, Some(chat_id)).await {
+            return Ok(invalid(e));
+        }
         return Ok(match study::add_check(db, &project_id, set_id, q).await {
             Ok(q) => json!({
                 "set_id": set_id,
@@ -259,7 +263,10 @@ pub async fn make_cheatsheet(args: &Value, db: &SqlitePool, chat_id: &str) -> Ap
     };
     let set_id = args.get("set_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let out = match set_id {
-        Some(id) => study::update_cheatsheet(db, id, Some(&project_id), Some(title), markdown, None).await,
+        Some(id) => match study::get_set_as(db, id, Some(chat_id)).await {
+            Ok(_) => study::update_cheatsheet(db, id, Some(&project_id), Some(title), markdown, None).await,
+            Err(e) => Err(e),
+        },
         None => study::create_cheatsheet(db, &project_id, Some(chat_id), title, markdown).await,
     };
     match out {
@@ -305,5 +312,5 @@ pub async fn progress(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
         Ok(p) => p,
         Err(refusal) => return Ok(refusal),
     };
-    Ok(study::progress_report(db, &project_id).await?.to_string())
+    Ok(study::progress_report(db, &project_id, chat_id).await?.to_string())
 }
