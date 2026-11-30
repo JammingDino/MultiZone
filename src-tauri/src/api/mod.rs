@@ -620,7 +620,8 @@ async fn auth_mw(
 /// One layer over every `/api/chats/:id/…` route rather than a check in each
 /// handler, so a route added next release is covered the day it lands. Exempt:
 /// `/lock` and `/unlock` themselves, and `DELETE /api/chats/:id` (no
-/// sub-path), since deleting stays possible when a password is forgotten.
+/// sub-path), which takes the lock's password in its body instead
+/// (`chat_lock::ensure_may_delete`).
 ///
 /// It also runs every request as its caller, so a check deeper in (a turn's
 /// `ensure_open`, a tool reaching a sub-agent) asks about this caller's unlocks

@@ -124,7 +124,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
     r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }"),
     r("POST", "/api/chats", "Create a chat"),
-    r("DELETE", "/api/chats/:id", "Delete a chat"),
+    r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body)"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
     r("POST", "/api/chats/:id/unlock", "Unlock a locked chat (or the lock covering a sub-chat) for this paired device or browser tab only: {\"password\"} → true, or false for a wrong one. Never the window's or anyone else's unlock, and not for the API token or app_control, which are refused. It closes again after the idle time (app setting chatLockIdleMinutes), with POST /api/chat-locks/activity {\"idle\":true}, on Lock now from anywhere, when the app restarts, and, for a browser tab on this machine, when the OS screen locks (macOS, Windows; not with chatLockIdleMinutes 0). Wrong passwords back off: 5 tries per device, then waits from 30 s doubling to 16 min"),
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open} — always [] for the API token"),
@@ -888,8 +888,11 @@ pub async fn all_chat_tags(State(st): State<ApiState>) -> ApiResult<Response> {
 pub async fn delete_chat(
     State(st): State<ApiState>,
     Path(id): Path<String>,
+    body: Option<Json<Value>>,
 ) -> ApiResult<StatusCode> {
-    commands::chats::delete_chat(app_state(&st), id).await?;
+    // A locked chat needs its password: `{"password": "…"}` in the body.
+    let password = body.as_ref().and_then(|b| b.get("password")).and_then(Value::as_str).map(String::from);
+    commands::chats::delete_chat(app_state(&st), id, password).await?;
     Ok(NO_CONTENT)
 }
 

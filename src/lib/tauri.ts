@@ -230,7 +230,8 @@ export const setChatSubagents = (chatId: string, zoneIds: string[]) =>
 /** The leader→sub-agent(→nested) call tree for a chat (0.6.1 stack tracer). */
 export const getSubchatTree = (chatId: string) =>
   invoke<SubchatNode[]>("get_subchat_tree", { chatId });
-export const deleteChat = (id: string) => invoke<void>("delete_chat", { id });
+/** A chat under a closed lock needs its password (or the app password) to be deleted. */
+export const deleteChat = (id: string, password?: string) => invoke<void>("delete_chat", { id, password });
 /**
  * Fork a chat at `messageId` into a new chat copying history up to that point.
  * `solo` follows a single participant out of a multi-responder chat: the branch

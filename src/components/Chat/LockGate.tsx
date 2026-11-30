@@ -291,3 +291,49 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
     </Modal>
   );
 }
+
+/** Deleting a chat under a closed lock asks for its password first (decided 30 Nov). */
+export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
+  const refreshChats = useApp((s) => s.refreshChats);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!password || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteChat(chatId, password);
+      await refreshChats();
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal onClose={onClose} header={<ModalTitle>Delete locked chat</ModalTitle>} size="dialog" className="w-[380px]">
+      <form onSubmit={submit}>
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <p className="text-xs text-[var(--color-text-muted)]">
+            This chat is locked. Enter its password, or the app password, to delete it and its branches. This can't be undone.
+          </p>
+          <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
+            placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />
+          {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
+          <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
+          <button type="submit" disabled={!password || busy}
+            className="rounded bg-[var(--color-danger)] px-3 py-1.5 text-xs text-white disabled:opacity-50">
+            Delete
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

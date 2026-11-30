@@ -135,6 +135,12 @@ test("a DELETE sends its leftovers as both query and body", () => {
   assert.deepEqual(JSON.parse(req.body), { deleteChats: true });
 });
 
+test("a DELETE's password goes in the body only, never the URL", () => {
+  const req = request("delete_chat", { id: "c1", password: "hunter2" });
+  assert.equal(req.url, `${BASE}/api/chats/c1`);
+  assert.deepEqual(JSON.parse(req.body), { password: "hunter2" });
+});
+
 // ─── The two exceptions ──────────────────────────────────────────────────────
 
 test("search renames its argument to the query parameter the route reads", () => {

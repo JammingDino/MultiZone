@@ -11,7 +11,7 @@ import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { chatTab } from "@/lib/tabLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
-import { LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
+import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
 
 interface Props {
   chats: Chat[];
@@ -69,6 +69,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
   const [exporting, setExporting] = useState(false);
   // The lock dialogs outlive the menu that opened them.
   const [lockDialog, setLockDialog] = useState<{ chatId: string; remove: boolean } | null>(null);
+  const [deleteLocked, setDeleteLocked] = useState<string | null>(null);
   // Every chat, not just this section's: a lock is inherited from a parent
   // that may sit in another project.
   const allChats = useApp((s) => s.chats);
@@ -330,6 +331,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
       {lockDialog && (lockDialog.remove
         ? <RemoveLockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />
         : <LockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />)}
+      {deleteLocked && <DeleteLockedDialog chatId={deleteLocked} onClose={() => setDeleteLocked(null)} />}
 
       {menu && (
         <ContextMenu
@@ -448,7 +450,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
             {
               label: "Delete",
               icon: <Trash2 size={14} />,
-              onClick: () => onDelete(menu.chatId),
+              onClick: () => (menuLockedNow ? (setDeleteLocked(menu.chatId), setMenu(null)) : onDelete(menu.chatId)),
               danger: true,
             },
           ]}

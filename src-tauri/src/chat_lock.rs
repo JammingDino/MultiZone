@@ -18,8 +18,8 @@
 //!
 //! The app password also opens a `chat`-kind lock, which is the whole recovery
 //! story for a forgotten per-chat password. With no app password set, a
-//! forgotten one cannot be recovered from the app; the chat can still be
-//! deleted.
+//! forgotten one cannot be recovered from the app, and since 30 Nov the chat
+//! can't be deleted without it either (`ensure_may_delete`).
 //!
 //! Agents may *lock* (`POST /api/chats/:id/lock`, app password only) and
 //! nothing else: removing a lock and setting or changing a password are Tauri
@@ -757,6 +757,28 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
     Ok(ok)
 }
 
+/// Asked for when a chat under a closed lock is deleted without a password.
+pub const DELETE_NEEDS_PASSWORD: &str = "This chat is locked: deleting it needs its password.";
+
+/// Deleting a chat under a lock needs that lock's password unless the caller
+/// has it open (decided 30 Nov: a forgotten password no longer makes a chat
+/// deletable by anyone). Goes through `unlock_as`, so the static token can't,
+/// and a remote device's guesses are throttled the same as unlocking.
+pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<&str>) -> AppResult<()> {
+    let holder = current_holder();
+    let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
+    if is_unlocked_for(&holder, &root) {
+        return Ok(());
+    }
+    let Some(pw) = password.filter(|p| !p.is_empty()) else {
+        return Err(AppError::Invalid(DELETE_NEEDS_PASSWORD.into()));
+    };
+    if !unlock_as(db, &holder, chat_id, pw).await? {
+        return Err(AppError::Invalid("Wrong password.".into()));
+    }
+    Ok(())
+}
+
 /// Lock a chat: with its own `password`, or with the app password when none is
 /// given. Changing an existing lock needs the chat open first.
 #[tauri::command]
@@ -954,6 +976,24 @@ mod tests {
         sqlx::query("DELETE FROM chats WHERE id IN ('a', 'b')").execute(&db).await.unwrap();
         assert_eq!(lock_root(&db, "a-2").await.unwrap().as_deref(), Some("a-2"));
         assert_eq!(lock_root(&db, "b-1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_closed_locked_chat_needs_its_password_and_never_takes_the_token() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, lock_hash, created_at, updated_at) VALUES ('del-locked', 't', 'chat', ?1, 0, 0)")
+            .bind(hash_with("pw", 1_000)).execute(&db).await.unwrap();
+        // The static token holds no unlocks and can't use a password either.
+        let token = as_holder(Holder::Nobody, ensure_may_delete(&db, "del-locked", Some("pw"))).await;
+        assert!(token.is_err());
+        // The window: nothing, a wrong one, then the right one.
+        let none = ensure_may_delete(&db, "del-locked", None).await.unwrap_err().to_string();
+        assert!(none.contains("needs its password"), "{none}");
+        assert!(ensure_may_delete(&db, "del-locked", Some("nope")).await.unwrap_err().to_string().contains("Wrong"));
+        ensure_may_delete(&db, "del-locked", Some("pw")).await.unwrap();
+        // An unlocked chat, or one under no lock, needs nothing.
+        ensure_may_delete(&db, "del-locked", None).await.unwrap();
+        ensure_may_delete(&db, "b", None).await.unwrap();
     }
 
     #[tokio::test]

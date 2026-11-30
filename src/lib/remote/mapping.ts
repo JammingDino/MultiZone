@@ -220,7 +220,9 @@ export function buildRequest(
     // JSON body, and which is which is a detail of a Rust signature this file
     // has no business tracking. Populating both costs a few bytes on a LAN and
     // removes a table that would need updating from the other side of the app.
-    appendQuery(url, leftovers);
+    // A password never goes in a URL, where proxies and logs keep it.
+    const { password: _password, ...query } = leftovers;
+    appendQuery(url, query);
     return { method, url: url.toString(), body: JSON.stringify(leftovers) };
   }
   const whole = BODY_IS_ARGUMENT[command];

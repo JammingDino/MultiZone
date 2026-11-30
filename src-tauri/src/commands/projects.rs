@@ -408,6 +408,17 @@ pub async fn delete_project(
 ) -> AppResult<()> {
     if delete_chats.unwrap_or(false) {
         let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1").bind(&id).fetch_all(&state.db).await?;
+        // A locked chat needs its own password to be deleted, so a project
+        // can't take one with it while it is closed.
+        let hidden: Vec<String> = serde_json::from_str(&crate::chat_lock::hidden_chats_json(&state.db).await?).unwrap_or_default();
+        let closed = ids.iter().filter(|c| hidden.contains(c)).count();
+        if closed > 0 {
+            let (s, verb) = if closed == 1 { ("", "is") } else { ("s", "are") };
+            return Err(crate::error::AppError::Invalid(format!(
+                "{closed} chat{s} in this project {verb} locked: unlock {} or delete {} first, or keep the chats",
+                if closed == 1 { "it" } else { "them" }, if closed == 1 { "it" } else { "them" }
+            )));
+        }
         for chat in &ids {
             crate::chat_lock::hand_down(&state.db, chat).await?;
         }
