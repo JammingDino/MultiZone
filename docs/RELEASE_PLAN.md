@@ -557,7 +557,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 
 **Memory (AT, BG)**
 - [x] Three memory scopes, each seen only in its own place: app-wide, project-wide and chat-wide. A chat sees app + project + its own. **The agent picks the scope** for each memory it saves, and the user can move one later (decided 30 Nov) (~2 h)
-- [ ] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day) — *30 Nov: the user asked for a native take on the MCP tree-memory servers; research done, building the topic-tree design*
+- [x] Tree-based memory: memories linked by topic, so from one memory you can step to its neighbours, and search walks the tree, which costs fewer tokens than a flat search. Design it with the user first (~half a day) — *30 Nov: the user asked for a native take on the MCP tree-memory servers; built as a topic tree on the memories table (066): topic paths, auto-filing, a cache-stable topic map, breadcrumbed recall, a tree in the Memory Manager; checked with the mock, not a real model*
 
 **Locked chats (BE, BG): locking a chat locks everything**
 - [x] A locked chat's title shows as "Locked chat"
