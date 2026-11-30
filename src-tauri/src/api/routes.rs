@@ -302,6 +302,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, and custom CSS. Validated, and says what is wrong with a patch it rejects"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
     r("POST", "/api/mirror/import", "Import a markdown chat file as a new chat"),
+    r("GET", "/api/mirror/old", "How many of the app's copies the mirror's old folder still holds"),
+    r("DELETE", "/api/mirror/old", "Delete the app's copies from the mirror's old folder"),
 ];
 
 /// How the API covers one Tauri command.
