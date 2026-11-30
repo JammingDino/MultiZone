@@ -62,3 +62,81 @@ export function moveTargets(m: Memory, projects: Named[], chats: Titled[]): Move
   }
   return out;
 }
+
+// ─── Topics ──────────────────────────────────────────────────────────────────
+// A topic is a memory with a title; its content is a short summary. Facts and
+// topics sit under a topic of the same scope (`parentId`).
+
+export const isTopic = (m: Memory) => m.title != null;
+
+export interface TopicNode {
+  topic: Memory;
+  topics: TopicNode[];
+  facts: Memory[];
+  /** Facts in its whole subtree. */
+  count: number;
+  /** Something under it changed after its summary was written. */
+  stale: boolean;
+}
+
+export interface MemoryTree {
+  topics: TopicNode[];
+  facts: Memory[];
+}
+
+/** One scope's memories as a tree: topics by title, facts in the order given.
+ *  A row whose topic isn't in the list (hidden, or gone) sits at the top. */
+export function treeOf(memories: Memory[]): MemoryTree {
+  const topicIds = new Set(memories.filter(isTopic).map((m) => m.id));
+  const under = new Map<string, Memory[]>();
+  for (const m of memories) {
+    const key = m.parentId && m.parentId !== m.id && topicIds.has(m.parentId) ? m.parentId : "";
+    under.set(key, [...(under.get(key) ?? []), m]);
+  }
+  const build = (key: string, path: Set<string>): MemoryTree => {
+    const here = under.get(key) ?? [];
+    const topics = here
+      .filter((t) => isTopic(t) && !path.has(t.id))
+      .map((t): TopicNode => {
+        const sub = build(t.id, new Set([...path, t.id]));
+        return {
+          topic: t,
+          ...sub,
+          count: sub.facts.length + sub.topics.reduce((n, c) => n + c.count, 0),
+          stale: (under.get(t.id) ?? []).some((c) => c.updatedAt > t.updatedAt),
+        };
+      })
+      .sort((a, b) => (a.topic.title ?? "").localeCompare(b.topic.title ?? ""));
+    return { topics, facts: here.filter((m) => !isTopic(m)) };
+  };
+  return build("", new Set());
+}
+
+/** "Release › Signing": the topics `m` sits under, among `all`. */
+export function breadcrumb(m: Memory, all: Memory[]): string {
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const names: string[] = [];
+  let p = m.parentId ? byId.get(m.parentId) : undefined;
+  while (p && isTopic(p) && names.length < all.length) {
+    names.unshift(p.title ?? "");
+    p = p.parentId ? byId.get(p.parentId) : undefined;
+  }
+  return names.join(" › ");
+}
+
+/** Topics in `m`'s scope it may be filed under, by path: not itself, nor a
+ *  topic of its own. */
+export function topicOptions(m: Memory, all: Memory[]): { id: string; label: string }[] {
+  const here = all.filter((x) => isTopic(x) && x.scope === m.scope && (x.scopeId ?? null) === (m.scopeId ?? null));
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const inside = (t: Memory) => {
+    for (let p: Memory | undefined = t, i = 0; p && i <= all.length; p = p.parentId ? byId.get(p.parentId) : undefined, i++) {
+      if (p.id === m.id) return true;
+    }
+    return false;
+  };
+  return here
+    .filter((t) => !inside(t))
+    .map((t) => ({ id: t.id, label: [breadcrumb(t, all), t.title].filter(Boolean).join(" › ") }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}

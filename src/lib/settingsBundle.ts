@@ -225,7 +225,8 @@ export async function buildSettingsBundle(
       enabled: s.enabled,
     })),
     memories: allMemories
-      .filter((m) => m.scope === "global")
+      // Facts only, flat: a topic is structure, not something to know.
+      .filter((m) => m.scope === "global" && !m.title)
       .map((m) => ({ id: m.id, content: m.content })),
     providerNames,
   };

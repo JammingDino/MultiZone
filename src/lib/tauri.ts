@@ -529,8 +529,9 @@ export const upsertMemory = (
 export const deleteMemory = (id: string) => invoke<void>("delete_memory", { id });
 export const pinMemory = (id: string, pinned: boolean) =>
   invoke<Memory>("pin_memory", { id, pinned });
-export const moveMemory = (id: string, scope: Memory["scope"], scopeId: string | null) =>
-  invoke<Memory>("move_memory", { id, scope, scopeId });
+/** `parentId`: a topic in the target scope, or null/omitted for its top level. */
+export const moveMemory = (id: string, scope: Memory["scope"], scopeId: string | null, parentId?: string | null) =>
+  invoke<Memory>("move_memory", { id, scope, scopeId, parentId: parentId ?? null });
 export const recallMemories = (chatId: string, query?: string) =>
   invoke<MemoryRecall>("recall_memories", { chatId, query });
 

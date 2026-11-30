@@ -924,13 +924,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "memory",
     "tabLabel": "Memory",
     "heading": "Memory",
-    "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them. Each lives in one place: the app (every chat), a project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it. What a locked chat remembered stays hidden until the chat is opened.",
+    "description": "Facts zones with the Memory tool save. Pinned ones go with every message; the rest only when a message is about them. Each lives in one place: the app (every chat), a project (its chats) or a chat (only that conversation). The model picks; move one to change who sees it. Facts can sit under topics, which the model files them into. What a locked chat remembered stays hidden until the chat is opened.",
     "keywords": [
       "Let the model save memories",
       "Off, it can still read and forget them, and only you add new ones.",
+      "Topic map in the system prompt",
+      "Lists the app's and the project's top-level topics, so the model can open one and file new facts under it. Topics made during a chat join the map from the next chat.",
       "Token budget per message",
       "Max entries per scope",
-      "Pinned memories count against the budget first. Past the entry cap, the oldest unpinned ones go."
+      "Max topics per scope",
+      "Pinned memories count against the budget first. Past the entry cap, the oldest unpinned facts go; topics never do. Past the topic cap, the model is told to reuse one."
     ]
   },
   {
