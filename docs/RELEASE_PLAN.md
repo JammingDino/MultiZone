@@ -567,13 +567,13 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] When the mirror folder moves, offer to delete the old folder's copies. Locked chats' copies there are encrypted or removed
 
 **Security calls decided (BG, BI)**
-- [ ] Paired devices may list and revoke each other. A paired device can do everything the API can. No change needed
-- [ ] `/api/health` stays as it is. No change
+- [x] Paired devices may list and revoke each other. A paired device can do everything the API can. No change needed
+- [x] `/api/health` stays as it is. No change
 - [x] Importing a settings file brings **all** of its settings, network and approval keys included, and the **API token** too (decided 30 Nov). Only this machine's folder paths stay local. The import screen warns that the file's author then knows your token
 - [ ] Shell wrappers (`bash -c`, `eval`, `sudo`, `env`, `xargs`) past deny rules: no extra asking. Propose ways to predict or deny them and go through them with the user before building any
 - [x] Host-header check (decided 30 Nov): answer only requests addressed to localhost, this machine's own IPs, its hostname or `.local` name. Browser access from another computer by IP keeps working, and a DNS-rebinding page's domain is refused
 - [x] `app_control` adding MCP servers, importing connectors from a URL or changing a provider's address counts as shell or web for approval. The user agreed another check doesn't hurt (~45 min)
-- [ ] Keep the rule that agents can't change the rules that gate them, as the user agreed
+- [x] Keep the rule that agents can't change the rules that gate them, as the user agreed
 - [ ] HTML viewer: the user thinks it's lower risk, because it only opens files an agent hands over or the user's own. Leave out the CSP. Consider letting a page load from its project folder again, so `../shared/style.css` works
 - [x] Mirror folder deleted while the app runs: watch it again straight away (~20 min)
 - [x] Knowledge base honours `.gitignore`: add the `ignore` crate (~45 min, BH)
