@@ -77,6 +77,31 @@ impl Category {
 
 }
 
+/// The category of one call: the tool's own, except that `app_control` asked
+/// to do something that runs a command or points the app at a new address is
+/// asked about as shell or web (30 Nov). Adding or connecting an MCP server
+/// and installing a connector run its command; a provider's base URL is where
+/// conversations are sent, and importing connectors fetches a URL.
+pub fn call_category(tool: &str, arguments: &str) -> Category {
+    if tool == "app_control" {
+        let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        let method = v.get("method").and_then(Value::as_str).unwrap_or("").to_ascii_uppercase();
+        let raw = v.get("path").and_then(Value::as_str).unwrap_or("");
+        let path = raw.parse::<axum::http::Uri>().map(|u| u.path().to_string()).unwrap_or_else(|_| raw.to_string());
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if method != "GET" && method != "DELETE" {
+            match segs.as_slice() {
+                ["api", "mcp", "servers"] | ["api", "mcp", "servers", _, "connect"] | ["api", "connectors", "install"] => {
+                    return Category::Shell
+                }
+                ["api", "providers"] | ["api", "connectors", "import"] => return Category::Web,
+                _ => {}
+            }
+        }
+    }
+    category_for(tool)
+}
+
 /// Which category a tool call belongs to.
 ///
 /// Deliberately exhaustive over the built-ins rather than derived from the
@@ -331,7 +356,7 @@ impl Policy {
         danger: u8,
         project_dir: Option<&str>,
     ) -> Decision {
-        let category = category_for(tool);
+        let category = call_category(tool, arguments);
 
         if tool == "enter_plan_mode" {
             use crate::plans::PlanEntry;
@@ -829,6 +854,26 @@ mod tests {
         assert_eq!(category_for("spawn_subagent"), Category::Spawn);
         assert_eq!(category_for("app_control"), Category::State);
         assert_eq!(category_for("mcp__a1b2c3d4__anything"), Category::Mcp);
+    }
+
+    #[test]
+    fn app_control_reaching_a_command_or_an_address_is_asked_as_shell_or_web() {
+        let call = |m: &str, p: &str| call_category("app_control", &json!({ "method": m, "path": p }).to_string());
+        assert_eq!(call("POST", "/api/mcp/servers"), Category::Shell);
+        assert_eq!(call("post", "api/mcp/servers/abc/connect"), Category::Shell);
+        assert_eq!(call("POST", "http://127.0.0.1:8765/api/connectors/install#x"), Category::Shell);
+        assert_eq!(call("POST", "/api/providers"), Category::Web);
+        assert_eq!(call("POST", "/api/connectors/import?x=1"), Category::Web);
+        // Everything else stays app state, and so do deletes.
+        assert_eq!(call("DELETE", "/api/mcp/servers/abc"), Category::State);
+        assert_eq!(call("POST", "/api/zones"), Category::State);
+        assert_eq!(call("POST", "/api/mcp/servers/abc/disconnect"), Category::State);
+        // With shell asked about and state allowed, adding a server asks.
+        let p = policy(&[("state", true), ("shell", false)], &[], &[]);
+        let args = json!({ "method": "POST", "path": "/api/mcp/servers", "body": {} }).to_string();
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask);
+        let zone = json!({ "method": "POST", "path": "/api/zones" }).to_string();
+        assert_eq!(p.decide("app_control", &zone, 1, None), Decision::Auto);
     }
 
     /// The two axes disagree on purpose, and this is the case that shows why:
