@@ -549,10 +549,10 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] Once a plan is approved, it moves out of the strip above the composer into the Plan panel by itself, so the chat gets the biggest uninterrupted view (~45 min)
 - [x] A proposed plan that nobody approves stays visible. Waiting for approval is the same as waiting for the next message, so it doesn't expire (~30 min, BD 1)
 - [x] The planner is told its tools, so it plans no steps it can't run (BD 2). Landed in 500ba98
-- [ ] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3)
+- [ ] A plan card in the chat, so models can find the plan and users can see it and open the plan view from the chat (~60 min, BD 3). Decided 30 Nov: a **live card** in place of the "Proposed a plan" line, with the title, goal, a status chip that follows the plan (Waiting → Running 2/5 → Finished), a progress bar and Open plan
 - [x] Finished and replaced plans stay visible, greyed out as past plans (~45 min, BD 5)
 - [x] Keep all three ways to approve. Only fix the strip's Approve that once did nothing (BD 6). 7e2f25a: approving reloads the plan, so the strip no longer looks idle until the run's end; 44ca6f7: only the waiting draft can be approved
-- [ ] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7)
+- [ ] A big plan pops out into a full tab instead of paging in the narrow panel. The user isn't sold on one scrolling list either (~45 min, BD 7). Decided 30 Nov: **a full tab** beside the chat, like a file, with every step's full detail in one column and approve, edit and stop there too
 - [x] BD 8 (wording) and BD 9 (a zone's plan-entry setting ignored): fixed in 7e2f25a and 081896e
 
 **Memory (AT, BG)**
@@ -583,7 +583,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] Deep research (AU): add an "agent decides" budget, where the agent reads the task and sets its own number of searches and pages. Make it the default (~45 min)
 - [ ] Claude Code zones use more of the plan than expected. Find out why, starting from AZ's caching numbers (~60 min investigation)
 - [ ] Study cheat sheets as artifacts: an agent can make HTML or SVG files, embed them in a file the student uses, and mark it as a cheat sheet (~90 min)
-- [ ] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min)
+- [ ] Diagrams (BC): open zoomed in to a readable size, with a subtle hint that there's more to see (zoom out, more to the left, and so on), instead of shrinking to fit (~60 min). Decided 30 Nov: open at 100% at the top-left, with **soft edge fades and a small arrow chip** on each side that has more (a click scrolls that way), and a corner button that zooms to fit
 - [ ] Open MultiZone in a browser by typing the machine's IP, maybe behind a password. Not urgent. The paired-phone web shell is the starting point
 - [ ] Keep sweeping for bugs and fix what's found, as BE and BF did
 - [x] From the Windows pass: `POST /api/chats/:id/approval` sent while the approval was still being queued sometimes didn't land, and the turn waited out its 5 minutes. Check whether an early answer should be held until the approval exists (~30 min)
