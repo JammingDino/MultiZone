@@ -42,6 +42,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # needs to know which /24 that is. See `mobile::discover_desktops` for why the
 # phone probes rather than listening for the mDNS the desktop advertises.
 if-addrs = "0.13"
+ignore = "0.4"
 
 # ─── Desktop only ────────────────────────────────────────────────────────────
 #

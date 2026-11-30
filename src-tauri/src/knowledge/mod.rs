@@ -226,44 +226,24 @@ fn find_break(chars: &[char], from: usize, to: usize) -> Option<usize> {
 }
 
 /// Recursively collect indexable files under `root`, skipping noise directories,
-/// hidden entries, and oversized files.
+/// hidden entries, oversized files, and whatever `.gitignore` / `.ignore` files
+/// leave out (the `ignore` crate, ripgrep's walker) — in a git repo or not.
 fn collect_files(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            // Skip hidden entries (dotfiles/dotdirs) except a few useful docs.
-            let file_type = match entry.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            if file_type.is_dir() {
-                if name.starts_with('.') || SKIP_DIRS.contains(&name.as_ref()) {
-                    continue;
-                }
-                stack.push(path);
-            } else if file_type.is_file() {
-                if name.starts_with('.') {
-                    continue;
-                }
-                if !is_indexable(&path) {
-                    continue;
-                }
-                if entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX) > MAX_FILE_BYTES {
-                    continue;
-                }
-                out.push(path);
-            }
-        }
-    }
-    out
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(true) // dotfiles and dot-folders, as before
+        .require_git(false)
+        .filter_entry(|e| {
+            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            !(is_dir && e.depth() > 0 && SKIP_DIRS.contains(&e.file_name().to_string_lossy().as_ref()))
+        })
+        .build();
+    walker
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .map(|e| e.into_path())
+        .filter(|p| is_indexable(p))
+        .filter(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_FILE_BYTES)
+        .collect()
 }
 
 // ── global knowledge base ─────────────────────────────────────────────────────
@@ -840,5 +820,37 @@ mod index_tests {
         width.store(16, Ordering::SeqCst);
         let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
         assert!(e.contains("re-index"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_walk_leaves_out_gitignored_skipped_and_hidden_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The root itself inside a dot-folder is still walked.
+        let root = tmp.path().join(".notes");
+        for (rel, body) in [
+            (".gitignore", "generated/\n*.log.md\n"),
+            ("keep.md", "x"),
+            ("sub/also.md", "x"),
+            ("generated/out.md", "x"),
+            ("run.log.md", "x"),
+            ("node_modules/pkg.md", "x"),
+            (".hidden.md", "x"),
+            (".private/secret.md", "x"),
+        ] {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        let mut got: Vec<String> = collect_files(&root)
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect();
+        got.sort();
+        assert_eq!(got, ["keep.md", "sub/also.md"]);
     }
 }
