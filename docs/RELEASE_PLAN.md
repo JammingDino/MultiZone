@@ -591,6 +591,32 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 
 ---
 
+## 0.23.x — Picks up where it stopped, and measured
+
+*Planned 2 Dec with the user. Work down the list in order; each item says what "done" means. Estimates are build + check, not review.*
+
+### 0.23.0 — A usage limit is a pause, not an end
+
+- [ ] **Auto-resume after a usage limit** (~5 h). Claude Code reports the plan's state on every turn (`rate_limit_event`: `status`, `resetsAt`, `rateLimitType`, and the 5-hour and weekly utilisation), which the app ignores today. When a turn is refused on the limit and no fallback zone took it over, the chat shows "Usage limit — continues at 9:01pm" with Run now / Cancel. At the reset (+1 min) the app sends a **continue message**, so the model goes on from the work already in the chat (partial answer, tool results, a parked CLI run) instead of starting the turn again. The wait survives an app restart; a new message from the user, Stop, or deleting the chat cancels it; still refused at the reset → wait for the new reset (at most 3 times). Scheduled and unattended runs get the same. On/off in Settings → Chat (on by default: the user asked for it), API routes to see, cancel and run it now. *Decided 2 Dec: a continue message, not a re-run.*
+- [ ] **Plan usage meter** (~3 h). The same event, kept per provider: the 5-hour and weekly use and their reset times, shown in the app beside the zone picker's provider and in `GET /api/plan-usage`, with a warning near the limit. Unattended and scheduled runs can be told to wait when the weekly use is above a set level (off by default).
+
+### 0.23.1 — Checked against the real thing
+
+- [ ] **Real-world checks** (~3–4 h). Measure 30 Nov's Claude Code fixes against the real CLI: fresh-run count, prompt tokens per step and compactions on the same multi-step task, before (0.22.2) and after. Then a real model saving and browsing tree memories over a few chats; tune the tool wording where it files badly.
+- [ ] **30 Nov leftovers** (~8–11 h): a content security policy for the app served to browsers (and phones), tested in the window and the APK; `find … -delete` under allow `find`; printing an HTML cheat sheet and the CSP in the Mac's WebKit; encrypting the plans, research runs and memories that quote a locked chat (hidden today, not encrypted).
+- [ ] **Bug sweep** (~2–3 h a pass, repeat): read through the areas changed since the last sweep, as BE and BF did, and fix what is found.
+
+### 0.23.2 — Where our harness stands
+
+- [ ] **Harness benchmark** (~2 days for the first full run). The same set of tasks (small coding fixes from real repos with tests, a research question, a refactor, a study set) run through several harnesses on the same model: the Claude Code CLI on its own, MultiZone with a Claude Code zone, MultiZone with an API zone, MultiZone's multi-agent panel, and where installable pi, opencode and Codex. Record tokens, plan usage, wall time and tool calls per task. Grade each result automatically: the task's own tests where it has them, otherwise a fixed rubric judged by a model that does not know which harness produced it. Then tune our system prompt, tool descriptions and passive context (memory map, recall, task notes) against the scores, re-run, and keep what helps. Results go in HARNESS_COMPARISON.md. This is also the measurement the SWE-bench goal needs: does the panel beat a single model, and at what cost.
+- [ ] **Plan mode session** (with the user, ~1 h talk + fixes): the 0.20 item "find what makes plan mode frustrating". Most of the plan UI was rebuilt on 30 Nov (live card, plan tab, past plans), so start from what still bothers the user.
+
+### 0.23.3 — Larger pieces, each needing a short design first
+
+- [ ] **Edits as an engine: what is left** (~1–2 days). Anchored edits, whitespace-tolerant matching, a diff that matches the approval preview, checkpoints and lint/test after edits already exist. Left: several files edited as one change that applies or rolls back together; a syntax check before an edit lands (tree-sitter or the project's own checker), refusing an edit that breaks parsing; and an edit failure that shows the nearest match rather than only "no match".
+- [ ] **Zone snapshots** (~4–6 h). A chat keeps the zone setup it started with (prompt, tools, model), so editing a zone later doesn't silently change old chats. Needs a call on how this fits zones as roles that follow the chat's model (0.20).
+- [ ] **Deep research across sub-agents** (design, then ~1–2 days). Deep research exists as one agent with a budget; this splits a question across sub-agents that each research a part and a leader that reconciles and cites.
+
 ## 1.0.0 — Hardening & Public Release
 
 *How each open item below can actually be closed — including the three that a manual pass cannot honestly close at all — is worked through in [TEST_STRATEGY.md](TEST_STRATEGY.md). Summary: build the mock streaming provider first (it turns "no dropped tokens" from an unfalsifiable claim into a diff, and needs no provider, key or network), run `npm run build` and `cargo test --lib` on every change (37 files of Rust tests exist and nothing ran them; this is now a pair of git hooks rather than a CI job), and test the updater against a local two-build loop rather than the release pipeline, where a build is a publish.*
@@ -646,7 +672,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
   - A bundled, refreshable model price table; cost in currency per turn and per sub-agent, built on the existing cache-aware token accounting. The header chip currently shows billed tokens behind a dollar sign — this makes the glyph honest. A bundled table also goes stale on someone else's schedule, and local models cost nothing to run
   - Eval harness: point a zone or team config at SWE-bench Verified instances and report pass rate. The premise of the whole panel is that it beats a single local model, and there is currently no way to know — but SWE-bench measures a coding agent, not a multi-zone chat interface, so a pass rate would answer a question nobody using this is asking
 - [ ] Code interface: chat window for local models working on codebases; uses RAG from 0.4.3; requires design session
-- [ ] **File editing as an engine, not a tool.** Cursor and Antigravity handle multi-file editing categorically better than we do, and the gap is structural rather than a missing feature: they apply *edits* (search/replace or diff hunks, validated against the file as it currently is) where our `write_file` rewrites a whole file from whatever the model remembers of it. A real edit engine means a hunk format, fuzzy anchoring that survives a file having moved on, a syntax check before the write lands, and a failure that reports "the anchor no longer matches" instead of silently clobbering. This is the prerequisite for the code interface above and is scoped with it, not before it. 0.10.x's checkpoints and 0.10.2's diff review are the parts of this problem worth solving early, because they help every existing file tool immediately
+- [~] **File editing as an engine, not a tool.** *Mostly built since this was written (anchored, whitespace-tolerant edits, checkpoints, lint/test after edits); what is left is under 0.23.3.* Cursor and Antigravity handle multi-file editing categorically better than we do, and the gap is structural rather than a missing feature: they apply *edits* (search/replace or diff hunks, validated against the file as it currently is) where our `write_file` rewrites a whole file from whatever the model remembers of it. A real edit engine means a hunk format, fuzzy anchoring that survives a file having moved on, a syntax check before the write lands, and a failure that reports "the anchor no longer matches" instead of silently clobbering. This is the prerequisite for the code interface above and is scoped with it, not before it. 0.10.x's checkpoints and 0.10.2's diff review are the parts of this problem worth solving early, because they help every existing file tool immediately
 - [~] **Study mode.** *First slices shipped in 0.19.0 (grounding, flashcards, quizzes, cheat sheets, spaced review); what remains is under [0.19.x — Still to come](#019x--still-to-come).* A mode for learning a body of material rather than working on it. The user brings sources into a project — lecture notes, a spec, a textbook chapter, a stack of papers — and the app helps them *know* it. NotebookLM is the reference implementation and the citation-UX benchmark; it is also cloud-only and requires handing Google the sources, which is the whole argument for us having one.
 
   Per the "build components before modes" principle, this is a mode and belongs *after* its components. Most of them already exist:
@@ -725,7 +751,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 
   **Caution worth noting now:** a canvas this size must not repaint while nothing changes. DPO already redraws on demand; whatever hosts it must not add an always-on loop (see the background effect, which runs every frame whether the window is visible or not).
 
-- [ ] **Mobile as a remote for the desktop, not a second app.** A Tauri mobile target (iOS/Android) that is a *window onto the machine at home* rather than a copy of the app running on a phone. It shows the same chats, the same zones, the same projects; you send a message from the phone and the desktop runs it — its providers, its models, its files, its MCP servers, its tools. Nothing infers on the phone and nothing is stored there that the desktop does not already hold.
+- [x] **Mobile as a remote for the desktop, not a second app.** *Shipped as 0.17.x (pairing, the remote transport, the Android shell); a browser by IP joined it on 30 Nov. iOS is still open under 0.17.* A Tauri mobile target (iOS/Android) that is a *window onto the machine at home* rather than a copy of the app running on a phone. It shows the same chats, the same zones, the same projects; you send a message from the phone and the desktop runs it — its providers, its models, its files, its MCP servers, its tools. Nothing infers on the phone and nothing is stored there that the desktop does not already hold.
 
   This is the right shape for three reasons, and they are worth stating because "just port the app" is the tempting one. A phone cannot run a 30B local model, which is the entire premise of the product. Every tool that matters — `read_file`, shell, the knowledge index, an npx MCP server — is meaningless without the desktop's filesystem. And the alternative, syncing two independent stores, is the cloud-sync feature [REQUIREMENTS.md](REQUIREMENTS.md#out-of-scope) explicitly refuses; a remote client has no second copy to sync.
 
@@ -797,5 +823,5 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
   Steps 1 and 2 are genuinely near-term and useful with no mod system attached at all — step 1 makes every existing `app_control` interaction better, and step 2 is 0.13.0 finishing its own job. Do not schedule this as one release.
 
 
-- [ ] Deep research mode: multi-step sourced research using subchats; requires design session before scheduling
-- [ ] Zone snapshot/versioning: save zone config at chat creation time so editing a zone does not alter historical context
+- [~] Deep research mode: multi-step sourced research using subchats; requires design session before scheduling — *deep research shipped as one agent with a budget; the sub-agent version is under 0.23.3*
+- [ ] Zone snapshot/versioning: save zone config at chat creation time so editing a zone does not alter historical context — *scheduled as 0.23.3*
