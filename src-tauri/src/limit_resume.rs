@@ -235,7 +235,8 @@ pub async fn on_turn_error(
         .await;
         let (app, chat_id) = (sink.app().clone(), chat_id.to_string());
         let streams = ctx.active_streams.clone();
-        tauri::async_runtime::spawn(async move {
+        // Carried: as whoever ran this turn, so a locked chat a phone has open is still open to it.
+        tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
             // Sent once this turn has ended, so it is a turn of its own rather
             // than a message queued behind this one.
             for _ in 0..600 {
@@ -247,7 +248,7 @@ pub async fn on_turn_error(
             if let Err(e) = send_continue(&app, &chat_id, attempt).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
             }
-        });
+        }));
         return;
     }
     if app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
@@ -437,11 +438,14 @@ pub async fn run_limit_resume_now(
     get(&state.db, &chat_id)
         .await?
         .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
-    tauri::async_runtime::spawn(async move {
+    // Refused here rather than after `fire` has taken the wait.
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
+    // Carried: the caller (a phone, a browser tab) is who has the chat open.
+    tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
         if let Err(e) = fire(&app, &chat_id).await {
             tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
         }
-    });
+    }));
     Ok(())
 }
 
