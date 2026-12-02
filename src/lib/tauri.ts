@@ -563,6 +563,10 @@ export const openPath = (path: string) => invoke<void>("open_path", { path });
  */
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
 /** Let the viewer load `path` over `mzfile` (see `previewUrl`): it serves only what the window opened. */
+/** Print a page that runs no scripts from a window of its own (the Mac's WKWebView ignores a page's print()). Desktop only. */
+export const printHtml = (html: string, title: string) => invoke<void>("print_html", { html, title });
+/** Whether a page's own print() opens a print dialog here: not in the Mac's window (WKWebView), yes in a browser. */
+export const pagePrintWorks = () => isRemote() || !/Mac/.test(navigator.platform ?? navigator.userAgent);
 export const allowPreview = (path: string, project?: string | null) => invoke<void>("allow_preview", { path, project: project ?? null });
 
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>

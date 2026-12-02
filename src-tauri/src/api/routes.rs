@@ -612,6 +612,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("claude_import::scan_claude_code", GuiOnly("reads Claude Code's files in this machine's home folder for a one-off import, credentials included; a paired device has no reason to")),
     ("files::open_path", GuiOnly("opens a path in this machine's shell — nothing a remote caller can observe")),
     ("files::reveal_path", GuiOnly("shows a path in this machine's file manager")),
+    ("preview::print_html", GuiOnly("opens a print window on this machine's screen; a remote client prints from its own browser")),
     ("preview::allow_preview", GuiOnly("lets the window's own viewer load a file it opened; a remote client gets the file's text instead")),
     ("files::read_output_file", GuiOnly("feeds the in-window report preview; the file tools read files for callers")),
     ("attachments::upload_attachment", GuiOnly("moves bytes the window already holds into app storage")),

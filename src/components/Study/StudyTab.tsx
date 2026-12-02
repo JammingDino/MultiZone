@@ -21,7 +21,7 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { studyOf } from "@/lib/tabLayout";
 import { usePersistentChoice } from "@/lib/uiState";
-import { sheetFrame } from "@/lib/sheetFrame";
+import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import {
   Flashcard,
@@ -738,7 +738,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
             <ToolButton onClick={copy} title="Copy the sheet as Markdown">
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </ToolButton>
-            <ToolButton onClick={() => sheetRef.current && printSheet(set.title, sheetRef.current, cols)} title="Print the sheet on its own">
+            <ToolButton onClick={() => sheetRef.current && printSheet(set.title, sheetRef.current, cols, sheetFrame(body)?.source)} title="Print the sheet on its own">
               <Printer size={12} />
             </ToolButton>
             <ToolButton
@@ -796,10 +796,36 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
  * Print the sheet alone, not the window around it: its rendered HTML in a
  * hidden frame carrying the page's own styles (KaTeX's among them), printed
  * light whatever the theme.
+ *
+ * An HTML or SVG sheet (`framed`, the model's own markup) is printed as its
+ * own frame document, light and with its colours kept, in a frame that runs
+ * no scripts (2 Dec): copying the on-screen frame printed the theme's light
+ * text on white paper, cut to the pane's height. The Mac's window ignores a
+ * page's print(), so there it opens in a print window of its own.
  */
-function printSheet(title: string, node: HTMLElement, cols: Cols) {
+function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: string) {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  if (framed !== undefined) {
+    // Same origin so `print()` can be called on it; no allow-scripts, so its markup still runs nothing.
+    const html = frameDoc(framed, { bg: "#ffffff", text: "#111111" }).replace(
+      "</head>",
+      `<title>${escapeHtml(title)}</title><style>@page { margin: 12mm; } html { print-color-adjust: exact; -webkit-print-color-adjust: exact; }</style></head>`,
+    );
+    if (!api.pagePrintWorks()) {
+      void api.printHtml(html, title).catch((e) => console.error("print failed", e));
+      return;
+    }
+    frame.setAttribute("sandbox", "allow-same-origin allow-modals");
+    frame.srcdoc = html;
+    frame.onload = () => {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+      window.setTimeout(() => frame.remove(), 1000);
+    };
+    document.body.appendChild(frame);
+    return;
+  }
   document.body.appendChild(frame);
   const doc = frame.contentDocument;
   if (!doc) return frame.remove();
