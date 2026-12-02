@@ -1,4 +1,4 @@
-import { canonicalToolName } from "@/components/Message/visuals/families";
+import { canonicalToolName } from "../components/Message/visuals/families.ts";
 import type { Step, ToolStep } from "@/lib/grouping";
 import type { ContentPart } from "@/lib/types";
 
@@ -269,6 +269,27 @@ export interface RunSummary {
   visualSteps: ToolStep[];
 }
 
+/** Files an `edit` or `write` step names: its `path`, and each block's in `edits`. */
+function editedPaths(a: ToolAnalysis): string[] {
+  if (!["edit", "write"].includes(canonicalToolName(a.name)) || !a.args) return [];
+  const blocks: any[] = Array.isArray(a.args.edits) ? a.args.edits : [];
+  return [a.args.path, ...blocks.map((b) => b?.path)].filter((p): p is string => typeof p === "string");
+}
+
+/**
+ * An edit refused because the file moved under it (`conflict`, `stale`) that a
+ * later step redid on the same file: the redo is the outcome, so the refusal is
+ * neither a failure nor a warning. One never redone still counts as failed.
+ */
+function wasRedone(analyses: ToolAnalysis[], i: number): boolean {
+  const a = analyses[i];
+  if (a.status !== "error" || (a.errorKind !== "conflict" && a.errorKind !== "stale")) return false;
+  const paths = editedPaths(a);
+  return analyses
+    .slice(i + 1)
+    .some((b) => b.status === "done" && editedPaths(b).some((p) => paths.includes(p)));
+}
+
 export function summarizeRun(steps: Step[]): RunSummary {
   let errors = 0;
   let warnings = 0;
@@ -277,6 +298,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
   let active = false;
   let current: Step = steps[steps.length - 1];
   const visualSteps: ToolStep[] = [];
+  const analyses = steps.filter((s): s is ToolStep => s.kind !== "thinking").map(analyzeToolStep);
 
   for (const step of steps) {
     if (step.kind === "thinking") {
@@ -286,9 +308,9 @@ export function summarizeRun(steps: Step[]): RunSummary {
       }
       continue;
     }
-    toolCount++;
-    const a = analyzeToolStep(step);
-    if (a.status === "error") errors++;
+    const i = toolCount++;
+    const a = analyses[i];
+    if (a.status === "error" && !wasRedone(analyses, i)) errors++;
     else if (a.status === "warning") warnings++;
     if (a.errorKind === "unanswered") unanswered.push(a.name);
     if (a.status === "pending" || a.status === "running") {

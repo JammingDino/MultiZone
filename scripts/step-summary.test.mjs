@@ -1,0 +1,48 @@
+// The run summary (src/lib/stepSummary.ts): an edit refused as a conflict and
+// then redone on the same file is not a failed step.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { summarizeRun } from "../src/lib/stepSummary.ts";
+
+let n = 0;
+const step = (name, args, result) => ({
+  kind: "tool",
+  key: `k${++n}`,
+  messageId: "m",
+  toolCall: { id: `c${n}`, type: "function", function: { name, arguments: JSON.stringify(args) } },
+  toolResult: { content: JSON.stringify(result) },
+  pending: false,
+});
+const conflict = (path) =>
+  step("edit", { path, old_text: "a", new_text: "b" }, { error: "changed", error_kind: "conflict", path });
+const ok = (name, args) => step(name, args, { ok: true });
+
+test("a conflict redone on the same file does not count as failed", () => {
+  const s = summarizeRun([
+    ok("read", { path: "src/a.ts" }),
+    conflict("src/a.ts"),
+    ok("edit", { path: "src/a.ts", old_text: "a", new_text: "c" }),
+  ]);
+  assert.equal(s.errors, 0);
+  assert.equal(s.warnings, 0);
+});
+
+test("a redo inside a multi-file edit counts", () => {
+  const s = summarizeRun([
+    conflict("src/a.ts"),
+    ok("edit", { path: "src/b.ts", edits: [{ path: "src/a.ts", old_text: "a", new_text: "c" }] }),
+  ]);
+  assert.equal(s.errors, 0);
+});
+
+test("a conflict never redone, or redone on another file, still fails", () => {
+  assert.equal(summarizeRun([conflict("src/a.ts"), ok("read", { path: "src/a.ts" })]).errors, 1);
+  assert.equal(summarizeRun([conflict("src/a.ts"), ok("edit", { path: "src/b.ts" })]).errors, 1);
+  assert.equal(summarizeRun([ok("edit", { path: "src/a.ts" }), conflict("src/a.ts")]).errors, 1);
+});
+
+test("other refusals are still failures even when redone", () => {
+  const syntax = step("edit", { path: "src/a.ts" }, { error: "bad", error_kind: "syntax" });
+  assert.equal(summarizeRun([syntax, ok("edit", { path: "src/a.ts" })]).errors, 1);
+});
