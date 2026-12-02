@@ -2,9 +2,10 @@ use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
 use std::process::Stdio;
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::time::{timeout, Duration};
+use tokio::time::{timeout, timeout_at, Duration, Instant};
 
 /// Characters of stdout/stderr returned to the model. Beyond this the tail is
 /// kept — the end of a build log is the part that says what happened — and the
@@ -12,6 +13,15 @@ use tokio::time::{timeout, Duration};
 /// `terminal_read`. Without it, `cat` on a large log put the whole thing into
 /// context and could end the turn on its own.
 const MAX_RETURN_CHARS: usize = 30_000;
+
+/// How long a command may run when neither the call nor the zone's
+/// `shell_exec.timeout_secs` says: Claude Code's own default. It was 30 s,
+/// and in the 2026-12-02 harness benchmark a 45-second benchmark script timed
+/// out, lost the output printed before it, and cost the model a re-run plus a
+/// background-and-poll workaround the plain CLI never needed.
+const DEFAULT_TIMEOUT_SECS: u64 = 120;
+/// The most a call may ask for with `timeout` (a zone set higher keeps its own).
+const MAX_TIMEOUT_SECS: u64 = 600;
 
 pub fn definition() -> Tool {
     Tool {
@@ -45,6 +55,10 @@ pub fn definition() -> Tool {
                         "type": "string",
                         "enum": ["auto", "cmd", "powershell", "bash"],
                         "description": "Shell to use. 'auto' picks PowerShell on Windows and bash/sh on Unix."
+                    },
+                    "timeout": {
+                        "type": "integer",
+                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}, at most {MAX_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark. Output printed before a timeout is still returned.")
                     }
                 },
                 "required": ["command"]
@@ -95,7 +109,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
 
     let shell = args.get("shell").and_then(|v| v.as_str()).unwrap_or("auto");
     let cfg = zone_config.get("shell_exec").cloned().unwrap_or(Value::Null);
-    let timeout_secs = cfg.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(30);
+    let zone_secs = cfg.get("timeout_secs").and_then(|v| v.as_u64());
+    let timeout_secs = resolve_timeout(args.get("timeout").and_then(|v| v.as_u64()), zone_secs);
 
     let candidates = build_candidates(command, shell);
 
@@ -160,7 +175,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         }
     }
 
-    let Some(child) = spawned else {
+    let Some(mut child) = spawned else {
         return Ok(json!({
             "error": format!("Failed to start shell. Last error: {last_err}"),
             "error_kind": "environment",
@@ -168,35 +183,84 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         }).to_string());
     };
 
-    let result = timeout(Duration::from_secs(timeout_secs), child.wait_with_output()).await;
+    // Read the pipes as the command runs, so a timeout still returns what it
+    // printed (a test runner's last lines say how far it got).
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let (out_buf, out_reader) = drain(child.stdout.take());
+    let (err_buf, err_reader) = drain(child.stderr.take());
+    let readers = async {
+        let _ = out_reader.await;
+        let _ = err_reader.await;
+    };
+    let taken = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
 
-    match result {
-        Ok(Ok(output)) => {
-            let (stdout, out_file) = spill(&String::from_utf8_lossy(&output.stdout), "out");
-            let (stderr, err_file) = spill(&String::from_utf8_lossy(&output.stderr), "err");
-            let mut v = json!({
-                "exit_code": output.status.code(),
-                "stdout": stdout,
-                "stderr": stderr,
-            });
-            if out_file.is_some() || err_file.is_some() {
-                v["truncated"] = json!(true);
-                v["note"] = json!(format!(
-                    "Output longer than {MAX_RETURN_CHARS} characters: only the tail is shown. \
-                     The full text is saved to a file — `read` it (with offset/limit) if the \
-                     part you need is earlier, or re-run with a narrower command."
-                ));
-                if let Some(f) = out_file { v["stdout_file"] = json!(f); }
-                if let Some(f) = err_file { v["stderr_file"] = json!(f); }
-            }
+    match timeout_at(deadline, child.wait()).await {
+        Ok(Ok(status)) => {
+            // EOF on the pipes, bounded by the same deadline: a job the
+            // command left running in the background can hold them open.
+            let _ = timeout_at(deadline, readers).await;
+            let mut v = json!({ "exit_code": status.code() });
+            put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
             Ok(v.to_string())
         }
         Ok(Err(e)) => Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
-        Err(_) => Ok(json!({
-            "error": format!("Command timed out after {timeout_secs}s"),
-            "error_kind": "timeout",
-            "hint": "The command ran too long. Increase shell_exec.timeout_secs in tool config if needed.",
-        }).to_string()),
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = timeout(Duration::from_millis(500), readers).await;
+            let mut v = json!({
+                "error": format!("Command timed out after {timeout_secs}s"),
+                "error_kind": "timeout",
+                "hint": format!("It was stopped; what it printed so far is below. If it needs longer, run it again with `timeout` (up to {MAX_TIMEOUT_SECS}s)."),
+            });
+            put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
+            Ok(v.to_string())
+        }
+    }
+}
+
+/// The call's `timeout`, else the zone's, else the default. A call may go up to
+/// [`MAX_TIMEOUT_SECS`], or to the zone's own limit when that is higher.
+fn resolve_timeout(call: Option<u64>, zone: Option<u64>) -> u64 {
+    let base = zone.unwrap_or(DEFAULT_TIMEOUT_SECS);
+    match call {
+        Some(secs) => secs.clamp(1, MAX_TIMEOUT_SECS.max(base)),
+        None => base,
+    }
+}
+
+/// Collect a pipe into a buffer that outlives the command.
+fn drain<R: AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> (Arc<Mutex<Vec<u8>>>, tokio::task::JoinHandle<()>) {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let sink = buf.clone();
+    let task = tokio::spawn(async move {
+        let Some(mut pipe) = pipe else { return };
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = pipe.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            sink.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]);
+        }
+    });
+    (buf, task)
+}
+
+/// stdout and stderr into the result, long ones cut to their tail with the
+/// whole text parked on disk.
+fn put_output(v: &mut Value, stdout: &str, stderr: &str) {
+    let (stdout, out_file) = spill(stdout, "out");
+    let (stderr, err_file) = spill(stderr, "err");
+    v["stdout"] = json!(stdout);
+    v["stderr"] = json!(stderr);
+    if out_file.is_some() || err_file.is_some() {
+        v["truncated"] = json!(true);
+        v["note"] = json!(format!(
+            "Output longer than {MAX_RETURN_CHARS} characters: only the tail is shown. \
+             The full text is saved to a file — `read` it (with offset/limit) if the \
+             part you need is earlier, or re-run with a narrower command."
+        ));
+        if let Some(f) = out_file { v["stdout_file"] = json!(f); }
+        if let Some(f) = err_file { v["stderr_file"] = json!(f); }
     }
 }
 
@@ -278,5 +342,24 @@ mod tests {
         let path = file.expect("the whole output is parked on disk");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), long);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn timeout_comes_from_the_call_then_the_zone_then_the_default() {
+        assert_eq!(resolve_timeout(None, None), DEFAULT_TIMEOUT_SECS);
+        assert_eq!(resolve_timeout(None, Some(30)), 30);
+        assert_eq!(resolve_timeout(Some(300), Some(30)), 300);
+        assert_eq!(resolve_timeout(Some(5000), None), MAX_TIMEOUT_SECS);
+        assert_eq!(resolve_timeout(Some(5000), Some(900)), 900, "a zone set higher keeps its own ceiling");
+        assert_eq!(resolve_timeout(Some(0), None), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timeout_still_returns_what_was_printed() {
+        let args = json!({ "command": "echo before; sleep 5; echo after", "timeout": 1 });
+        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None).await.unwrap()).unwrap();
+        assert_eq!(v["error_kind"], "timeout");
+        assert_eq!(v["stdout"], "before\n");
     }
 }
