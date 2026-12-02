@@ -122,7 +122,7 @@ function readWorkspaceOpen(): boolean {
 const INITIAL_LAYOUT = readTabLayout();
 
 /** The sections of the workspace panel, for "open the panel on this one". */
-export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context";
+export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research";
 
 export type StreamPhase =
   | "thinking"
@@ -643,6 +643,9 @@ interface AppStore {
   sidebarOpen: boolean;
   /** Bumped to ask whichever composer is mounted (InputBar / HomeScreen) to focus. */
   focusComposerNonce: number;
+  /** The next message from the composer on screen is a deep research run (the Telescope button, ⌘K). */
+  researchArmed: boolean;
+  setResearchArmed: (on: boolean) => void;
 
   // actions
   refreshProviders: () => Promise<void>;
@@ -1394,6 +1397,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   workspaceFocus: null,
   tabLayout: INITIAL_LAYOUT,
   focusComposerNonce: 0,
+  researchArmed: false,
+  setResearchArmed: (on) => set({ researchArmed: on }),
   projectsPanelOpen: false,
   projectsPanelInitId: null,
   newChatProjectId: null,

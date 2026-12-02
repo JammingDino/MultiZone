@@ -217,7 +217,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Deep research",
-    "description": "Type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice.",
+    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Basics).",
     "keywords": [
       "Agent decides",
       "It sets a budget to fit the question, up to 20 searches and 15 pages",
