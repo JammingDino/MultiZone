@@ -8,6 +8,7 @@ import type { PdfReadPage } from "@/lib/pdf";
 import type {
   InterruptedRun,
   TurnState,
+  PlanUsage,
   DirEntry,
   ChatPath,
   ChatPathSource,
@@ -641,6 +642,12 @@ export const chatTurnState = (chatId: string) =>
   invoke<TurnState>("chat_turn_state", { chatId });
 /** Runs a crash, forced quit or provider outage interrupted in the last week (0.22.0). */
 export const listInterruptedRuns = () => invoke<InterruptedRun[]>("list_interrupted_runs");
+/** Cancel the chat's wait for the usage limit to reset (0.23.0). */
+export const cancelLimitResume = (chatId: string) => invoke<void>("cancel_limit_resume", { chatId });
+/** Send the chat's continue message now instead of at the reset. */
+export const runLimitResumeNow = (chatId: string) => invoke<void>("run_limit_resume_now", { chatId });
+/** The latest plan usage each CLI reported (0.23.0). */
+export const planUsage = () => invoke<PlanUsage>("plan_usage");
 /** Pick the chat's interrupted run up from its last completed step; streams like a send. */
 export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId });
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
@@ -1003,6 +1010,10 @@ export function onChatZoneUpdated(
 /** A study deck or quiz was made, reviewed, answered or deleted. */
 export function onStudyChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("study-changed", () => handler());
+}
+/** A chat started or stopped waiting for a usage limit to reset (0.23.0). */
+export function onLimitResumeChanged(handler: (e: { chatId: string }) => void): Promise<UnlistenFn> {
+  return listen<{ chatId: string }>("limit-resume-changed", (e) => handler(e.payload));
 }
 /** A scheduled run was added, changed, or fired (0.18). */
 export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {

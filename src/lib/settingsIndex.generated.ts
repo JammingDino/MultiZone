@@ -265,6 +265,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "chat",
     "tabLabel": "Chat",
+    "heading": "Usage limits",
+    "description": "Claude Code reports the plan's 5-hour and weekly use on every turn; it shows beside the zone picker.",
+    "keywords": [
+      "Continue after a usage limit resets",
+      "A turn stopped by the limit waits for the reset, then MultiZone sends a continue message. Up to three tries.",
+      "Hold scheduled runs near the weekly limit",
+      "Due runs wait while the plan's weekly use is at or above the level below, and fire once it drops or resets.",
+      "% of the weekly limit"
+    ]
+  },
+  {
+    "tab": "chat",
+    "tabLabel": "Chat",
     "heading": "Changed files",
     "description": "What a turn changed in the chat's folders, found by comparing them before and after, so files a command made count too.",
     "keywords": [

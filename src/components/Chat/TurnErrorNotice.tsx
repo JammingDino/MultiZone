@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { friendlyError } from "@/lib/errors";
@@ -32,8 +32,9 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const dismiss = useApp((s) => s.dismissChatErrors);
   const openSettings = useApp((s) => s.openSettings);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
+  const limit = useApp((s) => s.limitResumeByChat[chatId]);
 
-  if ((!errors || errors.length === 0) && !interrupted) return null;
+  if ((!errors || errors.length === 0) && !interrupted && !limit) return null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -56,6 +57,54 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
         ),
       )}
       {interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} error={interrupted.error} />}
+      {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} />}
+    </div>
+  );
+}
+
+/** "9:01 pm" today, "Thu 9:01 pm" any other day. */
+function whenLocal(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+}
+
+/**
+ * A turn refused at the plan's usage limit (0.23.0). At the reset the app
+ * sends a continue message, so the model carries on from what is above.
+ */
+function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number; attempts: number }) {
+  const runNow = useApp((s) => s.runLimitResumeNow);
+  const cancel = useApp((s) => s.cancelLimitResume);
+  const [busy, setBusy] = useState(false);
+  const act = (f: (id: string) => Promise<void>) => () => {
+    setBusy(true);
+    void f(chatId).finally(() => setBusy(false));
+  };
+  const button =
+    "flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+  return (
+    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="limit-resume">
+      <div className="flex items-start gap-2.5">
+        <Hourglass size={16} className="mt-px shrink-0 text-amber-400" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-amber-400">Usage limit reached — continues at {whenLocal(at)}</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            At the reset MultiZone sends a continue message, so the model carries on from what is above
+            {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
+          </div>
+          <div className="mt-2 flex gap-2">
+            <button disabled={busy} onClick={act(runNow)} className={button}>
+              <Play size={12} />
+              Run now
+            </button>
+            <button disabled={busy} onClick={act(cancel)} className={button}>
+              <X size={12} />
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
