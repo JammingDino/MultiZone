@@ -191,7 +191,7 @@ pub(crate) fn note_seen(chat_id: &str, path: &Path) {
 }
 
 /// `chat_id` has just written `bytes` to `path`.
-fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
+pub(crate) fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
     remember(chat_id, path, bytes);
     WRITER
         .get_or_init(Default::default)
@@ -209,6 +209,15 @@ fn last_writer(path: &Path, not: &str) -> Option<String> {
         .get(&seen_key(path))
         .filter(|c| c.as_str() != not)
         .cloned()
+}
+
+/// The other chat whose `write`/`edit` put `path`'s current bytes there, if any:
+/// a turn's diff that saw it changed is seeing that chat's work, not its own.
+pub(crate) fn foreign_writer(path: &Path, chat_id: &str) -> Option<String> {
+    let w = last_writer(path, chat_id)?;
+    let now = std::fs::read(path).ok()?;
+    let theirs = seen_map().get(&w)?.get(&seen_key(path))?.hash == sha(&now);
+    theirs.then_some(w)
 }
 
 /// How a file on disk compares with what the chat last saw of it.
