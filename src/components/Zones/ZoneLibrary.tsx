@@ -149,10 +149,13 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     }));
   }, [entries]);
 
-  // "Curated" = shipped presets you haven't installed yet (available to add).
-  // "Saved by you" = your zones — anything installed, plus your imports.
-  const available = entries.filter((e) => e.curated && !e.team && !isInstalled(e));
-  const yours = entries.filter((e) => isInstalled(e) || !e.curated);
+  // "Curated" = shipped presets, the ones not installed yet first; an installed
+  // one stays here with its Installed/Update state (0.23.2: it used to move to
+  // "Saved by you", which is for the zones you made or imported).
+  const available = entries
+    .filter((e) => e.curated && !e.team)
+    .sort((a, b) => Number(isInstalled(a)) - Number(isInstalled(b)));
+  const yours = entries.filter((e) => !e.curated);
   const totalPages = Math.max(1, Math.ceil(available.length / pageSize));
   const pageSafe = Math.min(page, totalPages - 1);
   const start = pageSafe * pageSize;
@@ -441,7 +444,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
                 }}
                 page={pageSafe}
                 totalPages={totalPages}
-                rangeLabel={`Showing ${available.length === 0 ? 0 : start + 1}–${start + pageAvailable.length} of ${available.length} available`}
+                rangeLabel={`Showing ${available.length === 0 ? 0 : start + 1}–${start + pageAvailable.length} of ${available.length}`}
                 onPrev={() => setPage((p) => Math.max(0, p - 1))}
                 onNext={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
                 onPage={setPage}
@@ -643,7 +646,7 @@ function LibraryView(props: {
         <SectionLabel>Curated</SectionLabel>
         {p.pageAvailable.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[12.5px] text-[var(--color-text-muted)]">
-            All curated zones are installed.
+            No curated zones.
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-3.5">
