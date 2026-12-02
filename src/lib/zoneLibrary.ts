@@ -188,7 +188,7 @@ export async function installTeam(entries: LibraryEntry[], existingNames: string
 
 /** Snapshot a live zone into the library as a user (non-curated) entry. */
 export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
-  return api.upsertLibraryEntry({
+  const entry = await api.upsertLibraryEntry({
     id: "", // backend assigns a fresh id
     name: zone.name,
     curated: false,
@@ -214,6 +214,10 @@ export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
     team: null,
     createdAt: 0,
   });
+  // A zone linked to no entry is linked to its snapshot, or the library would
+  // offer to install it again (a zone made since 075 no longer matches by name).
+  if (!zone.libraryEntryId) await api.upsertZone({ ...zone, libraryEntryId: entry.id });
+  return entry;
 }
 
 /** Parse an imported JSON blob (an exported zone or library entry) into a

@@ -316,7 +316,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     if (!z) return;
     try {
       await saveZoneToLibrary(z);
-      await load();
+      await Promise.all([load(), refreshZones()]);
       flash(`Saved “${z.name}” to library`);
     } catch (e) {
       console.error(e);
