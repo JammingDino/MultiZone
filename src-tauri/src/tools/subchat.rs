@@ -89,17 +89,26 @@ fn agent_turn() -> TurnOverride {
     TurnOverride { agent_driven: true, ..Default::default() }
 }
 
-/// Run a subchat turn behind a `dyn Future + Send` boundary. The explicit
-/// trait-object erases the concrete future type, breaking the recursive async
-/// cycle (run_turn → dispatch → here → run_send_entry → run_turn) that would
-/// otherwise make the future fail `Send` inference.
-fn run_turn_boxed<'a>(
-    ctx: &'a EngineCtx,
-    sink: &'a StreamSink,
-    chat_id: &'a str,
-    parts: Vec<InputPart>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
-    Box::pin(run_send_entry(ctx, sink, chat_id, parts, agent_turn()))
+/// A foreground sub-agent's turn, run as a task of its own and awaited. Stop
+/// drops the lead's running tool (0.23.2); cut off inline, the sub-agent's turn
+/// never reached its end and its chat stayed "running" until a restart, so a
+/// send to it queued for good and vacuum refused. Dropped, the wait instead
+/// stops the sub-agent as Stop stops a chat, and its task ends the turn itself.
+async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
+    struct StopOnDrop(Option<(EngineCtx, tauri::AppHandle, String)>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            if let Some((ctx, app, id)) = self.0.take() {
+                tokio::spawn(async move {
+                    crate::commands::messages::cancel_chat(&app, &ctx.active_streams, &ctx.tool_approvals, &id).await
+                });
+            }
+        }
+    }
+    let mut stop = StopOnDrop(Some((ctx.clone(), sink.app().clone(), chat_id.to_string())));
+    let run = tokio::spawn(run_turn_owned(ctx.clone(), sink.clone(), chat_id.to_string(), parts)).await;
+    stop.0 = None;
+    run.map_err(|e| crate::error::AppError::Other(format!("the sub-agent's turn failed unexpectedly: {e}")))?
 }
 
 /// The same erasure, but owning everything it needs so the future can be handed
