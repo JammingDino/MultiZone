@@ -22,6 +22,12 @@ test("the index reaches sections in other files, nested components and Advanced"
   assert.ok(!SETTINGS_INDEX.some((e) => e.heading === "Install"), "a heading about a dynamic name is left out");
 });
 
+test("the words people search for reach their section (audit 0.23.2)", () => {
+  const top = (q) => searchSettings(SETTINGS_INDEX, q)[0]?.entry.heading;
+  assert.equal(top("font size"), "Typography");
+  assert.equal(top("idle"), "Chat locks");
+});
+
 test("fuzzyMatch is a subsequence match that prefers word starts", () => {
   assert.deepEqual(fuzzyMatch("nwc", "New chat")?.indices, [0, 2, 4]);
   assert.equal(fuzzyMatch("xyz", "New chat"), null);

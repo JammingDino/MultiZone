@@ -686,14 +686,14 @@ function ChatLocksSection() {
         <span>
           Lock again after
           <span className="block text-[var(--color-text-muted)]">
-            Without keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.
+            Idle: no keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.
           </span>
         </span>
         <select
           value={idle}
           onChange={(e) => void setAppSettings({ chatLockIdleMinutes: Number(e.target.value) })}
           aria-label="Lock again after"
-          className="input shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
+          className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
         >
           {IDLE_CHOICES.includes(idle as (typeof IDLE_CHOICES)[number]) ? null : <option value={idle}>{idle} minutes</option>}
           {IDLE_CHOICES.map((m) => (

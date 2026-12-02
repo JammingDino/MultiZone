@@ -109,7 +109,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "appearance",
     "tabLabel": "Appearance",
     "heading": "Typography",
-    "description": "",
+    "description": "The font, and the size of message and interface text.",
     "keywords": [
       "Font",
       "Default (Inter)",
@@ -1138,7 +1138,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Lock a chat from its right-click menu in the sidebar. The app password opens every chat locked with it, and any chat with its own password too — the way back into one whose password is forgotten. While a chat is locked and nobody has it open, its messages, title and files are encrypted on disk, so a forgotten password loses the chat. Agents can lock a chat, never unlock one or set a password.",
     "keywords": [
       "Lock again after",
-      "Without keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.",
+      "Idle: no keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.",
       "minutes",
       "Current app password",
       "New app password",
