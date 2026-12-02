@@ -105,31 +105,41 @@ fn record_probe(map: &mut HashMap<String, Down>, zone_id: &str, result: Result<(
     }
 }
 
+/// Mark a zone down, first probed at `not_before` when given (a plan limit's
+/// reset). False when it already was.
+fn insert_down(map: &mut HashMap<String, Down>, zone: (&str, &str), fallback: (&str, &str), error: &str, now: i64, not_before: Option<i64>) -> bool {
+    if map.contains_key(zone.0) {
+        return false;
+    }
+    map.insert(
+        zone.0.to_string(),
+        Down {
+            zone_id: zone.0.into(),
+            zone_name: zone.1.into(),
+            fallback_zone_id: fallback.0.into(),
+            fallback_name: fallback.1.into(),
+            since: now,
+            error: error.chars().take(300).collect(),
+            probes: 0,
+            last_probe_at: None,
+            last_probe_error: None,
+            next_probe_at: not_before.unwrap_or(now + probe_gap(0).as_millis() as i64),
+            wake: Arc::new(Notify::new()),
+        },
+    );
+    true
+}
+
 /// A zone failed over. Marks it down and starts its probe, unless it already
 /// has one (a second chat failing over on the same zone changes nothing).
-pub fn mark_down(app: &AppHandle, db: &sqlx::SqlitePool, http: &reqwest::Client, zone: (&str, &str), fallback: (&str, &str), error: &str) {
+/// `not_before`: no probe before then (see `limit_resume::cli_hold`).
+pub fn mark_down(app: &AppHandle, db: &sqlx::SqlitePool, http: &reqwest::Client, zone: (&str, &str), fallback: (&str, &str), error: &str, not_before: Option<i64>) {
     let now = now_ts();
     {
         let Ok(mut map) = state().lock() else { return };
-        if map.contains_key(zone.0) {
+        if !insert_down(&mut map, zone, fallback, error, now, not_before) {
             return;
         }
-        map.insert(
-            zone.0.to_string(),
-            Down {
-                zone_id: zone.0.into(),
-                zone_name: zone.1.into(),
-                fallback_zone_id: fallback.0.into(),
-                fallback_name: fallback.1.into(),
-                since: now,
-                error: error.chars().take(300).collect(),
-                probes: 0,
-                last_probe_at: None,
-                last_probe_error: None,
-                next_probe_at: now + probe_gap(0).as_millis() as i64,
-                wake: Arc::new(Notify::new()),
-            },
-        );
     }
     let _ = app.emit(EVENT, serde_json::json!({ "zoneId": zone.0, "down": true }));
     let (app, db, http, zone_id) = (app.clone(), db.clone(), http.clone(), zone.0.to_string());
@@ -213,6 +223,22 @@ mod tests {
         assert!(map.is_empty());
         // A zone nobody marked down is not "back".
         assert!(!record_probe(&mut map, "other", Ok(()), 0));
+    }
+
+    /// A plan limit known only from the error's words: a CLI's probe reads
+    /// only the plan report, so asked at once it would hand the zone straight
+    /// back into the limit. It waits for the reset instead.
+    #[test]
+    fn a_limit_failover_is_not_probed_before_its_reset() {
+        let mut map = HashMap::new();
+        let words = "You've hit your limit · resets 9pm";
+        let hold = crate::limit_resume::reset_of(words, None, 1_000);
+        assert!(insert_down(&mut map, ("z", "Main"), ("fb", "Fallback"), words, 1_000, hold));
+        assert_eq!(Some(map["z"].next_probe_at), hold);
+        assert!(map["z"].next_probe_at >= 1_000 + 30 * 60_000);
+        assert!(!insert_down(&mut map, ("z", "Main"), ("fb", "Fallback"), "x", 2_000, None), "already down");
+        assert!(insert_down(&mut map, ("y", "Main"), ("fb", "Fallback"), "refused", 1_000, None));
+        assert_eq!(map["y"].next_probe_at, 6_000, "any other failure is asked in 5s");
     }
 
     #[test]

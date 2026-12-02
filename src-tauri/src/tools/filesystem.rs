@@ -172,7 +172,14 @@ fn remember(chat_id: &str, path: &Path, bytes: &[u8]) {
     seen_map()
         .entry(chat_id.to_string())
         .or_default()
-        .insert(path.to_path_buf(), Seen { hash: sha(bytes), base });
+        .insert(seen_key(path), Seen { hash: sha(bytes), base });
+}
+
+/// The key a file is remembered under: its real path when it exists, so a
+/// name in another case (or through a symlink) on a case-insensitive volume
+/// is the same file. Paths shown to agents are left as they wrote them.
+fn seen_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Record that `chat_id` has seen `path` as it is on disk right now.
@@ -190,7 +197,7 @@ fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(path.to_path_buf(), chat_id.to_string());
+        .insert(seen_key(path), chat_id.to_string());
 }
 
 /// The other chat that last wrote `path` through the file tools, if any.
@@ -199,7 +206,7 @@ fn last_writer(path: &Path, not: &str) -> Option<String> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(path)
+        .get(&seen_key(path))
         .filter(|c| c.as_str() != not)
         .cloned()
 }
@@ -217,7 +224,7 @@ enum Fresh {
 fn check_seen(chat_id: &str, path: &Path, current: Option<&[u8]>) -> Result<Fresh, String> {
     let Some(current) = current else { return Ok(Fresh::Same) };
     let map = seen_map();
-    match map.get(chat_id).and_then(|m| m.get(path)) {
+    match map.get(chat_id).and_then(|m| m.get(&seen_key(path))) {
         None => Err(json!({
             "error": format!("Read {} before changing it.", path.to_string_lossy()),
             "error_kind": "unread",
@@ -269,11 +276,12 @@ async fn lease(paths: &[PathBuf]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
     guards
 }
 
-/// The key a path is locked under: separators and (on Windows) case folded, as
-/// the checkpoint store keys it.
+/// The key a path is locked under: separators and (on Windows and macOS,
+/// whose volumes are case-insensitive by default) case folded. Folding on a
+/// case-sensitive volume only makes two files share a lock for milliseconds.
 fn lease_key(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
-    if cfg!(windows) { s.to_lowercase() } else { s }
+    if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
 }
 
 fn image_mime(path: &Path) -> Option<&'static str> {
@@ -3294,6 +3302,25 @@ mod tests {
     }
 
     // ─── Read before edit (0.18) ─────────────────────────────────────────────
+
+    /// On a case-insensitive volume (macOS and Windows defaults) Foo.rs and
+    /// foo.rs are one file: one lock, and a read of one counts for the other.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn a_file_named_in_another_case_is_the_same_file() {
+        let sb = Sandbox::new("case");
+        let upper = sb.root.join("Foo.rs");
+        let lower = sb.root.join("foo.rs");
+        assert_eq!(lease_key(&upper), lease_key(&lower));
+        std::fs::write(&upper, "one\n").unwrap();
+        if !lower.exists() {
+            return; // a case-sensitive volume: two files, rightly
+        }
+        note_seen(CHAT, &upper);
+        let args = json!({ "path": "foo.rs", "old_text": "one", "new_text": "two" });
+        let out = edit_file(&args, &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["ok"], true, "{out}");
+    }
 
     #[tokio::test]
     async fn an_edit_needs_a_read_first_and_the_version_is_the_content() {

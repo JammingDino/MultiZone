@@ -286,6 +286,30 @@ pub async fn staged_content(db: &SqlitePool, chat_id: &str, path: &Path) -> Opti
     .flatten()
 }
 
+/// A reviewable call in review mode: staged, or refused. It never falls
+/// through to the tool, which would write straight to disk past the queue —
+/// e.g. an edit that no longer matches the staged version but still matches
+/// the file on disk, or a write over a binary file.
+pub async fn stage_call(
+    db: &SqlitePool,
+    chat_id: &str,
+    zone_id: Option<&str>,
+    name: &str,
+    args: &Value,
+    project_dir: Option<&str>,
+) -> AppResult<String> {
+    let why = match proposal(db, chat_id, name, args, project_dir).await {
+        Some(Ok(p)) => return stage(db, chat_id, zone_id, name, &p).await,
+        Some(Err(why)) if why == "binary" => "the file is binary, and review mode can only queue text changes".to_string(),
+        Some(Err(why)) => why,
+        None => "a path is required".to_string(),
+    };
+    Ok(json!({
+        "error": format!("{}. Review mode is on, so nothing was written; this change is checked against your queued version of the file (read it to see it).", why.trim_end_matches('.')),
+    })
+    .to_string())
+}
+
 /// Stage a write instead of performing it, and tell the model what happened.
 ///
 /// The tool result is honest about the state of the world — the model is told
@@ -715,6 +739,26 @@ mod tests {
         assert_eq!(outcome.outcome, "applied");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "twice staged version\n");
         assert!(list(&db, "c").await.unwrap().is_empty());
+    }
+
+    /// An edit that misses the staged version but matches the disk is refused,
+    /// not written past the queue.
+    #[tokio::test]
+    async fn an_edit_matching_only_the_disk_is_refused_not_written() {
+        let dir = workspace("fallthrough");
+        let db = pool().await;
+        let file = dir.join("notes.md");
+        std::fs::write(&file, "on disk\n").unwrap();
+        let p = file.to_string_lossy().to_string();
+
+        stage_call(&db, "c", None, "write", &json!({ "path": p, "content": "staged\n" }), None).await.unwrap();
+        let out = stage_call(&db, "c", None, "edit", &json!({ "path": p, "old_text": "on disk", "new_text": "x" }), None)
+            .await
+            .unwrap();
+
+        assert!(out.contains("\"error\""), "{out}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "on disk\n");
+        assert_eq!(staged_content(&db, "c", &file).await.as_deref(), Some("staged\n"));
     }
 
     /// A file edited on disk after staging is reported, not clobbered.

@@ -252,34 +252,36 @@ async fn chat_zone(db: &SqlitePool, chat_id: &str) -> Option<String> {
     sqlx::query_scalar("SELECT zone_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten().flatten()
 }
 
-/// The last board row each leader has been shown conflicts up to, so each is
-/// reported once. By rowid, not time: two notes can share a millisecond.
-static CONFLICTS_SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
-    std::sync::OnceLock::new();
-
 /// Conflicts posted in `leader`'s session since it last asked — attached to
 /// `collect_subagents` and a blocking `spawn_subagent` result, so the lead hears
 /// of them without polling the board. Empty, and nothing to attach, otherwise.
 pub async fn new_conflicts(db: &SqlitePool, leader: &str) -> Vec<Value> {
     let Ok(session) = session_root(db, leader).await else { return Vec::new() };
-    let seen = |set: Option<i64>| {
-        let mut map = CONFLICTS_SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        match set {
-            Some(r) => map.insert(leader.to_string(), r).unwrap_or(0),
-            None => map.get(leader).copied().unwrap_or(0),
-        }
-    };
+    // The last board row this leader has been shown conflicts up to, kept on
+    // its chat so a restart doesn't repeat them. By rowid, not time: two notes
+    // can share a millisecond.
+    let seen: i64 = sqlx::query_scalar("SELECT conflicts_seen FROM chats WHERE id = ?1")
+        .bind(leader)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(0);
     let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
         "SELECT rowid, author_name, text, created_at FROM work_notes
           WHERE session_id = ?1 AND kind = 'conflict' AND rowid > ?2 ORDER BY rowid ASC",
     )
     .bind(&session)
-    .bind(seen(None))
+    .bind(seen)
     .fetch_all(db)
     .await
     .unwrap_or_default();
     if let Some((last, ..)) = rows.last() {
-        seen(Some(*last));
+        let _ = sqlx::query("UPDATE chats SET conflicts_seen = MAX(conflicts_seen, ?1) WHERE id = ?2")
+            .bind(last)
+            .bind(leader)
+            .execute(db)
+            .await;
     }
     let now = now_ts();
     rows.into_iter()
@@ -460,6 +462,8 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(got[0]["text"].as_str().unwrap().starts_with("/p/f.ts:"), "{got:?}");
         assert!(new_conflicts(&db, "lead").await.is_empty(), "reported once");
+        let mark: i64 = sqlx::query_scalar("SELECT conflicts_seen FROM chats WHERE id = 'lead'").fetch_one(&db).await.unwrap();
+        assert!(mark > 0, "kept on the chat, so a restart doesn't report it again");
 
         let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, None, refusal).await).unwrap();
         assert!(v["error"].as_str().unwrap().contains("stop editing this file"), "{v}");

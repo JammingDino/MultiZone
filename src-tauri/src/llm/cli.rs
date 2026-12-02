@@ -147,7 +147,8 @@ fn safe_model(model: &str) -> AppResult<Option<&str>> {
 /// The zone's effort as the CLI takes it, if it takes that level.
 fn effort(cli: Cli, e: Option<&str>) -> Option<&str> {
     let accepted: &[&str] = match cli {
-        Cli::Claude => &["low", "medium", "high", "xhigh", "max"],
+        // `none` only arrives when claude --help lists it; the level is snapped to the detected ones.
+        Cli::Claude => &["none", "low", "medium", "high", "xhigh", "max"],
         Cli::Codex => &["low", "medium", "high"],
     };
     e.filter(|e| accepted.contains(e))

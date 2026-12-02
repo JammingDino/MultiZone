@@ -71,6 +71,15 @@ pub fn reset_of(error: &str, info: Option<&Value>, now: i64) -> Option<i64> {
     (m.contains("limit") && m.contains("reset")).then_some(now + UNKNOWN_RESET_MS)
 }
 
+/// How long a CLI zone that failed over on its plan limit stands down before
+/// its fallback probe asks (ms): the probe reads only the plan report, so a
+/// limit known only from the error's words would read as lifted at once and
+/// the zone would hand over and come back over and over.
+pub fn cli_hold(base_url: &str, error: &str, now: i64) -> Option<i64> {
+    let cli = crate::llm::cli::Cli::from_base_url(base_url)?;
+    reset_of(error, crate::llm::cli::plan_usage_of(cli).as_ref(), now)
+}
+
 /// When a CLI's plan limit lifts (ms), if its latest report says it is
 /// refusing now: the fallback probe's answer for a CLI zone. Unlike
 /// [`reset_of`] a report of any age counts, since a zone standing down sends
@@ -219,6 +228,7 @@ pub async fn on_turn_error(
             (&zone.id, &zone.name),
             (&fz.id, &fz.name),
             error,
+            cli_hold(base_url, error, now_ts()),
         );
         crate::events::record(
             &ctx.db,
@@ -340,6 +350,7 @@ fn send_continue<'a>(
         let ov = TurnOverride {
             unattended: true,
             limit_attempt: attempt,
+            continues: true,
             ..Default::default()
         };
         run_send_entry(&ctx, &sink, chat_id, parts, ov).await

@@ -208,6 +208,9 @@ pub struct TurnOverride {
     /// Which continue message after a usage limit this turn is (0.23.0), 0
     /// for any other turn: a refused continue counts towards the cap.
     pub limit_attempt: i64,
+    /// This turn's message carries on the last one (a usage-limit continue),
+    /// so it keeps that message's ask for agents.
+    pub continues: bool,
 }
 
 impl TurnOverride {
@@ -1042,6 +1045,7 @@ pub async fn send_message(
         unattended: false,
         note: None,
         limit_attempt: 0,
+        continues: false,
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
@@ -1224,6 +1228,10 @@ async fn run_send(
             InputPart::HiddenText { text } => agents_asked |= crate::agent_gate::skill_uses_agents(text),
             _ => {}
         }
+    }
+    // Read before this message is saved, while the one it continues is the latest.
+    if ov.continues {
+        agents_asked |= crate::agent_gate::latest_asked(&ctx.db, chat_id).await;
     }
     // Kept on the message, so a regenerate or resume asks again (the loop
     // reads it: `agent_gate::ask_from_message`).
@@ -2836,6 +2844,7 @@ async fn run_participant_turn_inner(
                     (&zone.id, &zone.name),
                     (&fz.id, &fz.name),
                     &e.to_string(),
+                    crate::limit_resume::cli_hold(&provider.base_url, &e.to_string(), now_ts()),
                 );
                 crate::events::record(
                     &ctx.db,

@@ -27,4 +27,7 @@ test("a pick sets the zone's switch and level", () => {
   assert.deepEqual(applyPick("off", "high"), { enabled: false, effort: "high" });
   assert.deepEqual(applyPick("on", "high"), { enabled: true, effort: "high" });
   assert.deepEqual(applyPick("max", "high"), { enabled: true, effort: "max" });
+  // A provider that lists `none` gets it back as picked (it used to read as medium).
+  const pick = applyPick("none", "medium");
+  assert.equal(pickerValue(pick.enabled, pick.effort, ["off", "none", "low", "medium"]), "none");
 });

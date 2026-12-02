@@ -64,7 +64,12 @@ pub async fn ask_from_message(db: &SqlitePool, chat_id: &str) -> Option<Asked> {
     if asked(chat_id) {
         return None;
     }
-    let flagged: bool = sqlx::query_scalar(
+    latest_asked(db, chat_id).await.then(|| ask(chat_id))
+}
+
+/// Whether the chat's latest user message asked for agents.
+pub async fn latest_asked(db: &SqlitePool, chat_id: &str) -> bool {
+    sqlx::query_scalar(
         "SELECT agents_asked FROM messages WHERE chat_id = ?1 AND role = 'user' AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
     )
@@ -73,8 +78,7 @@ pub async fn ask_from_message(db: &SqlitePool, chat_id: &str) -> Option<Asked> {
     .await
     .ok()
     .flatten()
-    .unwrap_or(false);
-    flagged.then(|| ask(chat_id))
+    .unwrap_or(false)
 }
 
 /// What the model is told on a turn the user asked agents for, in a zone that

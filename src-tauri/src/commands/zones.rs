@@ -33,7 +33,7 @@ pub struct ZoneInput {
     /// JSON-encoded config object
     pub tool_config: Option<String>,
     pub thinking_enabled: Option<bool>,
-    /// A rung of `llm::thinking::LADDER` (`minimal` … `max`); anything else is
+    /// A rung of `llm::thinking::LADDER` (`none` … `max`); anything else is
     /// stored as medium. What the model takes is snapped at request time.
     pub thinking_effort: Option<String>,
     pub include_thinking_in_context: Option<bool>,
@@ -65,7 +65,7 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     let thinking_effort = zone
         .thinking_effort
         .as_deref()
-        .and_then(|e| crate::llm::thinking::LADDER.iter().copied().find(|l| *l != "none" && *l == e.trim()))
+        .and_then(|e| crate::llm::thinking::LADDER.iter().copied().find(|l| *l == e.trim()))
         .unwrap_or("medium");
     let include_thinking_in_context = zone.include_thinking_in_context.unwrap_or(false);
     let is_leader = zone.is_leader.unwrap_or(false);
@@ -220,5 +220,8 @@ mod tests {
         assert!(z.tool_config.contains("\"headless\":false"));
         let odd: ZoneInput = serde_json::from_value(serde_json::json!({ "id": z.id, "name": "Hidden", "model": "m", "thinkingEffort": "ultra" })).unwrap();
         assert_eq!(upsert_zone_in(&db, odd).await.unwrap().thinking_effort, "medium");
+        // A provider that lists `none` (LM Studio, claude --help) offers it in the picker.
+        let none: ZoneInput = serde_json::from_value(serde_json::json!({ "id": z.id, "name": "Hidden", "model": "m", "thinkingEffort": "none" })).unwrap();
+        assert_eq!(upsert_zone_in(&db, none).await.unwrap().thinking_effort, "none");
     }
 }

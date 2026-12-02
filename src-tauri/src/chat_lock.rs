@@ -318,7 +318,14 @@ fn kick() {
 /// running in it (`busy`: chat ids), which would read back ciphertext; the
 /// sweep after the turn ends gets it.
 pub async fn seal_closed(db: &SqlitePool, busy: &HashSet<String>) {
+    seal_closed_with(db, async { busy.clone() }).await
+}
+
+/// [`seal_closed`], reading `busy` once the lock is held, so a turn that starts
+/// while the sweep waits on an unlock still holds the encrypting off.
+async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output = HashSet<String>>) {
     let _g = CRYPT.lock().await;
+    let busy = busy.await;
     let Ok(locked) = locked_chats(db).await else { return };
     let mut roots: HashMap<&str, bool> = HashMap::new();
     for (id, root) in &locked {
@@ -340,8 +347,7 @@ pub fn start_sealer(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let state = app.state::<AppState>();
-            let busy: HashSet<String> = state.active_streams.read().await.keys().cloned().collect();
-            seal_closed(&state.db, &busy).await;
+            seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().collect() }).await;
             let _ = tokio::time::timeout(SWEEP_EVERY, KICK.notified()).await;
         }
     });
@@ -1614,6 +1620,24 @@ mod tests {
         let titles: Vec<String> =
             sqlx::query_scalar("SELECT title FROM chats WHERE id != 'b' AND id NOT IN ('a', 'a-branch', 'a-sub')").fetch_all(db).await.unwrap();
         assert!(titles.iter().all(|t| t == LOCKED_TITLE), "{titles:?}");
+    }
+
+    /// A turn that starts while the sweep waits on an unlock is seen as running.
+    #[tokio::test]
+    async fn a_turn_started_while_the_sweep_waits_holds_it_off() {
+        let (db, dir) = enc_pool("race").await;
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        let plain = dump(&db, &dir).await;
+        lock_with_app_password(&db, "race").await.unwrap();
+        let streams = std::sync::Arc::new(tokio::sync::RwLock::new(HashSet::<String>::new()));
+        let unlocking = CRYPT.lock().await;
+        let (s, db2) = (streams.clone(), db.clone());
+        let sweep = tokio::spawn(async move { seal_closed_with(&db2, async { s.read().await.clone() }).await });
+        tokio::task::yield_now().await;
+        streams.write().await.insert("race".to_string());
+        drop(unlocking);
+        sweep.await.unwrap();
+        assert_eq!(dump(&db, &dir).await, plain);
     }
 
     #[tokio::test]

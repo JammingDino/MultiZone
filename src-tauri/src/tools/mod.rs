@@ -598,15 +598,7 @@ async fn dispatch_inner(
     // default, and one settings read decides, so an ordinary chat pays nothing.
     if crate::review::queue_enabled(db).await {
         if crate::review::is_reviewable(name) {
-            match crate::review::proposal(db, chat_id, name, args, project_dir).await {
-                Some(Ok(p)) => {
-                    return crate::review::stage(db, chat_id, caller_zone_id, name, &p).await;
-                }
-                // A proposal that can't be computed (the file is binary, or the
-                // text to replace isn't there) falls through to the tool, which
-                // reports the same problem in its own words.
-                Some(Err(_)) | None => {}
-            }
+            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, project_dir).await;
         }
         if name == "read" {
             if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
