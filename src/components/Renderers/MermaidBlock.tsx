@@ -115,6 +115,16 @@ function initializeMermaid(mermaid: Mermaid) {
       edgeLabelBackground: t.panel,
       fontFamily: 'Inter, -apple-system, "Segoe UI", sans-serif',
       fontSize: "13px",
+      // Mind maps, timelines and journeys colour by cScale, which "base" derives
+      // from the panel colour and then darkens by 25: black on a dark theme.
+      // Mid-tone hues (darkened to ~37% lightness) with white labels read on both.
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
+        [`cScale${i}`, `hsl(${(215 + i * 30) % 360}, 55%, 62%)`],
+        [`cScaleLabel${i}`, "#ffffff"],
+      ]).flat()),
+      // A mind map's root is drawn in git0, also black by the same derivation.
+      git0: t.accent,
+      gitBranchLabel0: "#ffffff",
     },
     flowchart: { useMaxWidth: true, htmlLabels: true, curve: "basis" },
     sequence: { useMaxWidth: true },
