@@ -34,6 +34,7 @@ import type {
   Checkpoint,
   QuickStatus,
   ResearchRun,
+  Review,
   TurnChangeSet,
   FileDiff,
   CheckpointUsage,
@@ -968,6 +969,9 @@ export const getAttachmentImages = (attachmentId: string) =>
 export const startResearch = (chatId: string, question: string, budget: { searches?: number; fetches?: number } = {}) =>
   invoke<ResearchRun>("start_research", { chatId, question, ...budget, send: false });
 export const listResearch = (chatId: string) => invoke<ResearchRun[]>("list_research", { chatId });
+/** The reviewer's reviews of a chat's responses (0.24). */
+export const listReviews = (chatId: string) => invoke<Review[]>("list_reviews", { chatId });
+export const dismissReview = (id: string) => invoke<Review>("dismiss_review", { id });
 export const stopResearch = (id: string) => invoke<ResearchRun>("stop_research", { id });
 /** The quick assistant (0.22.2): settings, whether its shortcut is held, and its window. */
 export const quickStatus = () => invoke<QuickStatus>("quick_status");

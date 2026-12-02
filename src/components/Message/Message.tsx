@@ -12,6 +12,7 @@ import { MessageActions } from "./MessageActions";
 import { CitationSources } from "./CitationSources";
 import { StackTrace, spawnedSubchatIdsFromBlocks } from "./StackTrace";
 import { TurnChanges } from "./TurnChanges";
+import { ReviewCard } from "./ReviewCard";
 import type { BotTurn, PerspectiveTurn, Step, TurnBlock } from "@/lib/grouping";
 import { chronological } from "@/lib/grouping";
 import {
@@ -852,6 +853,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
               {!isStreaming && (
                 <TurnChanges chatId={chatId} messageIds={turn.messageIds} />
               )}
+              {!isStreaming && chatId && <ReviewCard chatId={chatId} messageIds={turn.messageIds} />}
               {!isStreaming && (
                 <StackTrace
                   chatId={chatId}

@@ -5,7 +5,8 @@ import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
-import type { ApprovalPolicy, IndexSummary, KbDocument, KnowledgeStatus, Project, Tag, Zone } from "@/lib/types";
+import type { ApprovalPolicy, IndexSummary, KbDocument, KnowledgeStatus, Project, ReviewSetting, Tag, Zone } from "@/lib/types";
+import { ReviewerModel } from "@/components/common/ReviewerModel";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -226,6 +227,17 @@ function ProjectsTab({
   );
 }
 
+/** A project's stored reviewer setting; null (or unreadable) follows Settings. */
+function parseReview(raw: string | null): ReviewSetting | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? { ...v, enabled: !!v.enabled } : null;
+  } catch {
+    return null;
+  }
+}
+
 function ProjectForm({
   project,
   zones,
@@ -238,6 +250,7 @@ function ProjectForm({
   onDeleted: () => void;
 }) {
   const zoneModel = useZoneModel();
+  const appReview = useApp((s) => s.appSettings.reviewDefault);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<string | null>(null);
   const [accentColor, setAccentColor] = useState<string | null>(null);
@@ -250,6 +263,8 @@ function ProjectForm({
   const [studyMode, setStudyMode] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalPolicy>(EMPTY_APPROVALS);
   const [spendLimit, setSpendLimit] = useState("");
+  // The reviewer (0.24): null follows Settings → Runs → Reviewer.
+  const [review, setReview] = useState<ReviewSetting | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [drawError, setDrawError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -276,12 +291,13 @@ function ProjectForm({
       setStudyMode(project.studyMode ?? false);
       setApprovals(parseApprovals(project.approvals));
       setSpendLimit(project.spendLimit == null ? "" : String(project.spendLimit));
+      setReview(parseReview(project.review));
     } else {
       setName(""); setIcon(null); setAccentColor(null);
       setDefaultZoneId(null); setContextSnippet(""); setDirectory(null);
       setDefaultContextEnabled(false);
       setStudyMode(false);
-      setApprovals(EMPTY_APPROVALS); setSpendLimit("");
+      setApprovals(EMPTY_APPROVALS); setSpendLimit(""); setReview(null);
     }
   }, [project?.id, project?.updatedAt]);
 
@@ -322,6 +338,7 @@ function ProjectForm({
       approvals: serializeApprovals(approvals),
       // Blank inherits the global limit; anything not a whole number is too.
       spendLimit: /^\d+$/.test(spendLimit.trim()) ? Number(spendLimit.trim()) : null,
+      review: review ? JSON.stringify(review) : null,
     };
   }
 
@@ -353,7 +370,7 @@ function ProjectForm({
     }, 600);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project?.id, name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit]);
+  }, [project?.id, name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review]);
 
   async function onDelete() {
     if (!project) return;
@@ -578,6 +595,30 @@ function ProjectForm({
             />
           </label>
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">For chats with no limit of their own. 0 = unmetered.</p>
+        </div>
+
+        {/* The reviewer (0.24): off unless this project or Settings turns it on. */}
+        <div className="mt-3">
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Reviewer</div>
+          <select
+            value={review ? (review.enabled ? "on" : "off") : "inherit"}
+            onChange={(e) => {
+              const v = e.target.value;
+              setReview(v === "inherit" ? null : { ...(review ?? {}), enabled: v === "on" });
+            }}
+            className="input text-xs"
+            data-testid="project-review"
+          >
+            <option value="inherit">Follow Settings ({appReview?.enabled ? "on" : "off"})</option>
+            <option value="on">On for this project</option>
+            <option value="off">Off for this project</option>
+          </select>
+          {review?.enabled && (
+            <div className="mt-2">
+              <ReviewerModel value={review} onChange={setReview} />
+            </div>
+          )}
+          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A read-only agent checks each response that changed files and flags it only when something looks wrong.</p>
         </div>
 
         {/* Knowledge (RAG) — only for saved projects, since indexing needs a

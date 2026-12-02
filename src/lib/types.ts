@@ -352,6 +352,9 @@ export interface Project {
   /** Session token ceiling for chats here with none of their own; 0 = unmetered,
    * null = the global default. */
   spendLimit: number | null;
+  /** The reviewer for chats here (0.24), a JSON `ReviewSetting`, or null to
+   * follow app_settings `reviewDefault`. */
+  review: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -978,6 +981,8 @@ export type StreamEvent =
   | { type: "files_changed"; count: number }
   /** A research run moved (0.22.x): taken, charged, noted, answered or stopped. */
   | { type: "research"; run: ResearchRun }
+  /** A review of a response moved (0.24): started, or finished with its findings. */
+  | { type: "review"; review: Review }
   | { type: "error"; message: string };
 
 /** One labelled component of a chat's fixed per-turn cost. */
@@ -1427,6 +1432,12 @@ export interface AppSettings {
    */
   agentsDefault: "auto" | "on_request";
   /**
+   * The reviewer for chats whose project does not set one (0.24). Off by
+   * default; when on, each agent response that changed files is checked in the
+   * background and flagged under the response when something is wrong.
+   */
+  reviewDefault: ReviewSetting;
+  /**
    * How the replies of a multi-zone chat are laid out.
    * "chronological" — one column, in the order the replies arrived (default)
    * "stacked"       — one column, the chat's own zone first, then the others
@@ -1786,6 +1797,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   perspectiveMode: "parallel",
   zoneAsk: "concurrent",
   agentsDefault: "auto",
+  reviewDefault: { enabled: false },
   zoneLayout: "chronological",
   baseZoneId: null,
   memoryScopeLimit: 50,
@@ -1937,6 +1949,41 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+}
+
+/** The reviewer's setting (0.24). No provider: the answering zone's, on its
+ * side model; a provider with no model: its default model. */
+export interface ReviewSetting {
+  enabled: boolean;
+  providerId?: string;
+  model?: string;
+}
+
+export interface ReviewFinding {
+  severity: "high" | "medium" | "low";
+  file?: string;
+  line?: number;
+  text: string;
+}
+
+/** One review of one response (0.24): `GET /api/reviews/:id`. */
+export interface Review {
+  id: string;
+  chatId: string;
+  turnId: string;
+  /** The response's last message: the card sits under its turn. */
+  messageId: string | null;
+  status: "running" | "ok" | "issues" | "failed";
+  findings: ReviewFinding[];
+  /** What Fix puts in the composer, for issues. */
+  fixPrompt: string | null;
+  error: string | null;
+  subchatId: string | null;
+  providerId: string | null;
+  model: string | null;
+  dismissed: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 /** Deep research with one agent (0.22.x): `GET /api/research/:id`. */

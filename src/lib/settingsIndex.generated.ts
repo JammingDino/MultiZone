@@ -495,6 +495,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Reviewer",
+    "description": "A read-only agent checks each response that changed files, in the background, and flags it only when something looks wrong. Fix puts its prompt in the composer for you to send. A project can set its own.",
+    "keywords": [
+      "Review responses that change files",
+      "Off by default. Each review is a model call on the provider below."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Subagent depth limit",
     "description": "",
     "keywords": [
