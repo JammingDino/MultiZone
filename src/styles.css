@@ -748,7 +748,14 @@ input[type="color"]:hover { border-color: var(--color-accent); }
      with the CPU slowed 4×). */
   animation-fill-mode: backwards;
 }
+/* Fade is a colour animation, not opacity: on text it looks the same (within
+   2/255 a channel), but WebKit gives every word fading by opacity its own
+   compositing layer, and streaming cost about 30 % more energy for it
+   (docs/RESOURCE_USAGE.md, Streaming). The line under a link or a
+   strikethrough is drawn by the a/del, not the word, and a colour fade would
+   leave it fully drawn, so those few words keep opacity. */
 [data-reveal="fade"] .mz-tok { animation-name: mz-tok-fade; }
+[data-reveal="fade"] :is(a, del) .mz-tok { animation-name: mz-tok-fade-box; }
 /* `top` rather than a transform: it moves an inline span without making it a
    box, so lines still wrap mid-paragraph exactly as plain text does. */
 [data-reveal="rise"] .mz-tok { position: relative; animation-name: mz-tok-rise; }
@@ -757,7 +764,8 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    spaces between them — so a character can grow inside its word. */
 [data-reveal="grow"] .mz-w { display: inline-block; }
 [data-reveal="grow"] .mz-tok { display: inline-block; transform-origin: 50% 85%; animation-name: mz-tok-grow; }
-@keyframes mz-tok-fade { from { opacity: 0; } }
+@keyframes mz-tok-fade { from { color: transparent; } }
+@keyframes mz-tok-fade-box { from { opacity: 0; } }
 @keyframes mz-tok-rise { from { opacity: 0; top: 0.4em; } to { top: 0; } }
 @keyframes mz-tok-blur { from { opacity: 0; filter: blur(5px); } }
 @keyframes mz-tok-grow { from { opacity: 0; transform: scale(0.3); } }

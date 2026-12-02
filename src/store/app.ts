@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
-import { pruneChatMaps } from "@/lib/chatMaps";
+import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
 // Dictation goes through its own seam: the microphone is on this device, and
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
@@ -1843,7 +1843,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
         perspectiveStreamsByChat[chatId] = chatPersp;
         perspectiveTurnByChat[chatId] = chatTurns;
-        return {
+        return keepUnchangedMaps(s, {
           perspectiveStreamsByChat,
           perspectiveTurnByChat,
           messagesByChat,
@@ -1851,7 +1851,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           pendingApprovalByChat,
           errorsByChat,
           spendLimitByChat,
-        };
+        });
       });
       return;
     }
@@ -2084,7 +2084,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
           break;
       }
-      return {
+      return keepUnchangedMaps(s, {
         messagesByChat,
         streamingByChat: streaming,
         statsByMessage,
@@ -2095,7 +2095,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         errorsByChat,
         pendingByChat,
         spendLimitByChat,
-      };
+      });
     });
 
     // A finished turn may have changed files. Re-read what is revertible

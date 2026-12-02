@@ -44,6 +44,7 @@
 //                  (default: every one), then plays the step — an outage.
 //                  "message": "..." is that error's text (e.g. a usage limit
 //                  that "resets at 5pm", for the auto-resume card).
+//                  "pace": ms streams the step's text a word at a time.
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
 //   review={...}   what the app's reviewer (0.24) replies about this message,
 //                  one line of JSON put before any script=: a request whose
@@ -133,7 +134,9 @@ async function streamStep(res, step, key = "") {
   }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   sse(res, chunk({ role: "assistant", content: "" }));
-  if (step.text) sse(res, chunk({ content: step.text }));
+  // "pace": ms streams the text a word at a time, for watching a scripted answer render as it arrives.
+  if (step.text && step.pace) for (const w of step.text.split(/(?<=\s)/)) { sse(res, chunk({ content: w })); await sleep(step.pace); }
+  else if (step.text) sse(res, chunk({ content: step.text }));
   if (step.tool) {
     // Arguments split across two deltas, as real providers split them.
     const args = step.rawArgs ?? JSON.stringify(step.args ?? {});
