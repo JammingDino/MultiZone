@@ -163,16 +163,24 @@ function hash2(a: number, b: number): number {
 }
 
 /**
- * A particle's glow and core, drawn once into a small canvas. Drawing it with
- * drawImage each frame replaces a new radial gradient and two fills per
- * particle: WebKit replays every canvas call in its GPU process, so the number
- * of calls is what the effect costs. The sheet holds the sprite at 4×4
- * quarter-pixel offsets, so it is always drawn at whole pixels: resampling it
- * would blur the core, which is only a pixel or two across.
+ * A glow and/or core, drawn once into a small canvas. Drawing it with
+ * drawImage each frame replaces a new radial gradient and a fill or two per
+ * element: WebKit replays every canvas call in its GPU process and shades each
+ * gradient there, which is most of what such an effect costs. A plain disc is
+ * cheaper as an arc fill: the stars measured worse as sprites. The sheet
+ * holds the sprite at 4×4 quarter-pixel offsets, so it is always drawn at
+ * whole pixels: resampling it would blur the core, which is only a pixel or
+ * two across. `glow` is the gradient's radius (none when 0) with
+ * [offset, alpha] `stops`, and `core` the alpha of the solid disc (none when
+ * 0). An element whose alpha changes each frame draws its sprite at full alpha
+ * under `globalAlpha`.
  */
 const SPRITE_PHASES = 4;
-function glowSprite(c: string, size: number): HTMLCanvasElement {
-  const glow = size * 4, cell = (Math.ceil(glow) + 2) * 2;
+function glowSprite(
+  c: string, size: number, glow = size * 4,
+  stops: [number, number][] = [[0, 0.5], [1, 0]], core = 0.95,
+): HTMLCanvasElement {
+  const cell = (Math.ceil(Math.max(glow, size)) + 2) * 2;
   const s = document.createElement("canvas");
   s.width = s.height = cell * SPRITE_PHASES;
   const g = s.getContext("2d")!;
@@ -180,20 +188,34 @@ function glowSprite(c: string, size: number): HTMLCanvasElement {
   for (let qy = 0; qy < SPRITE_PHASES; qy++) {
     for (let qx = 0; qx < SPRITE_PHASES; qx++) {
       const x = (qx + 0.5) * cell + qx / SPRITE_PHASES, y = (qy + 0.5) * cell + qy / SPRITE_PHASES;
-      const grad = g.createRadialGradient(x, y, 0, x, y, glow);
-      grad.addColorStop(0, `rgba(${c},0.5)`);
-      grad.addColorStop(1, `rgba(${c},0)`);
-      g.fillStyle = grad;
-      g.beginPath();
-      g.arc(x, y, glow, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = `rgba(${c},0.95)`;
-      g.beginPath();
-      g.arc(x, y, size, 0, Math.PI * 2);
-      g.fill();
+      if (glow > 0) {
+        const grad = g.createRadialGradient(x, y, 0, x, y, glow);
+        for (const [o, a] of stops) grad.addColorStop(o, `rgba(${c},${a})`);
+        g.fillStyle = grad;
+        g.beginPath();
+        g.arc(x, y, glow, 0, Math.PI * 2);
+        g.fill();
+      }
+      if (core > 0) {
+        g.fillStyle = `rgba(${c},${core})`;
+        g.beginPath();
+        g.arc(x, y, size, 0, Math.PI * 2);
+        g.fill();
+      }
     }
   }
   return s;
+}
+
+/** Draws the phase of a glowSprite sheet nearest to (x, y), centred there. */
+function drawSprite(ctx: CanvasRenderingContext2D, s: HTMLCanvasElement, px: number, py: number) {
+  const cell = s.width / SPRITE_PHASES;
+  const x = Math.round(px * SPRITE_PHASES), y = Math.round(py * SPRITE_PHASES);
+  // Wrapped, so an element just off the left or top edge still finds its phase.
+  const qx = ((x % SPRITE_PHASES) + SPRITE_PHASES) % SPRITE_PHASES;
+  const qy = ((y % SPRITE_PHASES) + SPRITE_PHASES) % SPRITE_PHASES;
+  ctx.drawImage(s, qx * cell, qy * cell, cell, cell,
+    (x - qx) / SPRITE_PHASES - cell / 2, (y - qy) / SPRITE_PHASES - cell / 2, cell, cell);
 }
 
 interface Particle {
@@ -223,6 +245,8 @@ interface Firefly {
   x: number; y: number; size: number;
   phase: number; phaseY: number; driftSpeed: number;
   pulseSpeed: number; pulsePhase: number;
+  /** Its core and glow, drawn once (see glowSprite). */
+  sprite?: HTMLCanvasElement; glow?: HTMLCanvasElement;
 }
 interface Boid {
   x: number; y: number; vx: number; vy: number; size: number;
@@ -238,7 +262,8 @@ interface MatrixCol {
   y: number;
   speed: number;
   len: number;
-  glyphs: string[];
+  /** Indices into MATRIX_GLYPHS. */
+  glyphs: number[];
   k: number;
 }
 interface Ridge {
@@ -456,7 +481,7 @@ export function BackgroundEffect() {
             y: -Math.random() * rows,
             speed: 0.08 + Math.random() * 0.22,
             len,
-            glyphs: Array.from({ length: len + 4 }, () => MATRIX_GLYPHS[(Math.random() * MATRIX_GLYPHS.length) | 0]),
+            glyphs: Array.from({ length: len + 4 }, () => (Math.random() * MATRIX_GLYPHS.length) | 0),
             k: (i / Math.max(1, cols - 1)) * 2 - 1,
           };
         });
@@ -619,12 +644,7 @@ export function BackgroundEffect() {
       }
       for (let i = 0; i < n; i++) {
         const p = particles[i];
-        const s = p.sprite ??= glowSprite(tint((i / n) * 2 - 1), p.size);
-        const cell = s.width / SPRITE_PHASES;
-        const x = Math.round(p.x * SPRITE_PHASES), y = Math.round(p.y * SPRITE_PHASES);
-        const qx = x % SPRITE_PHASES, qy = y % SPRITE_PHASES;
-        ctx!.drawImage(s, qx * cell, qy * cell, cell, cell,
-          (x - qx) / SPRITE_PHASES - cell / 2, (y - qy) / SPRITE_PHASES - cell / 2, cell, cell);
+        drawSprite(ctx!, p.sprite ??= glowSprite(tint((i / n) * 2 - 1), p.size), p.x, p.y);
       }
       ctx!.globalCompositeOperation = "source-over";
       dataRef.current.t = (t ?? 0) + 1;
@@ -968,20 +988,14 @@ export function BackgroundEffect() {
 
         const pulse = (Math.sin(tt * f.pulseSpeed + f.pulsePhase) + 1) * 0.5;
         const a = 0.12 + pulse * 0.6;
-        const glow = f.size * 6;
-        const grad = ctx!.createRadialGradient(f.x, f.y, 0, f.x, f.y, glow);
-        grad.addColorStop(0, `rgba(${c},${a})`);
-        grad.addColorStop(0.4, `rgba(${c},${a * 0.3})`);
-        grad.addColorStop(1, `rgba(${c},0)`);
-        ctx!.fillStyle = grad;
-        ctx!.beginPath();
-        ctx!.arc(f.x, f.y, glow, 0, Math.PI * 2);
-        ctx!.fill();
-        ctx!.fillStyle = `rgba(${c},${0.5 + pulse * 0.5})`;
-        ctx!.beginPath();
-        ctx!.arc(f.x, f.y, f.size, 0, Math.PI * 2);
-        ctx!.fill();
+        // Glow and core are separate sprites, as they pulse by different
+        // amounts; under "lighter" drawing them apart adds up the same.
+        ctx!.globalAlpha = a;
+        drawSprite(ctx!, f.glow ??= glowSprite(c, f.size, f.size * 6, [[0, 1], [0.4, 0.3], [1, 0]], 0), f.x, f.y);
+        ctx!.globalAlpha = 0.5 + pulse * 0.5;
+        drawSprite(ctx!, f.sprite ??= glowSprite(c, f.size, 0, [], 1), f.x, f.y);
       }
+      ctx!.globalAlpha = 1;
       ctx!.globalCompositeOperation = "source-over";
       dataRef.current.t = tt;
     }
@@ -1099,6 +1113,31 @@ export function BackgroundEffect() {
     // than by painting a translucent black rect over the canvas each frame —
     // the canvas sits over the app's own background and must stay transparent.
 
+    // Every glyph is drawn once per colour into a strip, and each frame copies
+    // from the strip at whole pixels under globalAlpha. A fillText per glyph
+    // had WebContent lay out text about 400 times a frame. Column colours are
+    // rounded to about 2° of hue, as for the particles' lines, so a few dozen
+    // strips at most exist.
+    const GLYPH_PAD = 2;
+    const glyphStrips = new Map<string, HTMLCanvasElement>();
+    function glyphStrip(c: string, cell: number, font: string): HTMLCanvasElement {
+      const key = `${c}/${cell}`;
+      let s = glyphStrips.get(key);
+      if (!s) {
+        const sw = cell + GLYPH_PAD * 2;
+        s = document.createElement("canvas");
+        s.width = sw * MATRIX_GLYPHS.length;
+        s.height = Math.ceil(cell * 1.3) + GLYPH_PAD * 2;
+        const g = s.getContext("2d")!;
+        g.font = font;
+        g.textBaseline = "top";
+        g.fillStyle = `rgb(${c})`;
+        MATRIX_GLYPHS.forEach((ch, i) => g.fillText(ch, i * sw + GLYPH_PAD, GLYPH_PAD));
+        glyphStrips.set(key, s);
+      }
+      return s;
+    }
+
     function drawMatrix() {
       const { matrix, cell, t } = dataRef.current;
       if (!matrix || !cell) return;
@@ -1110,8 +1149,10 @@ export function BackgroundEffect() {
       const mCol = (mouseRef.current.x * w) / cell;
       const mRow = (mouseRef.current.y * h) / cell;
 
-      ctx!.font = `${cell - 1}px "Cascadia Mono", "Consolas", ui-monospace, monospace`;
-      ctx!.textBaseline = "top";
+      const font = `${cell - 1}px "Cascadia Mono", "Consolas", ui-monospace, monospace`;
+      const sw = cell + GLYPH_PAD * 2, sh = Math.ceil(cell * 1.3) + GLYPH_PAD * 2;
+      const white = glyphStrip("255,255,255", cell, font);
+      const hueSteps = Math.max(1, Math.ceil(hueSpread / 2));
       ctx!.globalCompositeOperation = "lighter";
 
       for (let ci = 0; ci < matrix.length; ci++) {
@@ -1125,10 +1166,9 @@ export function BackgroundEffect() {
           col.speed = 0.08 + Math.random() * 0.22;
         }
         // Flicker: retype one glyph per column per frame.
-        col.glyphs[(Math.random() * col.glyphs.length) | 0] =
-          MATRIX_GLYPHS[(Math.random() * MATRIX_GLYPHS.length) | 0];
+        col.glyphs[(Math.random() * col.glyphs.length) | 0] = (Math.random() * MATRIX_GLYPHS.length) | 0;
 
-        const c = tint(col.k);
+        const strip = glyphStrip(tint(Math.round(col.k * hueSteps) / hueSteps), cell, font);
         const head = Math.floor(col.y);
         const x = ci * cell;
         for (let i = 0; i < col.len; i++) {
@@ -1142,12 +1182,11 @@ export function BackgroundEffect() {
           // as text scrolling past rather than a moving sprite.
           const g = col.glyphs[((row % col.glyphs.length) + col.glyphs.length) % col.glyphs.length];
           const glow = Math.max(0, 1 - Math.abs(row - mRow) / 8) * near;
-          ctx!.fillStyle = i === 0
-            ? `rgba(255,255,255,${a * 0.8})`
-            : `rgba(${c},${Math.min(1, a + glow * 0.4)})`;
-          ctx!.fillText(g, x, row * cell);
+          ctx!.globalAlpha = i === 0 ? a * 0.8 : Math.min(1, a + glow * 0.4);
+          ctx!.drawImage(i === 0 ? white : strip, g * sw, 0, sw, sh, x - GLYPH_PAD, row * cell - GLYPH_PAD, sw, sh);
         }
       }
+      ctx!.globalAlpha = 1;
       ctx!.globalCompositeOperation = "source-over";
       dataRef.current.t = tt;
     }
@@ -1326,6 +1365,12 @@ export function BackgroundEffect() {
 
     // ─── Mountains ────────────────────────────────────────────────────────────
 
+    // The sun's halo is a radial gradient as tall as the window. Filling one
+    // each frame was nearly all of this effect's cost, about half a watt at
+    // 60 fps in WebKit, so it is drawn once per colour and size and copied.
+    // Its colour steps every few seconds.
+    let halo: { key: string; canvas: HTMLCanvasElement } | undefined;
+
     function drawMountains() {
       const { ridges, stars, t } = dataRef.current;
       if (!ridges) return;
@@ -1343,12 +1388,20 @@ export function BackgroundEffect() {
       const sunY = h * (0.34 - Math.cos(dayPhase) * 0.2) - myn * 12;
       const sunC = tint(Math.sin(dayPhase) * 0.9);
       ctx!.globalCompositeOperation = "lighter";
-      const halo = ctx!.createRadialGradient(sunX, sunY, 0, sunX, sunY, h * 0.5);
-      halo.addColorStop(0, `rgba(${sunC},0.3)`);
-      halo.addColorStop(0.12, `rgba(${sunC},0.12)`);
-      halo.addColorStop(1, `rgba(${sunC},0)`);
-      ctx!.fillStyle = halo;
-      ctx!.fillRect(0, 0, w, h);
+      const R = Math.ceil(h * 0.5), key = `${sunC}/${R}`;
+      if (halo?.key !== key) {
+        const s = document.createElement("canvas");
+        s.width = s.height = R * 2;
+        const g = s.getContext("2d")!;
+        const grad = g.createRadialGradient(R, R, 0, R, R, h * 0.5);
+        grad.addColorStop(0, `rgba(${sunC},0.3)`);
+        grad.addColorStop(0.12, `rgba(${sunC},0.12)`);
+        grad.addColorStop(1, `rgba(${sunC},0)`);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, R * 2, R * 2);
+        halo = { key, canvas: s };
+      }
+      ctx!.drawImage(halo.canvas, Math.round(sunX) - R, Math.round(sunY) - R);
       ctx!.fillStyle = `rgba(${sunC},0.55)`;
       ctx!.beginPath();
       ctx!.arc(sunX, sunY, h * 0.045, 0, Math.PI * 2);
