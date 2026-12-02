@@ -49,8 +49,9 @@ pub fn definitions() -> Vec<Tool> {
                 description:
                     "Save a stable preference, decision or fact for later turns and chats, not \
                      transient detail. One fact per entry, in the narrowest scope that fits; a \
-                     near-copy updates the saved one. Pass `topic` (reuse one from the topic map), \
-                     or it is filed by keyword and the result says where."
+                     near-copy updates the saved one. Give every fact a `topic`: one from the \
+                     topic map, or a new short one (\"Release\", \"Testing\") that related facts \
+                     can share. Without one it lands at the top level unless a topic's words match."
                         .into(),
                 parameters: json!({
                     "type": "object",
@@ -67,7 +68,7 @@ pub fn definitions() -> Vec<Tool> {
                             "description": "True if the user said it, false if you inferred it."
                         },
                         "id": { "type": "string", "description": "A memory to rewrite; with only `topic`, moves it." },
-                        "topic": { "type": "string", "description": "Topic path, e.g. \"Release/Signing\"; missing ones are made. \"\" = top level." },
+                        "topic": { "type": "string", "description": "Topic path, e.g. \"Release\" or \"Release/Signing\"; missing ones are made; \"\" with `id` moves it to the top level." },
                         "title": { "type": "string", "description": "Makes a topic of this name, or with `id` renames one." }
                     }
                 }),
