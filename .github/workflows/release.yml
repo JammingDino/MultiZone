@@ -254,6 +254,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          # Caches ~/.gradle so the Kotlin/Gradle plugins are not fetched from
+          # Maven Central on every run (0.23.1 failed once on a 429 there).
+          cache: gradle
 
       # The action's default package list includes the legacy "tools" package,
       # which Google has removed from the SDK repository, so sdkmanager fails
@@ -315,7 +318,17 @@ jobs:
         if: steps.keys.outputs.signed == 'true'
         env:
           MULTIZONE_UPDATER_TOKEN: ${{ secrets.UPDATER_READ_TOKEN }}
-        run: npx tauri android build --apk --target aarch64 armv7
+        shell: bash
+        # One retry, and only for a dependency download failure (Maven Central
+        # rate limits with 429); a compile error fails at once.
+        run: |
+          for attempt in 1 2; do
+            npx tauri android build --apk --target aarch64 armv7 2>&1 | tee "$RUNNER_TEMP/apk.log" && exit 0
+            grep -qE '429|Too Many Requests|Could not (resolve|GET|HEAD)|Connection (reset|timed out)|Read timed out' "$RUNNER_TEMP/apk.log" || exit 1
+            echo "::warning::APK build hit a network error, retrying in 60s (attempt $attempt)"
+            sleep 60
+          done
+          exit 1
 
       - name: Attach the APK to the release
         if: steps.keys.outputs.signed == 'true'
