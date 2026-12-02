@@ -2844,6 +2844,7 @@ async fn run_participant_turn_inner(
                     (&zone.id, &zone.name),
                     (&fz.id, &fz.name),
                     &e.to_string(),
+                    crate::limit_resume::cli_hold(&provider.base_url, &e.to_string(), now_ts()),
                 );
                 crate::events::record(
                     &ctx.db,
