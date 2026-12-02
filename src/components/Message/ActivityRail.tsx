@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Activity, AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import type { Step } from "@/lib/grouping";
-import { stepLabel, pastTense, summarizeRun } from "@/lib/stepSummary";
+import { stepLabel, pastTense, summarizeRun, redoneKeys } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
 
 /**
@@ -31,6 +31,7 @@ export function ActivityRail({
     () => summarizeRun(steps),
     [steps],
   );
+  const redone = useMemo(() => redoneKeys(steps), [steps]);
 
   const issues = errors + warnings;
   const label = active
@@ -111,6 +112,7 @@ export function ActivityRail({
               index={startIndex + i}
               chatId={chatId}
               hideVisual
+              redone={redone.has(step.key)}
             />
           ))}
         </div>

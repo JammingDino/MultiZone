@@ -546,7 +546,9 @@ pub async fn dispatch(
     .await
     {
         // An edit that ran into another agent's change names them, and goes on the board.
-        Ok(o) if matches!(name, "edit" | "write") => Ok(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await),
+        Ok(o) if matches!(name, "edit" | "write") => {
+            Ok(relative_error(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await, project_dir))
+        }
         o => o,
     };
     // What the tool left behind, so a later restore can tell "the agent wrote
@@ -740,9 +742,29 @@ async fn dispatch_inner(
     }
 }
 
+/// An edit's refusal names files the way the agents write them, relative to
+/// the project, not by the absolute path the tool resolved (stale, unread,
+/// conflict…). Only the `error` text changes: `path` fields stay absolute for
+/// the code that reads them.
+fn relative_error(out: String, project_dir: Option<&str>) -> String {
+    let Some(dir) = project_dir.map(|d| d.trim_end_matches(['/', '\\'])).filter(|d| !d.is_empty()) else { return out };
+    if !out.contains("\"error\"") {
+        return out;
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(&out) else { return out };
+    let Some(err) = v.get("error").and_then(Value::as_str) else { return out };
+    let short = err.replace(&format!("{dir}/"), "").replace(&format!("{dir}\\"), "");
+    if short == err {
+        return out;
+    }
+    v["error"] = Value::String(short);
+    v.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// Retiring a tool must not silently strip a capability from existing zones.
     ///
@@ -884,5 +906,20 @@ mod tests {
                 assert!(!json.contains("Users"), "{} spells out the cwd", def.function.name);
             }
         }
+    }
+
+    /// Stale, unread and conflict refusals name the file relative to the
+    /// project; `path` stays absolute, and a file outside it stays whole.
+    #[test]
+    fn an_edit_refusal_names_the_file_relative_to_the_project() {
+        let stale = json!({ "error": "/p/src/f.ts has changed since you read it.", "error_kind": "stale", "path": "/p/src/f.ts" });
+        let v: Value = serde_json::from_str(&relative_error(stale.to_string(), Some("/p/"))).unwrap();
+        assert_eq!(v["error"], "src/f.ts has changed since you read it.");
+        assert_eq!(v["path"], "/p/src/f.ts");
+        let unread = json!({ "error": "Read /p/a.rs before changing it.", "error_kind": "unread" }).to_string();
+        assert!(relative_error(unread, Some("/p")).contains("Read a.rs before"));
+        let outside = json!({ "error": "Read /pq/a.rs before changing it." }).to_string();
+        assert_eq!(relative_error(outside.clone(), Some("/p")), outside);
+        assert_eq!(relative_error("{\"ok\":true}".into(), Some("/p")), "{\"ok\":true}");
     }
 }

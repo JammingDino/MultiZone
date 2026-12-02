@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPlanProvider, setAgentsMode, withAgentsCommand, zoneAgentsMode } from "../src/lib/agentsMode.ts";
+import { agentsChipLabel, isPlanProvider, promptUsesAgents, setAgentsMode, withAgentsCommand, zoneAgentsMode } from "../src/lib/agentsMode.ts";
 
 test("a zone's own setting wins; a silent zone follows the app default", () => {
   assert.equal(zoneAgentsMode('{"agents":"on_request"}', "auto"), "on_request");
@@ -30,4 +30,17 @@ test("Claude Code and Codex plans get the suggestion; others don't", () => {
   assert.ok(isPlanProvider("cli://codex"));
   assert.ok(!isPlanProvider("https://api.anthropic.com/v1"));
   assert.ok(!isPlanProvider("http://localhost:11434/v1"));
+});
+
+test("the header says agents wait to be asked, or that this turn asked", () => {
+  assert.equal(agentsChipLabel("auto", true), null);
+  assert.equal(agentsChipLabel("on_request", false), "agents on request");
+  assert.equal(agentsChipLabel("on_request", true), "agents allowed");
+});
+
+test("a prompt that counts on sub-agents is caught; one that doesn't is not", () => {
+  for (const p of ["Spawn a sub-agent per module.", "Use subagents for review", "call spawn_subagent", "Delegate to Sub Agents"]) {
+    assert.ok(promptUsesAgents(p), p);
+  }
+  for (const p of ["You are a careful agent.", "", null, "subagentic"]) assert.ok(!promptUsesAgents(p), String(p));
 });

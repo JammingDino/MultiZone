@@ -844,6 +844,8 @@ export interface Message {
   createdAt: number;
   /** Set on a zone's answer to another zone's `ask_zone`: `<asking zone id>.<unique>`. */
   consultId?: string | null;
+  /** The user asked for sub-agents on this message (`/agents`, taken out of the text, 0.24). */
+  agentsAsked?: boolean;
 }
 
 export type ContentPart =

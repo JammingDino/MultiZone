@@ -290,6 +290,13 @@ function wasRedone(analyses: ToolAnalysis[], i: number): boolean {
     .some((b) => b.status === "done" && editedPaths(b).some((p) => paths.includes(p)));
 }
 
+/** Keys of the run's tool steps that were refused and then redone ([`wasRedone`]), for the step cards. */
+export function redoneKeys(steps: Step[]): Set<string> {
+  const tools = steps.filter((s): s is ToolStep => s.kind !== "thinking");
+  const analyses = tools.map(analyzeToolStep);
+  return new Set(tools.filter((_, i) => wasRedone(analyses, i)).map((s) => s.key));
+}
+
 export function summarizeRun(steps: Step[]): RunSummary {
   let errors = 0;
   let warnings = 0;

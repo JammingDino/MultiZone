@@ -516,7 +516,13 @@ pub async fn build_system_snippets(
     // that is not offered" rule, and it was how ~1.6k tokens of sub-agent
     // schema reached zones with zero words of guidance (0.18.1).
     if (zone.is_leader || zone_tool_ids.iter().any(|t| t == "subchat")) && !agents_held {
-        if let Some(block) = build_leader_preamble(db, chat_id, zone).await? {
+        let mut block = build_leader_preamble(db, chat_id, zone).await?;
+        // Only on the turn the user asked, in a zone that waits to be asked (0.24).
+        if crate::agent_gate::tell_asked(db, chat_id, zone).await {
+            let note = crate::agent_gate::ASKED_NOTE;
+            block = Some(block.map_or(note.to_string(), |b| format!("{b}\n\n{note}")));
+        }
+        if let Some(block) = block {
             snippets.push((SnippetKind::Leader, block));
         }
     }

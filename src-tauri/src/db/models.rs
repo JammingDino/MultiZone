@@ -370,6 +370,10 @@ pub struct Message {
     /// id>.<unique>`. Groups that answer's steps apart from the zone's own reply.
     #[sqlx(default)]
     pub consult_id: Option<String>,
+    /// The user asked for sub-agents on this message (`/agents` and the like,
+    /// 0.24); regenerating it asks again.
+    #[sqlx(default)]
+    pub agents_asked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

@@ -672,7 +672,7 @@ async fn copy_messages_and_attachments(
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
     let msgs = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id
+        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked
          FROM messages WHERE chat_id = ?1 AND created_at <= ?2 ORDER BY created_at ASC",
     )
     .bind(src)
@@ -686,8 +686,8 @@ async fn copy_messages_and_attachments(
         id_map.insert(m.id.clone(), nid.clone());
         sqlx::query(
             "INSERT INTO messages
-               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         )
         .bind(&nid)
         .bind(dst)
@@ -701,6 +701,7 @@ async fn copy_messages_and_attachments(
         .bind(m.edited)
         .bind(m.created_at)
         .bind(&m.consult_id)
+        .bind(m.agents_asked)
         .execute(db)
         .await?;
     }
@@ -936,7 +937,7 @@ pub async fn get_messages(
 ) -> AppResult<Vec<Message>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let rows = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id
+        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked
          FROM messages WHERE chat_id = ?1 ORDER BY created_at ASC",
     )
     .bind(&chat_id)

@@ -29,6 +29,17 @@ export function withAgentsCommand(text: string): string {
   return /(^|\s)\/agents(\s|$)/i.test(text) ? text : `/agents ${text}`.trim();
 }
 
+/** The chat header's note: null in Automatic, else whether this turn may start agents. */
+export function agentsChipLabel(mode: AgentsMode, asked: boolean): string | null {
+  if (mode !== "on_request") return null;
+  return asked ? "agents allowed" : "agents on request";
+}
+
+/** A zone prompt that counts on sub-agents, which Only when I ask holds back on most turns. */
+export function promptUsesAgents(prompt: string | null | undefined): boolean {
+  return /\bsub[- ]?agents?\b|spawn_subagent/i.test(prompt ?? "");
+}
+
 /** A provider on a subscription plan (Claude Code, Codex), where agents use the plan fast. */
 export function isPlanProvider(baseUrl: string): boolean {
   return /^cli:\/\/(claude|codex)\b/i.test(baseUrl.trim());

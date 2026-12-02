@@ -374,6 +374,7 @@ mod tests {
             active_zone_id: None,
             edited: false,
             consult_id: None,
+            agents_asked: false,
             created_at: at,
         }
     }

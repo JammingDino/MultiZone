@@ -42,6 +42,8 @@ import { useZoneModel } from "@/lib/useZoneModel";
 import { useSkillCommands } from "@/components/Chat/PromptHighlight";
 import { SkillRuns, useSkillRuns } from "@/components/Chat/SkillRuns";
 import { segments } from "@/lib/promptTokens";
+import { withAgentsCommand } from "@/lib/agentsMode";
+import { redoneKeys } from "@/lib/stepSummary";
 
 /** Path-shaped words in a sent prompt: `C:\…` or `\\server\…`, up to the next space. */
 const PATH_WORD = /(?:[A-Za-z]:[\\/]|\\\\)[^\s"']+/g;
@@ -233,7 +235,9 @@ function UserMessageImpl({ message }: { message: Message }) {
       await api.deleteMessagesFrom(chatId, message.id);
       await loadMessages(chatId);
       const next: InputPart[] = [];
-      if (nextText) next.push({ type: "text", text: nextText });
+      // `/agents` was taken out of the stored text; put it back so the turn asks again.
+      const body = message.agentsAsked ? withAgentsCommand(nextText) : nextText;
+      if (body) next.push({ type: "text", text: body });
       for (const att of attachments) {
         next.push(...attachmentToParts(att));
         if (!known.has(att.id) && att.fileType === "pdf" && Array.isArray(att.payload)) {
@@ -518,9 +522,10 @@ function TurnBody({
         />,
       );
     } else {
+      const redone = redoneKeys(run);
       for (const [i, step] of run.entries()) {
         blockElements.push(
-          <StepBlock key={step.key} step={step} index={runStart + i} chatId={chatId} />,
+          <StepBlock key={step.key} step={step} index={runStart + i} chatId={chatId} redone={redone.has(step.key)} />,
         );
       }
     }
