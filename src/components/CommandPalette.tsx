@@ -250,6 +250,11 @@ function Palette() {
       .filter((r): r is { it: Item; score: number } => r !== null)
       .sort((x, y) => x.score - y.score)
       .slice(0, 60)
+      .map((r) => r.it)
+      // Rows are drawn under one header per run of a group, so keep each group
+      // together, groups ordered by their best hit (a stable sort keeps the rank within).
+      .map((it, _, all) => ({ it, g: all.findIndex((o) => o.group === it.group) }))
+      .sort((x, y) => x.g - y.g)
       .map((r) => r.it);
   }, [items, query]);
 
