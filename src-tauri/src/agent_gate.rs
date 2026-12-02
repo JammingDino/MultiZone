@@ -184,10 +184,21 @@ const REQUEST_PHRASES: &[&str] = &[
     "ask the other zones", "ask the other zone", "ask another zone", "second opinion from",
 ];
 
-/// Does this message read as asking for agents?
+/// Words that, just before a phrase in the same clause, turn it down:
+/// "don't use your team", "no need to spawn agents", "never in parallel".
+const NEGATIONS: &[&str] =
+    &["not", "no", "never", "without", "don't", "dont", "doesn't", "didn't", "won't", "shouldn't", "avoid", "skip"];
+
+/// Does this message read as asking for agents? Each clause is read on its own,
+/// so "No rush, use your team" asks and "don't use your team" doesn't.
 pub fn reads_as_request(text: &str) -> bool {
-    let hay = normalise(text);
-    REQUEST_PHRASES.iter().any(|p| hay.contains(&format!(" {p} ")))
+    text.split([',', ';', '.', '!', '?', ':', '(', ')', '\n']).any(|clause| {
+        let hay = normalise(clause);
+        REQUEST_PHRASES.iter().any(|p| {
+            hay.match_indices(&format!(" {p} "))
+                .any(|(i, _)| !hay[..i].split_whitespace().rev().take(3).any(|w| NEGATIONS.contains(&w)))
+        })
+    })
 }
 
 /// A `/skill` the composer loaded (its hidden part starts "The user ran the
@@ -413,6 +424,8 @@ mod tests {
             "use a sub agent for the tests",
             "Run this with your team (split or compete, your call), not solo.",
             "Use your team for this",
+            "No rush, use your team for this",
+            "I don't mind how, just use your team",
         ] {
             assert!(reads_as_request(hit), "should ask: {hit}");
         }
@@ -422,6 +435,14 @@ mod tests {
             "A team of engineers wrote this parser",
             "parallelise the loop",
             "the delegated tasks finished",
+            "Don't use your team for this one",
+            "don\u{2019}t use your team",
+            "No need to use your team here",
+            "Do it without your team",
+            "do it without using sub-agents",
+            "please do not spawn agents",
+            "Never use sub-agents in this repo",
+            "you shouldn't use the team for a one-liner",
             "",
         ] {
             assert!(!reads_as_request(miss), "should not ask: {miss}");
