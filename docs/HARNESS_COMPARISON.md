@@ -337,3 +337,176 @@ migration on a Friday.
   the Friday rule, the DBA sign-off and the pytest-style asserts. It did not
   follow the "short answers" preference closely (numbered paragraphs with
   bullets), which is compliance rather than recall.
+
+## Harness benchmark, first run (0.23.2, 2026-12-02)
+
+The same six tasks through several harnesses on one model (Sonnet via the
+plan login: the CLI reports it as `claude-sonnet-5-5`), each result graded
+automatically. The tasks, runner and graders live outside the repo, under the
+harness skill's `bench-cc/suite/` (`run.mjs`, `metrics.mjs`, `judge.mjs`,
+`table.mjs`, `tasks/<id>/`).
+
+**Tasks.** Each is a throwaway repo copied fresh and committed before the
+run, so the diff is exactly what the harness changed. The first seven are
+small (10–50 s for one agent); the four in bold were added on the user's ask
+for work with room for thinking and for more than one approach, and they
+count for more below.
+
+| Task | Kind | What it asks | Graded by |
+|---|---|---|---|
+| fix-inventory | fix, Python | the 30 Nov inventory package: 4 of 5 tests fail (`KeyError` for an unknown item, an item left at qty 0, no overdraw check, `$2.5` money format) | the task's tests restored as they were plus 3 hidden tests |
+| fix-semver | fix, Node | a semver comparator that compares numbers as strings and ignores pre-release tags; 4 of 6 `node --test` tests fail | restored tests plus the semver 2.0 precedence chain (`alpha < alpha.1 < alpha.beta < beta < beta.2 < beta.11 < rc.1 < release`) |
+| fix-csvstats | fix, Python | a CSV column reader that splits on commas (quoted fields break) and can't skip blanks, and an even-length median that's wrong | restored tests plus hidden ones: escaped quotes with CRLF, a whitespace-only cell, single and float medians |
+| refactor-shipping | refactor, Python | turn two `if zone == …` chains into one `RATES` table that `quote`, `max_weight`, `zones` and `cheapest` all read | the existing tests plus hidden ones: a zone added only to `RATES` works everywhere, and no `zone == "near"` is left |
+| fix-calc | fix, Python | an expression evaluator against a README spec: `^` left-associative and binding looser than unary minus, no `//`, error columns 0-based | restored tests plus hidden spec cases (`2^-1`, `-2^-2`, `-7 // 2`, error columns) |
+| **big-tomlbug** | bug hunt, ~900-line real codebase | `tomlite`, the standard library's `tomllib` vendored with its own test suite (toml-test data files); three planted bugs in two modules (fraction-of-second padding in datetimes, minutes of a negative UTC offset, line-ending backslash in multi-line strings); the report only says a service config loads wrong | the suite restored plus hidden variants of each bug |
+| **big-perf** | performance | `logstats`, a log summariser with six quadratic spots and `strptime` per line; 47 s on a 100k-line log, target under 1.5 s with an identical report | unit tests, hidden reports compared field by field on two logs, and a timing test (under 2 s, best of two) |
+| **big-tomldump** | feature, design | add `dumps`/`dump` to tomlite: every TOML type round-trips, readable `[table]` output, TypeError for what TOML can't hold, tests and README | hidden round-trip of every toml-test file plus targeted cases, and a 10-point rubric on the diff, blind judge |
+| **big-multi** | feature, three parts | a `check`/`json` command line, `get(doc, path)` with quoted keys and indexes, and `diff(old, new)` with a `MISSING` sentinel, paths shared between the two | hidden tests for each part, and a 10-point rubric on the diff, blind judge |
+| research-wal | research | should a desktop app switch its SQLite database to WAL: what is gained, where WAL hurts or fails; cite the docs; write `answer.md` | 10-point rubric, blind judge |
+| study-tcp | study set | 10 flashcards and a 5-question quiz from a page of lecture notes on TCP congestion control, as `study.md` | 10-point rubric (counts, accuracy against the notes, coverage of 5 topic groups, card and distractor quality), blind judge with the notes |
+
+Every prompt ends with a line telling the harness not to stop for questions,
+so none waits on a person. (The first cells said "Work on your own: …", which
+a team lead could read as "go solo"; from big-tomlbug's second round on it is
+"Don't stop to ask me questions: decide anything unclear yourself". The lead
+went solo under both.) A fix **passes** when the restored and hidden tests
+pass and no existing test line was removed; the diff size outside the tests is
+recorded beside a reference fix's size, and more than 3× is flagged. The
+**judge** is one Sonnet call per answer, with no tools, told the task, the
+rubric (and the notes, for the study set) and the answer, never the harness;
+each criterion scores 0 or 1.
+
+**Harnesses.**
+- **cli**: the Claude Code CLI on its own, `claude -p <task> --model sonnet
+  --setting-sources "" --strict-mcp-config --no-session-persistence
+  --dangerously-skip-permissions`, in the repo. No user settings, hooks or
+  CLAUDE.md (the same isolation MultiZone gives its own CLI runs); its own
+  default system prompt, tools and effort.
+- **mz**: MultiZone (feat/0.21) with a Claude Code zone (`cli://claude`,
+  Sonnet), set up as Code Companion (its prompt and 14 tool groups), in a
+  project on the repo with every approval category on, driven over the API.
+  The CLI underneath runs with MultiZone's system prompt and tools (over MCP)
+  instead of its own, and `--effort medium`.
+- **team**: MultiZone's Code Team (Code Team Lead with its six specialists,
+  installed from the library onto the same Claude Code provider) for the code
+  tasks, and team research (`POST /api/chats/:id/research`, `team: true`) for
+  the research task.
+- **teamforce**: the same Code Team with one more sentence, "Run this with
+  your team (split or compete, your call), not solo", because left to itself
+  the lead never convened anyone.
+- *Skipped:* **MultiZone with an API zone** (no API key on this machine);
+  **opencode, pi, Codex** (not installed; opencode would need its own
+  interactive sign-in, so it can't run on this machine's Claude login
+  unattended).
+
+**Measured.** Every Claude Code process is logged: the CLI harness writes its
+stream-json; for MultiZone a `claude` shim first on the app's PATH records each
+start and tees its stream-json, so the zone's runs, side calls (title on haiku)
+and every sub-agent are counted. Tokens and cost are each process's own
+`result` line (input, output, cache read, cache write; `total_cost_usd` is the
+CLI's list-price figure, which is also the best proxy for plan usage); steps
+are model calls; tool calls are distinct `tool_use` ids. Plan usage before and
+after each cell is the `/usage` session percentage, which moves in whole
+points, so it is only meaningful summed over many cells.
+
+**Results** (mean per cell; every cell is one fresh chat or CLI process;
+cost is the CLI's own list-price figure, summed over every process the
+harness started; rubric scores are out of 10).
+
+| Task | Harness | Runs | Pass | Rubric | Wall (s) | Cost (USD) | Tool calls |
+|---|---|---|---|---|---|---|---|
+| **big-multi** | cli | 2 | 2/2 | 9.0 | 108 | 0.305 | 7.0 |
+| | mz | 2 | 2/2 | 9.0 | 72 | 0.209 | 4.0 |
+| | team | 2 | 2/2 | 9.0 | 94 | 0.297 | 6.5 |
+| | teamforce | 2 | 2/2 | 9.0 | 81 | 0.505 | 22.5 |
+| **big-perf** | cli | 2 | 2/2 | – | 98 | 0.079 | 3.0 |
+| | mz | 2 | 2/2 | – | 96 | 0.109 | 6.0 |
+| | team | 2 | 2/2 | – | 207 | 0.177 | 10.5 |
+| | teamforce | 1 | 1/1 | – | 89 | 0.140 | 8.0 |
+| **big-tomlbug** | cli | 2 | 2/2 | – | 22 | 0.097 | 8.0 |
+| | mz | 2 | 2/2 | – | 20 | 0.101 | 5.5 |
+| | team | 2 | 2/2 | – | 25 | 0.133 | 7.5 |
+| **big-tomldump** | cli | 2 | 2/2 | 9.5 | 84 | 0.228 | 6.0 |
+| | mz | 2 | 2/2 | 9.0 | 66 | 0.194 | 5.0 |
+| | team | 2 | 2/2 | 9.0 | 68 | 0.215 | 5.5 |
+| | teamforce | 1 | 1/1 | 9.0 | 83 | 0.319 | 17.0 |
+| fix-inventory | cli / mz | 1 / 1 | all pass | – | 14 / 11 | 0.060 / 0.101 | 5 / 3 |
+| fix-semver | cli / mz / team | 1 / 1 / 1 | all pass | – | 15 / 12 / 13 | 0.062 / 0.063 / 0.132 | 5 / 3 / 3 |
+| fix-csvstats | cli / mz | 1 / 1 | all pass | – | 13 / 10 | 0.058 / 0.059 | 5 / 3 |
+| fix-calc | cli / mz / team | 2 / 2 / 1 | all pass | – | 18 / 20 / 14 | 0.071 / 0.080 / 0.101 | 4 / 3 / 3 |
+| refactor-shipping | cli / mz / team | 1 / 1 / 1 | all pass | – | 13 / 12 / 14 | 0.055 / 0.058 / 0.087 | 4 / 3 / 5 |
+| research-wal | cli / mz / team research | 3 / 3 / 1 | – | 8.7 / 9.7 / 8.0 | 47 / 19 / 50 | 0.093 / 0.090 / 0.197 | 5 / 2 / 20 |
+| study-tcp | cli / mz | 3 / 3 | – | 8.7 / 8.0 | 15 / 15 | 0.064 / 0.067 | 2 / 2 |
+
+62 cells, $8.75 at list price in all. fix-inventory's MultiZone cell was the
+first of the hour, so its whole prompt was a cache write (22.5k); later cells
+read most of it from cache, as the CLI's own prompt always does.
+
+**What the numbers say.**
+- *Quality is a tie.* Every coding cell passed its hidden tests in every
+  harness (once one ambiguous hidden check, `get(doc, "")` raising, was
+  dropped from big-multi and all twelve runs regraded). Rubric scores on the
+  two design tasks sit at 9–10 for everyone; the point most often lost was
+  code quality (duplicated checks), by all harnesses alike. Sonnet on these
+  tasks is past the point where the harness decides pass or fail, so the
+  differences are cost, time and steps.
+- *MultiZone with a Claude Code zone is as good as the CLI and usually
+  cheaper and quicker on the larger work:* big-multi 31% cheaper and 33%
+  faster, big-tomldump 15% cheaper and 21% faster, big-tomlbug level. It
+  takes fewer tool calls throughout (it reads several files in one call).
+  The exception was big-perf, which is what the tuning below fixed.
+- *Research:* MultiZone scored higher (9.7 vs 8.7) in under half the time:
+  it fetched sqlite.org's WAL page directly, where the CLI (in its first run)
+  spawned a search agent and fetched four pages. Team research (split into three parts, 11
+  fetches) cost twice as much and scored 8, partly because it answers in the
+  chat rather than writing `answer.md` as asked.
+- *Study set:* the CLI was slightly ahead (8.7 vs 8.0); the misses are card
+  atomicity and distractor quality on both sides, and Code Companion is not
+  the study zone, so this is not tuned here.
+- *The Code Team never convened a team on its own*, on any of the seven
+  code tasks it ran, including the three-part feature: the lead sized each
+  one as solo work and did it itself. That is defensible for work Sonnet finishes in
+  1–2 minutes, but it means the team harness is a single agent with a larger
+  prompt and tool list (21–31k tokens of cache write against 11–17k): the
+  same result for 1.1–2× the cost.
+- *Made to use the team* (teamforce), it spawned 1–3 sub-agents and passed
+  everything with the same scores, at 1.6–2.9× the single zone's cost and no
+  faster. On tasks this size the panel buys nothing; whether it beats a single
+  model needs tasks a single model fails, which none of these are. That is
+  the next step for the SWE-bench question: harder tasks (real repository
+  issues with hidden tests) where pass rates are below 100%.
+
+### Tuning round: the bash tool's timeout
+
+The one place MultiZone lost on the larger tasks was big-perf: 38% dearer
+than the CLI with twice the tool calls, and the team took 207 s. The
+transcripts showed why: the benchmark script runs 47 s, MultiZone's `bash`
+stopped commands at 30 s, and a timeout threw away everything the command had
+printed. Every MultiZone and team run hit it, re-ran the command, and then
+worked around it (backgrounding the benchmark and polling with `sleep`, or
+`git stash` to time the old code). Claude Code's own Bash waits 120 s.
+
+Change (f03430d): `bash` now waits 120 s unless the zone's
+`shell_exec.timeout_secs` says otherwise, takes a `timeout` argument up to
+600 s, and on a timeout returns what the command printed so far with a hint to
+pass `timeout`. Re-run of big-perf on the new build:
+
+| Harness | Runs | Timeouts | Pass | Wall (s) | Cost (USD) | Tool calls |
+|---|---|---|---|---|---|---|
+| mz before | 2 | 2 of 2 runs | 2/2 | 96 | 0.109 | 6.0 |
+| mz after | 3 | none | 3/3 | 108 | 0.111 (0.089 warm) | 3.7 (2.5 warm) |
+| team before | 2 | 2 of 2 | 2/2 | 207 | 0.177 | 10.5 |
+| team after | 3 | none | 3/3 | 73 | 0.127 (0.107 warm) | 2.3 |
+
+"Warm" leaves out the first run after the rebuild, which paid a full cache
+write (25–31k) because the tool's description changed. Kept: no timeouts,
+the team's wall time down by two thirds, tool calls down by half or more, and
+the warm cost now close to the CLI's $0.079. The single zone's wall
+time did not fall, because the model now simply waits for the 47-second
+script, twice (before and after), as the CLI does.
+
+**Not tuned this round, for the next one:** the team lead's solo overhead
+(a lighter prompt and tool list until the lead decides to convene anyone
+would remove most of the 1.1–2× premium); team research writing to the file
+the user named; and harder tasks, so quality can differ at all.
