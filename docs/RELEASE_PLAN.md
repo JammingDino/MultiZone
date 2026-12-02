@@ -617,6 +617,17 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [ ] **Zone snapshots** (~4–6 h). A chat keeps the zone setup it started with (prompt, tools, model), so editing a zone later doesn't silently change old chats. Needs a call on how this fits zones as roles that follow the chat's model (0.20).
 - [ ] **Deep research across sub-agents** (design, then ~1–2 days). Deep research exists as one agent with a budget; this splits a question across sub-agents that each research a part and a leader that reconciles and cites.
 
+### 0.24.x — From the user's notes of 2 Dec (designs out for review)
+
+*Each starts as a design doc the user answers with a quick yes; then it is built. Designs: `scratchpad/design-*.md`, summarised on the review page.*
+
+- [ ] **A zone that doesn't start agents unless asked** — a toggle per zone (and an app-wide default for smaller plans) that removes the sub-agent tools and their prompt text, so the system prompt is shorter; the tools come back for a turn the user asks for agents in.
+- [ ] **File claims the harness keeps for itself** — replace the marking system sub-agents use to avoid overwriting each other with something automatic and light (stale edits refused and re-anchored by the harness), and delete the instructions models need today. Designed with the edit engine (0.23.3).
+- [ ] **Deep research you can find** — an obvious way to start it and a clear look while it runs; then the sub-agent version (0.23.3).
+- [ ] **A reviewer, off by default** — an optional per-project toggle: a background agent checks finished answers or file changes and speaks up only when it finds something.
+- [ ] **A cost and usage dashboard** — spend and tokens per provider and zone, and for Claude Code and Codex how often the 5-hour and weekly limits are used, with a prompt to set up scheduled runs for windows that go unused.
+- [ ] *Deferred (decided 2 Dec):* a sandbox for agent shell and code runs.
+
 ## 1.0.0 — Hardening & Public Release
 
 *How each open item below can actually be closed — including the three that a manual pass cannot honestly close at all — is worked through in [TEST_STRATEGY.md](TEST_STRATEGY.md). Summary: build the mock streaming provider first (it turns "no dropped tokens" from an unfalsifiable claim into a diff, and needs no provider, key or network), run `npm run build` and `cargo test --lib` on every change (37 files of Rust tests exist and nothing ran them; this is now a pair of git hooks rather than a CI job), and test the updater against a local two-build loop rather than the release pipeline, where a build is a publish.*
