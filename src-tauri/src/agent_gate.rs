@@ -189,6 +189,10 @@ const REQUEST_PHRASES: &[&str] = &[
 const NEGATIONS: &[&str] =
     &["not", "no", "never", "without", "don't", "dont", "doesn't", "didn't", "won't", "shouldn't", "avoid", "skip"];
 
+/// Words between a negation and a phrase that turn it back into an ask:
+/// "don't forget to use your team", "never be afraid to spawn agents".
+const UNNEGATE: &[&str] = &["forget", "hesitate", "afraid", "shy", "fail"];
+
 /// Does this message read as asking for agents? Each clause is read on its own,
 /// so "No rush, use your team" asks and "don't use your team" doesn't.
 pub fn reads_as_request(text: &str) -> bool {
@@ -196,7 +200,10 @@ pub fn reads_as_request(text: &str) -> bool {
         let hay = normalise(clause);
         REQUEST_PHRASES.iter().any(|p| {
             hay.match_indices(&format!(" {p} "))
-                .any(|(i, _)| !hay[..i].split_whitespace().rev().take(3).any(|w| NEGATIONS.contains(&w)))
+                .any(|(i, _)| {
+                    let mut before = hay[..i].split_whitespace().rev().take(3).take_while(|w| !UNNEGATE.contains(w));
+                    !before.any(|w| NEGATIONS.contains(&w))
+                })
         })
     })
 }
@@ -426,6 +433,9 @@ mod tests {
             "Use your team for this",
             "No rush, use your team for this",
             "I don't mind how, just use your team",
+            "Don't forget to use your team",
+            "don't hesitate to spawn agents",
+            "never be afraid to use sub-agents",
         ] {
             assert!(reads_as_request(hit), "should ask: {hit}");
         }
