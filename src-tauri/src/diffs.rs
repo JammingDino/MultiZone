@@ -57,6 +57,10 @@ pub struct Hunk {
     pub added: usize,
     pub removed: usize,
     pub lines: Vec<DiffLine>,
+    /// The file this hunk belongs to, when one diff shows a change to several
+    /// (a multi-file `edit`, 0.23.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// A pending change to one path, as the approval prompt shows it.
@@ -179,6 +183,7 @@ pub fn diff_hunks(before: &str, after: &str) -> Vec<Hunk> {
             added,
             removed,
             lines,
+            file: None,
         });
     }
     hunks

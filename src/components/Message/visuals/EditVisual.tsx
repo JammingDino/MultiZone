@@ -31,19 +31,26 @@ export function EditVisual({
   // An edit answers with the diff that landed (0.22.1), with the file's real
   // line numbers — drawn as is. Older results, and a refused call, fall back to
   // the call's own blocks: `edits[]` is several, each drawn as its own diff.
+  // A multi-file edit (0.23.3) answers with one diff per file.
+  const files: Record<string, unknown>[] = Array.isArray(result?.files) ? (result!.files as any[]) : [];
+  const landedFiles = files
+    .map((f) => (typeof f.diff === "string" ? parseUnified(String(f.path ?? ""), f.diff) : null))
+    .filter((d): d is FileDiff => !!d);
   const landed = name !== "write" && path && typeof result?.diff === "string" && result.diff
     ? parseUnified(path, result.diff)
     : null;
   const edits: Record<string, unknown>[] | null =
     Array.isArray(args?.edits) && args.edits.length > 0 ? args.edits : null;
-  const diffs: FileDiff[] = !path
+  const diffs: FileDiff[] = landedFiles.length
+    ? landedFiles
+    : !path
     ? []
     : landed
       ? [landed]
       : name === "write"
         ? [creationDiff(path, String(args?.content ?? ""))].filter((d): d is FileDiff => !!d)
         : (edits ?? [args ?? {}])
-            .map((e) => editDiff(path, blockText(e, "old"), blockText(e, "new")))
+            .map((e) => editDiff(typeof e.path === "string" && e.path ? e.path : path, blockText(e, "old"), blockText(e, "new")))
             .filter((d): d is FileDiff => !!d);
   const diff = diffs[0] ?? null;
 
@@ -52,8 +59,15 @@ export function EditVisual({
   // owes the reader something better than an empty pane.
   if (!diff) return <Shaped value={result ?? args} />;
 
-  const note =
-    result && result.matched === "whitespace-tolerant"
+  // Applied on top of someone else's change to the same file.
+  const rebasedOver = [result, ...files]
+    .filter((r) => r?.rebased === true)
+    .map((r) => (typeof r?.changed_by === "string" ? r.changed_by : ""));
+  const note = rebasedOver.length
+    ? rebasedOver[0] && !rebasedOver[0].startsWith("someone")
+      ? `Applied on top of ${rebasedOver[0]}'s change`
+      : "Applied on top of a change made since the file was read"
+    : result && result.matched === "whitespace-tolerant"
       ? "Anchor matched ignoring indentation and trailing whitespace"
       : typeof result?.replacements === "number" && (result.replacements as number) > 1
         ? `Applied to ${result.replacements} occurrences`

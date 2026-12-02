@@ -6,7 +6,7 @@ import { FileVisual } from "./FileVisual";
 import { TreeVisual } from "./TreeVisual";
 import { MatchVisual } from "./MatchVisual";
 import { AgentVisual } from "./AgentVisual";
-import { BoardVisual, ClaimRefusal } from "./BoardVisual";
+import { BoardVisual, ConflictRefusal } from "./BoardVisual";
 import { WebVisual } from "./WebVisual";
 import { HttpVisual } from "./HttpVisual";
 import { MemoryVisual, SkillVisual, ChangeVisual } from "./StateVisual";
@@ -41,17 +41,9 @@ export function ToolVisual({
   if (isError) {
     // Most errors are their own visual already: the Output tab holds the
     // unedited text and a card repeating it adds nothing. The exception is a
-    // failure the backend gave *structure* to — a write refused because another
-    // agent holds the file is the moment the teamwork layer exists for, and it
-    // was reaching the reader as a red string.
-    if (record?.error_kind === "claimed") {
-      return (
-        <ClaimRefusal
-          message={String(record.error ?? "")}
-          next={typeof record.next === "string" ? record.next : undefined}
-        />
-      );
-    }
+    // failure the backend gave *structure* to — an edit refused because
+    // someone else changed the same lines comes with their change as a diff.
+    if (record?.error_kind === "conflict") return <ConflictRefusal record={record} />;
     return null;
   }
 
@@ -99,7 +91,7 @@ export function ToolVisual({
 /** Whether a tool's result gets a visual at all, without rendering one. */
 export function hasToolVisual(name: string, parsed: any, isError: boolean): boolean {
   if (parsed === null || parsed === undefined) return false;
-  if (isError) return asRecord(parsed)?.error_kind === "claimed";
+  if (isError) return asRecord(parsed)?.error_kind === "conflict";
   return familyOf(name) !== "existing";
 }
 

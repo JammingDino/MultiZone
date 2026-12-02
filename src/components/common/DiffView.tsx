@@ -95,6 +95,11 @@ function HunkView({
             {taken && <Check size={10} />}
           </button>
         )}
+        {hunk.file && (
+          <span className="truncate font-mono text-[var(--color-text)]" title={hunk.file}>
+            {hunk.file.split(/[\\/]/).pop()}
+          </span>
+        )}
         <span className="font-mono text-[var(--color-text-muted)]">
           @@ −{hunk.oldStart + 1},{hunk.oldLen} +{hunk.newStart + 1},{hunk.newLen} @@
         </span>

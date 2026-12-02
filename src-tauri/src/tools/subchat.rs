@@ -397,7 +397,6 @@ pub async fn spawn(
     }
 
     run_turn_boxed(ctx, sink, &subchat_id, parts).await?;
-    crate::tools::teamwork::release_all_for_chat(&ctx.db, &subchat_id).await;
 
     let response = last_response(&ctx.db, &subchat_id).await?;
     let out = json!({
@@ -406,7 +405,18 @@ pub async fn spawn(
         "zone": { "id": target_zone_id, "name": target_zone_name },
         "response": response,
     });
-    Ok(with_outcome(&ctx.db, &subchat_id, out).await.to_string())
+    let mut out = with_outcome(&ctx.db, &subchat_id, out).await;
+    with_conflicts(&ctx.db, parent_chat_id, &mut out).await;
+    Ok(out.to_string())
+}
+
+/// Edit conflicts between the team's agents since the lead last heard, so it
+/// can re-slice the work without reading the board.
+async fn with_conflicts(db: &SqlitePool, leader: &str, out: &mut Value) {
+    let conflicts = crate::tools::teamwork::new_conflicts(db, leader).await;
+    if !conflicts.is_empty() {
+        out["conflicts"] = json!(conflicts);
+    }
 }
 
 /// `send_subchat_message` — send a follow-up to an existing subchat and return
@@ -453,7 +463,6 @@ pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     }
 
     run_turn_boxed(ctx, sink, &subchat_id, parts).await?;
-    crate::tools::teamwork::release_all_for_chat(&ctx.db, &subchat_id).await;
 
     let response = last_response(&ctx.db, &subchat_id).await?;
     let out = json!({ "status": "ok", "subchat_id": subchat_id, "response": response });
@@ -585,6 +594,7 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
     }
 
     let mut out = json!({ "status": "ok", "collected": results });
+    with_conflicts(db, chat_id, &mut out).await;
     if still_running > 0 {
         out["still_running"] = json!(still_running);
         out["note"] = json!(
@@ -689,12 +699,7 @@ fn start_background(
     let sink = sink.clone();
     let chat_id = subchat_id.to_string();
     tokio::spawn(async move {
-        let db = ctx.db.clone();
         let result = run_turn_owned(ctx, sink.clone(), chat_id.clone(), parts).await;
-        // Its edits are written by now, so its file claims have done their job.
-        // A claim outliving the turn that took it is how a finished sub-agent
-        // blocks everyone else from touching the file it was working on.
-        crate::tools::teamwork::release_all_for_chat(&db, &chat_id).await;
         let state = match result {
             Ok(()) => RunState::Done,
             Err(e) => {

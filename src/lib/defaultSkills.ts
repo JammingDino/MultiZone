@@ -54,7 +54,7 @@ A zone flagged **Response Leader** doesn't answer from its own knowledge. It spa
 - Sub-agents get real tools and inherit the parent chat's project directory.
 - \`background: true\` on a spawn returns immediately, so a leader can put several specialists to work at once and collect the replies later.
 - **Only the leader can talk to the user.** A sub-agent's request for input is suppressed — which is why an unattended multi-agent run needs *Tool auto-approval: Everything*, or it will silently stall on an approval prompt nobody can see.
-- The **teamwork** tool lets several agents edit one working tree at once: each claims the files it is about to change, and a write to a file another agent holds is refused rather than clobbering it. There is a shared note board for decisions, because agents can't read each other's transcripts.
+- The **teamwork** tool lets several agents edit one working tree at once: the app keeps agents from overwriting each other: an edit to a file someone changed is applied on top when it does not touch the same lines, and refused with their change when it does. There is a shared note board for decisions, because agents can't read each other's transcripts.
 - **Teams** in the library install a leader plus its specialists in one action.
 - The whole call tree is inspectable inline in the chat, and chat exports fold the sub-agent conversations in.
 
