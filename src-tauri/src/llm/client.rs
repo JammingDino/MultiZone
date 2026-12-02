@@ -192,8 +192,14 @@ impl<'a> LlmClient<'a> {
     /// every OpenAI-compatible server takes (0.22, `fallback`). A CLI provider
     /// is a local program, so it always is.
     pub async fn probe(&self, timeout: Duration) -> Result<(), String> {
-        if self.cli().is_some() {
-            return Ok(());
+        // A CLI has no model list to ask; it is down while its plan's limit
+        // holds (0.23.0), and the reset is the earliest it can be back.
+        if let Some(cli) = self.cli() {
+            let info = crate::llm::cli::plan_usage_of(cli);
+            return match crate::limit_resume::limited_until(info.as_ref(), crate::commands::now_ts()) {
+                Some(ms) => Err(format!("usage limit until {}", chrono::DateTime::from_timestamp_millis(ms).map(|t| t.to_rfc3339()).unwrap_or_default())),
+                None => Ok(()),
+            };
         }
         let req = self.auth(self.http.get(self.url("/models")).timeout(timeout));
         match req.send().await {
