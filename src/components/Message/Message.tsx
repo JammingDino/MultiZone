@@ -41,12 +41,9 @@ import { CHROME_QUIET } from "@/lib/chrome";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { useSkillCommands } from "@/components/Chat/PromptHighlight";
 import { SkillRuns, useSkillRuns } from "@/components/Chat/SkillRuns";
-import { segments } from "@/lib/promptTokens";
+import { segments, sentPaths } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
 import { redoneKeys } from "@/lib/stepSummary";
-
-/** Path-shaped words in a sent prompt: `C:\…` or `\\server\…`, up to the next space. */
-const PATH_WORD = /(?:[A-Za-z]:[\\/]|\\\\)[^\s"']+/g;
 
 /** A long path's last two folders, for a bubble where the whole path would wrap it. */
 function pathTail(p: string): string {
@@ -65,7 +62,7 @@ function SentPrompt({ text, ran, editorial }: { text: string; ran: string[]; edi
   const known = ran.length ? new Set([...names, ...ran.map((n) => n.toLowerCase())]) : names;
   return (
     <>
-      {segments(text, known, text.match(PATH_WORD) ?? []).map((s, i) =>
+      {segments(text, known, sentPaths(text)).map((s, i) =>
         s.kind === "command" ? (
           editorial ? (
             <kbd key={i} className="mz-kbd"><span className="sl">/</span>{s.text.slice(1)}</kbd>

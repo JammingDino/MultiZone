@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slashAt, segments, commandState, commandsIn, replaceRange, withoutCommand, commandName, holdsCommandOrPath } from "../src/lib/promptTokens.ts";
+import { slashAt, segments, commandState, commandsIn, replaceRange, withoutCommand, commandName, holdsCommandOrPath, sentPaths } from "../src/lib/promptTokens.ts";
 
 const known = new Set(["review", "commit", "impeccable"]);
 
@@ -92,4 +92,9 @@ test("spell-check goes off for a /word or a path, and stays on for prose", () =>
   for (const t of ["", "plain prose here", "and/or either", "1/2 a cup", "http: no", "end."]) {
     assert.equal(holdsCommandOrPath(t), false, t);
   }
+});
+
+test("a sent prompt's path words are drive or UNC paths, never the inside of a URL (audit 0.23.2)", () => {
+  assert.deepEqual(sentPaths('read C:\\dev\\app and \\\\nas\\share\\x, not http://127.0.0.1:8804/page/a or https://x.org/b'), ["C:\\dev\\app", "\\\\nas\\share\\x,"]);
+  assert.deepEqual(sentPaths("D:/repo"), ["D:/repo"]);
 });

@@ -17,6 +17,7 @@ import { reportError } from "@/lib/reportError";
 import { CheckLine, NumberField, PickList } from "../controls";
 import { IDLE_CHOICES, idleMinutes, useChatLocks } from "@/lib/chatLock";
 import { PRIMARY_ACTION } from "@/lib/chrome";
+import { isRemote } from "@/lib/remote/transport";
 
 export function DataTab() {
   const [stats, setStats] = useState<DbStats | null>(null);
@@ -686,14 +687,14 @@ function ChatLocksSection() {
         <span>
           Lock again after
           <span className="block text-[var(--color-text-muted)]">
-            Without keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.
+            Idle: no keyboard, mouse or touch on the screen that opened it. Also when the window goes to the tray, or a phone's screen goes off.
           </span>
         </span>
         <select
           value={idle}
           onChange={(e) => void setAppSettings({ chatLockIdleMinutes: Number(e.target.value) })}
           aria-label="Lock again after"
-          className="input shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
+          className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
         >
           {IDLE_CHOICES.includes(idle as (typeof IDLE_CHOICES)[number]) ? null : <option value={idle}>{idle} minutes</option>}
           {IDLE_CHOICES.map((m) => (
@@ -701,6 +702,13 @@ function ChatLocksSection() {
           ))}
         </select>
       </label>
+      {isRemote() ? (
+        // set_app_lock_password is window-only: say so here, not after the user has typed one.
+        <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
+          {appPasswordSet ? "An app password is set." : "No app password yet."} Passwords are set and changed only in
+          the app window on this computer (open it from the tray icon), so nothing reaching the app over the network can set one.
+        </p>
+      ) : (
       <div className="flex max-w-sm flex-col gap-2">
         {appPasswordSet && (
           <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} placeholder="Current app password" aria-label="Current app password" className={field} />
@@ -719,6 +727,7 @@ function ChatLocksSection() {
         </div>
         {note && <div className={`text-xs ${note.ok ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger)]"}`}>{note.text}</div>}
       </div>
+      )}
     </section>
   );
 }

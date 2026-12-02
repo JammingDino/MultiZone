@@ -13,7 +13,11 @@ const MARK = "M22 78 L22 30 L50 58 L78 30 L78 78";
  * development, and a splash that replayed on the second mount would be a
  * flicker — the exact thing it exists to remove.
  */
-let shown = false;
+// sessionStorage, not just the module: a reload re-runs the module, and the
+// splash would replay mid-session. A new launch is a new session, so it still shows.
+const SHOWN_KEY = "mz.splashShown";
+let shown = (() => { try { return sessionStorage.getItem(SHOWN_KEY) === "1"; } catch { return false; } })();
+const markShown = () => { shown = true; try { sessionStorage.setItem(SHOWN_KEY, "1"); } catch { /* private mode: once per load */ } };
 
 /**
  * The launch cover (0.12.3).
@@ -43,7 +47,7 @@ export function BootSplash() {
   useEffect(() => {
     if (shown) return;
     const toFade = window.setTimeout(() => setState("out"), HOLD_MS);
-    const toGone = window.setTimeout(() => { shown = true; setState("gone"); }, HOLD_MS + FADE_MS);
+    const toGone = window.setTimeout(() => { markShown(); setState("gone"); }, HOLD_MS + FADE_MS);
     return () => {
       window.clearTimeout(toFade);
       window.clearTimeout(toGone);
@@ -54,7 +58,7 @@ export function BootSplash() {
   // are here and the cover is in their way.
   useEffect(() => {
     if (state === "gone") return;
-    const skip = () => { shown = true; setState("gone"); };
+    const skip = () => { markShown(); setState("gone"); };
     window.addEventListener("pointerdown", skip);
     window.addEventListener("keydown", skip);
     return () => {

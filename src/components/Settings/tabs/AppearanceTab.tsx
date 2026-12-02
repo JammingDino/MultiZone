@@ -363,7 +363,8 @@ export function AppearanceTab() {
         <PaletteSection />
 
         <section>
-          <h3 className="mb-2 text-sm font-medium">Typography</h3>
+          <h3 className="mb-1 text-sm font-medium">Typography</h3>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">The font, and the size of message and interface text.</p>
           <div className="grid grid-cols-2 narrow:grid-cols-1 gap-4">
             <div>
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Font</div>
