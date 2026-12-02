@@ -2478,7 +2478,7 @@ export interface PathContext {
 
 // ── Thinking (0.17.9) ───────────────────────────────────────────────────────
 
-export type ThinkingEffort = "low" | "medium" | "high";
+export type ThinkingEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * How one model is asked to think, from `thinking_profile`. `control` says
@@ -2489,7 +2489,7 @@ export type ThinkingEffort = "low" | "medium" | "high";
 /** How a model is asked to think — see `llm::thinking::Control`. */
 export type ThinkingControl =
   | "effort" | "reasoning_object" | "thinking_object" | "enable_thinking"
-  | "toggle" | "inline" | "always" | "none";
+  | "toggle" | "inline" | "always" | "none" | "budget";
 
 export interface ThinkingProfile {
   family: string;
