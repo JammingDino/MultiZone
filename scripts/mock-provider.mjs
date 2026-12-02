@@ -11,6 +11,8 @@
 //   MOCK_DUMP=requests.jsonl appends every request body, one per line
 //   MOCK_EMBED_DIMS=128 embeds with 128 dimensions instead of 256
 //   MOCK_EMBED_DELAY=5000 holds each embeddings reply that long
+//   MOCK_REASONING=1 lists the model with OpenRouter's supported_parameters
+//                  ("reasoning"), plus a "mock-plain" model without it
 //
 // Per-request overrides ride in the prompt, so scenarios can be driven from the
 // app's own composer without restarting the server:
@@ -301,10 +303,13 @@ export function createMockProvider() {
     const url = new URL(req.url ?? "/", "http://localhost");
 
     if (url.pathname.endsWith("/models")) {
-      return json(res, 200, {
-        object: "list",
-        data: [{ id: MODEL_ID, object: "model", owned_by: "mock" }],
-      });
+      const data = process.env.MOCK_REASONING
+        ? [
+            { id: MODEL_ID, object: "model", owned_by: "mock", supported_parameters: ["tools", "reasoning"] },
+            { id: "mock-plain", object: "model", owned_by: "mock", supported_parameters: ["tools"] },
+          ]
+        : [{ id: MODEL_ID, object: "model", owned_by: "mock" }];
+      return json(res, 200, { object: "list", data });
     }
 
     // A stand-in web for the research run (MULTIZONE_SEARCH_STUB=<this>/search):

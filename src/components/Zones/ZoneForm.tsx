@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   RefreshCw, Trash2, X, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Crown,
-  Sliders, MessageSquareText, Wrench, Gauge, Cog, Brain,
+  Sliders, MessageSquareText, Wrench, Cog, Brain, Compass,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
@@ -10,7 +10,8 @@ import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { MediaOverrideSelect, VisionOverrideSelect } from "@/components/common/VisionOverrideSelect";
 import { IconPicker } from "@/components/common/IconPicker";
 import { ColorPicker } from "@/components/common/ColorPicker";
-import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage, Zone, ThinkingEffort, ThinkingControl, ThinkingProfile } from "@/lib/types";
+import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage, Zone, ThinkingEffort, ThinkingProfile } from "@/lib/types";
+import { LEVEL_LABELS, applyPick, pickerOptions, pickerValue } from "@/lib/thinkingPicker";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { resolveZoneRun } from "@/lib/baseZone";
@@ -336,16 +337,21 @@ When debugging: reproduce first, hypothesise second, fix third. Always explain *
 
 
 /**
- * The five anchors of the editor. The form is one continuous scroll — this list
+ * The anchors of the editor. The form is one continuous scroll — this list
  * drives both the section headings and the nav rail beside them, so adding a
  * section here is all it takes for it to appear in the rail.
+ *
+ * Sampling (temperature, max tokens, top-p), thinking-in-history and the
+ * code-exec headless switch left the editor in 0.24: they are the provider's
+ * business or have one right answer. Zones keep their values, the request
+ * still sends them, and `POST /api/zones` still sets them.
  */
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "basics",   label: "Basics",   icon: Sliders },
-  { id: "prompt",   label: "Prompt",   icon: MessageSquareText },
-  { id: "tools",    label: "Tools",    icon: Wrench },
-  { id: "sampling", label: "Sampling", icon: Gauge },
-  { id: "advanced", label: "Advanced", icon: Cog },
+  { id: "basics",    label: "Basics",    icon: Sliders },
+  { id: "behaviour", label: "Behaviour", icon: Compass },
+  { id: "prompt",    label: "Prompt",    icon: MessageSquareText },
+  { id: "tools",     label: "Tools",     icon: Wrench },
+  { id: "advanced",  label: "Advanced",  icon: Cog },
 ];
 
 const NAV_OPEN_KEY = "mz.zoneForm.navOpen";
@@ -398,7 +404,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   // What this zone will run on — the chat's model when no provider is picked.
   const run = resolveZoneRun({ id: zone?.id ?? "", providerId, model }, providers, zones, baseZoneId);
   const effModel = run.model;
-  const [ceHeadless, setCeHeadless] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("");
   // Thinking is on by default for new zones (0.9.4) — most current models
   // benefit, and the ones that don't simply ignore the request.
@@ -408,21 +413,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   // which owns the model→knob table, so the editor can never disagree with
   // the request builder about it (0.17.9).
   const [thinkingProfile, setThinkingProfile] = useState<ThinkingProfile | null>(null);
-  const thinkingOverrides = useApp((s) => s.appSettings.thinkingOverrides);
-  const setAppSettings = useApp((s) => s.setAppSettings);
-  const thinkingOverride = thinkingOverrides[effModel] ?? "";
-  const [showThinkingParam, setShowThinkingParam] = useState(false);
-  function setThinkingOverride(next: string) {
-    const m = effModel;
-    if (!m) return;
-    const map = { ...thinkingOverrides };
-    if (next) map[m] = next as ThinkingControl;
-    else {
-      delete map[m];
-      setShowThinkingParam(false);
-    }
-    void setAppSettings({ thinkingOverrides: map });
-  }
+  // A per-model shape override (0.18.1) is still honoured and settable in
+  // app settings (`thinkingOverrides`); the editor no longer offers it.
+  const thinkingOverride = useApp((s) => s.appSettings.thinkingOverrides[effModel] ?? "");
   useEffect(() => {
     const m = effModel;
     if (!m) {
@@ -437,6 +430,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     }, 250);
     return () => { live = false; clearTimeout(timer); };
   }, [run.provider?.id, effModel, thinkingOverride]);
+  const reasoningOptions = thinkingProfile ? pickerOptions(thinkingProfile) : null;
   const [includeThinkingInContext, setIncludeThinkingInContext] = useState(false);
   const [isLeader, setIsLeader] = useState(false);
   const [fallbackZoneId, setFallbackZoneId] = useState<string | null>(null);
@@ -519,8 +513,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
       setToolConfig(tc);
       try {
         const parsed = JSON.parse(tc);
-        const ce = parsed?.code_exec ?? {};
-        setCeHeadless(ce.headless ?? false);
         setTtsVoice(typeof parsed?.tts_voice === "string" ? parsed.tts_voice : "");
         setDescOverrides(
           parsed?.tool_descriptions && typeof parsed.tool_descriptions === "object"
@@ -547,10 +539,10 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
       setTopP("");
       setTools([]);
       setToolConfig("{}");
-      setCeHeadless(false);
       setTtsVoice("");
       setDescOverrides({});
       setThinkingEnabled(true);
+      setThinkingEffort("medium");
       setIncludeThinkingInContext(false);
       setIsLeader(false);
       setFallbackZoneId(null);
@@ -576,20 +568,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   }, [refreshMcpServers]);
 
   const activeColor = accentColor ?? "var(--color-accent)";
-
-  function buildToolConfig(base: string, headless: boolean): string {
-    let obj: Record<string, unknown> = {};
-    try { obj = JSON.parse(base); } catch { /* keep empty */ }
-    delete obj.web_search;
-    const ce = typeof obj.code_exec === "object" && obj.code_exec !== null ? { ...obj.code_exec as object } : {};
-    obj.code_exec = { ...ce, headless };
-    return JSON.stringify(obj, null, 2);
-  }
-
-  function onCeHeadlessChange(v: boolean) {
-    setCeHeadless(v);
-    setToolConfig((tc) => buildToolConfig(tc, v));
-  }
 
   /** Everything the editor holds, in the shape `upsert_zone` takes. */
   function buildPayload() {
@@ -828,85 +806,66 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           <Field label="Video input">
             <MediaOverrideSelect model={effModel} kind="video" />
           </Field>
-          <div className="mb-3">
-            <div className="mb-1 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
-              <Brain size={12} /> Reasoning
-            </div>
-            {/* The switch and, where the model has one, its level. Which knob
-                that is — reasoning_effort, a chat-template toggle, nothing —
-                comes from the backend's per-model profile, and the note says
-                what this model will actually do with the setting. */}
-            <div className="flex h-[34px] items-center gap-1.5">
-              <label
-                className={`flex h-full flex-1 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 text-xs ${
-                  thinkingProfile?.control === "none" ? "opacity-60" : "cursor-pointer hover:border-[var(--color-accent)]"
-                }`}
-                title="Asks the model to reason before answering and renders its thinking as a step. How it is asked depends on the model — see the note below."
-              >
-                <input
-                  type="checkbox"
-                  checked={thinkingEnabled}
-                  onChange={(e) => setThinkingEnabled(e.target.checked)}
-                  className="shrink-0"
-                />
-                Enable thinking
+          {/* One picker with what this model supports, read from the provider
+              where it says (0.24). Hidden for a model with no reasoning mode. */}
+          {reasoningOptions && (
+            <div className="mb-3">
+              <label htmlFor="zone-reasoning" className="mb-1 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+                <Brain size={12} /> Reasoning
               </label>
-              {(thinkingProfile === null || thinkingProfile.control === "effort" || thinkingProfile.control === "reasoning_object") && (
-                <select
-                  value={thinkingEffort}
-                  onChange={(e) => setThinkingEffort(e.target.value as ThinkingEffort)}
-                  disabled={!thinkingEnabled}
-                  title="How hard to think. Snapped to the nearest level the model offers."
-                  className="h-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 text-xs text-[var(--color-text)] disabled:opacity-50"
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
+              <select
+                id="zone-reasoning"
+                value={pickerValue(thinkingEnabled, thinkingEffort, reasoningOptions)}
+                onChange={(e) => {
+                  const next = applyPick(e.target.value, thinkingEffort);
+                  setThinkingEnabled(next.enabled);
+                  setThinkingEffort(next.effort);
+                }}
+                className="input"
+              >
+                {reasoningOptions.map((o) => (
+                  <option key={o} value={o}>{LEVEL_LABELS[o] ?? o}</option>
+                ))}
+              </select>
+              {thinkingProfile && (
+                <div className="mt-1 truncate text-[10px] leading-snug text-[var(--color-text-muted)]" title={thinkingProfile.note}>
+                  {thinkingProfile.family}: {thinkingProfile.note}
+                </div>
               )}
             </div>
-            {/* The backup for a gateway neither the name nor the catalogue
-                gets right (0.18.1): say which parameter it reads. Stored per
-                model, like image input, so every zone on it agrees. Hidden
-                while automatic — a guess that works needs no thought — and
-                one click away from the note when it does not. */}
-            {(thinkingOverride || showThinkingParam) && (
-            <select
-              value={thinkingOverride}
-              onChange={(e) => setThinkingOverride(e.target.value)}
-              disabled={!effModel}
-              title="Which request parameter turns thinking on for this model. Auto guesses from the name and the models.dev catalogue, and tries the other shapes if the provider refuses one."
-              className="mt-1.5 h-[30px] w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 text-xs text-[var(--color-text)] disabled:opacity-50"
-            >
-              <option value="">Parameter: auto{thinkingProfile && !thinkingOverride ? ` (${thinkingProfile.family})` : ""}</option>
-              <option value="effort">reasoning_effort</option>
-              <option value="reasoning_object">reasoning: {"{ effort }"} — OpenRouter style</option>
-              <option value="thinking_object">thinking: {"{ type }"} — GLM, DeepSeek, Kimi</option>
-              <option value="enable_thinking">enable_thinking — Qwen on DashScope</option>
-              <option value="toggle">chat_template_kwargs — local servers</option>
-              <option value="inline">Inline &lt;think&gt; tags only</option>
-              <option value="always">Always reasons — send nothing</option>
-              <option value="none">No reasoning mode</option>
-            </select>
-            )}
-            {thinkingProfile && (
-              <div className="mt-1 text-[10px] leading-snug text-[var(--color-text-muted)]">
-                <span className="font-medium">{thinkingProfile.family}:</span> {thinkingProfile.note}
-                {!thinkingOverride && !showThinkingParam && effModel && (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      onClick={() => setShowThinkingParam(true)}
-                      className="text-[var(--color-accent)] hover:underline"
-                    >
-                      Change
-                    </button>
-                  </>
-                )}
+          )}
+        </div>
+        </Section>
+
+        {/* Per-zone behaviour switches. Short on purpose: more of these are
+            coming (agents on demand, research always), and they belong here. */}
+        <Section id="behaviour" label="Behaviour" refs={sectionRefs}>
+        <div className="mb-3">
+          <label className="flex cursor-pointer items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-xs hover:border-[var(--color-accent)]">
+            <input
+              type="checkbox"
+              checked={isLeader}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setIsLeader(on);
+                // A leader drives sub-agents via the subchat tools — enable them
+                // automatically when the role is turned on.
+                if (on) {
+                  setTools((prev) => (prev.includes("subchat") ? prev : [...prev, "subchat"]));
+                }
+              }}
+              className="mt-0.5 shrink-0"
+            />
+            <div>
+              <div className="flex items-center gap-1.5">
+                <Crown size={12} className="text-amber-500" />
+                <span className="font-medium">Response Leader</span>
               </div>
-            )}
-          </div>
+              <div className="mt-0.5 text-[var(--color-text-muted)]">
+                Delegates to specialist zones and merges their answers.
+              </div>
+            </div>
+          </label>
         </div>
         {/* A deep research run for every message (0.23.x): `research: "always"` in the tool config. */}
         <Field label="Deep research">
@@ -1255,110 +1214,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               })}
           </div>
 
-        {tools.includes("code_exec") && (
-          <div className="mt-3 mb-3 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
-            <div className="mb-2 text-xs font-medium text-[var(--color-text)]">Code Execution settings</div>
-            <label className="flex cursor-pointer items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs hover:border-[var(--color-accent)]">
-              <input
-                type="checkbox"
-                checked={ceHeadless}
-                onChange={(e) => onCeHeadlessChange(e.target.checked)}
-                className="mt-0.5 shrink-0"
-              />
-              <div>
-                <div className="font-medium">Headless mode</div>
-                <div className="text-[var(--color-text-muted)]">
-                  Suppress console/terminal windows when running code on Windows. Prevents the brief
-                  window flash that appears before execution completes.
-                </div>
-              </div>
-            </label>
-          </div>
-        )}
-
-        </Section>
-
-        <Section id="sampling" label="Sampling" refs={sectionRefs}>
-        <div className="grid grid-cols-3 gap-3">
-          <Field
-            label={`Temperature: ${temperature === null ? "provider default" : temperature.toFixed(2)}`}
-          >
-            <input
-              type="range"
-              min={0}
-              max={2}
-              step={0.05}
-              value={temperature ?? 0.7}
-              disabled={temperature === null}
-              onChange={(e) => setTemperature(parseFloat(e.target.value))}
-              className="w-full disabled:opacity-40"
-            />
-            <button
-              type="button"
-              onClick={() => setTemperature(temperature === null ? 0.7 : null)}
-              className="mt-0.5 text-[10px] text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-accent)] hover:underline"
-            >
-              {temperature === null ? "Set a temperature" : "Use provider default"}
-            </button>
-          </Field>
-          <Field label="Max tokens">
-            <input
-              value={maxTokens}
-              onChange={(e) => setMaxTokens(e.target.value.replace(/\D/g, ""))}
-              className="input"
-              placeholder="unlimited"
-            />
-          </Field>
-          <Field label="Top-p">
-            <input
-              value={topP}
-              onChange={(e) => setTopP(e.target.value)}
-              className="input"
-              placeholder="optional"
-            />
-          </Field>
-        </div>
         </Section>
 
         <Section id="advanced" label="Advanced" refs={sectionRefs}>
-        <Field label="Multizone">
-          <label className="flex cursor-pointer items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-xs hover:border-[var(--color-accent)]">
-            <input
-              type="checkbox"
-              checked={isLeader}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setIsLeader(on);
-                // A leader drives sub-agents via the subchat tools — enable them
-                // automatically when the role is turned on.
-                if (on) {
-                  setTools((prev) => (prev.includes("subchat") ? prev : [...prev, "subchat"]));
-                }
-              }}
-              className="mt-0.5 shrink-0"
-            />
-            <div>
-              <div className="flex items-center gap-1.5">
-                <Crown size={12} className="text-amber-500" />
-                <span className="font-medium">Response Leader</span>
-              </div>
-              <div className="mt-0.5 text-[var(--color-text-muted)]">
-                Marks this zone as a sub-agent coordinator. In a multizone session it
-                delegates to specialist zones via <code>spawn_subagent</code> /{" "}
-                <code>send_subchat_message</code>, presents opposing views to each, and
-                synthesizes their answers before replying. It's told to fan several
-                sub-agents out in the background at once and reuse the ones it already
-                briefed. Enabling this turns on the subchat tools.
-              </div>
-            </div>
-          </label>
-        </Field>
-
-        <Field label="Approvals">
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
-          <ApprovalsEditor value={approvals} onChange={setApprovals} />
-        </Field>
-
         <Field label="Fallback zone">
           <select
             value={fallbackZoneId ?? ""}
@@ -1389,6 +1247,12 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Empty uses the default voice.</p>
         </Field>
 
+        {/* Approvals and the raw tool config are the sharp edges: last. */}
+        <Field label="Approvals">
+          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
+          <ApprovalsEditor value={approvals} onChange={setApprovals} />
+        </Field>
+
         <Field label="Tool config (JSON)">
           <textarea
             value={toolConfig}
@@ -1397,35 +1261,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             className="input font-mono text-xs"
             placeholder='{ "code_exec": { "timeout_secs": 10, "enabled_languages": ["python"] } }'
           />
-        </Field>
-
-        {/* The counterpart to "Enable thinking" up in Basics, but a much rarer
-            thing to want — it lives down here with the other sharp edges. */}
-        <Field label="Thinking in history">
-          <label
-            className={`flex items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-xs ${
-              thinkingEnabled ? "cursor-pointer hover:border-[var(--color-accent)]" : "cursor-default opacity-50"
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={includeThinkingInContext}
-              onChange={(e) => setIncludeThinkingInContext(e.target.checked)}
-              disabled={!thinkingEnabled}
-              className="mt-0.5 shrink-0"
-            />
-            <div>
-              <div className="font-medium">Keep thinking in conversation history</div>
-              <div className="text-[var(--color-text-muted)]">
-                When off (default), inline <code>&lt;think&gt;…&lt;/think&gt;</code> blocks are
-                stripped from past assistant turns before being fed back to the model, so long
-                chats with Qwen-style models stay cheap. Turn on only if you want the model to see
-                its own prior reasoning verbatim on follow-ups. (Models that emit thinking on a
-                separate <code>reasoning_content</code> field — DeepSeek-R1, OpenAI o-series — are
-                not affected; that field is never echoed back regardless.)
-              </div>
-            </div>
-          </label>
         </Field>
         </Section>
         </div>

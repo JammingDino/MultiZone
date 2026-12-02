@@ -31,7 +31,7 @@ pub struct Zone {
     /// JSON object of per-tool config
     pub tool_config: String,
     pub thinking_enabled: bool,
-    /// How hard to think when thinking is on: `low`, `medium` or `high`.
+    /// How hard to think when thinking is on: a rung of `llm::thinking::LADDER`.
     /// What that becomes on the wire depends on the model (0.17.9) — see
     /// `llm::thinking::controls_with`.
     pub thinking_effort: String,

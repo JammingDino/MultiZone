@@ -849,9 +849,14 @@ pub enum MediaKind {
 }
 
 /// What decides a model's thinking shape besides its name (0.18.1): the
-/// user's `thinkingOverrides` entry for it, and the models.dev catalogue's
-/// `reasoning` flag.
-pub(crate) async fn thinking_hint(db: &SqlitePool, model: &str) -> crate::llm::thinking::Hint {
+/// user's `thinkingOverrides` entry for it, what the provider reports about it
+/// (0.24), and the models.dev catalogue's `reasoning` flag.
+pub(crate) async fn thinking_hint(
+    db: &SqlitePool,
+    base_url: &str,
+    api_key: Option<&str>,
+    model: &str,
+) -> crate::llm::thinking::Hint {
     let raw: Option<Option<String>> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
             .fetch_optional(db)
@@ -863,8 +868,15 @@ pub(crate) async fn thinking_hint(db: &SqlitePool, model: &str) -> crate::llm::t
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("thinkingOverrides")?.get(model).cloned())
         .and_then(|v| serde_json::from_value::<crate::llm::thinking::Control>(v).ok());
+    // Unit tests run against stub servers that count their requests.
+    let detected = if cfg!(test) || control.is_some() {
+        None
+    } else {
+        crate::llm::thinking::detect(base_url, api_key, model).await
+    };
     crate::llm::thinking::Hint {
         control,
+        detected,
         catalog_reasoning: crate::llm::context_window::catalog_reasoning(model),
     }
 }
