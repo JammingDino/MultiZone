@@ -361,21 +361,9 @@ pub async fn spawn(
     };
     let subchat_id = new_id();
     let now = now_ts();
-    let title = distinct_title(&ctx.db, parent_chat_id, &target_zone_name).await?;
-    sqlx::query(
-        "INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
-    )
-    .bind(&subchat_id)
-    .bind(&title)
-    .bind(&target_zone_id)
-    .bind(&parent_project_id)
-    .bind(parent_chat_id)
-    .bind(owner_zone_id)
-    .bind(now)
-    .bind(spec.as_ref().map(|s| s.to_string()))
-    .execute(&ctx.db)
-    .await?;
+    let spec_json = spec.as_ref().map(|s| s.to_string());
+    insert_subchat(&ctx.db, &subchat_id, parent_chat_id, &target_zone_name, &target_zone_id,
+        parent_project_id.as_deref(), owner_zone_id, now, spec_json.as_deref()).await?;
 
     // Tell any open GUI a new chat exists so the sidebar shows the subchat live.
     sink.notify_chats_changed();
@@ -417,6 +405,42 @@ pub async fn spawn(
     let mut out = with_outcome(&ctx.db, &subchat_id, out).await;
     with_conflicts(&ctx.db, parent_chat_id, &mut out).await;
     Ok(out.to_string())
+}
+
+/// Held from naming a sub-agent to inserting its chat. One process owns the database.
+static NAMING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Make the sub-agent's chat, named and inserted under one lock: two lanes spawning
+/// the same zone at once would otherwise both read the name as free and both take it.
+#[allow(clippy::too_many_arguments)]
+async fn insert_subchat(
+    db: &SqlitePool,
+    id: &str,
+    parent_chat_id: &str,
+    zone_name: &str,
+    zone_id: &str,
+    project_id: Option<&str>,
+    owner_zone_id: &str,
+    now: i64,
+    spec: Option<&str>,
+) -> AppResult<()> {
+    let _naming = NAMING.lock().await;
+    let title = distinct_title(db, parent_chat_id, zone_name).await?;
+    sqlx::query(
+        "INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+    )
+    .bind(id)
+    .bind(&title)
+    .bind(zone_id)
+    .bind(project_id)
+    .bind(parent_chat_id)
+    .bind(owner_zone_id)
+    .bind(now)
+    .bind(spec)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// A sub-agent title no sibling has: a second "Audit tools" under one lead
@@ -1184,6 +1208,23 @@ mod agent_tests {
         let t = distinct_title(&db, "lead", "Audit tools").await.unwrap();
         assert!(t != "↳ Audit tools B" && t != "↳ Audit tools C", "{t}");
         assert_eq!(distinct_title(&db, "nobody", "Audit tools").await.unwrap(), "↳ Audit tools");
+    }
+
+    /// Two lanes of one chat spawning the same zone at the same moment get two names, on the
+    /// app's own pool (several connections), not one each.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_spawns_at_once_get_two_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Coder', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'Lead', 0, 0)").execute(&db).await.unwrap();
+        let one = |id: &'static str| {
+            let db = db.clone();
+            async move { insert_subchat(&db, id, "lead", "Coder", "z", None, "z", 0, None).await.unwrap() }
+        };
+        tokio::join!(one("a"), one("b"));
+        let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM chats WHERE parent_chat_id = 'lead' ORDER BY title").fetch_all(&db).await.unwrap();
+        assert_eq!(titles, ["↳ Coder A", "↳ Coder B"]);
     }
 
     #[tokio::test]
