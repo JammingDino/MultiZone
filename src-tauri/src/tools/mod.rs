@@ -539,10 +539,15 @@ pub async fn dispatch(
     {
         tracing::warn!("checkpoint capture failed for {name}: {e}");
     }
-    let out = dispatch_inner(
+    let out = match dispatch_inner(
         name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id,
     )
-    .await;
+    .await
+    {
+        // An edit that ran into another agent's change names them, and goes on the board.
+        Ok(o) if matches!(name, "edit" | "write") => Ok(teamwork::after_edit(db, chat_id, caller_zone_id, o).await),
+        o => o,
+    };
     // What the tool left behind, so a later restore can tell "the agent wrote
     // this" from "somebody edited it afterwards".
     if let Err(e) = crate::checkpoints::record_after(

@@ -158,32 +158,35 @@ fn note_definition() -> Tool {
 
 // ─── Execution ────────────────────────────────────────────────────────────────
 
-/// `team_status` — the session's agents, live claims and note board.
+/// `team_status` — the session's agents, the files each has edited, and the
+/// note board. Also served to outside agents at `GET /api/chats/:id/team`.
 pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
-    let session = session_root(db, chat_id).await?;
-    sweep_expired(db, &session).await?;
+    Ok(status_value(db, chat_id).await?.to_string())
+}
 
-    let claims: Vec<(String, String, Option<String>, i64, i64, i64)> = sqlx::query_as(
-        "SELECT path, owner_name, intent, implicit, created_at, expires_at
-           FROM work_claims WHERE session_id = ?1 ORDER BY created_at ASC",
+pub async fn status_value(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
+    let session = session_root(db, chat_id).await?;
+    let now = now_ts();
+
+    // Who changed what, from the checkpoints every write already records.
+    let edits: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT f.display_path, COALESCE(z.name, cz.name, 'Quick chat'), MAX(c.created_at)
+           FROM checkpoint_files f
+           JOIN checkpoints c ON c.id = f.checkpoint_id
+           JOIN chats ch ON ch.id = c.chat_id
+           LEFT JOIN zones z ON z.id = c.zone_id
+           LEFT JOIN zones cz ON cz.id = ch.zone_id
+          WHERE ch.id = ?1 OR (ch.parent_chat_id = ?1 AND ch.initiated_by_zone_id IS NOT NULL)
+          GROUP BY f.path, c.chat_id, c.zone_id
+          ORDER BY 3 DESC LIMIT ?2",
     )
     .bind(&session)
+    .bind(NOTE_PAGE)
     .fetch_all(db)
     .await?;
-
-    let now = now_ts();
-    let claim_json: Vec<Value> = claims
+    let edit_json: Vec<Value> = edits
         .into_iter()
-        .map(|(path, owner, intent, implicit, created, expires)| {
-            json!({
-                "path": path,
-                "held_by": owner,
-                "intent": intent.unwrap_or_default(),
-                "taken": if implicit == 1 { "implicitly, by writing it" } else { "explicitly" },
-                "held_for_minutes": (now - created) / 60_000,
-                "expires_in_minutes": (expires - now).max(0) / 60_000,
-            })
-        })
+        .map(|(path, agent, at)| json!({ "path": path, "agent": agent, "minutes_ago": (now - at) / 60_000 }))
         .collect();
 
     let notes: Vec<(String, String, String, i64)> = sqlx::query_as(
@@ -212,10 +215,9 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     Ok(json!({
         "status": "ok",
         "agents": agents(db, &session).await?,
-        "claims": claim_json,
+        "recent_edits": edit_json,
         "board": note_json,
-    })
-    .to_string())
+    }))
 }
 
 /// `claim_files` — take advisory locks on the paths this agent is about to edit.
@@ -361,6 +363,116 @@ pub async fn note(
         "note": "Posted. Every agent in this session sees it on their next team_status.",
     })
     .to_string())
+}
+
+// ─── Edit conflicts (0.23.3) ──────────────────────────────────────────────────
+
+/// Conflicts on one path, by one agent, before it is told to stop editing it.
+const CONFLICT_STRIKES: i64 = 2;
+
+/// After `edit` or `write`: name whose change an edit ran into, put conflicts
+/// and rebases over another agent's change on the board, and after
+/// [`CONFLICT_STRIKES`] conflicts on one file tell the agent to leave it. A
+/// result with neither — nearly all of them — comes back untouched.
+pub async fn after_edit(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>, out: String) -> String {
+    if !out.contains("\"changed_by_chat\"") {
+        return out;
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(&out) else { return out };
+    let session = session_root(db, chat_id).await.unwrap_or_else(|_| chat_id.to_string());
+    let shared = is_shared_session(db, &session).await.unwrap_or(false);
+    let me = owner_name(db, chat_id, zone_id).await;
+
+    let conflict = v.get("error_kind").and_then(Value::as_str) == Some("conflict");
+    let mut events: Vec<&mut Value> = if v.get("files").is_some_and(Value::is_array) {
+        v["files"].as_array_mut().expect("checked").iter_mut().filter(|f| f.get("changed_by_chat").is_some()).collect()
+    } else {
+        vec![&mut v]
+    };
+    let mut strike_path = None;
+    for e in events.iter_mut() {
+        let path = e.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let other = e.get("changed_by_chat").and_then(Value::as_str).map(str::to_string);
+        let other_name = match &other {
+            Some(c) => owner_name(db, c, chat_zone(db, c).await.as_deref()).await,
+            None => "someone outside the agents (the user, a formatter or a shell command)".to_string(),
+        };
+        if let Some(o) = e.as_object_mut() {
+            o.remove("changed_by_chat");
+            o.insert("changed_by".into(), json!(other_name));
+        }
+        if !shared || (!conflict && other.is_none()) {
+            continue;
+        }
+        let (kind, text) = if conflict {
+            ("conflict", format!("{path}: {me}'s change ran into {other_name}'s and was refused"))
+        } else {
+            ("rebased", format!("{path}: {me}'s edit was applied on top of {other_name}'s change"))
+        };
+        let _ = post(db, &session, chat_id, &me, kind, &text).await;
+        if conflict {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM work_notes WHERE session_id = ?1 AND author_chat_id = ?2
+                   AND kind = 'conflict' AND substr(text, 1, length(?3) + 1) = ?3 || ':'",
+            )
+            .bind(&session)
+            .bind(chat_id)
+            .bind(&path)
+            .fetch_one(db)
+            .await
+            .unwrap_or(0);
+            if n >= CONFLICT_STRIKES {
+                strike_path = Some(path);
+            }
+        }
+    }
+    if let Some(path) = strike_path {
+        v["error"] = json!(format!(
+            "{} This is your second conflict on {path}: stop editing this file — the lead has been told.",
+            v["error"].as_str().unwrap_or_default()
+        ));
+        v["next"] = json!("Leave this file alone. Finish the rest of your task and say in your reply what you could not change here.");
+    }
+    v.to_string()
+}
+
+async fn chat_zone(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT zone_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten().flatten()
+}
+
+/// The last board row each leader has been shown conflicts up to, so each is
+/// reported once. By rowid, not time: two notes can share a millisecond.
+static CONFLICTS_SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+    std::sync::OnceLock::new();
+
+/// Conflicts posted in `leader`'s session since it last asked — attached to
+/// `collect_subagents` and a blocking `spawn_subagent` result, so the lead hears
+/// of them without polling the board. Empty, and nothing to attach, otherwise.
+pub async fn new_conflicts(db: &SqlitePool, leader: &str) -> Vec<Value> {
+    let Ok(session) = session_root(db, leader).await else { return Vec::new() };
+    let seen = |set: Option<i64>| {
+        let mut map = CONFLICTS_SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        match set {
+            Some(r) => map.insert(leader.to_string(), r).unwrap_or(0),
+            None => map.get(leader).copied().unwrap_or(0),
+        }
+    };
+    let rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT rowid, author_name, text, created_at FROM work_notes
+          WHERE session_id = ?1 AND kind = 'conflict' AND rowid > ?2 ORDER BY rowid ASC",
+    )
+    .bind(&session)
+    .bind(seen(None))
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    if let Some((last, ..)) = rows.last() {
+        seen(Some(*last));
+    }
+    let now = now_ts();
+    rows.into_iter()
+        .map(|(_, from, text, at)| json!({ "from": from, "text": text, "minutes_ago": (now - at) / 60_000 }))
+        .collect()
 }
 
 // ─── Write enforcement ────────────────────────────────────────────────────────
@@ -675,6 +787,46 @@ async fn sweep_expired(db: &SqlitePool, session: &str) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn team() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Coder', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, parent, by) in [("lead", None, None), ("sub-a", Some("lead"), Some("z")), ("sub-b", Some("lead"), Some("z"))] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at, parent_chat_id, initiated_by_zone_id) VALUES (?1, ?1, 0, 0, ?2, ?3)")
+                .bind(id).bind(parent).bind(by).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    /// A conflict names whose change it was, goes on the board, reaches the
+    /// lead's next collect once, and the second one on a file says stop.
+    #[tokio::test]
+    async fn a_conflict_is_posted_reported_once_and_struck_out_at_two() {
+        let db = team().await;
+        let refusal = json!({ "error": "refused.", "error_kind": "conflict", "path": "/p/f.ts", "changed_by_chat": "sub-b" }).to_string();
+
+        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, refusal.clone()).await).unwrap();
+        assert_eq!(v["changed_by"], "sub-b");
+        assert!(v.get("changed_by_chat").is_none());
+        assert!(!v["error"].as_str().unwrap().contains("stop editing"), "{v}");
+
+        let got = new_conflicts(&db, "lead").await;
+        assert_eq!(got.len(), 1);
+        assert!(got[0]["text"].as_str().unwrap().starts_with("/p/f.ts:"), "{got:?}");
+        assert!(new_conflicts(&db, "lead").await.is_empty(), "reported once");
+
+        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, refusal).await).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("stop editing this file"), "{v}");
+
+        // A plain result is untouched, and a rebase over another agent is a note but no conflict.
+        assert_eq!(after_edit(&db, "sub-a", None, "{\"ok\":true}".into()).await, "{\"ok\":true}");
+        let rebased = json!({ "ok": true, "rebased": true, "path": "/p/g.ts", "changed_by_chat": "sub-b" }).to_string();
+        after_edit(&db, "sub-a", None, rebased).await;
+        let board = status_value(&db, "sub-b").await.unwrap();
+        assert!(board["board"].as_array().unwrap().iter().any(|n| n["kind"] == "rebased"), "{board}");
+        assert_eq!(new_conflicts(&db, "lead").await.len(), 1, "only the second conflict is new");
+    }
 
     #[test]
     fn guarded_paths_covers_the_write_tools_only() {
