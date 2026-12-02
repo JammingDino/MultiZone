@@ -28,6 +28,7 @@ import {
 import { mediaNote, parseFileAttachments, type FileAttachment } from "@/lib/attachmentParts";
 import type { Chat, ContentPart, Message, SessionEvent } from "@/lib/types";
 import { saveTextFile } from "@/lib/saveFile";
+import { pagePrintWorks, printHtml } from "@/lib/tauri";
 import { chatContextEstimate, estimateTokens } from "@/lib/tokens";
 import {
   buildTrace,
@@ -1716,6 +1717,13 @@ export async function exportChatPdf(
     const style = doc.createElement("style");
     style.textContent = `@page { size: ${PAGE_WIDTH}px ${height + 2}px; margin: 0; }`;
     doc.head.appendChild(style);
+    // The Mac's window ignores a page's print(): measured here, printed from a window of its own.
+    if (!pagePrintWorks()) {
+      void printHtml(`<!doctype html>${doc.documentElement.outerHTML}`, data.chat.title || "Untitled chat")
+        .catch((e) => console.error("print failed", e))
+        .finally(cleanup);
+      return;
+    }
     win.focus();
     win.print();
     win.onafterprint = cleanup;
