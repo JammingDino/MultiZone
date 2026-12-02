@@ -42,6 +42,8 @@
 //                  to kill the app mid-turn); "status": 503 answers that HTTP
 //                  error (Retry-After: 0) for the step's first "count" requests
 //                  (default: every one), then plays the step — an outage.
+//                  "message": "..." is that error's text (e.g. a usage limit
+//                  that "resets at 5pm", for the auto-resume card).
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
 //   review={...}   what the app's reviewer (0.24) replies about this message,
 //                  one line of JSON put before any script=: a request whose
@@ -126,7 +128,7 @@ async function streamStep(res, step, key = "") {
   if (step.delay) await sleep(step.delay);
   if (stepFails(step, key)) {
     res.writeHead(step.status, { "Content-Type": "application/json", "Retry-After": "0" });
-    res.end(JSON.stringify({ error: { message: `mock: scripted ${step.status}` } }));
+    res.end(JSON.stringify({ error: { message: step.message ?? `mock: scripted ${step.status}` } }));
     return;
   }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
