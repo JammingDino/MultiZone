@@ -296,6 +296,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/research", get(h::list_research).post(start_research))
         .route("/api/research/:id", get(h::get_research))
         .route("/api/research/:id/stop", post(h::stop_research))
+        .route("/api/chats/:id/reviews", get(h::list_reviews))
+        .route("/api/reviews/:id", get(h::get_review))
+        .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
         .route("/api/chats/:id/messages/:messageId", axum::routing::patch(h::update_message))
         .route("/api/chats/:id/messages/from", axum::routing::delete(h::delete_messages_from))
         .route(

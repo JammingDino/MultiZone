@@ -1519,8 +1519,22 @@ pub async fn effective_zone_and_provider(
             }
         },
     };
-    crate::tools::subchat::apply_agent_spec(db, chat_id, &mut zone).await;
+    let provider = spec_provider(db, crate::tools::subchat::apply_agent_spec(db, chat_id, &mut zone).await, provider).await?;
     Ok((zone, provider))
+}
+
+/// The provider a one-off agent's spec names, when it names another one.
+async fn spec_provider(db: &SqlitePool, spec: Option<String>, provider: Provider) -> AppResult<Provider> {
+    match spec {
+        Some(pid) if pid != provider.id => sqlx::query_as::<_, Provider>(
+            "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+        )
+        .bind(&pid)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("provider {pid}"))),
+        _ => Ok(provider),
+    }
 }
 
 /// The zone and provider a chat with no zone would use: the base zone if one
@@ -1618,7 +1632,7 @@ async fn zone_for_mode(
         },
     };
     // A one-off sub-agent's spec (0.20.0) rides on its chat, not its zone.
-    crate::tools::subchat::apply_agent_spec(db, chat_id, &mut zone).await;
+    let provider = spec_provider(db, crate::tools::subchat::apply_agent_spec(db, chat_id, &mut zone).await, provider).await?;
     if let Some(m) = model_override {
         zone.model = m.to_string();
     }
@@ -1779,7 +1793,7 @@ pub(crate) async fn latest_user_text(db: &SqlitePool, chat_id: &str) -> String {
 }
 
 /// Join the text parts of a stored message's content JSON.
-fn extract_text_parts(content_json: &str) -> String {
+pub(crate) fn extract_text_parts(content_json: &str) -> String {
     let parts: Vec<ContentPart> = serde_json::from_str(content_json).unwrap_or_default();
     parts
         .iter()
@@ -2206,10 +2220,13 @@ async fn run_participant_turn(
 ) -> AppResult<()> {
     let turn_id = new_id();
     let persp = participant.persp_zone_id.clone();
+    let agent_driven = participant.agent_driven;
+    let mut research = false;
     // An armed research run (0.22.x) belongs to the chat's own answer, never a
     // perspective's.
     if persp.is_none() {
         if let Some(run) = crate::research::begin(&ctx.db, chat_id, &turn_id).await {
+            research = true;
             sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
         }
     }
@@ -2224,6 +2241,15 @@ async fn run_participant_turn(
     if !changed.is_empty() {
         sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });
     }
+    // The optional reviewer (0.24): once per response that changed something.
+    let review_turn = crate::reviewer::Turn {
+        lane: persp.is_some(),
+        agent_driven,
+        research,
+        finished: result.is_ok() && !cancel.load(Ordering::Relaxed),
+        changed_files: changed.len(),
+    };
+    crate::reviewer::after_turn(ctx, sink, chat_id, &turn_id, review_turn);
     if !resume::turn_ended(&ctx.db, &turn_id).await {
         let (kind, label, detail) = match &result {
             Err(e) => {

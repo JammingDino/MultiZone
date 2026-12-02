@@ -176,6 +176,9 @@ pub struct Project {
     /// Session token ceiling for chats here without their own. None = the
     /// global default, 0 = unmetered.
     pub spend_limit: Option<i64>,
+    /// The reviewer for chats here (0.24), as JSON `{enabled, providerId?,
+    /// model?}`. None = inherit app_settings `reviewDefault` (off by default).
+    pub review: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
