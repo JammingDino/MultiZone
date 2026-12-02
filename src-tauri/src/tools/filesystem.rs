@@ -129,65 +129,150 @@ fn window_note(w: &LineWindow, path: &str) -> Option<String> {
     Some(note)
 }
 
-/// What each chat has read, and the modified-time it saw — the basis of
-/// read-before-edit (0.18, opencode's rule). Keyed by chat so every agent in a
-/// team has to look before it writes, which is the whole point when several of
-/// them share one tree: an edit against a file another agent changed since is
-/// refused with "read it again", not applied over the top.
+/// What each chat last read or wrote of a file — the basis of read-before-edit
+/// (0.18, opencode's rule) and, since 0.23.3, of rebasing a stale edit.
+///
+/// The version is the sha256 of the bytes the chat saw, not the mtime: a coarse
+/// clock or a tool that keeps the mtime can't hide a change, and a `touch` that
+/// changes nothing isn't one. Files up to [`MAX_BASE_BYTES`] keep the bytes too,
+/// so an edit made against an older version can be applied on top of the newer
+/// one when the two don't touch the same lines. The model never sees any of it.
 ///
 /// In memory only. After a restart the model's context may still hold a file it
 /// read, but the file may not be what it was; one extra read is the cheap side
 /// of that trade.
-static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::collections::HashMap<PathBuf, std::time::SystemTime>>>> =
-    std::sync::OnceLock::new();
-
-fn seen_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::collections::HashMap<PathBuf, std::time::SystemTime>>> {
-    SEEN.get_or_init(Default::default)
+struct Seen {
+    hash: [u8; 32],
+    base: Option<std::sync::Arc<Vec<u8>>>,
 }
 
-fn mtime(path: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+const MAX_BASE_BYTES: usize = 256 * 1024;
+
+type SeenMap = std::collections::HashMap<String, std::collections::HashMap<PathBuf, Seen>>;
+// shortcut: every chat's base text stays until restart; add an LRU if long sessions grow memory.
+static SEEN: std::sync::OnceLock<std::sync::Mutex<SeenMap>> = std::sync::OnceLock::new();
+
+/// The chat that last changed each file through `write`/`edit`, so a conflict
+/// can say whose change it was.
+static WRITER: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, String>>> =
+    std::sync::OnceLock::new();
+
+fn seen_map() -> std::sync::MutexGuard<'static, SeenMap> {
+    SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn sha(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).into()
+}
+
+/// Record that `chat_id` has seen `bytes` as the contents of `path`.
+fn remember(chat_id: &str, path: &Path, bytes: &[u8]) {
+    let base = (bytes.len() <= MAX_BASE_BYTES).then(|| std::sync::Arc::new(bytes.to_vec()));
+    seen_map()
+        .entry(chat_id.to_string())
+        .or_default()
+        .insert(path.to_path_buf(), Seen { hash: sha(bytes), base });
 }
 
 /// Record that `chat_id` has seen `path` as it is on disk right now.
 pub(crate) fn note_seen(chat_id: &str, path: &Path) {
-    if let Some(t) = mtime(path) {
-        seen_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(chat_id.to_string())
-            .or_default()
-            .insert(path.to_path_buf(), t);
+    if let Ok(bytes) = std::fs::read(path) {
+        remember(chat_id, path, &bytes);
     }
 }
 
-/// Whether `chat_id` may write to an existing `path`: it has read it, and the
-/// file has not changed since. `Err` is the tool's JSON error string.
-fn check_seen(chat_id: &str, path: &Path) -> Result<(), String> {
-    let Some(now) = mtime(path) else { return Ok(()) }; // does not exist yet
-    let seen = seen_map()
+/// `chat_id` has just written `bytes` to `path`.
+fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
+    remember(chat_id, path, bytes);
+    WRITER
+        .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(chat_id)
-        .and_then(|m| m.get(path).copied());
-    match seen {
+        .insert(path.to_path_buf(), chat_id.to_string());
+}
+
+/// The other chat that last wrote `path` through the file tools, if any.
+fn last_writer(path: &Path, not: &str) -> Option<String> {
+    WRITER
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+        .filter(|c| c.as_str() != not)
+        .cloned()
+}
+
+/// How a file on disk compares with what the chat last saw of it.
+enum Fresh {
+    /// Nothing there yet, or exactly what the chat saw.
+    Same,
+    /// Changed since, with the bytes the chat saw when it still has them.
+    Changed(Option<std::sync::Arc<Vec<u8>>>),
+}
+
+/// Whether `chat_id` may change `path`, whose bytes are `current` (`None` when
+/// it does not exist). `Err` is the tool's JSON refusal for an unread file.
+fn check_seen(chat_id: &str, path: &Path, current: Option<&[u8]>) -> Result<Fresh, String> {
+    let Some(current) = current else { return Ok(Fresh::Same) };
+    let map = seen_map();
+    match map.get(chat_id).and_then(|m| m.get(path)) {
         None => Err(json!({
             "error": format!("Read {} before changing it.", path.to_string_lossy()),
             "error_kind": "unread",
             "next": "Call `read` on the file, then make the edit against what it actually contains.",
         })
         .to_string()),
-        Some(t) if t != now => Err(json!({
-            "error": format!(
-                "{} has changed since you read it — possibly by another agent. Read it again \
-                 and redo the edit against the current contents.",
-                path.to_string_lossy()
-            ),
-            "error_kind": "stale",
-        })
-        .to_string()),
-        Some(_) => Ok(()),
+        Some(s) if s.hash == sha(current) => Ok(Fresh::Same),
+        Some(s) => Ok(Fresh::Changed(s.base.clone())),
     }
+}
+
+/// The refusal for a changed file whose earlier version is no longer held (too
+/// big, or the app restarted), so nothing can be rebased.
+fn stale_refusal(path: &Path, region: Option<String>) -> String {
+    let mut out = json!({
+        "error": format!(
+            "{} has changed since you read it — possibly by another agent. Read it again \
+             and redo the change against the current contents.",
+            path.to_string_lossy()
+        ),
+        "error_kind": "stale",
+    });
+    if let Some(r) = region {
+        out["current"] = json!(r);
+    }
+    out.to_string()
+}
+
+/// One lock per file, held from the version check to the write — milliseconds —
+/// so two agents can't both pass the check and lose one edit. Several files are
+/// locked in sorted order, so two multi-file edits cannot deadlock.
+// shortcut: entries are never removed (one per file ever written); prune if that grows.
+static LEASES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::OnceLock::new();
+
+async fn lease(paths: &[PathBuf]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    let mut keys: Vec<String> = paths.iter().map(|p| lease_key(p)).collect();
+    keys.sort();
+    keys.dedup();
+    let locks: Vec<_> = {
+        let mut map = LEASES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        keys.into_iter().map(|k| map.entry(k).or_default().clone()).collect()
+    };
+    let mut guards = Vec::with_capacity(locks.len());
+    for l in locks {
+        guards.push(l.lock_owned().await);
+    }
+    guards
+}
+
+/// The key a path is locked under: separators and (on Windows) case folded, as
+/// the checkpoint store keys it.
+fn lease_key(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) { s.to_lowercase() } else { s }
 }
 
 fn image_mime(path: &Path) -> Option<&'static str> {
@@ -337,16 +422,17 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                 name: "edit".into(),
                 description: format!(
                     "Change part of an existing file by replacing a block of text. You must have \
-                     `read` the file in this chat first, and it must not have changed since — an \
-                     edit against a file you have not read, or that another agent changed, is \
-                     refused. `old_text` must identify exactly one place in the file: if it appears \
+                     `read` the file in this chat first. If the file changed since you read it, your \
+                     edit is applied on top when it touches different lines; otherwise you get the \
+                     change to redo it against. `old_text` must identify exactly one place in the file: if it appears \
                      more than once the edit is refused with the count, so include enough \
                      surrounding lines to make it unique (or set `replace_all` when you really do \
                      mean every occurrence). Indentation and trailing whitespace are matched \
-                     leniently when an exact match fails, and a CRLF file keeps its line endings. To \
+                     leniently. To \
                      change several places in one file, pass them all in `edits` (search/replace \
                      blocks) in one call rather than calling once per place: they apply in order, \
-                     and if any block fails nothing is written. The result is the diff that landed."
+                     and if any block fails nothing is written. Put `path` on each block to change \
+                     several files at once; all apply or none do. The result is the diff that landed."
                 ),
                 parameters: json!({
                     "type": "object",
@@ -360,10 +446,11 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                         },
                         "edits": {
                             "type": "array",
-                            "description": "Several replacements in one call, applied in order, instead of old_text/new_text. Use this when changing more than one place in a file. If any one fails nothing is written.",
+                            "description": "Several replacements in one call, applied in order, instead of old_text/new_text. If any one fails nothing is written.",
                             "items": {
                                 "type": "object",
                                 "properties": {
+                                    "path": { "type": "string" },
                                     "old_text": { "type": "string" },
                                     "new_text": { "type": "string" }
                                 },
@@ -897,7 +984,7 @@ pub async fn read_file(
 
     match tokio::fs::read(&p).await {
         Ok(bytes) => {
-            note_seen(chat_id, &p);
+            remember(chat_id, &p, &bytes);
             let path_str = p.to_string_lossy().to_string();
             let text = bytes_to_string(bytes);
             Ok(text_read_result(&path_str, &text, args).to_string())
@@ -1225,9 +1312,32 @@ pub async fn create_file(
         Ok(p) => p,
         Err(e) => return Ok(e),
     };
-    // Overwriting is an edit of everything: the same rule applies.
-    if let Err(e) = check_seen(chat_id, &p) {
-        return Ok(e);
+    // Overwriting is an edit of everything: the same rule applies, held under
+    // the file's lease so nothing lands between the check and the write.
+    let _lease = lease(std::slice::from_ref(&p)).await;
+    let current = tokio::fs::read(&p).await.ok();
+    match check_seen(chat_id, &p, current.as_deref()) {
+        Err(e) => return Ok(e),
+        // A whole-file write is never merged: it would overwrite the other change unseen.
+        Ok(Fresh::Changed(base)) => {
+            let now = current.as_deref().unwrap_or_default();
+            let Some(base) = base else { return Ok(stale_refusal(&p, None)) };
+            remember(chat_id, &p, now);
+            return Ok(conflict_refusal(
+                &p,
+                &base,
+                now,
+                chat_id,
+                "`write` replaces the whole file, so it is never applied over someone else's change. \
+                 Write again with their change included, or use `edit` for just your part.",
+            ));
+        }
+        Ok(Fresh::Same) => {}
+    }
+    if let Some(before) = current.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
+        if let Some(why) = syntax_regression(&p, before, content) {
+            return Ok(syntax_refusal(&p, &why));
+        }
     }
     // Create parent directories if needed
     if let Some(parent) = p.parent() {
@@ -1237,7 +1347,7 @@ pub async fn create_file(
     }
     match crate::util::atomic::write_async(p.clone(), content.as_bytes().to_vec()).await {
         Ok(_) => {
-            note_seen(chat_id, &p);
+            note_written(chat_id, &p, content.as_bytes());
             Ok(json!({
                 "path": p.to_string_lossy(),
                 "bytes_written": content.len(),
@@ -1247,6 +1357,36 @@ pub async fn create_file(
         }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
+}
+
+/// Text of a file's bytes as an edit sees it: BOM dropped, lossy past UTF-8.
+fn text_of(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes)).into_owned()
+}
+
+/// The refusal for a change made against a version of the file someone else
+/// has since changed: their change as a diff, and the chat now counts as having
+/// seen the current file, so it can redo the change at once without a `read`.
+fn conflict_refusal(p: &Path, base: &[u8], current: &[u8], chat_id: &str, why: &str) -> String {
+    json!({
+        "error": format!("{} changed since you read it, and {why}", p.to_string_lossy()),
+        "error_kind": "conflict",
+        "path": p.to_string_lossy(),
+        "their_change": crate::diffs::unified(&text_of(base), &text_of(current)),
+        "changed_by_chat": last_writer(p, chat_id),
+        "next": "Their change is in `their_change`, and you now hold the current version: redo your \
+                 change against it. No need to read the file again.",
+    })
+    .to_string()
+}
+
+fn syntax_refusal(p: &Path, why: &str) -> String {
+    json!({
+        "error": format!("change refused — {why}. Nothing was written."),
+        "error_kind": "syntax",
+        "path": p.to_string_lossy(),
+    })
+    .to_string()
 }
 
 /// `present_file` — surface an already-existing file inline in the chat without
@@ -2156,14 +2296,19 @@ fn syntax_regression(path: &Path, before: &str, after: &str) -> Option<String> {
     if !balanced(before, single_quotes_are_strings) {
         return None;
     }
-    if balanced(after, single_quotes_are_strings) {
-        return None;
-    }
-    Some("the edit leaves brackets unbalanced (it was balanced before)".into())
+    let line = unbalanced_at(after, single_quotes_are_strings)?;
+    Some(format!("it leaves brackets unbalanced, first going wrong at line {line} (they were balanced before)"))
 }
 
 /// Whether `()`, `[]` and `{}` pair up outside strings and comments.
 fn balanced(src: &str, single_quotes_are_strings: bool) -> bool {
+    unbalanced_at(src, single_quotes_are_strings).is_none()
+}
+
+/// The 1-based line where `()`, `[]` and `{}` stop pairing up outside strings
+/// and comments — a stray closer, or the innermost opener never closed — or
+/// `None` when they all pair.
+fn unbalanced_at(src: &str, single_quotes_are_strings: bool) -> Option<usize> {
     #[derive(PartialEq)]
     enum Mode {
         Code,
@@ -2172,13 +2317,17 @@ fn balanced(src: &str, single_quotes_are_strings: bool) -> bool {
         Str(char),
     }
     let mut mode = Mode::Code;
-    let mut stack: Vec<char> = Vec::new();
+    let mut stack: Vec<(char, usize)> = Vec::new();
     let mut escaped = false;
     let bytes: Vec<char> = src.chars().collect();
     let mut i = 0;
+    let (mut line, mut opened_at) = (1usize, 1usize);
     while i < bytes.len() {
         let c = bytes[i];
         let next = bytes.get(i + 1).copied();
+        if c == '\n' {
+            line += 1;
+        }
         match mode {
             Mode::LineComment => {
                 if c == '\n' {
@@ -2207,11 +2356,18 @@ fn balanced(src: &str, single_quotes_are_strings: bool) -> bool {
                 }
                 '/' if next == Some('*') => {
                     mode = Mode::BlockComment;
+                    opened_at = line;
                     i += 1;
                 }
-                '"' | '`' => mode = Mode::Str(c),
-                '\'' if single_quotes_are_strings => mode = Mode::Str(c),
-                '(' | '[' | '{' => stack.push(c),
+                '"' | '`' => {
+                    mode = Mode::Str(c);
+                    opened_at = line;
+                }
+                '\'' if single_quotes_are_strings => {
+                    mode = Mode::Str(c);
+                    opened_at = line;
+                }
+                '(' | '[' | '{' => stack.push((c, line)),
                 ')' | ']' | '}' => {
                     let want = match c {
                         ')' => '(',
@@ -2219,8 +2375,8 @@ fn balanced(src: &str, single_quotes_are_strings: bool) -> bool {
                         _ => '{',
                     };
                     match stack.pop() {
-                        Some(open) if open == want => {}
-                        _ => return false,
+                        Some((open, _)) if open == want => {}
+                        _ => return Some(line),
                     }
                 }
                 _ => {}
@@ -2230,74 +2386,225 @@ fn balanced(src: &str, single_quotes_are_strings: bool) -> bool {
     }
     // A file may legitimately end inside a line comment; ending inside a string
     // or a block comment means something is genuinely unclosed.
-    stack.is_empty() && matches!(mode, Mode::Code | Mode::LineComment)
+    if !matches!(mode, Mode::Code | Mode::LineComment) {
+        return Some(opened_at);
+    }
+    stack.last().map(|(_, l)| *l)
 }
 
+/// The files an `edit` call changes, each with the call shaped for that file
+/// alone. `edits[]` blocks may carry their own `path` (0.23.3); a block without
+/// one belongs to the call's `path`. Shared with the approval preview and the
+/// checkpoint capture, so all three agree on which files one call touches.
+pub fn edit_groups(args: &Value) -> Vec<(String, Value)> {
+    let top = args.get("path").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let Some(edits) = args.get("edits").and_then(Value::as_array).filter(|a| !a.is_empty()) else {
+        return vec![(top, args.clone())];
+    };
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for e in edits {
+        let path = e
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&top)
+            .to_string();
+        match out.iter_mut().find(|(p, _)| *p == path) {
+            Some((_, call)) => call["edits"].as_array_mut().expect("built below").push(e.clone()),
+            None => out.push((path.clone(), json!({ "path": path, "edits": [e] }))),
+        }
+    }
+    out
+}
+
+/// Lines a stale edit may come within of someone else's change and still be
+/// applied on top of it.
+const REBASE_MARGIN: usize = 3;
+
+/// Whether what `base → current` changed lies within [`REBASE_MARGIN`] lines of
+/// what `current → updated` changes. Both are measured on `current`'s lines; a
+/// pure insertion counts as the line it lands on.
+fn changes_overlap(base: &str, current: &str, updated: &str) -> bool {
+    let ops = |a: &str, b: &str| -> Vec<similar::DiffOp> {
+        similar::TextDiff::from_lines(a, b)
+            .ops()
+            .iter()
+            .copied()
+            .filter(|op| op.tag() != similar::DiffTag::Equal)
+            .collect()
+    };
+    let span = |r: std::ops::Range<usize>| (r.start, r.end.max(r.start + 1));
+    let mine: Vec<(usize, usize)> = ops(current, updated).into_iter().map(|op| span(op.old_range())).collect();
+    ops(base, current).into_iter().map(|op| span(op.new_range())).any(|(ts, te)| {
+        mine.iter().any(|&(ms, me)| ts < me + REBASE_MARGIN && ms < te + REBASE_MARGIN)
+    })
+}
+
+/// One file of an edit, worked out in memory before anything is written.
+struct Planned {
+    display: String,
+    path: PathBuf,
+    original: Vec<u8>,
+    bom: &'static [u8],
+    current: String,
+    resolved: ResolvedEdit,
+    /// Someone else's change this edit was applied on top of, as a diff.
+    rebased: Option<String>,
+}
+
+/// `edit` — one file or several as one change (0.23.3). Every file is locked,
+/// version-checked, resolved and syntax-checked in memory first; only then is
+/// anything written, and a write that fails part way puts back the files
+/// already written. So a refusal anywhere leaves every file as it was.
 pub async fn edit_file(
     args: &Value,
     zone_config: &Value,
     project_dir: Option<&str>,
     chat_id: &str,
 ) -> AppResult<String> {
-    let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-    let p = match checked_path(path, zone_config, project_dir) {
-        Ok(p) => p,
-        Err(e) => return Ok(e),
-    };
-    if let Err(e) = check_seen(chat_id, &p) {
-        return Ok(e);
+    let groups = edit_groups(args);
+    let multi = groups.len() > 1;
+    let label = |display: &str, why: String| if multi { format!("files[{display}].{why}") } else { why };
+
+    let mut files: Vec<(String, PathBuf, Value)> = Vec::with_capacity(groups.len());
+    for (display, call) in groups {
+        let p = match checked_path(&display, zone_config, project_dir) {
+            Ok(p) => p,
+            Err(e) => return Ok(e),
+        };
+        if files.iter().any(|(_, q, _)| *q == p) {
+            return Ok(json!({ "error": format!(
+                "{display} names a file another block already names under a different spelling. \
+                 Write each file's path the same way in every block. Nothing was written."
+            ) }).to_string());
+        }
+        files.push((display, p, call));
     }
-    let original = match tokio::fs::read(&p).await {
-        Ok(b) => b,
-        Err(e) => return Ok(json!({ "error": format!("failed to read file: {e}") }).to_string()),
-    };
-    // The text is edited without its BOM and written back with it; a file that
-    // is not UTF-8 is refused, because writing it back as UTF-8 would replace
-    // every byte that isn't (an accent in a Latin-1 file) all through the file.
-    const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
-    let bom = if original.starts_with(BOM) { BOM } else { &[] };
-    let Ok(current) = std::str::from_utf8(&original[bom.len()..]).map(str::to_string) else {
-        return Ok(json!({ "error": format!(
-            "{} is not UTF-8 text, so `edit` would rewrite the bytes it cannot read all through the file. \
-             Nothing was written; convert it to UTF-8 first (e.g. with iconv in a shell) if it should be edited.",
-            p.to_string_lossy()
-        ) }).to_string());
-    };
+    let paths: Vec<PathBuf> = files.iter().map(|f| f.1.clone()).collect();
+    let _lease = lease(&paths).await;
 
-    let resolved = match resolve_edit_args(&current, args) {
-        Ok(r) => r,
-        Err(why) => return Ok(json!({ "error": why }).to_string()),
-    };
+    let mut plans: Vec<Planned> = Vec::with_capacity(files.len());
+    for (display, p, call) in files {
+        let original = match tokio::fs::read(&p).await {
+            Ok(b) => b,
+            Err(e) => {
+                let why = label(&display, format!("failed to read file: {e}. Nothing was written."));
+                return Ok(json!({ "error": why }).to_string());
+            }
+        };
+        let fresh = match check_seen(chat_id, &p, Some(&original)) {
+            Ok(f) => f,
+            Err(e) => return Ok(e),
+        };
+        // The text is edited without its BOM and written back with it; a file that
+        // is not UTF-8 is refused, because writing it back as UTF-8 would replace
+        // every byte that isn't (an accent in a Latin-1 file) all through the file.
+        const BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+        let bom = if original.starts_with(BOM) { BOM } else { &[] };
+        let Ok(current) = std::str::from_utf8(&original[bom.len()..]).map(str::to_string) else {
+            return Ok(json!({ "error": label(&display, format!(
+                "{} is not UTF-8 text, so `edit` would rewrite the bytes it cannot read all through the file. \
+                 Nothing was written; convert it to UTF-8 first (e.g. with iconv in a shell) if it should be edited.",
+                p.to_string_lossy()
+            )) }).to_string());
+        };
 
-    if let Err(e) = crate::util::atomic::write_async(p.clone(), [bom, resolved.updated.as_bytes()].concat()).await {
-        return Ok(json!({ "error": e.to_string() }).to_string());
+        let resolved = resolve_edit_args(&current, &call);
+        let rebased = match fresh {
+            Fresh::Same => None,
+            Fresh::Changed(None) => {
+                let (anchor, _) = edit_pair(call.get("edits").and_then(|e| e.get(0)).unwrap_or(&call));
+                return Ok(stale_refusal(&p, closest_region(&current, anchor)));
+            }
+            Fresh::Changed(Some(base)) => {
+                let base_text = text_of(&base);
+                match &resolved {
+                    Ok(r) if !changes_overlap(&base_text, &current, &r.updated) => {
+                        Some(crate::diffs::unified(&base_text, &current))
+                    }
+                    // A block that matches neither version is the model's own
+                    // mistake, reported as such below — not someone else's change.
+                    Err(_) if resolve_edit_args(&base_text, &call).is_err() => None,
+                    _ => {
+                        remember(chat_id, &p, &original);
+                        let why = format!(
+                            "that change touches lines within {REBASE_MARGIN} of yours, so yours was not applied. \
+                             Nothing was written."
+                        );
+                        return Ok(conflict_refusal(&p, &base, &original, chat_id, &why));
+                    }
+                }
+            }
+        };
+        let resolved = match resolved {
+            Ok(r) => r,
+            Err(why) => return Ok(json!({ "error": label(&display, why) }).to_string()),
+        };
+        if let Some(why) = syntax_regression(&p, &current, &resolved.updated) {
+            return Ok(syntax_refusal(&p, &label(&display, why)));
+        }
+        plans.push(Planned { display, path: p, original, bom, current, resolved, rebased });
     }
 
-    // Written, then checked: a revert restores bytes we already hold, and
-    // checking first would leave the window where the file on disk is neither
-    // version.
-    if let Some(why) = syntax_regression(&p, &current, &resolved.updated) {
-        let restored = crate::util::atomic::write_async(p.clone(), original.clone()).await.is_ok();
-        note_seen(chat_id, &p);
-        return Ok(json!({
-            "error": format!("edit reverted — {why}"),
-            "reverted": restored,
-            "path": p.to_string_lossy(),
-        })
-        .to_string());
+    for (i, plan) in plans.iter().enumerate() {
+        let bytes = [plan.bom, plan.resolved.updated.as_bytes()].concat();
+        if let Err(e) = crate::util::atomic::write_async(plan.path.clone(), bytes).await {
+            let mut restored = true;
+            for done in &plans[..i] {
+                restored &= crate::util::atomic::write_async(done.path.clone(), done.original.clone()).await.is_ok();
+            }
+            return Ok(json!({
+                "error": label(&plan.display, format!(
+                    "could not be written ({e}). {}",
+                    if i == 0 { "Nothing was written." } else if restored { "The files written before it were put back." }
+                    else { "Some files written before it could not be put back — check them." }
+                )),
+                "restored": restored,
+            })
+            .to_string());
+        }
     }
-    note_seen(chat_id, &p);
 
-    Ok(json!({
-        "path": p.to_string_lossy(),
-        "ok": true,
-        "matched": resolved.matched.as_str(),
-        "replacements": resolved.occurrences,
-        // What landed, with the file's real line numbers: the model checks
-        // its edit against it, and the tool card draws it.
-        "diff": crate::diffs::unified(&current, &resolved.updated),
-    })
-    .to_string())
+    let mut out_files = Vec::with_capacity(plans.len());
+    let mut matched = EditMatch::Exact;
+    let mut replacements = 0;
+    for plan in &plans {
+        if plan.resolved.matched != EditMatch::Exact {
+            matched = plan.resolved.matched;
+        }
+        replacements += plan.resolved.occurrences;
+        let mut f = json!({
+            "path": plan.path.to_string_lossy(),
+            // What landed, with the file's real line numbers: the model checks
+            // its edit against it, and the tool card draws it.
+            "diff": crate::diffs::unified(&plan.current, &plan.resolved.updated),
+        });
+        if let Some(theirs) = &plan.rebased {
+            f["rebased"] = json!(true);
+            f["their_change"] = json!(theirs);
+            f["changed_by_chat"] = json!(last_writer(&plan.path, chat_id));
+        }
+        note_written(chat_id, &plan.path, &[plan.bom, plan.resolved.updated.as_bytes()].concat());
+        out_files.push(f);
+    }
+    let mut out = json!({ "ok": true, "matched": matched.as_str(), "replacements": replacements });
+    if multi {
+        if out_files.iter().any(|f| f.get("rebased").is_some()) {
+            out["rebased"] = json!(true);
+        }
+        out["path"] = out_files[0]["path"].clone();
+        out["files"] = json!(out_files);
+    } else if let Value::Object(f) = out_files.remove(0) {
+        out.as_object_mut().expect("object").extend(f);
+    }
+    if out.get("rebased").is_some() {
+        out["note"] = json!(
+            "The file had changed since you read it. Your edit touched different lines, so it was \
+             applied on top of that change — `their_change` shows it. Check yours still fits with it."
+        );
+    }
+    Ok(out.to_string())
 }
 
 #[cfg(test)]
@@ -2622,10 +2929,13 @@ mod tests {
         assert!(syntax_regression(Path::new("notes.txt"), "{{{", "{").is_none());
     }
 
+    /// Refused before the write: the bytes on disk never change, so there is
+    /// nothing to revert — and the refusal says where the brackets go wrong.
     #[tokio::test]
-    async fn a_syntax_breaking_edit_is_reverted_on_disk() {
-        let sb = Sandbox::new("revert");
+    async fn a_syntax_breaking_edit_is_refused_before_it_lands() {
+        let sb = Sandbox::new("syntax");
         sb.write("m.rs", "fn a() {\n    b();\n}\n");
+        let before = std::fs::metadata(sb.root.join("m.rs")).unwrap().modified().unwrap();
 
         let out = edit_file(
             &json!({ "path": "m.rs", "old_text": "}\n", "new_text": "" }),
@@ -2637,13 +2947,16 @@ mod tests {
         .unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
 
-        assert!(v["error"].as_str().unwrap().contains("reverted"), "{v}");
-        assert_eq!(v["reverted"], true);
-        assert_eq!(
-            std::fs::read_to_string(sb.root.join("m.rs")).unwrap(),
-            "fn a() {\n    b();\n}\n",
-            "the file has to be back the way it was"
-        );
+        assert_eq!(v["error_kind"], "syntax", "{v}");
+        assert!(v["error"].as_str().unwrap().contains("line 1"), "{v}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("m.rs")).unwrap(), "fn a() {\n    b();\n}\n");
+        assert_eq!(std::fs::metadata(sb.root.join("m.rs")).unwrap().modified().unwrap(), before, "never written");
+
+        // An overwriting write is held to the same rule; a new file is not.
+        let out = create_file(&json!({ "path": "m.rs", "content": "fn a() {\n" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["error_kind"], "syntax");
+        let out = create_file(&json!({ "path": "n.rs", "content": "fn a() {\n" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["ok"], true);
     }
 
     #[tokio::test]
@@ -2982,7 +3295,7 @@ mod tests {
     // ─── Read before edit (0.18) ─────────────────────────────────────────────
 
     #[tokio::test]
-    async fn an_edit_needs_a_read_first_and_a_fresh_one() {
+    async fn an_edit_needs_a_read_first_and_the_version_is_the_content() {
         let sb = Sandbox::new("seen");
         let p = sb.root.join("x.txt");
         std::fs::write(&p, "one\n").unwrap();
@@ -2992,20 +3305,22 @@ mod tests {
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["error_kind"], "unread", "{v}");
 
+        // A touch that changes no byte is not a change.
         note_seen(CHAT, &p);
-        // Another agent (or the user) touches the file after the read.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&p, "one\nand more\n").unwrap();
-        let far = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        std::fs::File::options().write(true).open(&p).unwrap().set_modified(far).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(later).unwrap();
         let out = edit_file(&args, &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
-        let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["error_kind"], "stale", "{v}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["ok"], true, "{out}");
 
-        note_seen(CHAT, &p);
-        let out = edit_file(&args, &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
-        let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["ok"], true, "{v}");
+        // A change that keeps the mtime is still caught: right next to the
+        // edit, so it is a conflict carrying the other change.
+        let kept = std::fs::metadata(&p).unwrap().modified().unwrap();
+        std::fs::write(&p, "two\nand more\n").unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(kept).unwrap();
+        let args = json!({ "path": "x.txt", "old_text": "two", "new_text": "three" });
+        let v: Value = serde_json::from_str(&edit_file(&args, &sb.zone_config(), sb.dir(), CHAT).await.unwrap()).unwrap();
+        assert_eq!(v["error_kind"], "conflict", "{v}");
+        assert!(v["their_change"].as_str().unwrap().contains("+and more"), "{v}");
 
         // A write over an existing file is held to the same rule, and a fresh
         // file is not.
@@ -3013,6 +3328,184 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["ok"], true);
         let out = create_file(&json!({ "path": "x.txt", "content": "n" }), &sb.zone_config(), sb.dir(), "other-chat").await.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["error_kind"], "unread");
+    }
+
+    // ─── Stale edits rebase themselves (0.23.3) ──────────────────────────────
+
+    fn hundred_lines() -> String {
+        (1..=100).map(|i| format!("line {i}\n")).collect()
+    }
+
+    fn edit_args(path: &str, old: &str, new: &str) -> Value {
+        json!({ "path": path, "old_text": old, "new_text": new })
+    }
+
+    async fn run_edit(sb: &Sandbox, chat: &str, args: Value) -> Value {
+        serde_json::from_str(&edit_file(&args, &sb.zone_config(), sb.dir(), chat).await.unwrap()).unwrap()
+    }
+
+    /// Three agents read one file. A changes line 5; B's edit at line 80 lands
+    /// on top (rebased); C's edit at line 6 is refused with A's change, and C's
+    /// redo then lands with no read in between.
+    #[tokio::test]
+    async fn far_edits_rebase_and_near_ones_conflict_with_the_diff() {
+        let sb = Sandbox::new("rebase");
+        let p = sb.root.join("f.txt");
+        std::fs::write(&p, hundred_lines()).unwrap();
+        for c in ["a", "b", "c"] {
+            note_seen(c, &p);
+        }
+
+        let v = run_edit(&sb, "a", edit_args("f.txt", "line 5\n", "line five\n")).await;
+        assert_eq!(v["ok"], true, "{v}");
+        assert!(v.get("rebased").is_none());
+
+        let v = run_edit(&sb, "b", edit_args("f.txt", "line 80\n", "line eighty\n")).await;
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["rebased"], true);
+        assert!(v["their_change"].as_str().unwrap().contains("+line five"), "{v}");
+        assert_eq!(v["changed_by_chat"], "a");
+
+        let v = run_edit(&sb, "c", edit_args("f.txt", "line 6\n", "line six\n")).await;
+        assert_eq!(v["error_kind"], "conflict", "{v}");
+        let theirs = v["their_change"].as_str().unwrap();
+        assert!(theirs.contains("+line five") && theirs.contains("+line eighty"), "{theirs}");
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("line six"));
+
+        let v = run_edit(&sb, "c", edit_args("f.txt", "line 6\n", "line six\n")).await;
+        assert_eq!(v["ok"], true, "the redo needs no read: {v}");
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("line five\nline six\n") && text.contains("line eighty\n"), "{text}");
+    }
+
+    /// The other agent rewrote the very lines this edit anchors on: that is a
+    /// conflict with their diff, not "not found".
+    #[tokio::test]
+    async fn an_anchor_someone_else_changed_is_a_conflict() {
+        let sb = Sandbox::new("anchor");
+        let p = sb.root.join("f.txt");
+        std::fs::write(&p, hundred_lines()).unwrap();
+        note_seen("a", &p);
+        note_seen("b", &p);
+        assert_eq!(run_edit(&sb, "a", edit_args("f.txt", "line 50\n", "fifty\n")).await["ok"], true);
+        let v = run_edit(&sb, "b", edit_args("f.txt", "line 50\n", "5-0\n")).await;
+        assert_eq!(v["error_kind"], "conflict", "{v}");
+        assert!(v["their_change"].as_str().unwrap().contains("+fifty"), "{v}");
+    }
+
+    /// Past the size a base is kept for, nothing can be rebased: refused as
+    /// stale, as before.
+    #[tokio::test]
+    async fn a_big_file_without_a_base_falls_back_to_stale() {
+        let sb = Sandbox::new("nobase");
+        let p = sb.root.join("big.txt");
+        let big: String = (0..30_000).map(|i| format!("row {i:05}\n")).collect();
+        assert!(big.len() > MAX_BASE_BYTES);
+        std::fs::write(&p, &big).unwrap();
+        note_seen(CHAT, &p);
+        std::fs::write(&p, big.replace("row 00001\n", "ROW 1\n")).unwrap();
+        let v = run_edit(&sb, CHAT, edit_args("big.txt", "row 20000\n", "x\n")).await;
+        assert_eq!(v["error_kind"], "stale", "{v}");
+        assert!(v["current"].as_str().unwrap().contains("row 20000"), "{v}");
+    }
+
+    /// A whole-file write over someone else's change is refused with it, never
+    /// merged — even when the lines are far apart.
+    #[tokio::test]
+    async fn a_write_over_a_changed_file_is_refused_with_the_diff() {
+        let sb = Sandbox::new("writestale");
+        let p = sb.root.join("f.txt");
+        std::fs::write(&p, hundred_lines()).unwrap();
+        note_seen("a", &p);
+        note_seen("b", &p);
+        assert_eq!(run_edit(&sb, "a", edit_args("f.txt", "line 1\n", "first\n")).await["ok"], true);
+        let out = create_file(&json!({ "path": "f.txt", "content": "mine\n" }), &sb.zone_config(), sb.dir(), "b").await.unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["error_kind"], "conflict", "{v}");
+        assert!(v["their_change"].as_str().unwrap().contains("+first"), "{v}");
+        assert!(std::fs::read_to_string(&p).unwrap().starts_with("first\n"));
+    }
+
+    /// The lease: two agents editing one file at once, far apart, both land
+    /// every time — neither overwrites the other.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_edits_to_one_file_both_land() {
+        let sb = Sandbox::new("lease");
+        let p = sb.root.join("f.txt");
+        for round in 0..50 {
+            std::fs::write(&p, hundred_lines()).unwrap();
+            note_seen("a", &p);
+            note_seen("b", &p);
+            let (zc, dir) = (sb.zone_config(), sb.dir().unwrap().to_string());
+            let spawn = |chat: &'static str, old: &'static str, new: &'static str| {
+                let (zc, dir) = (zc.clone(), dir.clone());
+                tokio::spawn(async move {
+                    edit_file(&edit_args("f.txt", old, new), &zc, Some(&dir), chat).await.unwrap()
+                })
+            };
+            let (x, y) = (spawn("a", "line 10\n", "ten\n"), spawn("b", "line 90\n", "ninety\n"));
+            let (x, y) = (x.await.unwrap(), y.await.unwrap());
+            assert!(x.contains("\"ok\":true") && y.contains("\"ok\":true"), "round {round}: {x} / {y}");
+            let text = std::fs::read_to_string(&p).unwrap();
+            assert!(text.contains("ten\n") && text.contains("ninety\n"), "round {round} lost an edit");
+        }
+    }
+
+    // ─── Several files as one change (0.23.3) ────────────────────────────────
+
+    #[tokio::test]
+    async fn a_multi_file_edit_lands_whole_or_not_at_all() {
+        let sb = Sandbox::new("multi");
+        for f in ["a.txt", "b.txt", "c.txt"] {
+            sb.write(f, "one\ntwo\n");
+        }
+        // Block 2 of the third file fails: no file changes.
+        let bad = json!({ "path": "a.txt", "edits": [
+            { "old_text": "one", "new_text": "1" },
+            { "path": "b.txt", "old_text": "two", "new_text": "2" },
+            { "path": "c.txt", "old_text": "one", "new_text": "1" },
+            { "path": "c.txt", "old_text": "three", "new_text": "3" },
+        ]});
+        let v = run_edit(&sb, CHAT, bad).await;
+        let err = v["error"].as_str().unwrap();
+        assert!(err.starts_with("files[c.txt].edits[1]:"), "{err}");
+        for f in ["a.txt", "b.txt", "c.txt"] {
+            assert_eq!(std::fs::read_to_string(sb.root.join(f)).unwrap(), "one\ntwo\n", "{f} untouched");
+        }
+
+        let good = json!({ "edits": [
+            { "path": "a.txt", "old_text": "one", "new_text": "1" },
+            { "path": "b.txt", "old_text": "two", "new_text": "2" },
+        ]});
+        let v = run_edit(&sb, CHAT, good).await;
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["files"].as_array().unwrap().len(), 2);
+        assert!(v["files"][1]["diff"].as_str().unwrap().contains("+2"), "{v}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("a.txt")).unwrap(), "1\ntwo\n");
+        assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "one\n2\n");
+    }
+
+    /// A write that fails part way puts back the files written before it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_write_midway_restores_the_files_already_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("rollback");
+        sb.write("a.txt", "one\n");
+        sb.write("ro/b.txt", "two\n");
+        // The atomic write puts a temp file beside the target: a read-only
+        // folder makes that fail while the file itself still reads.
+        let ro = sb.root.join("ro");
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let v = run_edit(&sb, CHAT, json!({ "edits": [
+            { "path": "a.txt", "old_text": "one", "new_text": "1" },
+            { "path": "ro/b.txt", "old_text": "two", "new_text": "2" },
+        ]})).await;
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(v["restored"], true, "{v}");
+        assert!(v["error"].as_str().unwrap().starts_with("files[ro/b.txt]."), "{v}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(sb.root.join("ro/b.txt")).unwrap(), "two\n");
     }
 
     // ─── Several edits per call (0.18) ───────────────────────────────────────
