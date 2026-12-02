@@ -134,12 +134,78 @@ Two commits, each passing the full gate set. Measured on the release build, same
 
 Before the fixes, an idle long chat in Chromium (the same page, `pw/w2-idleprobe.mjs`) ran 0.96 s of tasks per 30 s. After them it ran 0.03 s.
 
+## Streaming (3 Dec, later): where the time goes, and what was fixed
+
+Same machine, same release-build method and the same streaming scenario as row 4 (`mix=3 tokens=4000 delay=35`, about 28 tokens/s, 150 s, real window), with the app's default reveal (fade, 250 ms smoothing, adaptive unit). The frontend was profiled in Chromium as a stand-in for WebKit, because WebKit can't be profiled from a script here.
+
+**The machine drifts, so only interleaved runs are compared.** The same "before" binary measured WebContent at 20.3 % CPU and 491 mW at 02:58, and at 29.5 % and 250 mW an hour later, while `mediaanalysisd` and Spotlight were busy. Each comparison below alternates the two builds back to back.
+
+### Where the time went
+
+Found with `pw/w2-streamprobe.mjs` (harness): a stub React devtools hook that counts which components rendered in each commit, a CPU profile of the production bundle built unminified, Chromium's script, layout and style totals, and rAF frame times. It streams 600 tokens of the same markdown mix at about 24 tokens/s.
+
+1. **Store fan-out: the sidebar and the composer re-rendered on every token.** The stream reducer copied every `*ByChat` map on every event and returned all ten, so each token gave `messagesByChat`, `pendingApprovalByChat` and the rest new identities. `ChatPane` (and with it `InputBar` and its dozen icons) and `ChatList` select whole maps, so they re-rendered about 2,600 and 2,000 times in a 600-token answer. In a dev build `InputBar` alone was 0.8 s of render time.
+2. **The streaming tail was re-parsed with unchanged text.** Finished markdown groups were already parsed once and kept (`splitMarkdownBlocks`). The trailing group was a plain `<Markdown>`, though, so every render of the turn re-parsed it, KaTeX and reveal spans included, including the per-token renders where the paced text on screen had not moved. That doubled the parses: about 1,250 instead of one per reveal tick.
+3. **The reveal fade was most of the energy.** On the build with fixes 1 and 2, turning the reveal animation off took the four processes from 353 mW to 79 mW. Turning smoothing off too made little further difference: 75 mW. CPU time hardly changed (37–39 % of a core in all three), so the animation costs energy, not CPU time. The fade was an opacity animation on each arriving word's span. WebKit gives an element with a running opacity animation its own compositing layer, so a few words a second each got a layer for 250 ms. The app process, where WebKit's layer tree is committed on the UI side, fell from 42 mW to 9 mW without it.
+4. **What is left is cheap per token.** It is one `MessageThread` render per token (grouping the messages, comparing the turns, the status line's token count) and one parse of the trailing group per reveal tick, at 30 per second. Layout (0.3 s) and style (0.4–0.5 s) per 27 s stream were unchanged by every fix, and neither is large. Chromium dropped no frames worth naming before or after: 1–5 missed vsyncs in about 1,630 frames, and no long tasks.
+
+Batching deltas per animation frame wasn't done. At 28 tokens/s the tokens arrive about 35 ms apart, so a frame rarely holds two, and React already batches updates that land in one task. It would matter for a model streaming well over 60 tokens/s.
+
+### What was fixed
+
+| Commit | What it does |
+|---|---|
+| `perf(store)` | The stream reducer hands back the old map wherever its copy has the same entries (`keepUnchangedMaps` in `lib/chatMaps.ts`, with a test). `ChatPane`, `InputBar` and `ChatList` went from about 2,600 renders to none during a stream, and `MessageThread` to one per token. |
+| `perf(markdown)` | The trailing group is the same memoised group as the finished ones, compared by text, citations and reveal settings. Markdown renders went from about 1,250 to about 610, one per reveal tick. |
+| `perf(stream)` | The fade is a colour animation (`from { color: transparent }`), not opacity. Frozen at five points through the fade, the two look the same to within 2/255 per channel in Chromium (`pw/w2-fadecheck.mjs`). A link's underline and a strikethrough's line are drawn by the `a`/`del`, not the word, so words inside those keep the opacity fade. |
+
+### Before and after: the real window (release build)
+
+Runs 4 and 5, interleaved, averaged. The before binary is `feat/0.21` at a65c6ca; the after binary has all three fixes:
+
+| Process | CPU % before → after | Wakeups/s | Energy before → after (mW) |
+|---|---|---|---|
+| app | 5.0 → 3.9 | 96 → 97 | 34 → 13 |
+| GPU | 6.8 → 7.6 | 29 → 30 | 49 → 33 |
+| WebContent | 29.7 → 28.4 | 65 → 65 | 252 → 139 |
+| Networking | 0.6 → 1.0 | 9 → 10 | 3.5 → 3.0 |
+| **total** | **42.1 → 40.8** | **200 → 201** | **338 → 188 (−44 %)** |
+
+Per fix, each from its own interleaved pair:
+
+- **Store and markdown fixes:** 42.0 % → 40.1 % CPU and 337 → 275 mW in total. WebContent went from 29.5 % and 249 mW to 26.9 % and 194 mW.
+- **Colour fade** (tried first as theme custom CSS on the build above, so no rebuild was needed): 273 → 186 and 191 mW in total, with the app process at 32 → 13 mW. CPU time was about the same, 40.4 % against 40.9–41.2 %.
+
+Footprint didn't change: WebContent was 140–157 MB at the end, with peaks of 216–247 MB either way. Wakeups didn't move either; they are the token events and the 30 per second reveal tick.
+
+**CPU time barely moved while energy fell by 44 %.** The work left is the same kind of work, but it no longer drives three processes to commit layers at 60 fps, so it runs on slower, cheaper cores. Energy is the figure that matters for a laptop on battery.
+
+### Before and after: Chromium (`pw/w2-streamprobe.mjs profile`, production build)
+
+| | Script time | Per token | All tasks | Layout / style |
+|---|---|---|---|---|
+| before (quiet run) | 1.63 s | 2.55 ms | 3.96 s | 0.34 / 0.40 s |
+| store + markdown fixes (quiet run) | 0.92 s | 1.44 ms | 3.03 s | 0.30 / 0.38 s |
+| before (2 runs, the window rendering alongside) | 2.10–2.16 s | 3.3–3.4 ms | 4.7–4.8 s | 0.34 / 0.49 s |
+| all three fixes (same conditions) | 1.32–1.47 s | 2.1–2.3 ms | 3.5–3.9 s | 0.29–0.33 / 0.43–0.49 s |
+
+Each run covers 27 s and about 640 tokens. Frames over 20 ms: 1–5 of about 1,630 in every run, so on this machine Chromium wasn't janky before either. The fixes save CPU, not smoothness.
+
+### Looks the same
+
+The same scripted answer, with code, a table with inline maths, a Mermaid flowchart, display and inline maths, and a closing paragraph, was streamed a word at a time. It was captured mid-stream and settled, before and after (`pw/w2-streamshot.mjs`, scratchpad `w2-stream-*.png`). In Chromium the answer region is pixel-identical: 0 pixels differ by more than 8/255 when settled, and mid-stream only the pulsing caret and the spinner differ. In the real window (WebKit) only the sidebar's chat list differs. Two separate "before" runs differed from each other in a Mermaid arrowhead, so that difference is Mermaid's, not the fix's.
+
+### Still open
+
+- **The fade still costs about 110 mW** of the remaining 188. A colour animation is still a style and paint pass per frame for the words in flight. Showing words without the fade costs about 75–80 mW in total, but that changes the look, so it stays the user's choice (Settings → Appearance → Streaming text → Animation).
+- **Rise, blur and grow** still animate opacity, and blur and grow also animate filter or transform. They aren't the default and weren't changed.
+
 ## Left for later (measured, not changed)
 
 - **Particles and the other canvas effects: about 325 mW at 60 fps.** The cost scales with frame rate: about 108 mW at the 20 fps the effect already drops to when the window is not frontmost. Two options:
   - **Cheap but visible:** cap it at 30 fps while focused. The effect advances one step per frame, so it would also move at half the speed.
   - **Right:** cache each particle's glow as a sprite (`drawImage` instead of a new radial gradient every frame), batch the connecting lines by alpha into a few paths, or move the effect to WebGL. That should take it from hundreds of mW to tens without changing the look. It wasn't done here because it changes drawing code across 14 effects and needs a visual review.
-- **Streaming: WebContent at about 20 % of a core.** This is the place to profile next for the per-token re-render. `streamTick` already batches.
+- **Streaming:** profiled and partly fixed, see Streaming above. The reveal fade still costs about 110 mW of the remaining 188 mW.
 - **The focused composer's caret** is WebKit's (see above). We could blur the composer when the window has been idle for a while, but that would change behaviour people rely on, so it was left alone.
 
 ## Not measured
