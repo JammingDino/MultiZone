@@ -194,6 +194,7 @@ pub fn diff_hunks(before: &str, after: &str) -> Vec<Hunk> {
 /// a rewrite of a whole file is not worth echoing back in full.
 pub fn unified(before: &str, after: &str) -> String {
     const MAX: usize = 200;
+    const LINE_MAX: usize = 400;
     let mut out = Vec::new();
     for h in diff_hunks(before, after) {
         out.push(format!("@@ -{},{} +{},{} @@", h.old_start + 1, h.old_len, h.new_start + 1, h.new_len));
@@ -203,7 +204,12 @@ pub fn unified(before: &str, after: &str) -> String {
                 "remove" => '-',
                 _ => ' ',
             };
-            out.push(format!("{mark}{}", l.text.trim_end_matches('\r')));
+            let text = l.text.trim_end_matches('\r');
+            // A minified file's one line would otherwise come back whole.
+            match text.char_indices().nth(LINE_MAX) {
+                Some((cut, _)) => out.push(format!("{mark}{}… ({} more chars)", &text[..cut], text[cut..].chars().count())),
+                None => out.push(format!("{mark}{text}")),
+            }
         }
     }
     if out.len() > MAX {
