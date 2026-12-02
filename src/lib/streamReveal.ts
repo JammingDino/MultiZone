@@ -61,6 +61,10 @@ const span = (className: string[], children: HNode[]): HNode => ({
   children,
 });
 
+/** Characters as the reader sees them: a flag, a skin tone or a ZWJ emoji split into spans draws as its parts. */
+const graphemes = new Intl.Segmenter();
+const chars = (s: string) => Array.from(graphemes.segment(s), (g) => g.segment);
+
 /** Words per run; see `rehypeReveal`. */
 const RUN_WORDS = 32;
 
@@ -84,7 +88,7 @@ export function rehypeReveal({ unit }: { unit: RevealUnit }) {
       ? { type: "text", value: piece }
       : byWord
         ? span(["mz-w", "mz-tok"], [{ type: "text", value: piece }])
-        : span(["mz-w"], [...piece].map((ch) => span(["mz-tok"], [{ type: "text", value: ch }])));
+        : span(["mz-w"], chars(piece).map((ch) => span(["mz-tok"], [{ type: "text", value: ch }])));
   const runs = (text: string): HNode[] => {
     const groups: string[][] = [];
     let words = RUN_WORDS;

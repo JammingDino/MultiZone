@@ -52,6 +52,13 @@ test("spans wrap words and characters, and leave code and whitespace alone", () 
   assert.deepEqual(words.children[0].children[0].children[0].properties.className, ["mz-w", "mz-tok"]);
 });
 
+test("by character, an emoji sequence stays one span", () => {
+  const tree = { type: "root", children: [{ type: "element", tagName: "p", children: [{ type: "text", value: "a👍🏽👨‍👩‍👧🇳🇿" }] }] };
+  rehypeReveal({ unit: "char" })(tree);
+  const chars = tree.children[0].children[0].children[0].children.map((s) => s.children[0].value);
+  assert.deepEqual(chars, ["a", "👍🏽", "👨‍👩‍👧", "🇳🇿"]);
+});
+
 test("a long paragraph keeps spans only in its last two runs, and earlier runs keep their place", () => {
   const text = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
   const runsOf = (n) => {
