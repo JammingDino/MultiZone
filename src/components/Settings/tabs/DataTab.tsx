@@ -17,6 +17,7 @@ import { reportError } from "@/lib/reportError";
 import { CheckLine, NumberField, PickList } from "../controls";
 import { IDLE_CHOICES, idleMinutes, useChatLocks } from "@/lib/chatLock";
 import { PRIMARY_ACTION } from "@/lib/chrome";
+import { isRemote } from "@/lib/remote/transport";
 
 export function DataTab() {
   const [stats, setStats] = useState<DbStats | null>(null);
@@ -701,6 +702,13 @@ function ChatLocksSection() {
           ))}
         </select>
       </label>
+      {isRemote() ? (
+        // set_app_lock_password is window-only: say so here, not after the user has typed one.
+        <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
+          {appPasswordSet ? "An app password is set." : "No app password yet."} Passwords are set and changed only in
+          the app window on this computer (open it from the tray icon), so nothing reaching the app over the network can set one.
+        </p>
+      ) : (
       <div className="flex max-w-sm flex-col gap-2">
         {appPasswordSet && (
           <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} placeholder="Current app password" aria-label="Current app password" className={field} />
@@ -719,6 +727,7 @@ function ChatLocksSection() {
         </div>
         {note && <div className={`text-xs ${note.ok ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger)]"}`}>{note.text}</div>}
       </div>
+      )}
     </section>
   );
 }
