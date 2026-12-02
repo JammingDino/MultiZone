@@ -4,6 +4,7 @@ use crate::llm::types::{Tool, ToolFunction};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// A PDF travels to the frontend renderer base64-encoded over the IPC boundary,
@@ -152,10 +153,17 @@ type SeenMap = std::collections::HashMap<String, std::collections::HashMap<PathB
 // shortcut: every chat's base text stays until restart; add an LRU if long sessions grow memory.
 static SEEN: std::sync::OnceLock<std::sync::Mutex<SeenMap>> = std::sync::OnceLock::new();
 
-/// The chat that last changed each file through `write`/`edit`, so a conflict
-/// can say whose change it was.
-static WRITER: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, String>>> =
+/// The chats that last changed each file through `write`/`edit`, and when,
+/// newest last: a conflict says whose change it was, and a turn's diff tells
+/// its own session's writes from another's.
+static WRITER: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<(String, Instant)>>>> =
     std::sync::OnceLock::new();
+/// How many writes per file [`WRITER`] keeps.
+const WRITES_KEPT: usize = 16;
+
+fn writer_map() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, Vec<(String, Instant)>>> {
+    WRITER.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn seen_map() -> std::sync::MutexGuard<'static, SeenMap> {
     SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
@@ -193,28 +201,35 @@ pub(crate) fn note_seen(chat_id: &str, path: &Path) {
 /// `chat_id` has just written `bytes` to `path`.
 pub(crate) fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
     remember(chat_id, path, bytes);
-    WRITER
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(seen_key(path), chat_id.to_string());
+    let mut map = writer_map();
+    let log = map.entry(seen_key(path)).or_default();
+    log.push((chat_id.to_string(), Instant::now()));
+    if log.len() > WRITES_KEPT {
+        log.remove(0);
+    }
 }
 
 /// The other chat that last wrote `path` through the file tools, if any.
 fn last_writer(path: &Path, not: &str) -> Option<String> {
-    WRITER
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&seen_key(path))
-        .filter(|c| c.as_str() != not)
-        .cloned()
+    writer_map().get(&seen_key(path))?.last().map(|(c, _)| c.clone()).filter(|c| c != not)
 }
 
-/// The other chat whose `write`/`edit` put `path`'s current bytes there, if any:
-/// a turn's diff that saw it changed is seeing that chat's work, not its own.
-pub(crate) fn foreign_writer(path: &Path, chat_id: &str) -> Option<String> {
-    let w = last_writer(path, chat_id)?;
+/// The chats that wrote `path` through the file tools at or after `since`.
+pub(crate) fn writers_since(path: &Path, since: Instant) -> Vec<String> {
+    let map = writer_map();
+    let log = map.get(&seen_key(path)).map(Vec::as_slice).unwrap_or_default();
+    log.iter().filter(|(_, t)| *t >= since).map(|(c, _)| c.clone()).collect()
+}
+
+/// The other chat whose `write`/`edit` since `since` put `path`'s current bytes
+/// there, if any: a turn's diff that saw it changed is seeing that chat's work,
+/// not its own. A write from before the turn began can't be what the turn saw
+/// change, so bytes a command of this turn restored to it stay this turn's.
+pub(crate) fn foreign_writer(path: &Path, chat_id: &str, since: Instant) -> Option<String> {
+    let (w, at) = writer_map().get(&seen_key(path))?.last().cloned()?;
+    if w == chat_id || at < since {
+        return None;
+    }
     let now = std::fs::read(path).ok()?;
     let theirs = seen_map().get(&w)?.get(&seen_key(path))?.hash == sha(&now);
     theirs.then_some(w)

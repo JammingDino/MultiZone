@@ -301,6 +301,8 @@ struct Turn {
     /// Locked while the baseline scan runs, so a tool waits for it.
     tracker: Arc<tokio::sync::Mutex<Option<Tracker>>>,
     message_id: Mutex<Option<String>>,
+    /// When the turn began: a file-tool write from before it isn't what its diff saw.
+    started: std::time::Instant,
 }
 
 static TURNS: LazyLock<Mutex<HashMap<String, Arc<Turn>>>> = LazyLock::new(Default::default);
@@ -338,7 +340,7 @@ pub fn begin(turn_id: &str, dirs: Vec<String>) {
     let tracker = Arc::new(tokio::sync::Mutex::new(None));
     let Ok(guard) = tracker.clone().try_lock_owned() else { return };
     if let Ok(mut map) = TURNS.lock() {
-        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, message_id: Mutex::new(None) }));
+        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, message_id: Mutex::new(None), started: std::time::Instant::now() }));
     }
     tokio::spawn(async move {
         let mut guard = guard;
@@ -423,11 +425,12 @@ pub async fn finish(
     }
     // Another session's agent writing in the same folder shows up in the diff;
     // its own sub-agents' writes are this turn's work and stay, and so does a
-    // file this turn's file tools changed before the other chat wrote it.
+    // file this turn (or one of its sub-agents) changed before the other chat wrote it.
     let mut mine = Vec::with_capacity(files.len());
     let mut root: Option<String> = None;
     for f in files {
-        if let Some(w) = crate::tools::filesystem::foreign_writer(Path::new(&f.path), chat_id) {
+        let path = Path::new(&f.path);
+        if let Some(w) = crate::tools::filesystem::foreign_writer(path, chat_id, t.started) {
             if crate::checkpoints::turn_covers(db, turn_id, &f.path).await {
                 mine.push(f);
                 continue;
@@ -435,8 +438,15 @@ pub async fn finish(
             if root.is_none() {
                 root = Some(crate::tools::teamwork::session_root(db, chat_id).await.unwrap_or_else(|_| chat_id.to_string()));
             }
-            let theirs = crate::tools::teamwork::session_root(db, &w).await.unwrap_or(w);
-            if Some(&theirs) != root.as_ref() {
+            let mut ours = false;
+            for c in std::iter::once(w).chain(crate::tools::filesystem::writers_since(path, t.started)) {
+                let r = crate::tools::teamwork::session_root(db, &c).await.unwrap_or(c);
+                if Some(&r) == root.as_ref() {
+                    ours = true;
+                    break;
+                }
+            }
+            if !ours {
                 continue;
             }
         }
@@ -947,6 +957,59 @@ mod tests {
         crate::tools::filesystem::note_written("other-chat-3", &file, b"ours\ntheirs\n");
         after_tool("t3", "call_1").await;
         let files = finish(&db, "c3", "t3", None).await;
+        assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["both.txt"]);
+    }
+
+    /// A command that turns a file back into bytes another chat wrote before
+    /// the turn began made this turn's change: it stays listed.
+    #[tokio::test]
+    async fn a_command_restoring_another_chats_earlier_bytes_stays_listed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().canonicalize().unwrap();
+        write(&d, "old.txt", "theirs\n");
+        crate::tools::filesystem::note_written("other-chat-4", &d.join("old.txt"), b"theirs\n");
+        write(&d, "old.txt", "edited by hand\n");
+
+        begin("t4", vec![slash(&d)]);
+        before_tool("t4").await;
+        write(&d, "old.txt", "theirs\n"); // e.g. `git checkout old.txt`, no checkpoint
+        after_tool("t4", "call_1").await;
+        let files = finish(&db, "c4", "t4", None).await;
+        assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["old.txt"]);
+    }
+
+    /// A file the turn's own sub-agent wrote stays listed when another
+    /// session's chat writes over it after.
+    #[tokio::test]
+    async fn a_file_the_turns_sub_agent_wrote_stays_listed_after_another_session_writes_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z5','Z','m',0,0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c5','t',0,0)").execute(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at)
+             VALUES ('c5-sub','s','c5','z5',0,0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().canonicalize().unwrap();
+        let file = d.join("both.txt");
+
+        begin("t5", vec![slash(&d)]);
+        before_tool("t5").await;
+        write(&d, "both.txt", "sub\n");
+        crate::tools::filesystem::note_written("c5-sub", &file, b"sub\n");
+        write(&d, "both.txt", "sub\nother\n");
+        crate::tools::filesystem::note_written("other-chat-5", &file, b"sub\nother\n");
+        after_tool("t5", "call_1").await;
+        let files = finish(&db, "c5", "t5", None).await;
         assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["both.txt"]);
     }
 }
