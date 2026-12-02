@@ -48,6 +48,8 @@ pub const MAX_BUDGET: i64 = 50;
 
 /// The tools a research turn is limited to.
 pub const TOOLS: [&str; 3] = ["smart_search", "smart_fetch", "research_note"];
+/// A team lead's extra tool (0.23.3), served by [`crate::research_team`].
+pub const SPLIT: &str = "research_split";
 
 fn as_json<S: Serializer>(raw: &str, s: S) -> Result<S::Ok, S::Error> {
     serde_json::from_str::<Value>(raw).unwrap_or(Value::Array(vec![])).serialize(s)
@@ -84,10 +86,19 @@ pub struct ResearchRun {
     pub updated_at: i64,
     /// The agent sets its own budget, under the ceiling it started with.
     pub auto_budget: bool,
+    /// Team research (0.23.3): the lead may split the question into parts.
+    pub team: bool,
+    /// A part's lead run; its own run lives in the part's sub-chat.
+    pub parent_run_id: Option<String>,
+    pub subchat_id: Option<String>,
+    /// A lead run's parts, filled by [`get`] and [`list`].
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ResearchRun>,
 }
 
 const COLS: &str = "id, chat_id, turn_id, question, status, max_searches, max_fetches, searches, fetches, \
-                    queries, sources, sub_questions, notes, stop_reason, answer_message_id, created_at, updated_at, auto_budget";
+                    queries, sources, sub_questions, notes, stop_reason, answer_message_id, created_at, updated_at, auto_budget, team, parent_run_id, subchat_id";
 
 // ── Budget accounting ─────────────────────────────────────────────────────────
 
@@ -167,6 +178,12 @@ pub fn auto_from(settings: &Value) -> bool {
     settings.get("researchBudget").and_then(Value::as_str) != Some("fixed")
 }
 
+/// Whether a run with no say of its own is team research: `researchTeam`,
+/// off by default (one agent, as before 0.23.3).
+pub fn team_from(settings: &Value) -> bool {
+    settings.get("researchTeam").and_then(Value::as_bool) == Some(true)
+}
+
 /// `researchSearches`, `researchFetches`, `researchExcerptChars`, with defaults.
 pub fn defaults_from(settings: &Value) -> (i64, i64, usize) {
     let n = |k: &str, d: i64| settings.get(k).and_then(Value::as_i64).filter(|n| *n > 0).unwrap_or(d);
@@ -180,11 +197,27 @@ pub fn defaults_from(settings: &Value) -> (i64, i64, usize) {
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
-    sqlx::query_as::<_, ResearchRun>(&format!("SELECT {COLS} FROM research_runs WHERE id = ?1"))
+    let mut run = sqlx::query_as::<_, ResearchRun>(&format!("SELECT {COLS} FROM research_runs WHERE id = ?1"))
         .bind(id)
         .fetch_optional(db)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("research run {id}")))
+        .ok_or_else(|| AppError::NotFound(format!("research run {id}")))?;
+    run.parts = parts(db, &run).await;
+    Ok(run)
+}
+
+/// A team run's parts, in the order they were split.
+pub async fn parts(db: &SqlitePool, run: &ResearchRun) -> Vec<ResearchRun> {
+    if !run.team {
+        return vec![];
+    }
+    sqlx::query_as::<_, ResearchRun>(&format!(
+        "SELECT {COLS} FROM research_runs WHERE parent_run_id = ?1 ORDER BY created_at, rowid"
+    ))
+    .bind(&run.id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
 }
 
 /// A run by its id, for a caller reaching it from outside its chat: refused
@@ -198,12 +231,16 @@ pub async fn get_open(db: &SqlitePool, id: &str) -> AppResult<ResearchRun> {
 
 /// A chat's runs, newest first.
 pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<ResearchRun>> {
-    Ok(sqlx::query_as::<_, ResearchRun>(&format!(
+    let mut runs = sqlx::query_as::<_, ResearchRun>(&format!(
         "SELECT {COLS} FROM research_runs WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC"
     ))
     .bind(chat_id)
     .fetch_all(db)
-    .await?)
+    .await?;
+    for run in runs.iter_mut() {
+        run.parts = parts(db, run).await;
+    }
+    Ok(runs)
 }
 
 /// The run this chat's turn is working on, if any.
@@ -225,6 +262,7 @@ pub async fn start(
     question: &str,
     max_searches: Option<i64>,
     max_fetches: Option<i64>,
+    team: Option<bool>,
     turn_live: bool,
 ) -> AppResult<ResearchRun> {
     let question = question.trim();
@@ -262,6 +300,7 @@ pub async fn start(
         }
     };
     let (ms, mf) = (budget(max_searches, ds, "searches")?, budget(max_fetches, df, "fetches")?);
+    let team = team.unwrap_or_else(|| team_from(&settings));
     let now = now_ts();
     // Armed twice before a turn took it: the newer question wins.
     sqlx::query("UPDATE research_runs SET status = 'stopped', stop_reason = 'replaced', updated_at = ?2 WHERE chat_id = ?1 AND status = 'queued'")
@@ -271,8 +310,8 @@ pub async fn start(
         .await?;
     let id = new_id();
     sqlx::query(
-        "INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, created_at, updated_at, auto_budget)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+        "INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, created_at, updated_at, auto_budget, team)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
     )
     .bind(&id)
     .bind(chat_id)
@@ -281,6 +320,7 @@ pub async fn start(
     .bind(mf)
     .bind(now)
     .bind(auto)
+    .bind(team)
     .execute(db)
     .await?;
     get(db, &id).await
@@ -330,8 +370,16 @@ pub async fn arm(db: &SqlitePool, chat_id: &str, text: &mut String, always: bool
         if question.is_empty() {
             return Err(AppError::Invalid("type the question after /research".into()));
         }
+        // `/research team <question>` (0.23.3): split across sub-agents.
+        let (team, question) = match take_team(&question) {
+            Some(q) => (Some(true), q),
+            None => (None, question),
+        };
+        if question.is_empty() {
+            return Err(AppError::Invalid("type the question after /research team".into()));
+        }
         *text = question;
-        return start(db, chat_id, text, None, None, false).await.map(Some);
+        return start(db, chat_id, text, None, None, team, false).await.map(Some);
     }
     let queued: Option<String> =
         sqlx::query_scalar("SELECT id FROM research_runs WHERE chat_id = ?1 AND status = 'queued' LIMIT 1")
@@ -343,7 +391,25 @@ pub async fn arm(db: &SqlitePool, chat_id: &str, text: &mut String, always: bool
         return Ok(None);
     }
     // A chat that can't research (a study project) still gets its answer.
-    Ok(start(db, chat_id, text, None, None, false).await.ok())
+    Ok(start(db, chat_id, text, None, None, None, false).await.ok())
+}
+
+/// Whether the chat's armed run, about to be taken by the next turn, is team research.
+pub async fn armed_team(db: &SqlitePool, chat_id: &str) -> bool {
+    sqlx::query_scalar::<_, bool>("SELECT team FROM research_runs WHERE chat_id = ?1 AND status = 'queued' LIMIT 1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+/// The question without a leading word "team" (any case), when it has one:
+/// `/research team <question>`. Only the first word counts.
+pub fn take_team(question: &str) -> Option<String> {
+    let (first, rest) = question.trim_start().split_once(char::is_whitespace)?;
+    first.eq_ignore_ascii_case("team").then(|| rest.trim().to_string())
 }
 
 /// The turn about to run takes the chat's armed run, if it has one.
@@ -414,6 +480,10 @@ pub async fn stop(db: &SqlitePool, id: &str, turn_live: bool) -> AppResult<Resea
         "running" => close_interrupted(db, &run.chat_id, "").await,
         _ => {}
     }
+    // A team lead's parts stop with it: each answers from what it has.
+    for part in parts(db, &run).await.iter().filter(|p| p.status == "running") {
+        set_stop(db, &part.id, "budget").await?;
+    }
     get(db, id).await
 }
 
@@ -432,11 +502,53 @@ async fn set_stop(db: &SqlitePool, id: &str, reason: &str) -> AppResult<()> {
 /// A research turn's tools: search, read, and the notebook. Replaces whatever
 /// the zone offers, so the budget is the only way to the web and nothing else
 /// spends steps.
-pub fn apply(tools: &mut Vec<Tool>) {
+/// `split`: a team run's lead that has not split yet also gets `research_split`.
+pub fn apply(tools: &mut Vec<Tool>, split: bool) {
     tools.clear();
     tools.push(crate::tools::smart_search::definition());
     tools.push(crate::tools::smart_fetch::definition());
     tools.push(note_definition());
+    if split {
+        tools.push(split_definition());
+    }
+}
+
+/// Whether this run's turn is offered `research_split`: a team lead that has no parts yet.
+pub async fn may_split(db: &SqlitePool, run: &ResearchRun) -> bool {
+    run.team && run.parent_run_id.is_none() && parts(db, run).await.is_empty()
+}
+
+fn split_definition() -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: ToolFunction {
+            name: SPLIT.into(),
+            description: "Split the question into 2-4 parts that don't overlap. Each part is researched by a \
+                helper on its share of your budget, at most 3 at once; you get back their notes and one \
+                numbered list of every page read, to reconcile into your answer. Call it once, first, \
+                or skip it and research alone when the question doesn't divide."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "parts": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": { "type": "string", "description": "What this helper finds out, standing on its own." },
+                                "why": { "type": "string", "description": "What the answer needs it for." }
+                            },
+                            "required": ["question"]
+                        }
+                    }
+                },
+                "required": ["parts"]
+            }),
+        },
+    }
 }
 
 fn note_definition() -> Tool {
@@ -468,6 +580,20 @@ fn note_definition() -> Tool {
 
 /// The instructions a research turn starts with.
 pub fn brief(run: &ResearchRun) -> String {
+    let base = solo_brief(run);
+    if !run.team || run.parent_run_id.is_some() {
+        return base;
+    }
+    format!(
+        "{base}\n\nThis is team research: before step 2, call research_split with 2-4 parts that don't \
+         overlap. Helpers research the parts on shares of the budget and you get their notes and \
+         pages back, numbered for your answer. Then reconcile them: say where they disagree, fill a \
+         real gap with what budget is left, and write the answer. If the question doesn't divide, \
+         skip the split and research it yourself."
+    )
+}
+
+fn solo_brief(run: &ResearchRun) -> String {
     if run.auto_budget {
         return format!(
             "This is a research run on the question in the user's message. You set its budget: at most \
@@ -751,6 +877,69 @@ pub fn source_list(sources: &[Value]) -> String {
     format!("\n\n**Sources**\n\n{}", lines.join("\n"))
 }
 
+// ── Team research (0.23.3) ─────────────────────────────────────────────────────
+
+/// How many parts a lead may split into.
+pub const MIN_PARTS: usize = 2;
+pub const MAX_PARTS: usize = 4;
+
+/// Split what is left of a budget across `parts` helpers, the lead keeping one
+/// share (and the remainder) to fill gaps: `(each part's share, the lead's)`.
+/// The shares add up to `left`, so a team costs what one agent would. `None`
+/// when there is not one each to give.
+pub fn split_budget(left: i64, parts: usize) -> Option<(i64, i64)> {
+    let k = parts as i64;
+    if k == 0 || left < k {
+        return None;
+    }
+    let share = (left / (k + 1)).max(1);
+    Some((share, left - share * k))
+}
+
+/// Fold a part's pages into the lead's list: a page already there (by
+/// `same_page`) keeps its number, a new one takes the next. Returns the old
+/// number → the lead's number for every page of the part.
+pub fn merge_sources(lead: &mut Vec<Value>, part: &[Value]) -> std::collections::HashMap<i64, i64> {
+    let mut map = std::collections::HashMap::new();
+    for s in part {
+        let (Some(n), Some(url)) = (s["n"].as_i64(), s["url"].as_str()) else { continue };
+        let at = match lead.iter().find(|l| same_page(l["url"].as_str().unwrap_or("")) == same_page(url)) {
+            Some(l) => l["n"].as_i64().unwrap_or(0),
+            None => {
+                let next = lead.len() as i64 + 1;
+                lead.push(json!({ "n": next, "url": url, "title": s["title"] }));
+                next
+            }
+        };
+        map.insert(n, at);
+    }
+    map
+}
+
+/// `[n]` citation marks in `text` moved to the lead's numbers. A mark the map
+/// does not know is left as written.
+pub fn renumber(text: &str, map: &std::collections::HashMap<i64, i64>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let close = rest.find(']').filter(|&j| j > 1 && rest[1..j].bytes().all(|b| b.is_ascii_digit()));
+        match close.and_then(|j| Some((j, map.get(&rest[1..j].parse::<i64>().ok()?)?))) {
+            Some((j, n)) => {
+                out.push_str(&format!("[{n}]"));
+                rest = &rest[j + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,7 +1048,7 @@ mod tests {
     #[tokio::test]
     async fn by_default_the_agent_sets_its_own_budget_under_the_ceiling() {
         let db = pool().await;
-        let run = start(&db, "c1", "How tall is Everest?", None, None, false).await.unwrap();
+        let run = start(&db, "c1", "How tall is Everest?", None, None, None, false).await.unwrap();
         assert!(run.auto_budget);
         assert_eq!((run.max_searches, run.max_fetches), (AUTO_SEARCHES, AUTO_FETCHES));
         assert!(brief(&run).contains("You set its budget"));
@@ -872,15 +1061,15 @@ mod tests {
         assert!(out.contains("searches 0/2 · pages 0/1"), "{out}");
 
         // A caller naming a budget, or the fixed setting, gets the old fixed run.
-        let named = start(&db, "c1", "q", Some(3), None, false).await.unwrap();
+        let named = start(&db, "c1", "q", Some(3), None, None, false).await.unwrap();
         assert!(!named.auto_budget);
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"researchBudget\":\"fixed\"}')").execute(&db).await.unwrap();
-        let fixed = start(&db, "c1", "q", None, None, false).await.unwrap();
+        let fixed = start(&db, "c1", "q", None, None, None, false).await.unwrap();
         assert_eq!((fixed.auto_budget, fixed.max_searches, fixed.max_fetches), (false, DEFAULT_SEARCHES, DEFAULT_FETCHES));
         assert!(!brief(&fixed).contains("You set its budget"));
         // And a fixed run's budget is not the agent's to move.
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c2', 't', 0, 0)").execute(&db).await.unwrap();
-        let other = start(&db, "c2", "q", None, None, false).await.unwrap();
+        let other = start(&db, "c2", "q", None, None, None, false).await.unwrap();
         assert!(!other.auto_budget);
         begin(&db, "c2", "t2").await.unwrap();
         let (_, r) = handle(&db, "c2", "research_note", &json!({ "budget": { "searches": 1, "pages": 1 } })).await.unwrap();
@@ -890,16 +1079,16 @@ mod tests {
     #[tokio::test]
     async fn a_run_is_armed_taken_by_the_next_turn_and_closed_by_its_answer() {
         let db = pool().await;
-        assert!(start(&db, "c1", "  ", None, None, false).await.is_err());
-        assert!(start(&db, "c1", "q", Some(0), None, false).await.is_err());
-        let first = start(&db, "c1", "old question", None, None, false).await.unwrap();
-        let run = start(&db, "c1", "Why is the sky blue?", Some(3), Some(2), false).await.unwrap();
+        assert!(start(&db, "c1", "  ", None, None, None, false).await.is_err());
+        assert!(start(&db, "c1", "q", Some(0), None, None, false).await.is_err());
+        let first = start(&db, "c1", "old question", None, None, None, false).await.unwrap();
+        let run = start(&db, "c1", "Why is the sky blue?", Some(3), Some(2), None, false).await.unwrap();
         assert_eq!(get(&db, &first.id).await.unwrap().stop_reason.as_deref(), Some("replaced"));
         assert_eq!((run.status.as_str(), run.max_searches, run.max_fetches), ("queued", 3, 2));
 
         let taken = begin(&db, "c1", "t1").await.unwrap();
         assert_eq!((taken.id.as_str(), taken.status.as_str()), (run.id.as_str(), "running"));
-        assert!(start(&db, "c1", "another", None, None, true).await.is_err(), "one run at a time");
+        assert!(start(&db, "c1", "another", None, None, None, true).await.is_err(), "one run at a time");
 
         // Notes and the plan cost nothing.
         let (out, r) = handle(&db, "c1", "research_note", &json!({ "sub_questions": ["a", "b"] })).await.unwrap();
@@ -921,16 +1110,16 @@ mod tests {
     #[tokio::test]
     async fn a_run_left_running_by_a_quit_is_closed_not_carried_on() {
         let db = pool().await;
-        start(&db, "c1", "q", None, None, false).await.unwrap();
+        start(&db, "c1", "q", None, None, None, false).await.unwrap();
         let run = begin(&db, "c1", "t1").await.unwrap();
         // The app quit mid-turn: no end_turn. Stopping it with no turn going closes it.
         let stopped = stop(&db, &run.id, false).await.unwrap();
         assert_eq!((stopped.status.as_str(), stopped.stop_reason.as_deref()), ("stopped", Some("interrupted")));
 
         // Or a new question with no turn going replaces it.
-        start(&db, "c1", "q2", None, None, false).await.unwrap();
+        start(&db, "c1", "q2", None, None, None, false).await.unwrap();
         begin(&db, "c1", "t2").await.unwrap();
-        let again = start(&db, "c1", "q3", None, None, false).await.unwrap();
+        let again = start(&db, "c1", "q3", None, None, None, false).await.unwrap();
         assert_eq!(again.status, "queued");
         assert!(running(&db, "c1").await.is_none());
 
@@ -961,7 +1150,7 @@ mod tests {
     async fn pages_are_read_once_numbered_in_order_capped_and_charged() {
         let db = pool().await;
         let base = site().await;
-        let run = start(&db, "c1", "Why is the sky blue?", Some(4), Some(3), false).await.unwrap();
+        let run = start(&db, "c1", "Why is the sky blue?", Some(4), Some(3), None, false).await.unwrap();
         begin(&db, "c1", "t1").await.unwrap();
 
         let (out, r) = handle(&db, "c1", "smart_fetch", &json!({ "urls": [format!("{base}/p/alpha"), format!("{base}/p/beta")] })).await.unwrap();
@@ -996,7 +1185,7 @@ mod tests {
     #[tokio::test]
     async fn a_turn_that_ends_without_answering_stops_its_run() {
         let db = pool().await;
-        start(&db, "c1", "q", None, None, false).await.unwrap();
+        start(&db, "c1", "q", None, None, None, false).await.unwrap();
         begin(&db, "c1", "t1").await.unwrap();
         let r = end_turn(&db, "t1").await.unwrap();
         assert_eq!((r.status.as_str(), r.stop_reason.as_deref()), ("stopped", Some("ended")));
@@ -1043,5 +1232,72 @@ mod tests {
         assert!(arm(&db, "c1", &mut cont, true).await.unwrap().is_none());
         let r = arm(&db, "c1", &mut q, true).await.unwrap().unwrap();
         assert_eq!((r.question.as_str(), q.as_str()), ("why is grass green", "why is grass green"));
+    }
+
+    // ── Team research (0.23.3) ──
+
+    #[test]
+    fn the_budget_is_split_not_multiplied() {
+        for (left, k) in [(20, 3), (15, 3), (8, 2), (3, 3), (4, 4), (50, 4)] {
+            let (share, keep) = split_budget(left, k).unwrap();
+            assert!(share >= 1, "every part gets something ({left}, {k})");
+            assert_eq!(share * k as i64 + keep, left, "the shares add up to the budget ({left}, {k})");
+        }
+        assert_eq!(split_budget(20, 3), Some((5, 5)), "the lead keeps a share to fill gaps");
+        assert_eq!(split_budget(2, 3), None, "not one each to give");
+        assert_eq!(split_budget(5, 0), None);
+    }
+
+    #[test]
+    fn merged_pages_are_deduplicated_and_renumbered() {
+        let page = |n: i64, u: &str| json!({ "n": n, "url": u, "title": u });
+        let mut lead = vec![page(1, "https://a.test/x")];
+        let one = merge_sources(&mut lead, &[page(1, "https://b.test/"), page(2, "https://a.test/x#top")]);
+        assert_eq!((one[&1], one[&2]), (2, 1), "a page the lead read keeps its number");
+        let two = merge_sources(&mut lead, &[page(1, "https://c.test"), page(2, "https://b.test")]);
+        assert_eq!((two[&1], two[&2]), (3, 2), "a page another part read keeps its number");
+        let urls: Vec<_> = lead.iter().map(|s| (s["n"].as_i64().unwrap(), s["url"].as_str().unwrap())).collect();
+        assert_eq!(urls, vec![(1, "https://a.test/x"), (2, "https://b.test/"), (3, "https://c.test")]);
+        // A part's answer cites the lead's numbers; marks it never had are left alone.
+        assert_eq!(renumber("Blue [1][2], see [9] and [x] or [].", &two), "Blue [3][2], see [9] and [x] or [].");
+    }
+
+    #[tokio::test]
+    async fn team_research_is_off_by_default() {
+        assert!(!team_from(&Value::Null));
+        assert!(!team_from(&json!({ "researchTeam": false })));
+        assert!(team_from(&json!({ "researchTeam": true })));
+        let db = pool().await;
+        let run = start(&db, "c1", "q", None, None, None, false).await.unwrap();
+        assert!(!run.team && !armed_team(&db, "c1").await, "one agent, as before");
+        assert!(!may_split(&db, &run).await, "and no split tool");
+        let mut text = "/research team Why is the sky blue?".to_string();
+        let run = arm(&db, "c1", &mut text, false).await.unwrap().unwrap();
+        assert!(run.team && armed_team(&db, "c1").await, "/research team asks for it");
+        assert_eq!(run.question, "Why is the sky blue?");
+        assert!(may_split(&db, &run).await);
+        // The setting turns it on for a run that doesn't say.
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"researchTeam\":true}')").execute(&db).await.unwrap();
+        assert!(start(&db, "c1", "q", None, None, None, false).await.unwrap().team);
+        assert!(!start(&db, "c1", "q", None, None, Some(false), false).await.unwrap().team, "a caller can still say no");
+        assert_eq!(take_team("team"), None);
+        assert_eq!(take_team("Teamwork matters"), None);
+    }
+
+    #[tokio::test]
+    async fn a_lead_lists_its_parts_and_stops_them_with_it() {
+        let db = pool().await;
+        let lead = start(&db, "c1", "q", Some(9), Some(9), Some(true), false).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('sub', 't', 'c1', 0, 0)").execute(&db).await.unwrap();
+        let part = start(&db, "sub", "part", Some(2), Some(2), Some(false), false).await.unwrap();
+        sqlx::query("UPDATE research_runs SET parent_run_id = ?1, subchat_id = 'sub', status = 'running' WHERE id = ?2")
+            .bind(&lead.id).bind(&part.id).execute(&db).await.unwrap();
+        let got = get(&db, &lead.id).await.unwrap();
+        assert_eq!(got.parts.len(), 1);
+        assert!(!may_split(&db, &got).await, "a lead splits once");
+        assert_eq!(list(&db, "c1").await.unwrap()[0].parts.len(), 1, "the chat's list carries the parts");
+        assert!(serde_json::to_value(&part).unwrap().get("parts").is_none(), "no empty parts on a plain run");
+        stop(&db, &lead.id, true).await.unwrap();
+        assert_eq!(get(&db, &part.id).await.unwrap().stop_reason.as_deref(), Some("budget"));
     }
 }

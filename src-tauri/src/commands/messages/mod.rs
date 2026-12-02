@@ -1233,6 +1233,8 @@ async fn run_send(
     if ov.continues {
         agents_asked |= crate::agent_gate::latest_asked(&ctx.db, chat_id).await;
     }
+    // Team research (0.23.3) starts sub-agents, so choosing it is asking.
+    agents_asked |= crate::research::armed_team(&ctx.db, chat_id).await;
     // Kept on the message, so a regenerate or resume asks again (the loop
     // reads it: `agent_gate::ask_from_message`).
 
@@ -3598,7 +3600,11 @@ async fn run_participant_turn_inner(
                 // they skip the turn-wide renumbering below.
                 let served = if researching {
                     let args: Value = serde_json::from_str(&call_arguments).unwrap_or(Value::Null);
-                    crate::research::handle(&ctx.db, chat_id, &tc.function.name, &args).await
+                    if tc.function.name == crate::research::SPLIT {
+                        crate::research_team::split(ctx, sink, chat_id, &args).await
+                    } else {
+                        crate::research::handle(&ctx.db, chat_id, &tc.function.name, &args).await
+                    }
                 } else {
                     None
                 };

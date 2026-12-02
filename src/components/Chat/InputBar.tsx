@@ -139,6 +139,9 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // The Telescope button, the options switch and ⌘K arm the next message as research (0.23.x).
   const researchArmed = useApp((s) => s.researchArmed);
   const setResearchArmed = useApp((s) => s.setResearchArmed);
+  // Team research (0.23.3): split across sub-agents. null follows the `researchTeam` setting.
+  const researchTeamDefault = useApp((s) => Boolean(s.appSettings.researchTeam));
+  const [teamOv, setTeamOv] = useState<boolean | null>(null);
   const planWaiting = useApp((s) => !!s.pendingPlanByChat[chatId]);
   const approveByReply = useApp((s) => s.appSettings.planApproveByMessage);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
@@ -410,17 +413,22 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     let sourceText = planned ? withoutCommand(typed, "plan") : typed;
     if (researched) {
       sourceText = withoutCommand(sourceText, "research");
+      // `/research team <question>`: only a first word "team" counts, as the backend reads it.
+      const teamWord = /^\s*team\s+/i.exec(sourceText);
+      if (teamWord) sourceText = sourceText.slice(teamWord[0].length);
+      const team = teamWord ? true : teamOv ?? undefined;
       if (!sourceText.trim()) {
         reportError("Couldn't start the research")(new Error("Type the question after /research."));
         return;
       }
       try {
-        await api.startResearch(chatId, sourceText.trim());
+        await api.startResearch(chatId, sourceText.trim(), { team });
       } catch (e) {
         reportError("Couldn't start the research")(e);
         return;
       }
       setResearchArmed(false);
+      setTeamOv(null);
     }
     const hasText = sourceText.trim().length > 0;
     if (!hasText && pending.length === 0) {
@@ -508,7 +516,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     // Research starts a turn of its own: it waits for this one, and the
     // backend arms it when it is sent (`research::arm`).
     const research = researchArmed || commandsIn(body, RESEARCH_SET).length > 0;
-    if (research && commandsIn(body, RESEARCH_SET).length === 0) body = `/research ${body}`;
+    if (research && commandsIn(body, RESEARCH_SET).length === 0) body = `/research ${teamOv ? "team " : ""}${body}`;
     setSending(true);
     setText("");
     if (research) setResearchArmed(false);
@@ -705,7 +713,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               onClose={tokens.dismiss}
               builtins={[
                 { name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" },
-                { name: "research", description: "Research the question on a search budget, with sources" },
+                { name: "research", description: "Research the question on a search budget, with sources (/research team: across sub-agents)" },
                 { name: "agents", description: "Allow sub-agents for this message, in a zone that only uses them when asked" },
               ]}
             />
@@ -858,6 +866,12 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     <span title="Search the web on a budget and answer with sources, as /research does">Deep research</span>
                     <Toggle checked={researchArmed} onChange={setResearchArmed} />
                   </label>
+                  {researchArmed && (
+                    <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-[11px] text-[var(--color-text-muted)]">
+                      <span title="Split the question into 2-4 parts, each researched by a sub-agent on a share of the same budget, then reconciled into one answer (/research team)">Team</span>
+                      <Toggle checked={teamOv ?? researchTeamDefault} onChange={setTeamOv} />
+                    </label>
+                  )}
                   <label className="mt-2 flex items-center justify-between gap-2 text-xs">
                     <span title="For a zone set to use sub-agents only when asked: this message may start them, as /agents does">Allow sub-agents</span>
                     <Toggle checked={ovAgents} onChange={setOvAgents} />

@@ -21,10 +21,11 @@ pub async fn start_research(
     question: String,
     searches: Option<i64>,
     fetches: Option<i64>,
+    team: Option<bool>,
     #[allow(unused_variables)] send: Option<bool>,
 ) -> AppResult<ResearchRun> {
     let live = state.active_streams.read().await.contains_key(&chat_id);
-    let run = research::start(&state.db, &chat_id, &question, searches, fetches, live).await?;
+    let run = research::start(&state.db, &chat_id, &question, searches, fetches, team, live).await?;
     announce(&app, &run);
     Ok(run)
 }
