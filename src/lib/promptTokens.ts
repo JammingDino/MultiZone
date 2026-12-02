@@ -46,6 +46,12 @@ export function commandState(word: string, commands: Set<string>): "none" | "par
   return "none";
 }
 
+/** Path-shaped words in a sent prompt: `C:\…` or `\\server\…`, up to the next space.
+ *  The lookbehind keeps the `p://` of a URL from reading as a drive letter. */
+export function sentPaths(text: string): string[] {
+  return text.match(/(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)[^\s"']+/g) ?? [];
+}
+
 export type Segment = { kind: "text" | "command" | "partial" | "path"; text: string };
 
 /**
