@@ -67,7 +67,11 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
     appSettings: withoutLocalSettings(b.appSettings),
     theme: (b.theme ?? {}) as Partial<ThemePrefs>,
     providers: Array.isArray(b.providers) ? b.providers : [],
-    zones: Array.isArray(b.zones) ? b.zones : [],
+    // A file written before migration 074 has no libraryEntryId on any zone: those zones match the
+    // library by name, as 075 marks the ones that were already here ("by-name"). null is a 074+ hand-made zone.
+    zones: Array.isArray(b.zones)
+      ? b.zones.map((z) => (z && typeof z === "object" && !("libraryEntryId" in z) ? { ...z, libraryEntryId: "by-name" } : z))
+      : [],
     skills: Array.isArray(b.skills) ? b.skills : [],
     mcpServers: Array.isArray(b.mcpServers) ? b.mcpServers : [],
     // v1 files predate both of these.

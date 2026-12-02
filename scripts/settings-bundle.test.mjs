@@ -24,6 +24,12 @@ test("a truncated, foreign or newer file is refused", () => {
   assert.throws(() => parseSettingsBundle(JSON.stringify({ kind: "multizone.settings", version: 99 })), /newer/);
 });
 
+test("zones from a file written before the library link match the library by name; a 074+ file's are kept", () => {
+  const zones = [{ id: "a", name: "Data Analyst" }, { id: "b", name: "Mine", libraryEntryId: null }, { id: "c", name: "Coder", libraryEntryId: "curated-coder" }];
+  const b = parseSettingsBundle(JSON.stringify({ kind: "multizone.settings", version: 2, zones }));
+  assert.deepEqual(b.zones.map((z) => z.libraryEntryId), ["by-name", null, "curated-coder"]);
+});
+
 import { riskyImportChanges, changesApi } from "../src/lib/settingsBundleFile.ts";
 
 test("an import that opens the API to the network says so, change by change", () => {
