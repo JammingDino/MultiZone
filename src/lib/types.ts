@@ -1421,6 +1421,12 @@ export interface AppSettings {
    */
   zoneAsk: "concurrent" | "wait" | "off";
   /**
+   * Sub-agents for zones that don't choose (0.24). "auto" (default) offers
+   * them as today; "on_request" offers them only on a message that asks
+   * (`/agents`, the per-message switch, or words like "use sub-agents").
+   */
+  agentsDefault: "auto" | "on_request";
+  /**
    * How the replies of a multi-zone chat are laid out.
    * "chronological" — one column, in the order the replies arrived (default)
    * "stacked"       — one column, the chat's own zone first, then the others
@@ -1779,6 +1785,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   exportSubchats: true,
   perspectiveMode: "parallel",
   zoneAsk: "concurrent",
+  agentsDefault: "auto",
   zoneLayout: "chronological",
   baseZoneId: null,
   memoryScopeLimit: 50,

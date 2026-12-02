@@ -19,6 +19,8 @@ import { DEFAULT_ZONES } from "@/lib/defaultZones";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
+import { OptionCards } from "@/components/Settings/controls";
+import { setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
 
@@ -401,6 +403,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   /** Every other zone, for the fallback picker (0.14.1). */
   const zones = useApp((s) => s.zones);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
+  const agentsDefault = useApp((s) => s.appSettings.agentsDefault);
   // What this zone will run on — the chat's model when no provider is picked.
   const run = resolveZoneRun({ id: zone?.id ?? "", providerId, model }, providers, zones, baseZoneId);
   const effModel = run.model;
@@ -837,8 +840,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
         </div>
         </Section>
 
-        {/* Per-zone behaviour switches. Short on purpose: more of these are
-            coming (agents on demand, research always), and they belong here. */}
+        {/* Per-zone behaviour switches: leader, research always, agents on request. */}
         <Section id="behaviour" label="Behaviour" refs={sectionRefs}>
         <div className="mb-3">
           <label className="flex cursor-pointer items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-xs hover:border-[var(--color-accent)]">
@@ -884,6 +886,26 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             Research every message, with sources
           </label>
         </Field>
+        {/* Sub-agents only when asked (0.24): `agents` in the tool config; no key follows Settings → Chat. */}
+        <div className="mb-3">
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Sub-agents</div>
+          {isLeader ? (
+            <div className="text-xs text-[var(--color-text-muted)]">A Response Leader always can: delegating is its job.</div>
+          ) : (
+            <>
+              <OptionCards
+                value={zoneAgentsMode(toolConfig, agentsDefault)}
+                onChange={(mode) => setToolConfig(setAgentsMode(toolConfig, mode))}
+                options={[["auto", "Automatic"], ["on_request", "Only when I ask"]]}
+              />
+              <div className="mt-1 text-xs text-[var(--color-text-muted)]">
+                {zoneAgentsMode(toolConfig, agentsDefault) === "on_request"
+                  ? "No sub-agents, teamwork or asking other zones unless a message asks (/agents, Options for this message, or \"use sub-agents\"). Shorter requests."
+                  : "The zone starts sub-agents and asks other zones when it judges it useful."}
+              </div>
+            </>
+          )}
+        </div>
         </Section>
 
         <Section id="prompt" label="Prompt" refs={sectionRefs}>

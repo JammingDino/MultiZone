@@ -16,6 +16,8 @@ import {
 } from "@/lib/providerPresets";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { OptionCards } from "@/components/Settings/controls";
+import { isPlanProvider, type AgentsMode } from "@/lib/agentsMode";
 
 /**
  * First-run setup: connect a provider and pick a default model, the minimum
@@ -44,6 +46,9 @@ export function Onboarding() {
 
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState("");
+  // How zones use sub-agents (0.24). On a Claude Code or Codex plan the
+  // suggestion is Only when I ask, shown chosen here; nothing is saved until Start.
+  const [agents, setAgents] = useState<AgentsMode>("auto");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -81,6 +86,7 @@ export function Onboarding() {
       } catch (e: any) {
         setError(`Couldn't list this provider's models. ${errorText(e)} You can type a model name instead.`);
       }
+      setAgents(isPlanProvider(baseUrl) ? "on_request" : "auto");
       setStep("model");
     } catch (e: any) {
       setError(`Couldn't save the provider. ${errorText(e)}`);
@@ -105,6 +111,7 @@ export function Onboarding() {
       // Library (by the app-level one-time seeder) for the user to install. The
       // home screen starts on Quick chat, so the user is productive immediately.
 
+      await setAppSettings({ agentsDefault: agents });
       await refreshProviders();
       // The gate condition (provider with default model) is now satisfied, so
       // this overlay unmounts on the next render.
@@ -322,6 +329,22 @@ export function Onboarding() {
                 ? `Found ${models.length} model${models.length === 1 ? "" : "s"}. Pick the one Quick chats should use — you can change it later in Settings.`
                 : "Type the model name your provider exposes. You can change it later in Settings."}
             </p>
+            <div>
+              <div className="mb-1 text-xs text-[var(--color-text-muted)]">How should zones use sub-agents?</div>
+              <OptionCards
+                value={agents}
+                onChange={setAgents}
+                options={[
+                  ["auto", "Automatically", "Zones start helper agents when they judge it useful. Faster on big tasks, uses more of your quota."],
+                  ["on_request", "Only when I ask", "Each chat stays one agent unless you ask (/agents). Shorter requests, easier on a smaller plan."],
+                ]}
+              />
+              {isPlanProvider(baseUrl) && (
+                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                  Suggested on a subscription plan: agents use it up fast. You can change this in Settings → Chat.
+                </p>
+              )}
+            </div>
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
             <div className="mt-1 flex gap-2">
               <button

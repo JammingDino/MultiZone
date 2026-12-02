@@ -15,6 +15,7 @@ import { attachmentToParts, type PendingAttachment } from "@/lib/attachFiles";
 import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
 import { PromptHighlight, insertAtCaret, skillParts, usePromptTokens } from "./PromptHighlight";
+import { withAgentsCommand } from "@/lib/agentsMode";
 import { commandsIn, withoutCommand } from "@/lib/promptTokens";
 import {
   appendTranscript,
@@ -46,7 +47,7 @@ import {
 const EMPTY: never[] = [];
 
 /** The composer's own commands. `/plan` toggles plan mode instead of being sent. */
-const BUILTINS = ["plan", "research"];
+const BUILTINS = ["plan", "research", "agents"];
 const PLAN_SET = new Set(["plan"]);
 const RESEARCH_SET = new Set(["research"]);
 
@@ -233,6 +234,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // ovModel "" = no model override.
   const [ovZone, setOvZone] = useState<string | null | undefined>(undefined);
   const [ovModel, setOvModel] = useState("");
+  // "Allow sub-agents" for this message (0.24): sends it with `/agents`.
+  const [ovAgents, setOvAgents] = useState(false);
   const [ovOpen, setOvOpen] = useState(false);
   const ovBtnRef = useRef<HTMLButtonElement>(null);
   const [ovModels, setOvModels] = useState<string[]>([]);
@@ -298,16 +301,17 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     return () => { cancelled = true; };
   }, [ovOpen, ovProviderId]);
 
-  const overrideActive = ovZone !== undefined || ovModel.trim() !== "";
+  const overrideActive = ovZone !== undefined || ovModel.trim() !== "" || ovAgents;
   const overrideLabel = (() => {
     const parts: string[] = [];
     if (ovZone === null) parts.push("Quick chat");
     else if (ovZone === SMART_ZONE_ID) parts.push("Smart chat");
     else if (typeof ovZone === "string") parts.push(zones.find((z) => z.id === ovZone)?.name ?? "zone");
     if (ovModel.trim()) parts.push(ovModel.trim());
+    if (ovAgents) parts.push("sub-agents allowed");
     return parts.join(" · ");
   })();
-  function clearOverride() { setOvZone(undefined); setOvModel(""); }
+  function clearOverride() { setOvZone(undefined); setOvModel(""); setOvAgents(false); }
 
   // Paths handed to the chat (0.19.3): offers from a paste, and what a folder
   // drop had to say. Both are per chat, so a switch clears them.
@@ -432,7 +436,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       const visibleTextParts: string[] = [];
       if (hasText) visibleTextParts.push(sourceText.trim());
 
-      const joined = visibleTextParts.join("\n\n");
+      const joined = ovAgents ? withAgentsCommand(visibleTextParts.join("\n\n")) : visibleTextParts.join("\n\n");
       if (joined) {
         parts.push({ type: "text", text: joined });
       }
@@ -499,6 +503,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       }
     }
     if (!body) return;
+    if (ovAgents) body = withAgentsCommand(body);
     // Research starts a turn of its own: it waits for this one, and the
     // backend arms it when it is sent (`research::arm`).
     const research = researchArmed || commandsIn(body, RESEARCH_SET).length > 0;
@@ -700,6 +705,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               builtins={[
                 { name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" },
                 { name: "research", description: "Research the question on a search budget, with sources" },
+                { name: "agents", description: "Allow sub-agents for this message, in a zone that only uses them when asked" },
               ]}
             />
           )}
@@ -850,6 +856,10 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                   <label className="mt-3 flex items-center justify-between gap-2 text-xs">
                     <span title="Search the web on a budget and answer with sources, as /research does">Deep research</span>
                     <Toggle checked={researchArmed} onChange={setResearchArmed} />
+                  </label>
+                  <label className="mt-2 flex items-center justify-between gap-2 text-xs">
+                    <span title="For a zone set to use sub-agents only when asked: this message may start them, as /agents does">Allow sub-agents</span>
+                    <Toggle checked={ovAgents} onChange={setOvAgents} />
                   </label>
                 </div>
             </Popover>

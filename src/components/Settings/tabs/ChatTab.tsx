@@ -574,6 +574,20 @@ export function AgentsTab() {
         />
       </section>
       <section>
+        <h3 className="mb-2 text-sm font-medium">Sub-agents</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          For zones that don't choose. On a smaller plan, choose Only when I ask so chats don't start extra agents on their own. Leader zones always can.
+        </p>
+        <OptionCards
+          value={appSettings.agentsDefault ?? "auto"}
+          onChange={(agentsDefault) => setAppSettings({ agentsDefault })}
+          options={[
+            ["auto", "Automatic", "Zones start sub-agents and ask other zones when they judge it useful."],
+            ["on_request", "Only when I ask", "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter."],
+          ]}
+        />
+      </section>
+      <section>
         <h3 className="mb-2 text-sm font-medium">Subagent depth limit</h3>
         <OptionCards
           align="center"

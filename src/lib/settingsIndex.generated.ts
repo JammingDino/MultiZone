@@ -484,6 +484,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Sub-agents",
+    "description": "For zones that don't choose. On a smaller plan, choose Only when I ask so chats don't start extra agents on their own. Leader zones always can.",
+    "keywords": [
+      "Automatic",
+      "Zones start sub-agents and ask other zones when they judge it useful.",
+      "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Subagent depth limit",
     "description": "",
     "keywords": [
