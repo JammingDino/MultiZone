@@ -549,6 +549,8 @@ pub async fn cancel_chat(
             if let Some(flag) = map.get(id) {
                 flag.store(true, Ordering::Relaxed);
             }
+            // A Claude Code or Codex process parked on the bridge ends too (0.23.2).
+            crate::llm::cli::drop_runs(id);
         }
     }
     // Stop means stop, including whatever was queued behind the turn — so the
@@ -3614,7 +3616,7 @@ async fn run_participant_turn_inner(
                 } else {
                 // A panicking tool fails as that call, not the turn: unwinding past
                 // here would skip the turn's ending and leave the chat "running" for good.
-                let out = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(tools::dispatch(
+                let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(tools::dispatch(
                     &tc.function.name,
                     &call_arguments,
                     &zone_config,
@@ -3626,8 +3628,20 @@ async fn run_participant_turn_inner(
                     ctx,
                     sink,
                     Some(zone.id.as_str()),
-                )))
-                .await
+                )));
+                // Stop ends a running tool too (0.23.2): dropping it kills a
+                // shell's process rather than waiting out its timeout.
+                let out = tokio::select! {
+                    r = run => r,
+                    _ = crate::llm::streaming::until_cancelled(&cancel) => {
+                        if may_write {
+                            crate::turn_changes::after_tool(&turn_id, &tc.id).await;
+                        }
+                        sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
+                        return Ok(());
+                    }
+                };
+                let out = out
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
                     serde_json::json!({ "error": e.to_string() }).to_string()

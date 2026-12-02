@@ -661,3 +661,83 @@ where they differ.
    instances a single agent resolves about half the time (django-11400,
    -15128, -16560, -11885, sympy-13878, pytest-5787, -10356), with 3+ runs a
    cell.
+
+## 0.23.2 tuning (2026-12-02)
+
+Three fixes from "What to tune next" above, checked with the real CLI on
+Sonnet (Claude Code 2.1.332) on profile w1. Few cells: these confirm each
+effect, they don't measure a rate. The rows are in `results.jsonl` with
+`"round": "0.23.2"` (`ROUND=0.23.2 node table.mjs`); the tables above
+leave them out.
+
+**The hang after a 600 s tool.** The cause was not the stream reader.
+Claude Code gives up on an MCP tool call after 300 s with no response or
+progress, and `MCP_TOOL_TIMEOUT` does not lift that. It abandoned the
+app's `bash` while the app was still running it, then called `bash` three
+times and `execute_code` once. The bridge answered each with "No call to
+bash is waiting for a result", since the app had not seen those calls.
+Then it wrote its final answer. All of this went to a run parked on the
+app's results that nobody was reading, so the pipe filled part-way
+through the result line. At 600 s the app delivered the result to a call
+the CLI had dropped, resumed the run, and read the buffered stream. It
+replayed the first stale `bash` (the same test run, which timed out again
+after 500 s). Stop didn't help, because it neither ended a running tool
+nor touched the parked CLI. Fixes:
+- The bridge's MCP config sets a per-server `timeout`. Checked against
+  the CLI with a stub server: `timeout: 5000` aborts at 5 s; a 24 h value
+  outlasts a 3 s idle limit.
+- A parked run that has moved on without the app is replaced by a fresh
+  run and its process is killed. It has moved on when its stdout shows its
+  own tool result, a result line, or an exit.
+- Stop drops the chat's parked CLI runs and ends a running tool, together
+  with the process group its shell started.
+
+Live checks: a `sleep 330` bash in a Claude Code zone returned `long-done`
+at 330 s, with no abort in the CLI's stream. Stopping a `sleep 241` turn
+ended it in 2 s, with the sleep and the CLI processes gone. Before the
+shell fix, the sleep was left running. A repro test fails without the
+resume guard: a fake CLI that gave up on a call, made a stale call, and
+has a 200 KB result line stuck in the pipe.
+
+**"Expected" failing tests.** Code Companion step 4 gains one sentence,
+and the Code Team rules, which the lead carries too, gain one: an existing
+test that newly fails after your change is a regression to fix or justify
+explicitly, never "expected".
+
+| django-11885 | Before | After |
+|---|---|---|
+| mz (Code Companion) | 1/2 · $0.14 · 31 s (MultiZone cells overall 1/8) | **2/2** · $0.15 · 39 s, 43/43 PASS_TO_PASS both times |
+| team lead, asked in words | 0/3 · $0.17 · 26 s | 1/2 (below) |
+
+The lead's failed run still broke the two `assertNumQueries` tests. It no
+longer called them "expected". It called the lower counts "the intended
+effect" and left the tests failing. It said so plainly, but it was wrong.
+
+**The lead honours "use your team".** The ask in words wasn't read as an
+ask ("use your team", "with your team", "not solo" now are), and a leader
+never got the "user asked for sub-agents" note. With the note added (now
+also "hand at least part of the work to one, whatever its size") and a
+line in the Solo shape, the lead still went solo on django-11885 and said
+why ("the fix was a single block in one file"). Moving the rule into the
+step it was overriding, "Size it honestly … But if the user asked for the
+team or sub-agents, that settles it", did it:
+
+| teamforce0 ("Run this with your team (split or compete, your call), not solo.") | Before | After |
+|---|---|---|
+| Sub-agents spawned | 0 in 9/9 cells | 1 in 2/2 cells (after the sizing-step change; 0 in the 1 cell before it) |
+| django-11885 | 0/3 · $0.17 · 26 s | 1/1 · $0.38 · 99 s, a sub-agent |
+| django-13128 | 1/1 · $0.13 · 35 s | 1/1 · $0.38 · 68 s, a sub-agent |
+
+As in the first round, convening costs 2–3× for one sub-agent. Whether it
+pays is item 4 above, not this fix.
+
+**No regression on a small task.** big-tomlbug on mz: passed, $0.09,
+22 s, 6 tool calls (before 2/2, $0.09–0.11, 16–23 s, 5–6 calls).
+
+**Not checked:** the lead without an ask, which this round didn't re-run
+(the new sentence only applies when asked, and the note only on an asked
+turn). Codex runs, whose bridge already had a 24 h tool timeout. A real
+CLI giving up on a call in the app, now that the timeout prevents it: the
+guard is covered by the unit test only. One mz-t2 cell counted a
+concurrent test chat's processes; its row is corrected to the zone's own
+($0.16, 5 calls).
