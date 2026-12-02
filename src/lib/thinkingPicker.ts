@@ -7,6 +7,10 @@ import type { ThinkingEffort, ThinkingProfile } from "./types";
 
 const LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+/** A reasoning level read from a file: any level on the ladder, else medium. */
+export const asEffort = (v: unknown): ThinkingEffort =>
+  typeof v === "string" && LADDER.includes(v) ? (v as ThinkingEffort) : "medium";
+
 export const LEVEL_LABELS: Record<string, string> = {
   off: "Off", on: "On", none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };

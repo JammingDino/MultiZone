@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyPick, pickerOptions, pickerValue } from "../src/lib/thinkingPicker.ts";
+import { applyPick, asEffort, pickerOptions, pickerValue } from "../src/lib/thinkingPicker.ts";
 
 test("options follow the detected profile", () => {
   assert.equal(pickerOptions({ control: "none", levels: [], canDisable: true }), null);
@@ -30,4 +30,9 @@ test("a pick sets the zone's switch and level", () => {
   // A provider that lists `none` gets it back as picked (it used to read as medium).
   const pick = applyPick("none", "medium");
   assert.equal(pickerValue(pick.enabled, pick.effort, ["off", "none", "low", "medium"]), "none");
+});
+
+test("an imported zone keeps every reasoning level, and junk reads as medium", () => {
+  for (const l of ["none", "minimal", "low", "medium", "high", "xhigh", "max"]) assert.equal(asEffort(l), l);
+  for (const v of [undefined, null, 3, "", "HIGH", "extreme"]) assert.equal(asEffort(v), "medium");
 });

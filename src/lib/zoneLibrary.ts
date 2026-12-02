@@ -8,6 +8,7 @@ import { saveTextFile } from "@/lib/saveFile";
 import * as api from "@/lib/tauri";
 import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES } from "@/lib/defaultZones";
+import { asEffort } from "@/lib/thinkingPicker";
 
 /** Bump when the shipped curated set changes so existing installs re-seed the
  * library (idempotent — stable ids overwrite, user snapshots are untouched). */
@@ -251,7 +252,7 @@ export async function importEntryFromJson(text: string, fallbackName: string): P
     toolsEnabled,
     toolConfig: typeof raw.toolConfig === "string" ? raw.toolConfig : "{}",
     thinkingEnabled: typeof raw.thinkingEnabled === "boolean" ? raw.thinkingEnabled : true,
-    thinkingEffort: raw.thinkingEffort === "low" || raw.thinkingEffort === "high" ? raw.thinkingEffort : "medium",
+    thinkingEffort: asEffort(raw.thinkingEffort),
     includeThinkingInContext: !!raw.includeThinkingInContext,
     isLeader: !!raw.isLeader,
     description: raw.description ?? null,
