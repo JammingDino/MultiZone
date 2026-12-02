@@ -106,6 +106,65 @@ pub fn allow_preview(path: String, project: Option<String>) {
     }
 }
 
+#[cfg(desktop)]
+/// Pages a local browser tab opened in the viewer (2 Dec): token, the page,
+/// and the folder its relative references may load from. The browser has no
+/// `mzfile` scheme, and a `srcdoc` frame inherits the served UI's CSP, so a
+/// page's own scripts did not run there; `/api/local/file/<token>/…` serves it
+/// from a URL of its own instead, with the same reach as the window's scheme.
+static LINKS: std::sync::Mutex<Vec<(String, PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(desktop)]
+/// The URL a local browser tab loads `path` from, relative to the UI's origin:
+/// `/api/local/file/<token>/<path from its root>`. The root is `project` when
+/// it holds the page, else the page's own folder, as for the window.
+pub fn preview_link(path: &str, project: Option<&str>) -> Option<String> {
+    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    // As encodeURIComponent leaves them.
+    const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_').remove(b'~');
+    let page = Path::new(path).canonicalize().ok()?;
+    let root = project
+        .and_then(|r| Path::new(r).canonicalize().ok())
+        .filter(|r| page.starts_with(r))
+        .or_else(|| page.parent().map(Path::to_path_buf))?;
+    let rel: Vec<String> = page
+        .strip_prefix(&root)
+        .ok()?
+        .components()
+        .map(|c| utf8_percent_encode(&c.as_os_str().to_string_lossy(), SEGMENT).to_string())
+        .collect();
+    let mut links = LINKS.lock().unwrap_or_else(|e| e.into_inner());
+    let token = match links.iter().find(|(_, p, r)| p == &page && r == &root) {
+        Some((t, _, _)) => t.clone(),
+        None => {
+            let t = uuid::Uuid::new_v4().simple().to_string();
+            // shortcut: the oldest links lapse past 200, a tab still showing one reloads it.
+            if links.len() >= 200 {
+                links.remove(0);
+            }
+            links.push((t.clone(), page, root));
+            t
+        }
+    };
+    Some(format!("/api/local/file/{token}/{}", rel.join("/")))
+}
+
+#[cfg(desktop)]
+/// The file `rel` names under a link's root: the page itself, or anything in
+/// the root's tree outside dot-folders, symlinks resolved before the check.
+pub fn linked_file(token: &str, rel: &str) -> Option<PathBuf> {
+    let (page, root) = LINKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(t, _, _)| t == token)
+        .map(|(_, p, r)| (p.clone(), r.clone()))?;
+    let target = root.join(rel).canonicalize().ok()?;
+    let inside = target.strip_prefix(&root).ok()?;
+    let ok = target == page || !inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+    (ok && target.is_file()).then_some(target)
+}
+
 /// Print `html` (a page with no scripts of its own: a cheat sheet's frame
 /// document) from a window of its own (2 Dec). WKWebView ignores a page's
 /// `window.print()`, so on a Mac the window could not print a sheet at all, and
@@ -213,6 +272,39 @@ fn status(code: StatusCode, why: &str) -> Response<Cow<'static, [u8]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(desktop)]
+    #[test]
+    fn a_browser_link_serves_the_page_and_what_is_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for f in ["proj/site/my report.html", "proj/site/app.js", "proj/shared/s.css", "proj/.env", "outside.txt"] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+        }
+        let page = root.join("proj/site/my report.html").to_string_lossy().to_string();
+        let link = preview_link(&page, None).unwrap();
+        assert!(link.ends_with("/my%20report.html"), "{link}");
+        let token = link.split('/').nth(4).unwrap().to_string();
+        assert_eq!(preview_link(&page, None).unwrap(), link, "the same page keeps its link");
+        assert!(linked_file(&token, "my report.html").is_some());
+        assert!(linked_file(&token, "app.js").is_some());
+        assert!(linked_file(&token, "../shared/s.css").is_none(), "outside the page's folder");
+        assert!(linked_file("nope", "app.js").is_none(), "an unknown token");
+        // From a project: its whole folder, never a dot-file or above it.
+        let link = preview_link(&page, Some(&root.join("proj").to_string_lossy())).unwrap();
+        assert!(link.ends_with("/site/my%20report.html"), "{link}");
+        let token = link.split('/').nth(4).unwrap().to_string();
+        assert!(linked_file(&token, "shared/s.css").is_some());
+        assert!(linked_file(&token, ".env").is_none());
+        assert!(linked_file(&token, "../outside.txt").is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("outside.txt"), root.join("proj/site/link.txt")).unwrap();
+            assert!(linked_file(&token, "site/link.txt").is_none(), "a symlink out");
+        }
+    }
 
     #[test]
     fn a_served_page_loads_only_what_is_beside_it() {

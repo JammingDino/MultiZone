@@ -83,6 +83,7 @@ const LOCAL_KEY = "multizone.local.session";
  * `remote::local::invoke` is the gate; this only decides where to send them.
  */
 const LOCAL_OK = new Set([
+  "allow_preview",
   "dialog_open",
   "dialog_save",
   "open_path",

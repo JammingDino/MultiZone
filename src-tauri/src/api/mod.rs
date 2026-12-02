@@ -508,6 +508,7 @@ fn build_router(state: ApiState) -> Router {
     if state.local_port.is_some() {
         public = public
             .route("/api/local/login", post(crate::remote::local::login))
+            .route("/api/local/file/:token/*rest", get(crate::remote::local::file))
             .fallback(crate::remote::local::asset);
     } else {
         // The UI on the network address too, when the user asked (`apiServeUi`).

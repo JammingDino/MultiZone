@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Code2, Eye, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
 import * as api from "@/lib/tauri";
+import { currentSession, isLocalBrowser } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
 import { formatBytes } from "@/lib/format";
 import { Markdown } from "@/components/Renderers/Markdown";
@@ -85,9 +86,10 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
  * The HTML frame loads the file from the app's `mzfile` URL scheme, so a page
  * that refers to files beside it — `chart.png`, `app.js` — finds them, the
  * way it would in a browser. That origin is the scheme's own, not the app's,
- * so the page's scripts run without reach into this window. A remote window
- * has no such scheme and gets the file's text as a `srcdoc` instead, which
- * runs scripts but cannot resolve relative references.
+ * so the page's scripts run without reach into this window. A browser tab on
+ * this machine loads it from `/api/local/file/…`, sandboxed by the response's
+ * own CSP. A phone has neither and gets the file's text as a `srcdoc`, which
+ * the served UI's CSP keeps from running scripts.
  */
 export function FileViewer({ path }: { path: string }) {
   const [file, setFile] = useState<FileTextData | null>(null);
@@ -300,7 +302,8 @@ function Preview({
         // scheme's own, so keeping it lets the page use its storage while
         // still having no reach into this window. A `srcdoc` would inherit
         // *this* origin, so there it stays opaque. Popups so links can open.
-        sandbox={`allow-scripts allow-popups allow-forms allow-modals${url ? " allow-same-origin" : ""}`}
+        // The API's link (a browser tab) is on the UI's own origin: never same-origin there.
+        sandbox={`allow-scripts allow-popups allow-forms allow-modals${url && api.previewUrl(path) ? " allow-same-origin" : ""}`}
         // CSS `zoom` rather than a transform: the page inside reflows to the
         // new size instead of being a scaled picture of the old one, and the
         // frame is cross-origin so its own styles are out of reach anyway.
@@ -485,13 +488,17 @@ function usePreviewUrl(path: string, savedAt?: number | null): string | null | u
   });
   useEffect(() => {
     const u = api.previewUrl(path);
-    if (!u) {
+    if (!u && !isLocalBrowser()) {
       setUrl(null);
       return;
     }
     let live = true;
-    const versioned = savedAt === undefined ? u : `${u}${u.includes("?") ? "&" : "?"}v=${savedAt ?? 0}`;
-    void api.allowPreview(path, project).catch(() => {}).finally(() => { if (live) setUrl(versioned); });
+    const versioned = (x: string) => (savedAt === undefined ? x : `${x}${x.includes("?") ? "&" : "?"}v=${savedAt ?? 0}`);
+    // A browser tab on this machine is answered with a URL of the API's own (`/api/local/file/…`).
+    void api
+      .allowPreview(path, project)
+      .then((link) => u ?? (link && `${currentSession()?.baseUrl ?? ""}${link}`), () => u)
+      .then((x) => { if (live) setUrl(x ? versioned(x) : null); });
     return () => { live = false; };
   }, [path, savedAt, project]);
   return url;

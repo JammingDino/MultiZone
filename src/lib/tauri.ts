@@ -568,7 +568,9 @@ export const revealPath = (path: string) => invoke<void>("reveal_path", { path }
 export const printHtml = (html: string, title: string) => invoke<void>("print_html", { html, title });
 /** Whether a page's own print() opens a print dialog here: not in the Mac's window (WKWebView), yes in a browser. */
 export const pagePrintWorks = () => isRemote() || !/Mac/.test(navigator.platform ?? navigator.userAgent);
-export const allowPreview = (path: string, project?: string | null) => invoke<void>("allow_preview", { path, project: project ?? null });
+/** In a browser tab on this machine it answers the URL to load `path` from instead (`/api/local/file/…`). */
+export const allowPreview = (path: string, project?: string | null) =>
+  invoke<string | null>("allow_preview", { path, project: project ?? null });
 
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });

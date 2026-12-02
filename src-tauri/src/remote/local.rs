@@ -265,6 +265,29 @@ pub async fn login(Json(body): Json<LoginBody>) -> Response {
     }
 }
 
+/// A file the viewer opened in this browser tab, or one beside it
+/// (`preview::preview_link`). Unauthenticated, as a frame's own requests carry
+/// no token: the random token in the path is the grant. `sandbox` gives the
+/// page an opaque origin even if opened on its own, so its scripts run with no
+/// reach into the UI on the same origin, as the window's scheme does.
+pub async fn file(axum::extract::Path((token, rest)): axum::extract::Path<(String, String)>) -> Response {
+    let Some(path) = crate::preview::linked_file(&token, &rest) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, crate::preview::content_type(&path)),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::CONTENT_SECURITY_POLICY, "sandbox allow-scripts allow-popups allow-forms allow-modals"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 /// The UI itself, from the assets compiled into the binary. The resolver falls
 /// back to `index.html` for any path it does not know, which is what a
 /// single-page app wants on a reload.
@@ -301,8 +324,9 @@ fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>)
 /// Google Fonts (Settings → Appearance). Images may come from any https site
 /// (a model's Markdown, favicons) and `fetch` too (a zone imported by URL),
 /// so this is about running code, not about where data can go.
-/// shortcut: a sheet or HTML file shown in a `srcdoc` frame inherits it, so a
-/// file's own scripts do not run in a browser; serve those from a URL to lift it.
+/// shortcut: a cheat sheet shown in a `srcdoc` frame inherits it, so a sheet's
+/// own scripts do not run in a browser. An HTML file in the viewer is served
+/// from `/api/local/file/…` instead (`file`), on the loopback tab only.
 fn ui_csp(page: &[u8]) -> String {
     use base64::Engine;
     use sha2::{Digest, Sha256};
@@ -405,6 +429,11 @@ pub async fn invoke(
         "reveal_path" => files::reveal_path(arg(a, "path")?).await.map(|_| Value::Null)?,
         "read_output_file" => json!(files::read_output_file(arg(a, "path")?).await?),
         "report_layout" => layout::report_layout(arg(a, "layout")?).await.map(|_| Value::Null)?,
+        // The window's `mzfile` grant, as a URL this tab can load (`file` below).
+        "allow_preview" => {
+            let project: Option<String> = arg(a, "project")?;
+            json!(crate::preview::preview_link(&arg::<String>(a, "path")?, project.as_deref()))
+        }
         "write_export_file" => {
             attachments::write_export_file(arg(a, "path")?, arg(a, "contents")?).await?;
             Value::Null
