@@ -357,6 +357,21 @@ pub async fn pre_turn_bytes(db: &SqlitePool, turn_id: &str, path: &str) -> Optio
     std::fs::read(blob_path(&hash?)?).ok().map(Some)
 }
 
+/// Whether a file tool of `turn_id` changed `path` (its checkpoint covers it).
+pub async fn turn_covers(db: &SqlitePool, turn_id: &str, path: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM checkpoint_files f JOIN checkpoints c ON c.id = f.checkpoint_id
+          WHERE c.turn_id = ?1 AND f.path = ?2 LIMIT 1",
+    )
+    .bind(turn_id)
+    .bind(norm_path(path, None))
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .is_some()
+}
+
 /// One path a checkpoint covers, as the transcript lists it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
