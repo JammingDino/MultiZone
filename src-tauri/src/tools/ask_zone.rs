@@ -172,7 +172,15 @@ pub async fn run(
         "{asker_name} is asking you directly, in the middle of its own reply:\n\n{question}\n\n\
          Answer {asker_name}. Your answer is shown in the chat and handed back to it."
     );
-    run_consult(ctx, sink, chat_id, &target, &consult_id, note, cancel).await?;
+    // Its own task, awaited: Stop drops the asker's running tool, and a consult
+    // cut off inline never ends its turn (no end event, its tracker kept). The
+    // chat's cancel flag is the consult's too, so on Stop it ends by itself.
+    let run = {
+        let (ctx, sink, chat_id, target, consult_id) =
+            (ctx.clone(), sink.clone(), chat_id.to_string(), target.clone(), consult_id.clone());
+        tokio::spawn(async move { run_consult(&ctx, &sink, &chat_id, &target, &consult_id, note, cancel).await })
+    };
+    run.await.map_err(|e| crate::error::AppError::Other(format!("the asked zone's turn failed unexpectedly: {e}")))??;
 
     let texts: Vec<String> = sqlx::query_scalar(
         "SELECT content FROM messages WHERE chat_id = ?1 AND consult_id = ?2 AND role = 'assistant'

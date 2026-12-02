@@ -92,6 +92,9 @@ struct Session {
     lines: Lines<BufReader<ChildStdout>>,
     seq: u64,
     last_used: Instant,
+    /// Set while a command runs: still set later means Stop dropped the call
+    /// mid-command, and the shell may still be running it.
+    busy: bool,
 }
 
 impl Session {
@@ -121,6 +124,7 @@ impl Session {
             lines: BufReader::new(stdout).lines(),
             seq: 0,
             last_used: Instant::now(),
+            busy: false,
         };
         // Fold stderr into stdout for the whole session: preserves interleaving
         // and means a single reader can see everything.
@@ -135,6 +139,7 @@ impl Session {
     /// Run one command to completion, returning (output, exit_code).
     async fn run(&mut self, cmd: &str, timeout: Duration) -> Result<(String, i32), String> {
         self.seq += 1;
+        self.busy = true;
         let token = format!("__MZ_WSL_END_{}__", self.seq);
         // The leading newline guarantees the marker starts its own line even if
         // the command left output without a trailing newline.
@@ -160,6 +165,7 @@ impl Session {
                     out.push_str("\n[output truncated]\n");
                 }
                 self.last_used = Instant::now();
+                self.busy = false;
                 return Ok((out, code));
             }
             if out.len() < MAX_OUTPUT_CHARS {
@@ -210,7 +216,10 @@ pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
     let mut map = sessions().lock().await;
     reap_idle(&mut map);
 
-    if new_session {
+    // A shell whose last command was cut off by Stop would hand its leftover
+    // output to this call, or run it behind that command: start a fresh one.
+    let cut_off = map.get(chat_id).is_some_and(|s| s.busy);
+    if new_session || cut_off {
         if let Some(mut old) = map.remove(chat_id) {
             let _ = old.child.start_kill();
         }
@@ -219,12 +228,12 @@ pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
     // Once a chat has a live shell, keep using it even for calls that did not
     // ask to persist -- silently running those in a *different* shell would
     // make cwd appear to flip back and forth between calls.
-    let use_session = persist || map.contains_key(chat_id);
+    let use_session = persist || cut_off || map.contains_key(chat_id);
     if !use_session {
         return Ok(one_shot(command, timeout).await);
     }
 
-    let mut restarted = new_session;
+    let mut restarted = new_session || cut_off;
     if !map.contains_key(chat_id) {
         match Session::start().await {
             Ok(s) => {
