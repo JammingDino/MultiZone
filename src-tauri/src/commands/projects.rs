@@ -9,7 +9,7 @@ use tauri::State;
 
 // ─── Projects ────────────────────────────────────────────────────────────────
 
-pub const PROJECT_COLS: &str = "id, name, icon, accent_color, default_zone_id, context_snippet, directory, default_context_enabled, lint_command, test_command, kb_provider_id, kb_embedding_model, kb_dimensions, kb_indexed_at, kb_default_enabled, study_mode, approvals, spend_limit, created_at, updated_at";
+pub const PROJECT_COLS: &str = "id, name, icon, accent_color, default_zone_id, context_snippet, directory, default_context_enabled, lint_command, test_command, kb_provider_id, kb_embedding_model, kb_dimensions, kb_indexed_at, kb_default_enabled, study_mode, approvals, spend_limit, review, created_at, updated_at";
 
 #[tauri::command]
 pub async fn list_projects(state: State<'_, AppState>) -> AppResult<Vec<Project>> {
@@ -79,6 +79,10 @@ pub struct ProjectInput {
     /// Session token ceiling for chats here; 0 = unmetered.
     #[serde(default, deserialize_with = "present")]
     pub spend_limit: Option<Option<i64>>,
+    /// The reviewer (0.24): `{enabled, providerId?, model?}`; `null` inherits
+    /// app_settings `reviewDefault`. See `reviewer::ReviewSetting`.
+    #[serde(default, deserialize_with = "present")]
+    pub review: Option<Option<Value>>,
 }
 
 /// The icon ids the picker offers, read out of the frontend's own icon table
@@ -264,6 +268,12 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
         Some(v) => v,
     };
 
+    let review = match input.review {
+        None => old.as_ref().and_then(|p| p.review.clone()),
+        Some(None) | Some(Some(Value::Null)) => None,
+        Some(Some(v)) => Some(crate::reviewer::check_setting(db, &v).await.map_err(AppError::Invalid)?),
+    };
+
     let context_snippet = match input.context_snippet {
         None => old.as_ref().and_then(|p| p.context_snippet.clone()),
         // Kept as written apart from blank meaning none: it is prompt text.
@@ -283,8 +293,8 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
     sqlx::query(
         "INSERT INTO projects (id, name, icon, accent_color, default_zone_id, context_snippet, directory,
            default_context_enabled, lint_command, test_command, study_mode, kb_default_enabled,
-           approvals, spend_limit, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)
+           approvals, spend_limit, review, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?16, ?15, ?15)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            icon = excluded.icon,
@@ -299,6 +309,7 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
            kb_default_enabled = excluded.kb_default_enabled,
            approvals = excluded.approvals,
            spend_limit = excluded.spend_limit,
+           review = excluded.review,
            updated_at = excluded.updated_at",
     )
     .bind(&id)
@@ -316,6 +327,7 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
     .bind(&approvals)
     .bind(spend_limit)
     .bind(now_ts())
+    .bind(&review)
     .execute(db)
     .await?;
 
@@ -380,7 +392,8 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
                 "editDeny": "paths edits are refused in",
                 "planEntry": ["auto", "ask", "manual"]
             },
-            "spendLimit": "integer tokens per session for chats with no limit of their own; 0 = unmetered, null = global default"
+            "spendLimit": "integer tokens per session for chats with no limit of their own; 0 = unmetered, null = global default",
+            "review": "the reviewer: {enabled: boolean, providerId?: provider id from GET /api/providers, model?: string}, or null to follow app_settings reviewDefault (off by default). When on, each agent response here that changed files is checked in the background by a read-only agent (read, grep, glob) on that provider and model — by default the answering zone's provider on its side model — and a card under the response lists what it found, with a Fix prompt for the user to send"
         },
         "icons": shipped_icons(),
         "drawnIcons": drawn.into_iter().map(|(id, name)| json!({ "icon": format!("{}{id}", crate::project_setup::GENERATED_PREFIX), "name": name })).collect::<Vec<_>>(),

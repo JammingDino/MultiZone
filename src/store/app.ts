@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type TurnChangeSet, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
+import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { pruneChatMaps } from "@/lib/chatMaps";
@@ -554,6 +554,10 @@ interface AppStore {
   checkpointsByChat: Record<string, Checkpoint[]>;
   /** Each turn's changed files by diff (0.22.1), read with the checkpoints. */
   turnChangesByChat: Record<string, TurnChangeSet[]>;
+  /** The reviewer's reviews per chat (0.24), read with the checkpoints and
+   *  kept current from the `review` stream event. */
+  reviewsByChat: Record<string, Review[]>;
+  dismissReview: (review: Review) => Promise<void>;
   loadCheckpoints: (chatId: string) => Promise<void>;
   /** Put a checkpoint's paths back. Returns what actually happened to each. */
   revertCheckpoint: (
@@ -798,14 +802,14 @@ interface AppStore {
    * staged twice (0.15.4). Staged rather than sent: a saved run is kept because
    * it worked once, and seeing the filled-in prompt is how you tell it still does.
    */
-  composerDraft: { text: string; nonce: number; mode: "replace" | "append" };
+  composerDraft: { text: string; nonce: number; mode: "replace" | "append"; chatId?: string };
   /**
    * `append` adds to whatever is already typed instead of replacing it —
    * referencing a chart or a table (0.16.1) is something you do *while*
    * writing the question about it, so replacing the question would be exactly
    * the wrong move.
    */
-  setComposerDraft: (text: string, mode?: "replace" | "append") => void;
+  setComposerDraft: (text: string, mode?: "replace" | "append", chatId?: string) => void;
   /** Command palette (0.15.1) — one keystroke to anything with a name. */
   commandPaletteOpen: boolean;
   /**
@@ -1332,6 +1336,15 @@ function applyCustomCss(theme: ThemePrefs) {
   if (el.textContent !== css) el.textContent = css;
 }
 
+/** Put a review in its chat's list, replacing the one with its id (0.24). */
+function putReview(set: (fn: (s: AppStore) => Partial<AppStore>) => void, r: Review) {
+  set((s) => {
+    const cur = s.reviewsByChat[r.chatId] ?? [];
+    const next = cur.some((x) => x.id === r.id) ? cur.map((x) => (x.id === r.id ? r : x)) : [r, ...cur];
+    return { reviewsByChat: { ...s.reviewsByChat, [r.chatId]: next } };
+  });
+}
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
@@ -1369,6 +1382,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   statsByMessage: {},
   checkpointsByChat: {},
   turnChangesByChat: {},
+  reviewsByChat: {},
+  async dismissReview(review) {
+    putReview(set, { ...review, dismissed: true });
+    putReview(set, await api.dismissReview(review.id));
+  },
   rewindByChat: {},
   theme: DEFAULT_THEME,
   themeLoaded: false,
@@ -1526,14 +1544,16 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
 
   async loadCheckpoints(chatId) {
-    const [checkpoints, rewind, turnChanges] = await Promise.all([
+    const [checkpoints, rewind, turnChanges, reviews] = await Promise.all([
       api.listCheckpoints(chatId),
       api.rewindStatus(chatId),
       api.listTurnChanges(chatId).catch(() => [] as TurnChangeSet[]),
+      api.listReviews(chatId).catch(() => [] as Review[]),
     ]);
     set((s) => ({
       checkpointsByChat: { ...s.checkpointsByChat, [chatId]: checkpoints },
       turnChangesByChat: { ...s.turnChangesByChat, [chatId]: turnChanges },
+      reviewsByChat: { ...s.reviewsByChat, [chatId]: reviews },
       rewindByChat: { ...s.rewindByChat, [chatId]: rewind },
     }));
   },
@@ -2084,6 +2104,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (event.type === "done" || event.type === "files_changed") {
       get().loadCheckpoints(chatId).catch(console.error);
     }
+    if (event.type === "review") putReview(set, event.review);
 
     // ── Auto-titling the chat's opening turn ──────────────────────────────
     //
@@ -2660,8 +2681,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
   focusComposer: () => set((s) => ({ focusComposerNonce: s.focusComposerNonce + 1 })),
   composerDraft: { text: "", nonce: 0, mode: "replace" },
-  setComposerDraft: (text, mode = "replace") =>
-    set((s) => ({ composerDraft: { text, mode, nonce: s.composerDraft.nonce + 1 } })),
+  setComposerDraft: (text, mode = "replace", chatId) =>
+    set((s) => ({ composerDraft: { text, mode, chatId, nonce: s.composerDraft.nonce + 1 } })),
   async refreshSavedRuns() {
     set({ savedRuns: await api.listSavedRuns() });
   },

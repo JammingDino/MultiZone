@@ -75,6 +75,9 @@ mod study;
 mod research;
 #[cfg(desktop)]
 mod review;
+// The optional reviewer (0.24): a read-only check of each response that changed files.
+#[cfg(desktop)]
+mod reviewer;
 // Sub-agents only when asked (0.24): a zone toggle and an app default.
 #[cfg(desktop)]
 mod agent_gate;
@@ -560,6 +563,9 @@ pub fn run() {
             commands::research::start_research,
             commands::research::list_research,
             commands::research::stop_research,
+            commands::reviews::list_reviews,
+            commands::reviews::get_review,
+            commands::reviews::dismiss_review,
             commands::tool_usage::get_tool_usage,
             commands::tool_usage::reset_tool_usage,
             commands::checkpoints::list_checkpoints,

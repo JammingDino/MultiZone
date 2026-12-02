@@ -43,6 +43,10 @@
 //                  error (Retry-After: 0) for the step's first "count" requests
 //                  (default: every one), then plays the step — an outage.
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
+//   review={...}   what the app's reviewer (0.24) replies about this message,
+//                  one line of JSON put before any script=: a request whose
+//                  system prompt is the reviewer's answers with it, else with
+//                  {"verdict":"ok","findings":[]}
 //
 // e.g. sending "tokens=100000 delay=0" streams 100k tokens as fast as the
 // socket takes them.
@@ -96,6 +100,14 @@ export function scriptStep(body) {
     return { ...step, round };
   }
   return null;
+}
+
+/** The reviewer's reply (0.24), when this request is the app's reviewer. */
+export function reviewStep(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  if (!messages.some((m) => m?.role === "system" && textOf(m).includes("You are a code reviewer"))) return null;
+  const said = messages.filter((m) => m?.role === "user").map(textOf).join("\n").match(/\breview=(\{.*?\})(?:\s+script=|\s*$)/m);
+  return { text: said ? said[1] : '{"verdict":"ok","findings":[]}', round: 0 };
 }
 
 /** Requests already failed per scripted step, for `status` + `count`. */
@@ -365,7 +377,7 @@ export function createMockProvider() {
       // Agentic turns stream, so the scripted mode is streaming-only.
       // MOCK_DUMP=<file> appends each request body as a line, to see what the app sent.
       if (process.env.MOCK_DUMP) appendFileSync(process.env.MOCK_DUMP, JSON.stringify(body) + "\n");
-      const step = body.stream !== false && scriptStep(body);
+      const step = body.stream !== false && (reviewStep(body) || scriptStep(body));
       if (step) return void streamStep(res, step, `${step.round}:${JSON.stringify(step)}`).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
 
       if (body.stream === false) {

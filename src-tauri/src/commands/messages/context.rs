@@ -731,7 +731,10 @@ pub(super) async fn turn_toolset(
     if !super::app_flag(db, "memoryAutoSave", true).await {
         tools.retain(|t| t.function.name != "save_memory");
     }
-    let planning = apply_plan_mode(db, chat_id, &mut tools, is_perspective, zone.approvals.as_deref()).await;
+    // A read-only agent (a reviewer, a read-only helper) is refused
+    // `enter_plan_mode` by the executor, so it is not offered it either.
+    let no_entry = is_perspective || crate::tools::presets::is_read_only(&zone.tool_config);
+    let planning = apply_plan_mode(db, chat_id, &mut tools, no_entry, zone.approvals.as_deref()).await;
     (tools, planning)
 }
 

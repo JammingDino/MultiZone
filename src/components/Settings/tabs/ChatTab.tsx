@@ -7,6 +7,7 @@ import { ApprovalCategoryGrid, NumberField, OptionCards, PrefixList, SettingSele
 import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
 import { QuickAssistantSection } from "../QuickAssistant";
+import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 export function ChatTab() {
   const zoneModel = useZoneModel();
@@ -586,6 +587,23 @@ export function AgentsTab() {
             ["on_request", "Only when I ask", "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter."],
           ]}
         />
+      </section>
+      <section>
+        <h3 className="mb-2 text-sm font-medium">Reviewer</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          A read-only agent checks each response that changed files, in the background, and flags it only when something looks wrong. Fix puts its prompt in the composer for you to send. A project can set its own.
+        </p>
+        <ToggleRow
+          label="Review responses that change files"
+          description="Off by default. Each review is a model call on the provider below."
+          checked={!!appSettings.reviewDefault?.enabled}
+          onChange={(enabled) => setAppSettings({ reviewDefault: { ...(appSettings.reviewDefault ?? {}), enabled } })}
+        />
+        {appSettings.reviewDefault?.enabled && (
+          <div className="mt-2">
+            <ReviewerModel value={appSettings.reviewDefault} onChange={(reviewDefault) => setAppSettings({ reviewDefault })} />
+          </div>
+        )}
       </section>
       <section>
         <h3 className="mb-2 text-sm font-medium">Subagent depth limit</h3>

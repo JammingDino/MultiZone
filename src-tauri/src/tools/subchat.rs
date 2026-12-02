@@ -105,7 +105,7 @@ fn run_turn_boxed<'a>(
 /// The same erasure, but owning everything it needs so the future can be handed
 /// to `tokio::spawn` (which requires `'static`). Without the trait object here
 /// the spawned future's type would contain itself.
-fn run_turn_owned(
+pub(crate) fn run_turn_owned(
     ctx: EngineCtx,
     sink: StreamSink,
     chat_id: String,
@@ -807,8 +807,10 @@ async fn agent_spec(db: &SqlitePool, parent_chat_id: &str, agent: &Value) -> App
 
 /// Lay a one-off agent's spec over the zone its chat resolved to (0.20.0): its
 /// name, its instructions in place of the caller's prompt, its tools, and
-/// optionally its model. A chat with no spec is left alone.
-pub async fn apply_agent_spec(db: &SqlitePool, chat_id: &str, zone: &mut crate::db::models::Zone) {
+/// optionally its model. A chat with no spec is left alone. Returns the
+/// spec's provider when it names one (the reviewer's, 0.24), which the caller
+/// swaps in for the zone's.
+pub async fn apply_agent_spec(db: &SqlitePool, chat_id: &str, zone: &mut crate::db::models::Zone) -> Option<String> {
     let raw: Option<String> = sqlx::query_scalar("SELECT agent_spec FROM chats WHERE id = ?1")
         .bind(chat_id)
         .fetch_optional(db)
@@ -816,9 +818,9 @@ pub async fn apply_agent_spec(db: &SqlitePool, chat_id: &str, zone: &mut crate::
         .ok()
         .flatten()
         .flatten();
-    if let Some(spec) = raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
-        overlay_spec(&spec, zone);
-    }
+    let spec = raw.and_then(|r| serde_json::from_str::<Value>(&r).ok())?;
+    overlay_spec(&spec, zone);
+    spec.get("provider_id").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_string)
 }
 
 fn overlay_spec(spec: &Value, zone: &mut crate::db::models::Zone) {
@@ -1032,7 +1034,7 @@ async fn with_outcome(db: &SqlitePool, subchat_id: &str, mut out: Value) -> Valu
 }
 
 /// Last assistant turn's text for a chat (the subagent's response).
-async fn last_response(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+pub(crate) async fn last_response(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     let content: Option<String> = sqlx::query_scalar(
         "SELECT content FROM messages
          WHERE chat_id = ?1 AND zone_id IS NULL AND role = 'assistant'

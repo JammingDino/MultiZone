@@ -91,8 +91,9 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   useEffect(() => {
     if (composerDraft.nonce === seenDraftNonce.current) return;
     seenDraftNonce.current = composerDraft.nonce;
-    // With chats side by side, only the focused one's composer takes it.
-    if (useApp.getState().activeChatId !== chatId) return;
+    // With chats side by side, only the focused one's composer takes it,
+    // unless the draft names its chat (a review's Fix, 0.24).
+    if ((composerDraft.chatId ?? useApp.getState().activeChatId) !== chatId) return;
     setText((cur) =>
       composerDraft.mode === "append" && cur.trim() !== ""
         ? `${cur.replace(/\s+$/, "")}\n\n${composerDraft.text}`

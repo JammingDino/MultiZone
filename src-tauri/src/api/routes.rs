@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 20;
+pub const ROUTE_SET_VERSION: u32 = 21;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -84,7 +84,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/projects/schema", "What a project write accepts: every field, the allowed icons, preset colours, zones, approval keys, and an example"),
     r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id"),
     r("GET", "/api/projects/:id", "One project"),
-    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one"),
+    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews"),
     r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats)"),
     r("GET", "/api/tags", "All tags"),
     r("POST", "/api/tags", "Create or update a tag"),
@@ -285,6 +285,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/research", "A chat's research runs, newest first: {id, question, status: queued|running|done|stopped, searches, maxSearches, fetches, maxFetches, queries, sources: [{n, url, title}], subQuestions, notes: [{text, sources}], stopReason, answerMessageId}"),
     r("GET", "/api/research/:id", "One research run, as listed by GET /api/chats/:id/research: its progress, notes and sources"),
     r("POST", "/api/research/:id/stop", "Stop a research run: a queued one never starts; a running one has its budget closed, so its next step writes the answer from what it has"),
+    r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
+    r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
+    r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
     r("POST", "/api/quick/open-in-main", "Continue a quick chat in the main window ({chatId}): shows the main window on that chat and hides the quick one"),
     r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|close}); `@settings` is Settings as a tab. `@replay:<chat id>` (session replay), `@projects[:<project id>]` (the projects panel) and `@settings:<page>` (Settings on that page) open as the overlays they are"),
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
@@ -493,6 +496,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("research::start_research", Route("POST /api/chats/:id/research")),
     ("research::list_research", Route("GET /api/chats/:id/research")),
     ("research::stop_research", Route("POST /api/research/:id/stop")),
+    ("reviews::list_reviews", Route("GET /api/chats/:id/reviews")),
+    ("reviews::get_review", Route("GET /api/reviews/:id")),
+    ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
     ("window::get_window", Route("GET /api/window")),
     ("window::set_window", Route("PATCH /api/window")),
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
@@ -2328,6 +2334,20 @@ pub async fn list_research(State(st): State<ApiState>, Path(chat_id): Path<Strin
 
 pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(crate::research::get_open(&st.db, &id).await?).into_response())
+}
+
+pub async fn list_reviews(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::reviewer::list(&st.db, &chat_id).await?).into_response())
+}
+
+pub async fn get_review(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::reviewer::get(&st.db, &id).await?).into_response())
+}
+
+pub async fn dismiss_review(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let review = crate::reviewer::dismiss(&st.db, &id).await?;
+    crate::reviewer::announce(&st.app, &review);
+    Ok(Json(review).into_response())
 }
 
 pub async fn stop_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
