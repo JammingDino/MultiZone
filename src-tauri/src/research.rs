@@ -286,6 +286,60 @@ pub async fn start(
     get(db, &id).await
 }
 
+/// The question when `text` holds the `/research` command, with the word taken
+/// out (anywhere a whole word, as the composer reads it). `None` without it.
+pub fn take_command(text: &str) -> Option<String> {
+    const WORD: &str = "/research";
+    // ASCII lowercasing keeps byte offsets, so indexes into `lower` fit `text`.
+    let lower = text.to_ascii_lowercase();
+    let (mut out, mut at, mut from, mut found) = (String::new(), 0, 0, false);
+    while let Some(i) = lower[from..].find(WORD).map(|i| i + from) {
+        let end = i + WORD.len();
+        let next = lower[end..].chars().next();
+        if lower[..i].chars().next_back().map_or(true, char::is_whitespace) && next.map_or(true, char::is_whitespace) {
+            out.push_str(&text[at..i]);
+            at = end + usize::from(matches!(next, Some(' ' | '\t')));
+            found = true;
+        }
+        from = end;
+    }
+    found.then(|| {
+        out.push_str(&text[at..]);
+        out.trim().to_string()
+    })
+}
+
+/// A zone whose tool config says `"research": "always"` researches every message.
+pub fn always(tool_config: &str) -> bool {
+    serde_json::from_str::<Value>(tool_config).ok().and_then(|v| v.get("research")?.as_str().map(|s| s == "always"))
+        == Some(true)
+}
+
+/// What a message about to be sent arms, whoever sent it — the composer, the
+/// new-chat screen, a queued follow-up, the API. Without this, `/research` from
+/// anywhere but the in-chat composer went to the model as typed, and a Claude
+/// Code zone answered that no such skill was installed. `text` loses the word.
+/// A zone that always researches arms a run unless the window already did.
+pub async fn arm(db: &SqlitePool, chat_id: &str, text: &mut String, always: bool) -> AppResult<Option<ResearchRun>> {
+    if let Some(question) = take_command(text) {
+        if question.is_empty() {
+            return Err(AppError::Invalid("type the question after /research".into()));
+        }
+        *text = question;
+        return start(db, chat_id, text, None, None, false).await.map(Some);
+    }
+    let queued: Option<String> =
+        sqlx::query_scalar("SELECT id FROM research_runs WHERE chat_id = ?1 AND status = 'queued' LIMIT 1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await?;
+    if !always || text.trim().is_empty() || queued.is_some() {
+        return Ok(None);
+    }
+    // A chat that can't research (a study project) still gets its answer.
+    Ok(start(db, chat_id, text, None, None, false).await.ok())
+}
+
 /// The turn about to run takes the chat's armed run, if it has one.
 pub async fn begin(db: &SqlitePool, chat_id: &str, turn_id: &str) -> Option<ResearchRun> {
     close_interrupted(db, chat_id, turn_id).await;
@@ -941,5 +995,44 @@ mod tests {
         let r = end_turn(&db, "t1").await.unwrap();
         assert_eq!((r.status.as_str(), r.stop_reason.as_deref()), ("stopped", Some("ended")));
         assert!(running(&db, "c1").await.is_none());
+    }
+
+    #[test]
+    fn the_research_command_is_a_whole_word_anywhere() {
+        assert_eq!(take_command("/research why is the sky blue").as_deref(), Some("why is the sky blue"));
+        assert_eq!(take_command("tell me /Research  about\ttabs").as_deref(), Some("tell me  about\ttabs"));
+        assert_eq!(take_command("/research").as_deref(), Some(""));
+        assert_eq!(take_command("é /research x").as_deref(), Some("é x"));
+        assert!(take_command("/researcher x").is_none());
+        assert!(take_command("see a/research x").is_none());
+        assert!(take_command("plain question").is_none());
+    }
+
+    #[test]
+    fn a_zone_always_researches_only_when_its_config_says_so() {
+        assert!(always(r#"{"research":"always"}"#));
+        assert!(!always(r#"{"research":"never"}"#));
+        assert!(!always("{}"));
+        assert!(!always("not json"));
+    }
+
+    #[tokio::test]
+    async fn a_message_arms_research_from_the_command_or_its_zone() {
+        let db = pool().await;
+        // `/research` from any sender arms a run and leaves the question as the message.
+        let mut text = "/research why is the sky blue".to_string();
+        let run = arm(&db, "c1", &mut text, false).await.unwrap().unwrap();
+        assert_eq!((text.as_str(), run.question.as_str(), run.status.as_str()), ("why is the sky blue", "why is the sky blue", "queued"));
+        let mut empty = "/research ".to_string();
+        assert!(arm(&db, "c1", &mut empty, false).await.is_err());
+        // An always-researching zone doesn't arm a second run over the window's.
+        let mut q = "why is grass green".to_string();
+        assert!(arm(&db, "c1", &mut q, true).await.unwrap().is_none());
+        begin(&db, "c1", "t1").await.unwrap();
+        end_turn(&db, "t1").await;
+        // With none queued it arms one from the message; a plain zone never does.
+        assert!(arm(&db, "c1", &mut q, false).await.unwrap().is_none());
+        let r = arm(&db, "c1", &mut q, true).await.unwrap().unwrap();
+        assert_eq!((r.question.as_str(), q.as_str()), ("why is grass green", "why is grass green"));
     }
 }
