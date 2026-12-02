@@ -1870,6 +1870,12 @@ export interface DbStats {
   tags: number;
 }
 
+/** What `vacuum_database` freed: the database file plus its WAL, in bytes. */
+export interface VacuumResult {
+  bytesBefore: number;
+  bytesAfter: number;
+}
+
 /** A microphone input device, from `cpal::Host::input_devices()` (0.8.0). */
 export interface VoiceInputDevice {
   name: string;

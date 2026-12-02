@@ -629,6 +629,7 @@ pub fn run() {
             commands::settings::set_setting,
             commands::settings::patch_setting,
             commands::settings::get_db_stats,
+            commands::settings::vacuum_database,
             commands::settings::reset_database,
             commands::mirror::mirror_all_chats,
             commands::mirror::old_mirror_copies,

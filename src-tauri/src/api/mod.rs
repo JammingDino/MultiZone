@@ -474,6 +474,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/tool-usage", get(h::tool_usage).delete(h::reset_tool_usage))
         .route("/api/usage", get(h::lifetime_usage))
         .route("/api/stats", get(h::db_stats))
+        .route("/api/data/vacuum", post(h::vacuum_database))
         .route(
             "/api/settings/:key",
             get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),

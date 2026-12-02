@@ -51,6 +51,7 @@ import type {
   RenderedRun,
   McpPrompt,
   DbStats,
+  VacuumResult,
   IndexSummary,
   InputPart,
   GlobalKbView,
@@ -863,6 +864,8 @@ export function onAppDataChanged(
   return listen<{ method: string; path: string }>("app-data-changed", (e) => handler(e.payload));
 }
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
+/** VACUUM + PRAGMA optimize; refused while any chat is running. */
+export const vacuumDatabase = () => invoke<VacuumResult>("vacuum_database");
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
