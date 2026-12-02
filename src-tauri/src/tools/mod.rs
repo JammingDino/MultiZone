@@ -546,7 +546,7 @@ pub async fn dispatch(
     .await
     {
         // An edit that ran into another agent's change names them, and goes on the board.
-        Ok(o) if matches!(name, "edit" | "write") => Ok(teamwork::after_edit(db, chat_id, caller_zone_id, o).await),
+        Ok(o) if matches!(name, "edit" | "write") => Ok(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await),
         o => o,
     };
     // What the tool left behind, so a later restore can tell "the agent wrote

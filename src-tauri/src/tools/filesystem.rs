@@ -176,6 +176,7 @@ fn remember(chat_id: &str, path: &Path, bytes: &[u8]) {
 }
 
 /// Record that `chat_id` has seen `path` as it is on disk right now.
+#[cfg(test)]
 pub(crate) fn note_seen(chat_id: &str, path: &Path) {
     if let Ok(bytes) = std::fs::read(path) {
         remember(chat_id, path, &bytes);

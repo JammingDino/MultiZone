@@ -84,7 +84,7 @@ pub async fn status_value(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
 
     // Who changed what, from the checkpoints every write already records.
     let edits: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT f.display_path, COALESCE(z.name, cz.name, 'Quick chat'), MAX(c.created_at)
+        "SELECT f.display_path, COALESCE(json_extract(ch.agent_spec, '$.name'), z.name, cz.name, 'Quick chat'), MAX(c.created_at)
            FROM checkpoint_files f
            JOIN checkpoints c ON c.id = f.checkpoint_id
            JOIN chats ch ON ch.id = c.chat_id
@@ -175,7 +175,13 @@ const CONFLICT_STRIKES: i64 = 2;
 /// and rebases over another agent's change on the board, and after
 /// [`CONFLICT_STRIKES`] conflicts on one file tell the agent to leave it. A
 /// result with neither — nearly all of them — comes back untouched.
-pub async fn after_edit(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>, out: String) -> String {
+pub async fn after_edit(
+    db: &SqlitePool,
+    chat_id: &str,
+    zone_id: Option<&str>,
+    project_dir: Option<&str>,
+    out: String,
+) -> String {
     if !out.contains("\"changed_by_chat\"") {
         return out;
     }
@@ -192,7 +198,11 @@ pub async fn after_edit(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>, o
     };
     let mut strike_path = None;
     for e in events.iter_mut() {
-        let path = e.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let full = e.get("path").and_then(Value::as_str).unwrap_or("");
+        // The board reads better with the path as the agents write it.
+        let path = project_dir
+            .and_then(|d| std::path::Path::new(full).strip_prefix(d).ok())
+            .map_or(full.to_string(), |p| p.to_string_lossy().replace('\\', "/"));
         let other = e.get("changed_by_chat").and_then(Value::as_str).map(str::to_string);
         let other_name = match &other {
             Some(c) => owner_name(db, c, chat_zone(db, c).await.as_deref()).await,
@@ -328,8 +338,17 @@ async fn is_shared_session(db: &SqlitePool, session: &str) -> AppResult<bool> {
     Ok(n > 0)
 }
 
-/// Display name for an agent: its zone's name, falling back to the chat's title.
+/// Display name for an agent: a one-off agent's own name, else its zone's name,
+/// falling back to the chat's title.
 async fn owner_name(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>) -> String {
+    if let Ok(Some(Some(name))) =
+        sqlx::query_scalar::<_, Option<String>>("SELECT json_extract(agent_spec, '$.name') FROM chats WHERE id = ?1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await
+    {
+        return name;
+    }
     if let Some(z) = zone_id {
         if let Ok(Some(name)) = sqlx::query_scalar::<_, String>("SELECT name FROM zones WHERE id = ?1")
             .bind(z)
@@ -351,7 +370,8 @@ async fn owner_name(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>) -> St
 /// Every agent in the session: the root chat plus its sub-agents.
 async fn agents(db: &SqlitePool, session: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT c.id, z.name, CASE WHEN c.parent_chat_id IS NULL THEN 0 ELSE 1 END AS is_sub
+        "SELECT c.id, COALESCE(json_extract(c.agent_spec, '$.name'), z.name),
+                CASE WHEN c.parent_chat_id IS NULL THEN 0 ELSE 1 END AS is_sub
            FROM chats c LEFT JOIN zones z ON z.id = c.zone_id
           WHERE c.id = ?1
              OR (c.parent_chat_id = ?1 AND c.initiated_by_zone_id IS NOT NULL)
@@ -430,7 +450,7 @@ mod tests {
         let db = team().await;
         let refusal = json!({ "error": "refused.", "error_kind": "conflict", "path": "/p/f.ts", "changed_by_chat": "sub-b" }).to_string();
 
-        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, refusal.clone()).await).unwrap();
+        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, None, refusal.clone()).await).unwrap();
         assert_eq!(v["changed_by"], "sub-b");
         assert!(v.get("changed_by_chat").is_none());
         assert!(!v["error"].as_str().unwrap().contains("stop editing"), "{v}");
@@ -440,13 +460,13 @@ mod tests {
         assert!(got[0]["text"].as_str().unwrap().starts_with("/p/f.ts:"), "{got:?}");
         assert!(new_conflicts(&db, "lead").await.is_empty(), "reported once");
 
-        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, refusal).await).unwrap();
+        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, None, refusal).await).unwrap();
         assert!(v["error"].as_str().unwrap().contains("stop editing this file"), "{v}");
 
         // A plain result is untouched, and a rebase over another agent is a note but no conflict.
-        assert_eq!(after_edit(&db, "sub-a", None, "{\"ok\":true}".into()).await, "{\"ok\":true}");
+        assert_eq!(after_edit(&db, "sub-a", None, None, "{\"ok\":true}".into()).await, "{\"ok\":true}");
         let rebased = json!({ "ok": true, "rebased": true, "path": "/p/g.ts", "changed_by_chat": "sub-b" }).to_string();
-        after_edit(&db, "sub-a", None, rebased).await;
+        after_edit(&db, "sub-a", None, None, rebased).await;
         let board = status_value(&db, "sub-b").await.unwrap();
         assert!(board["board"].as_array().unwrap().iter().any(|n| n["kind"] == "rebased"), "{board}");
         assert_eq!(new_conflicts(&db, "lead").await.len(), 1, "only the second conflict is new");
