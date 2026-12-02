@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 18;
+pub const ROUTE_SET_VERSION: u32 = 19;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -172,6 +172,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), and its latest turn's loop-guard stops"),
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
+    r("GET", "/api/chats/:id/resume", "The chat's wait for a usage limit to reset, or null: {chatId, zoneId, resetsAt (ms), attempts, createdAt}. At resetsAt + 1 min the app sends a continue message (setting autoResumeOnLimit)"),
+    r("DELETE", "/api/chats/:id/resume", "Cancel the chat's wait for the usage limit to reset"),
+    r("POST", "/api/chats/:id/resume/now", "Send the chat's continue message now instead of at the usage limit's reset"),
+    r("GET", "/api/limit-resumes", "Every chat waiting for a usage limit to reset, soonest first"),
+    r("GET", "/api/plan-usage", "The latest plan usage each CLI reported, keyed by program: {claude: {status, resetsAt, rateLimitType, unifiedWindows: {five_hour, seven_day: {utilization 0–1, resetsAt (s), status}}, seenAt (ms)}}. Setting planUsagePauseAt (percent of weekly) holds scheduled runs while above it"),
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval; `hunks` narrows a file change. 404 when nothing is waiting yet (or any more): wait for it and try again"),
@@ -465,6 +470,11 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("messages::chat_turn_state", Route("GET /api/chats/:id/turn-state")),
     ("messages::list_interrupted_runs", Route("GET /api/interrupted")),
     ("messages::resume_run", Route("POST /api/chats/:id/resume")),
+    ("limit_resume::get_limit_resume", Route("GET /api/chats/:id/resume")),
+    ("limit_resume::cancel_limit_resume", Route("DELETE /api/chats/:id/resume")),
+    ("limit_resume::run_limit_resume_now", Route("POST /api/chats/:id/resume/now")),
+    ("limit_resume::list_limit_resumes", Route("GET /api/limit-resumes")),
+    ("limit_resume::plan_usage", Route("GET /api/plan-usage")),
     ("messages::cancel_stream", Route("POST /api/chats/:id/cancel")),
     ("messages::respond_tool_approval", Route("POST /api/chats/:id/approval")),
     ("messages::update_message", Route("PATCH /api/chats/:id/messages/:messageId")),
@@ -1273,6 +1283,28 @@ pub async fn plan_tree(
 pub async fn chat_turn_state(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     let state = commands::messages::resume::turn_state(&st.engine(), &id).await;
     Ok(Json(state).into_response())
+}
+
+pub async fn get_limit_resume(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::limit_resume::get_limit_resume(app_state(&st), id).await?).into_response())
+}
+
+pub async fn cancel_limit_resume(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    crate::limit_resume::cancel_limit_resume(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn run_limit_resume_now(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    crate::limit_resume::run_limit_resume_now(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn list_limit_resumes(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(crate::limit_resume::list_limit_resumes(app_state(&st)).await?).into_response())
+}
+
+pub async fn plan_usage() -> ApiResult<Response> {
+    Ok(Json(crate::limit_resume::plan_usage()).into_response())
 }
 
 pub async fn list_interrupted_runs(State(st): State<ApiState>) -> ApiResult<Response> {

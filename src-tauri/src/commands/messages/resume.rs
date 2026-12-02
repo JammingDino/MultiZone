@@ -70,6 +70,8 @@ pub struct TurnState {
     pub running: bool,
     pub interrupted: Option<Interrupted>,
     pub runaway: Vec<RunawayNotice>,
+    /// Waiting for the plan's usage limit to reset (0.23.0).
+    pub limit_resume: Option<crate::limit_resume::LimitResume>,
 }
 
 /// Has this turn written its ending?
@@ -190,6 +192,9 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
     let running = ctx.active_streams.read().await;
     let mut out = Vec::new();
     for id in chats.into_iter().filter(|id| !running.contains_key(id)) {
+        if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() {
+            continue;
+        }
         if let Some(i) = interrupted_turn(&ctx.db, &id).await {
             out.push(i);
         }
@@ -202,7 +207,9 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
 /// stops of its latest turn (including a sub-agent's, raised to this chat).
 pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     let running = ctx.active_streams.read().await.contains_key(chat_id);
-    let interrupted = if running { None } else { interrupted_turn(&ctx.db, chat_id).await };
+    let limit_resume = crate::limit_resume::get(&ctx.db, chat_id).await.ok().flatten();
+    // A turn waiting out a usage limit is not offered as interrupted too.
+    let interrupted = if running || limit_resume.is_some() { None } else { interrupted_turn(&ctx.db, chat_id).await };
     let runaway = sqlx::query_as::<_, (String, String, Option<String>, i64)>(
         "SELECT id, label, zone_id, created_at FROM session_events
          WHERE chat_id = ?1 AND kind = 'runaway' AND created_at >= COALESCE(
@@ -217,7 +224,7 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     .into_iter()
     .map(|(id, label, zone_id, at)| RunawayNotice { id, label, zone_id, at })
     .collect();
-    TurnState { running, interrupted, runaway }
+    TurnState { running, interrupted, runaway, limit_resume }
 }
 
 /// Why the chat's latest turn stopped short, if it did — for a leader reading

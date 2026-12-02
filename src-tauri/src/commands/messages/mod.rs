@@ -205,6 +205,9 @@ pub struct TurnOverride {
     /// A note appended to this turn's request and never stored — what a
     /// resumed run is told about the interruption (0.22.0).
     pub note: Option<String>,
+    /// Which continue message after a usage limit this turn is (0.23.0), 0
+    /// for any other turn: a refused continue counts towards the cap.
+    pub limit_attempt: i64,
 }
 
 impl TurnOverride {
@@ -453,7 +456,7 @@ impl StreamSink {
         let _ = self.app.emit("stream", env);
     }
 
-    fn emit(&self, chat_id: &str, payload: StreamPayload) {
+    pub(crate) fn emit(&self, chat_id: &str, payload: StreamPayload) {
         self.dispatch(serde_json::json!({ "chatId": chat_id, "event": payload }));
     }
 
@@ -563,6 +566,9 @@ pub async fn cancel_chat(
     // Deny every pending tool approval for the cancelled chats — the primary
     // (keyed by chat id) and any perspective zones (keyed `chat_id::zone_id`) —
     // so no participant's loop is left blocked waiting on the user.
+    // Stop also ends a wait for the usage limit to reset (0.23.0).
+    let db = tauri::Manager::state::<AppState>(app).db.clone();
+    crate::limit_resume::cancel(&db, app, chat_id).await;
     let mut approvals = tool_approvals.lock().await;
     let keys: Vec<String> = approvals
         .keys()
@@ -1023,6 +1029,7 @@ pub async fn send_message(
         agent_driven: false,
         unattended: false,
         note: None,
+        limit_attempt: 0,
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
@@ -1043,6 +1050,8 @@ pub async fn run_send_entry(
     ov: TurnOverride,
 ) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
+    // A new message replaces a wait for the usage limit to reset (0.23.0).
+    crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
     let mut ov = ov;
@@ -1901,6 +1910,7 @@ async fn run_agentic_loop(
             zone_name: zone.name.clone(),
         });
     }
+    let (zone_id, base_url) = (zone.id.clone(), provider.base_url.clone());
     let participant = TurnParticipant {
         zone,
         provider,
@@ -1910,7 +1920,15 @@ async fn run_agentic_loop(
         unattended: ov.unattended,
         consult_note: ov.note.clone(),
     };
-    run_participant_turn(ctx, sink, chat_id, participant, cancel).await
+    let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
+    // Refused on the plan's usage limit: wait for the reset and continue (0.23.0).
+    if let Err(e) = &result {
+        if !cancel.load(Ordering::Relaxed) {
+            let e = e.to_string();
+            crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt).await;
+        }
+    }
+    result
 }
 
 /// Appends an out-of-band instruction (step budget, stall recovery) to the

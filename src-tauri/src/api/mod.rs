@@ -357,7 +357,13 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/subchats", get(h::subchat_tree))
         .route("/api/chats/:id/branch", post(h::branch_chat))
         .route("/api/chats/:id/regenerate", post(regenerate))
-        .route("/api/chats/:id/resume", post(resume))
+        .route(
+            "/api/chats/:id/resume",
+            post(resume).get(h::get_limit_resume).delete(h::cancel_limit_resume),
+        )
+        .route("/api/chats/:id/resume/now", post(h::run_limit_resume_now))
+        .route("/api/limit-resumes", get(h::list_limit_resumes))
+        .route("/api/plan-usage", get(h::plan_usage))
         .route("/api/chats/:id/turn-state", get(h::chat_turn_state))
         .route("/api/interrupted", get(h::list_interrupted_runs))
         .route("/api/chats/:id/regenerate-participant", post(h::regenerate_participant))

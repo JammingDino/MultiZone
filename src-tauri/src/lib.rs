@@ -63,6 +63,7 @@ mod repomap;
 mod runs;
 #[cfg(desktop)]
 mod schedule;
+mod limit_resume;
 #[cfg(desktop)]
 mod search;
 #[cfg(desktop)]
@@ -311,6 +312,8 @@ pub fn run() {
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
+                // Continues chats that stopped at a usage limit, at its reset (0.23.0).
+                limit_resume::start(handle.clone());
                 // Encrypts locked chats nobody has open (0.21), first of all
                 // any a crash left decrypted.
                 chat_lock::start_sealer(handle.clone());
@@ -579,6 +582,11 @@ pub fn run() {
             commands::messages::chat_turn_state,
             commands::messages::list_interrupted_runs,
             commands::messages::resume_run,
+            limit_resume::get_limit_resume,
+            limit_resume::list_limit_resumes,
+            limit_resume::cancel_limit_resume,
+            limit_resume::run_limit_resume_now,
+            limit_resume::plan_usage,
             commands::messages::regenerate_participant,
             commands::messages::cancel_stream,
             commands::pending::queue_chat_message,
