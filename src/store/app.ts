@@ -521,6 +521,13 @@ interface AppStore {
   /** Pick the chat's interrupted run up from its last completed step. */
   resumeRun: (chatId: string) => Promise<void>;
   dismissInterrupted: (chatId: string) => void;
+  /** Chats waiting for a usage limit to reset (0.23.0), from their turn state. */
+  limitResumeByChat: Record<string, import("@/lib/types").LimitResume>;
+  cancelLimitResume: (chatId: string) => Promise<void>;
+  runLimitResumeNow: (chatId: string) => Promise<void>;
+  /** The latest plan usage each CLI reported (0.23.0), re-read after every turn. */
+  planUsage: import("@/lib/types").PlanUsage;
+  refreshPlanUsage: () => Promise<void>;
 
   /**
    * Messages the user sent while a turn was still running, per chat, waiting to
@@ -1346,6 +1353,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   errorsByChat: {},
   spendLimitByChat: {},
   interruptedByChat: {},
+  limitResumeByChat: {},
+  planUsage: {},
   pendingImport: null,
   statsByMessage: {},
   checkpointsByChat: {},
@@ -1561,6 +1570,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A failed turn may be resumable (a provider outage): ask once it has
     // been recorded, which is before this event is sent.
     if (event.type === "error" && !perspectiveZoneId) void get().refreshTurnState(chatId);
+    // Every Claude Code turn reports the plan's use (0.23.0).
+    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) void get().refreshPlanUsage();
     // Tell the user when a run is blocked on *them* (0.14.3, 0.18.1): it needs
     // an answer, or it has ended. Done before the reducers and outside them,
     // because a notification is a side effect and the reducers must stay pure.
@@ -2272,14 +2283,18 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const interruptedByChat = { ...s.interruptedByChat };
       if (st.interrupted && !dismissedInterrupted.has(st.interrupted.turnId)) interruptedByChat[chatId] = st.interrupted;
       else delete interruptedByChat[chatId];
+      const limitResumeByChat = { ...s.limitResumeByChat };
+      if (st.limitResume) limitResumeByChat[chatId] = st.limitResume;
+      else delete limitResumeByChat[chatId];
       // The loop-guard notice outlives a reload (0.22.0): seeded once per
       // window from the log, unless this window already shows it live.
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
       fresh.forEach((r) => seededRunaway.add(r.id));
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
-      if (st.running || shown || fresh.length === 0) return { interruptedByChat };
+      if (st.running || shown || fresh.length === 0) return { interruptedByChat, limitResumeByChat };
       return {
         interruptedByChat,
+        limitResumeByChat,
         errorsByChat: {
           ...s.errorsByChat,
           [chatId]: [
@@ -2306,6 +2321,19 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         errorsByChat: { ...s.errorsByChat, [chatId]: [...(s.errorsByChat[chatId] ?? []), { message: String(e), at: Date.now() }] },
       }));
     }
+  },
+  async cancelLimitResume(chatId) {
+    await api.cancelLimitResume(chatId);
+    await get().refreshTurnState(chatId);
+  },
+  async runLimitResumeNow(chatId) {
+    get().dismissChatErrors(chatId);
+    await api.runLimitResumeNow(chatId);
+    await get().refreshTurnState(chatId);
+  },
+  async refreshPlanUsage() {
+    const planUsage = await api.planUsage().catch(() => null);
+    if (planUsage) set({ planUsage });
   },
   dismissInterrupted(chatId) {
     set((s) => {

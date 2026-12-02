@@ -21,6 +21,7 @@ import { ZonePicker } from "./ZonePicker";
 import { WorkspaceToggle } from "@/components/Workspace/WorkspaceToggle";
 import { ConversationIndicator } from "./ConversationIndicator";
 import { ContextMeter } from "./ContextMeter";
+import { PlanUsageMeter } from "./PlanUsageMeter";
 import { DiffView } from "@/components/common/DiffView";
 import {
   IntentVisual,
@@ -92,6 +93,7 @@ export function ChatPanel() {
     let unlistenTitle: (() => void) | undefined;
     let unlistenTags: (() => void) | undefined;
     let unlistenZone: (() => void) | undefined;
+    let unlistenLimit: (() => void) | undefined;
     let unlistenChats: (() => void) | undefined;
     let unlistenFileSync: (() => void) | undefined;
     let unlistenShow: (() => void) | undefined;
@@ -147,6 +149,14 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenZone = u;
     });
+    // A chat started or stopped waiting out a usage limit (0.23.0).
+    api.onLimitResumeChanged(({ chatId }) => {
+      void useApp.getState().refreshTurnState(chatId);
+    }).then((u) => {
+      if (cancelled) u();
+      else unlistenLimit = u;
+    });
+    void useApp.getState().refreshPlanUsage();
     refreshLockStatus();
     watchIdle();
     api.onChatsChanged(() => {
@@ -217,6 +227,7 @@ export function ChatPanel() {
       unlistenTitle?.();
       unlistenTags?.();
       unlistenZone?.();
+      unlistenLimit?.();
       unlistenChats?.();
       unlistenFileSync?.();
       unlistenShow?.();
@@ -280,6 +291,7 @@ function ChatBar({ chatId }: { chatId: string }) {
     <>
       <ConversationIndicator chatId={chatId} />
       <ContextMeter chatId={chatId} />
+      <PlanUsageMeter chatId={chatId} />
       <ZonePicker
         chatId={chatId}
         currentZoneId={chat.zoneId}

@@ -232,6 +232,20 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
     .bind(now_ts())
     .fetch_all(&db)
     .await?;
+    // Over the weekly plan use set to pause at (0.23.0): due runs stay due,
+    // and fire once the use drops or the week resets.
+    if !due.is_empty() {
+        if let Some(why) = crate::limit_resume::plan_pause(&db).await {
+            let mut changed = false;
+            for run in &due {
+                changed |= set_notice(&db, &run.id, Some(&why)).await;
+            }
+            if changed {
+                let _ = app.emit("schedules-changed", serde_json::json!({}));
+            }
+            return Ok(());
+        }
+    }
     for run in due {
         // Rescheduled before it fires: a crash mid-run must not fire it again.
         let next = next_after(
@@ -268,14 +282,22 @@ const SKIPPED: &str = "Skipped at ";
 /// skip (a deleted zone) is never overwritten or cleared here.
 async fn note_skip(db: &SqlitePool, id: &str, at: &str) {
     let note = (!at.is_empty()).then(|| format!("{SKIPPED}{at}: the previous run was still going."));
-    let _ = sqlx::query(
-        "UPDATE scheduled_runs SET notice = ?1 WHERE id = ?2 AND (notice IS NULL OR substr(notice, 1, length(?3)) = ?3)",
+    set_notice(db, id, note.as_deref()).await;
+}
+
+/// Set or clear a passing notice (a skip, a wait for plan use), never one
+/// that isn't (a deleted zone). True when it changed.
+async fn set_notice(db: &SqlitePool, id: &str, note: Option<&str>) -> bool {
+    sqlx::query(
+        "UPDATE scheduled_runs SET notice = ?1 WHERE id = ?2 AND notice IS NOT ?1
+            AND (notice IS NULL OR substr(notice, 1, length(?3)) = ?3 OR substr(notice, 1, 8) = 'Waiting:')",
     )
     .bind(note)
     .bind(id)
     .bind(SKIPPED)
     .execute(db)
-    .await;
+    .await
+    .is_ok_and(|r| r.rows_affected() > 0)
 }
 
 /// Move daily and weekly runs not yet due to their time in the current time
@@ -473,6 +495,11 @@ mod tests {
         let run = notice(db.clone()).await;
         assert_eq!(run.notice.as_deref(), Some("Skipped at 21:48: the previous run was still going."));
         assert_eq!(run.last_error, None);
+        note_skip(&db, "r", "").await;
+        assert_eq!(notice(db.clone()).await.notice, None);
+        // A wait for plan use is passing too, and set only once.
+        assert!(set_notice(&db, "r", Some("Waiting: weekly use 93%")).await);
+        assert!(!set_notice(&db, "r", Some("Waiting: weekly use 93%")).await, "unchanged");
         note_skip(&db, "r", "").await;
         assert_eq!(notice(db.clone()).await.notice, None);
         sqlx::query("UPDATE scheduled_runs SET notice = 'Its zone \"z\" was deleted, so it runs on the default zone.' WHERE id = 'r'").execute(&db).await.unwrap();

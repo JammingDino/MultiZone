@@ -193,6 +193,36 @@ struct Translator {
     usage: Option<Value>,
 }
 
+/// The latest `rate_limit_info` each CLI reported, with `seenAt` (ms) added.
+/// shortcut: memory only, so the meter is empty after a restart until the next
+/// turn; persist it if that matters.
+fn plan_usage_map() -> &'static std::sync::Mutex<std::collections::HashMap<&'static str, Value>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, Value>>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+fn note_plan_usage(cli: Cli, info: &Value) {
+    if !info.is_object() {
+        return;
+    }
+    let mut info = info.clone();
+    info["seenAt"] = json!(chrono::Utc::now().timestamp_millis());
+    if let Ok(mut m) = plan_usage_map().lock() {
+        m.insert(cli.program(), info);
+    }
+}
+
+/// One CLI's latest plan usage report (`GET /api/plan-usage` has them all).
+pub fn plan_usage_of(cli: Cli) -> Option<Value> {
+    plan_usage_map().lock().ok()?.get(cli.program()).cloned()
+}
+
+/// Every CLI's latest plan usage report, keyed by program (`claude`).
+pub fn plan_usage() -> Value {
+    plan_usage_map().lock().map(|m| json!(*m)).unwrap_or_else(|_| json!({}))
+}
+
 /// What Claude Code calls a tool served by the bridge.
 const CLAUDE_PREFIX: &str = "mcp__multizone__";
 
@@ -290,6 +320,12 @@ impl Translator {
                         }
                         _ => Ok(vec![]),
                     }
+                }
+                // The plan's state, on every turn (0.23.0): kept for the
+                // usage meter and to tell a usage limit from other failures.
+                "rate_limit_event" => {
+                    note_plan_usage(cli, &v["rate_limit_info"]);
+                    Ok(vec![])
                 }
                 "result" => {
                     self.done = true;
@@ -1215,6 +1251,23 @@ mod tests {
 
         let err = json!({"type":"result","is_error":true,"result":"Not logged in"});
         assert_eq!(Translator::default().line(Cli::Claude, &err).unwrap_err(), "Not logged in");
+    }
+
+    #[test]
+    fn claude_rate_limit_event_is_kept_for_the_meter() {
+        let mut t = Translator::default();
+        // Missing info is ignored, not stored as null.
+        assert!(t.line(Cli::Claude, &json!({"type":"rate_limit_event"})).unwrap().is_empty());
+        let ev = json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796183400,
+            "rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1796183400,"status":"rejected"},
+            "seven_day":{"utilization":0.47,"resetsAt":1796324400,"status":"allowed"}}}});
+        assert!(t.line(Cli::Claude, &ev).unwrap().is_empty(), "no chunks: it is not part of the answer");
+        let got = plan_usage_of(Cli::Claude).unwrap();
+        assert_eq!(got["status"], "rejected");
+        assert_eq!(got["unifiedWindows"]["seven_day"]["utilization"], 0.47);
+        assert!(got["seenAt"].as_i64().unwrap() > 0);
+        assert!(plan_usage()["claude"].is_object());
+        assert!(t.line(Cli::Claude, &json!({"type":"result","is_error":true,"result":"You've hit your limit · resets 9pm"})).is_err());
     }
 
     #[test]

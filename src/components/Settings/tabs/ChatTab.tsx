@@ -146,6 +146,37 @@ export function ChatTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Usage limits</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Claude Code reports the plan's 5-hour and weekly use on every turn; it shows beside the zone picker.
+        </p>
+        <div className="flex flex-col gap-2">
+          <ToggleRow
+            label="Continue after a usage limit resets"
+            description="A turn stopped by the limit waits for the reset, then MultiZone sends a continue message. Up to three tries."
+            checked={appSettings.autoResumeOnLimit}
+            onChange={(v) => setAppSettings({ autoResumeOnLimit: v })}
+          />
+          <ToggleRow
+            label="Hold scheduled runs near the weekly limit"
+            description="Due runs wait while the plan's weekly use is at or above the level below, and fire once it drops or resets."
+            checked={appSettings.planUsagePauseAt !== null}
+            onChange={(v) => setAppSettings({ planUsagePauseAt: v ? 90 : null })}
+          />
+          {appSettings.planUsagePauseAt !== null && (
+            <div className="flex items-center gap-3">
+              <NumberField
+                value={appSettings.planUsagePauseAt}
+                min={1}
+                max={100}
+                onCommit={(planUsagePauseAt) => setAppSettings({ planUsagePauseAt })}
+              />
+              <span className="text-xs text-[var(--color-text-muted)]">% of the weekly limit</span>
+            </div>
+          )}
+        </div>
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Changed files</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           What a turn changed in the chat's folders, found by comparing them before and after, so files a command made count too.

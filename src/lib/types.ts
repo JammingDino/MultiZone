@@ -1314,6 +1314,16 @@ export interface AppSettings {
    */
   repairToolCalls: boolean;
   /**
+   * A turn refused at the plan's usage limit waits for the reset and then
+   * sends a continue message into the chat (0.23.0), up to three times.
+   */
+  autoResumeOnLimit: boolean;
+  /**
+   * Hold scheduled runs while the plan's weekly use is at or above this
+   * percent (0.23.0). Null: never hold.
+   */
+  planUsagePauseAt: number | null;
+  /**
    * After a step whose tool calls failed, tell the model once what failed and
    * what the tool takes (0.22.0). Each note is listed in Replay.
    */
@@ -1756,6 +1766,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatLockIdleMinutes: 15,
   maxToolSteps: 30,
   repairToolCalls: true,
+  autoResumeOnLimit: true,
+  planUsagePauseAt: null,
   correctiveNudge: true,
   maxSessionTokens: 0,
   rollingContextTokens: 0,
@@ -2502,4 +2514,31 @@ export interface TurnState {
   running: boolean;
   interrupted: InterruptedRun | null;
   runaway: { id: string; label: string; zoneId: string | null; at: number }[];
+  /** Waiting for the plan's usage limit to reset (0.23.0). */
+  limitResume: LimitResume | null;
 }
+
+/** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */
+export interface LimitResume {
+  chatId: string;
+  zoneId: string | null;
+  resetsAt: number;
+  attempts: number;
+  createdAt: number;
+}
+
+/** One rate window of a plan (`rate_limit_info.unifiedWindows`). `resetsAt` is in seconds. */
+export interface PlanWindow {
+  utilization?: number;
+  resetsAt?: number;
+  status?: string;
+}
+
+/** The latest plan usage a CLI reported (`GET /api/plan-usage`), keyed by program. */
+export type PlanUsage = Record<string, {
+  status?: string;
+  resetsAt?: number;
+  rateLimitType?: string;
+  unifiedWindows?: { five_hour?: PlanWindow; seven_day?: PlanWindow };
+  seenAt: number;
+}>;
