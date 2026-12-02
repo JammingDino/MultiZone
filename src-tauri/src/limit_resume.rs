@@ -235,7 +235,8 @@ pub async fn on_turn_error(
         .await;
         let (app, chat_id) = (sink.app().clone(), chat_id.to_string());
         let streams = ctx.active_streams.clone();
-        tauri::async_runtime::spawn(async move {
+        // Carried: as whoever ran this turn, so a locked chat a phone has open is still open to it.
+        tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
             // Sent once this turn has ended, so it is a turn of its own rather
             // than a message queued behind this one.
             for _ in 0..600 {
@@ -247,7 +248,7 @@ pub async fn on_turn_error(
             if let Err(e) = send_continue(&app, &chat_id, attempt).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
             }
-        });
+        }));
         return;
     }
     if app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
@@ -345,15 +346,21 @@ fn send_continue<'a>(
     })
 }
 
-/// The waits due now.
+/// The waits due now. A chat under a lock nobody has open is left waiting:
+/// the continue would be refused, and firing takes the wait.
 async fn due(db: &SqlitePool, now: i64) -> AppResult<Vec<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT chat_id FROM limit_resumes WHERE resets_at + ?1 <= ?2")
-            .bind(AFTER_RESET_MS)
-            .bind(now)
-            .fetch_all(db)
-            .await?,
-    )
+    let ids: Vec<String> = sqlx::query_scalar("SELECT chat_id FROM limit_resumes WHERE resets_at + ?1 <= ?2")
+        .bind(AFTER_RESET_MS)
+        .bind(now)
+        .fetch_all(db)
+        .await?;
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if crate::chat_lock::ensure_open(db, &id).await.is_ok() {
+            out.push(id);
+        }
+    }
+    Ok(out)
 }
 
 /// Start the clock. One task for the life of the app; a wait set before a
@@ -431,11 +438,14 @@ pub async fn run_limit_resume_now(
     get(&state.db, &chat_id)
         .await?
         .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
-    tauri::async_runtime::spawn(async move {
+    // Refused here rather than after `fire` has taken the wait.
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
+    // Carried: the caller (a phone, a browser tab) is who has the chat open.
+    tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
         if let Err(e) = fire(&app, &chat_id).await {
             tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
         }
-    });
+    }));
     Ok(())
 }
 
@@ -571,6 +581,26 @@ mod tests {
             None
         );
         assert!(list(&db).await.unwrap().is_empty());
+    }
+
+    /// A locked chat nobody has open can't take the continue (`run_send_entry`
+    /// refuses it), so its wait is not due until it is opened — firing it
+    /// anyway used up the wait and lost it.
+    #[tokio::test]
+    async fn a_wait_in_a_closed_locked_chat_waits_for_it_to_open() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at, lock_kind) VALUES ('lr-locked', 't', 0, 0, 'app')")
+            .execute(&db)
+            .await
+            .unwrap();
+        record(&db, "lr-locked", None, NOW, 0).await.unwrap();
+        record(&db, "c", None, NOW, 0).await.unwrap();
+        let later = NOW + AFTER_RESET_MS;
+        assert_eq!(due(&db, later).await.unwrap(), vec!["c".to_string()]);
+        crate::chat_lock::tests_support::open_session("lr-locked");
+        let mut both = due(&db, later).await.unwrap();
+        both.sort();
+        assert_eq!(both, vec!["c".to_string(), "lr-locked".to_string()]);
     }
 
     #[tokio::test]

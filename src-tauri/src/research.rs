@@ -338,7 +338,8 @@ pub async fn arm(db: &SqlitePool, chat_id: &str, text: &mut String, always: bool
             .bind(chat_id)
             .fetch_optional(db)
             .await?;
-    if !always || text.trim().is_empty() || queued.is_some() {
+    // The continue after a usage limit (`limit_resume`) carries a stopped turn on; it is no question.
+    if !always || text.trim().is_empty() || queued.is_some() || text == crate::limit_resume::CONTINUE_TEXT {
         return Ok(None);
     }
     // A chat that can't research (a study project) still gets its answer.
@@ -1037,6 +1038,9 @@ mod tests {
         end_turn(&db, "t1").await;
         // With none queued it arms one from the message; a plain zone never does.
         assert!(arm(&db, "c1", &mut q, false).await.unwrap().is_none());
+        // The app's continue after a usage limit carries the stopped turn on; it is not a question.
+        let mut cont = crate::limit_resume::CONTINUE_TEXT.to_string();
+        assert!(arm(&db, "c1", &mut cont, true).await.unwrap().is_none());
         let r = arm(&db, "c1", &mut q, true).await.unwrap().unwrap();
         assert_eq!((r.question.as_str(), q.as_str()), ("why is grass green", "why is grass green"));
     }

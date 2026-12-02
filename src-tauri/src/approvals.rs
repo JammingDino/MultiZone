@@ -555,14 +555,17 @@ impl PathRule {
 }
 
 /// Every path an edit-category call would touch. `from`/`to` are `move_file`
-/// and `copy_file`; `path` is everything else.
+/// and `copy_file`; `path` is everything else, and a multi-file `edit` names
+/// more on its `edits` blocks.
 fn call_paths(arguments: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(arguments) else {
         return Vec::new();
     };
+    let blocks = v.get("edits").and_then(Value::as_array).into_iter().flatten();
     ["path", "from", "to"]
         .iter()
         .filter_map(|k| v.get(k).and_then(Value::as_str))
+        .chain(blocks.filter_map(|e| e.get("path").and_then(Value::as_str)))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -1520,6 +1523,30 @@ mod tests {
         assert_eq!(p.decide("write", &edit("src/.github/x.yml"), 1, Some(&dir)), Decision::Auto);
         p.protect_git = false;
         assert_eq!(p.decide("write", &edit(".git/config"), 1, Some(&dir)), Decision::Auto);
+    }
+
+    /// A multi-file `edit` (0.23.3) names files on its `edits` blocks too, and
+    /// each is judged: the call's own `path` passing let the others through.
+    #[test]
+    fn every_file_of_a_multi_file_edit_is_judged() {
+        let mut p = path_policy(&[("edit", true)], &["{project}"], &["{project}/secrets"]);
+        p.protect_git = true;
+        let dir = root();
+        let multi = |second: &str| {
+            json!({ "path": "src/a.rs", "edits": [
+                { "old_text": "a", "new_text": "b" },
+                { "path": second, "old_text": "a", "new_text": "b" },
+            ]})
+            .to_string()
+        };
+        assert_eq!(p.decide("edit", &multi("src/b.rs"), 1, Some(&dir)), Decision::Auto);
+        assert!(matches!(p.decide("edit", &multi(".git/hooks/pre-commit"), 1, Some(&dir)), Decision::Deny { .. }));
+        assert!(matches!(p.decide("edit", &multi("secrets/key.env"), 1, Some(&dir)), Decision::Deny { .. }));
+        let outside = if cfg!(windows) { "C:\\elsewhere\\x.rs" } else { "/elsewhere/x.rs" };
+        assert_eq!(p.decide("edit", &multi(outside), 1, Some(&dir)), Decision::Ask);
+        // No top-level path at all: the blocks are still the call's paths.
+        let blocks_only = json!({ "edits": [{ "path": ".git/config", "old_text": "a", "new_text": "b" }] }).to_string();
+        assert!(matches!(p.decide("edit", &blocks_only, 1, Some(&dir)), Decision::Deny { .. }));
     }
 
     /// Longest match wins, so "the project, except its `.git`" reads correctly —
