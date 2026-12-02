@@ -72,7 +72,7 @@ Test on a machine (or VM/fresh user profile) that has never run MultiZone.
 - [ ] Tool list in the zone editor is grouped by category; master and per-category toggles work
 - [ ] Approval prompt appears for a dangerous tool and both Approve and Deny are honoured
 - [ ] File tools: read, create, edit, move, copy, delete (delete prompts), create folder
-- [ ] `find_files` and `search_file_text` return correct paths and line numbers
+- [ ] `glob` and `grep` (once `find_files` and `search_file_text`) return correct paths and line numbers
 - [ ] 🔁 **Search consolidation**: the zone editor's Web category lists *only* `smart_search`, `smart_fetch`, `smart_crawl`, `http_request` — no "legacy" search entry, no separate "Read a web page"
 - [ ] 🔁 A zone saved before the change (one whose `tools_enabled` still contains `web_search` or `extract`) still has working search and page-reading after upgrade
 - [ ] 🔁 Settings → Search shows no provider dropdown, endpoint, or API key field
@@ -89,7 +89,7 @@ Needs an embedding provider (OpenAI, or Ollama serving `nomic-embed-text`).
 - [ ] Auto re-index picks up an edited file
 - [ ] 🔁 **The model actually reaches for it**: in a chat with knowledge enabled, ask a conceptual question the indexed docs answer ("what did we decide about X"). It calls `search_local_files` rather than `list_directory` + `read_file`. (Was: the tool was offered with no prompt-level mention, so it went unused.)
 - [ ] The system prompt carries a `# Knowledge` block — check the context meter shows a "Knowledge index" row
-- [ ] An exact-string question routes to `search_file_text` instead
+- [ ] An exact-string question routes to `grep` instead
 - [ ] Retrieved passages produce inline `[n]` markers and a Sources list
 
 ## 6. Multizone / sub-agents
@@ -115,7 +115,7 @@ Needs an embedding provider (OpenAI, or Ollama serving `nomic-embed-text`).
 - [ ] PDF export: theme matches, one continuous page, tool calls and diagrams present
 - [ ] Markdown mirror on: a chat writes a `.md`; an external edit to that file flows back
 - [ ] Settings export → import on a second profile reproduces zones, skills, MCP servers
-- [ ] Database stats load; vacuum runs
+- [ ] Database stats load; **Compact the database** (or `POST /api/data/vacuum`) reports the size before and after, and is refused while a chat is working
 
 ## 9. Updates 🖥️
 
@@ -161,16 +161,16 @@ Needs two builds: install version N, then publish N+1.
 
 ## 11c. Chat window & launch (0.12.3)
 
-- [ ] Replay interleaves the transcript with the log: the question asked, each answer, thinking markers, and every tool call's **output** — in the order they happened, with elapsed *and* wall-clock time on each row
+- [ ] Replay interleaves the transcript with the log: the question asked, each answer, thinking markers, and every tool call's **output** — in the order they happened, with the time since the start on each row (the clock time is in the Timing tab)
 - [ ] Selecting a tool row shows its output as text and its arguments as JSON; a failed tool reads as failed
 - [ ] A very long tool output is clamped with a note rather than freezing the pane
 - [ ] Replay on a subchat (whose messages were never opened) is complete — the transcript is fetched, not read from the store
 - [ ] Kind filter chips cover the new kinds and filtering still steps/plays correctly
-- [ ] 🔁 **Every dropdown opens over the transcript and is clickable** — Export, Perspectives, the zone picker, the project/tag strip's own two menus, and the composer's message-options popover. (0.12.3's entrance animations filled `forwards`, which kept a stacking context alive on the un-positioned header and put all of them *under* the message thread, unclickable. Fill mode is `backwards` for this reason — do not "tidy" it to `both`)
-- [ ] Header row: gauge, project chip, replay, Export, Perspectives and the zone control all read at the same glyph size
+- [ ] 🔁 **Every dropdown opens over the transcript and is clickable** — the zone picker and the pane menu in the chat's tab bar, the menus in Workspace → Chat (project, tags, zones, Export), and the composer's message-options popover. (0.12.3's entrance animations filled `forwards`, which kept a stacking context alive on the un-positioned header and put all of them *under* the message thread, unclickable. Fill mode is `backwards` for this reason — do not "tidy" it to `both`)
+- [ ] One header row (34c2841): the conversation indicator, context meter and zone control sit at the end of the pane's tab bar at the same glyph size; Rename, View replay session and Workspace are in the pane menu; project, tags, zones and Export are in Workspace → Chat
 - [ ] The spend chip is a legible dollar sign; hovering explains the figure is billed *tokens*, not currency 🔁
 - [ ] The zone control shows the zone name only; the model id is on its tooltip and on every menu row
-- [ ] No project/tag bar by default. The header chip shows the project (with its colour) and tag count, opens the strip, and the open/closed choice survives a restart
+- [ ] No project/tag bar or header chip (gone with the header in 34c2841): the project (with its colour) and tags are set in Workspace → Chat
 - [ ] Opening the first chat animates rather than cuts; returning to the landing view animates too
 - [ ] With the OS set to reduce motion, every one of those animations is off — including the splash's stroke draw
 - [ ] 🖥️ **Launch in light mode shows no dark flash**, and no panel changes colour after the window appears

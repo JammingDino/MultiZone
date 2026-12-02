@@ -152,7 +152,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/rolling-context", "This chat's rolling context limit ({tokens}: a number, 0 for off, null to inherit the global default)"),
     r("GET", "/api/chats/:id/pins", "What the model marked important in this chat (rolling context)"),
     r("DELETE", "/api/chats/:id/pins/:pinId", "Remove a marked-important note"),
-    r("POST", "/api/chats/:id/compact", "Compact the chat's context ({method}: \"smart\" trims old tool output for free, \"summary\" has the model summarize)"),
+    r("POST", "/api/chats/:id/compact", "Compact the chat's context ({method}: \"smart\" trims old tool output for free, \"summary\" has the model summarize). Answers {method, messages, note?}; note says why nothing changed, e.g. a chat too short to compact"),
     r("POST", "/api/chats/:id/project", "Move the chat into a project (or out of one)"),
     r("POST", "/api/chats/:id/project-context", "Toggle project context injection"),
     r("POST", "/api/chats/:id/knowledge", "Toggle the knowledge tool for this chat"),
@@ -294,6 +294,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
     r("GET", "/api/usage", "Lifetime token spend"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
+    r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
@@ -588,6 +589,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("usage::lifetime_token_usage", Route("GET /api/usage")),
     ("usage::session_context_usage", Route("GET /api/chats/:id/usage")),
     ("settings::get_db_stats", Route("GET /api/stats")),
+    ("settings::vacuum_database", Route("POST /api/data/vacuum")),
     ("settings::get_setting", Route("GET /api/settings/:key -> value")),
     ("settings::set_setting", Route("PUT /api/settings/:key")),
     ("settings::patch_setting", Route("PATCH /api/settings/:key -> value")),
@@ -2447,6 +2449,10 @@ pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {
 
 pub async fn db_stats(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::settings::get_db_stats(app_state(&st)).await?).into_response())
+}
+
+pub async fn vacuum_database(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::settings::vacuum_database(app_state(&st)).await?).into_response())
 }
 
 pub async fn get_setting(

@@ -35,7 +35,7 @@ Each feature was watched working, not read in the code, and then given one of th
 | Markdown mirror | Works well | The file is written, and an edit made outside the app flows back into the chat. | |
 | Settings export / import on a second profile | Works well | Everything comes across. The import warns that the file sets the API token. That is deliberate since f2bbe4e, but the 0.22.0 release note says the opposite (see RELEASE_PLAN). | |
 | Database stats | Works well | | |
-| Database vacuum | Missing | The checklist line exists, but there is no button and no API route. Moved to RELEASE_PLAN. | |
+| Database vacuum | Missing | The checklist line exists, but there is no button and no API route. Moved to RELEASE_PLAN. | 4b0746c (2026-12-03) |
 | Replay (§11c) | Works, rough | Each step and each failed tool reads correctly, long output is clamped, the filter chips work, and a sub-chat's replay is complete. Rows show the time since the start, and the clock time is in the Timing tab. A sub-chat's prompt was labelled "You:". | 119c568 |
 | Dropdowns above other content | Works well | The zone menu and the message options open on top of everything. | |
 | Chat window header | Works well | The checklist's header items (Export, Perspectives, project and spend chips) moved in 34c2841 to the pane's header row and its menu. The checklist wording is stale. | |
@@ -43,7 +43,7 @@ Each feature was watched working, not read in the code, and then given one of th
 | Font size on the first frame, reduced motion, greeting | Works well | The font size is right from the first frame of the second load. Reduced motion keeps only the fades, by design. The greeting suits the hour. | |
 | Touch dragging of panes | Not checkable here | There is no touch screen on the Mac mini. | |
 | Stop (§11e) | Works well | A turn stops in about 300 ms. A message queued before Stop is dropped, and one sent after Stop is delivered. Stop during a retry was not caught: the mock's 503 gave up too fast. | |
-| Smart compact | Works, rough | The meter fell from 26.7k to 18.2k, and the next request was trimmed. But compact keeps the last 6 messages, so on a short chat it does nothing and says nothing. `/api/chats/:id/usage` `messageTokens` also does not change after a compact. Moved to RELEASE_PLAN. | |
+| Smart compact | Works, rough | The meter fell from 26.7k to 18.2k, and the next request was trimmed. But compact keeps the last 6 messages, so on a short chat it does nothing and says nothing. `/api/chats/:id/usage` `messageTokens` also does not change after a compact. Moved to RELEASE_PLAN. | 590aa58 (2026-12-03) |
 | Summarize | Works well | | |
 | Rolling context (8k) | Works well | Old messages drop out with no orphaned tool results. The task is kept, and the `mark_important` note is in the rolling block. | |
 | Schedules | Works well | A once-run fired at +78 s, made a titled chat and showed "Last ran". Editing a daily run moves its next time. "Report on a chat" carries that chat's conversation. Settings lists the schedules. | |

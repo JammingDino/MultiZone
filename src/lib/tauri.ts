@@ -51,6 +51,7 @@ import type {
   RenderedRun,
   McpPrompt,
   DbStats,
+  VacuumResult,
   IndexSummary,
   InputPart,
   GlobalKbView,
@@ -665,7 +666,7 @@ export const deleteParticipantMessages = (chatId: string, zoneId: string | null)
   invoke<void>("delete_participant_messages", { chatId, zoneId });
 /** Compact a chat's context (0.18): `smart` is free, `summary` is a model call. */
 export const compactChat = (chatId: string, method: "smart" | "summary") =>
-  invoke<{ method: string; messages: number }>("compact_chat", { chatId, method });
+  invoke<{ method: string; messages: number; note?: string }>("compact_chat", { chatId, method });
 
 export const cancelStream = (chatId: string) =>
   invoke<void>("cancel_stream", { chatId });
@@ -863,6 +864,8 @@ export function onAppDataChanged(
   return listen<{ method: string; path: string }>("app-data-changed", (e) => handler(e.payload));
 }
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
+/** VACUUM + PRAGMA optimize; refused while any chat is running. */
+export const vacuumDatabase = () => invoke<VacuumResult>("vacuum_database");
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");

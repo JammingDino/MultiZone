@@ -1006,7 +1006,7 @@ export interface AgentUsage {
   messages: number;
   inputTokens: number;
   outputTokens: number;
-  /** Conversation only. */
+  /** Conversation only, less `trimmedTokens`: drops after a compaction, as the meter does. */
   messageTokens: number;
   /** System prompt: zone prompt, skills catalog, memories, project/tag context. */
   systemTokens: number;
@@ -1868,6 +1868,12 @@ export interface DbStats {
   zones: number;
   projects: number;
   tags: number;
+}
+
+/** What `vacuum_database` freed: the database file plus its WAL, in bytes. */
+export interface VacuumResult {
+  bytesBefore: number;
+  bytesAfter: number;
 }
 
 /** A microphone input device, from `cpal::Host::input_devices()` (0.8.0). */

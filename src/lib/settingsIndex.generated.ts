@@ -1156,14 +1156,15 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Database",
-    "description": "",
+    "description": "Deleted chats leave free space inside the file. Compacting (SQLite VACUUM) gives it back to the disk. It only runs while no chat is working.",
     "keywords": [
       "Loading…",
       "Chats",
       "Messages",
       "Zones",
       "Projects",
-      "Tags"
+      "Tags",
+      "Compact the database"
     ]
   },
   {

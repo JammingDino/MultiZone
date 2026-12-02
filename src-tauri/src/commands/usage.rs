@@ -84,7 +84,9 @@ pub struct AgentUsage {
     pub messages: i64,
     pub input_tokens: i64,
     pub output_tokens: i64,
-    /// Conversation only: `input_tokens + output_tokens`.
+    /// Conversation only, as the next request carries it:
+    /// `input_tokens + output_tokens - trimmed_tokens`. It drops after a
+    /// compaction, the same as the meter.
     pub message_tokens: i64,
     /// The system prompt this chat's turns carry — zone prompt, skills catalog,
     /// memories, project and tag context, preambles.
@@ -532,6 +534,7 @@ pub async fn session_usage(db: &SqlitePool, chat_id: &str) -> AppResult<SessionU
         }
 
         let trimmed_tokens = crate::commands::messages::trimmed_tokens(db, &id).await;
+        let message_tokens = (input + output - trimmed_tokens).max(0);
         agents.push(AgentUsage {
             chat_id: id.clone(),
             title: title.clone(),
@@ -541,7 +544,7 @@ pub async fn session_usage(db: &SqlitePool, chat_id: &str) -> AppResult<SessionU
             messages,
             input_tokens: input,
             output_tokens: output,
-            message_tokens: input + output,
+            message_tokens,
             system_tokens,
             tools_tokens,
             tool_count,
@@ -549,20 +552,22 @@ pub async fn session_usage(db: &SqlitePool, chat_id: &str) -> AppResult<SessionU
             overhead_parts,
             tool_parts,
             trimmed_tokens,
-            total_tokens: (input + output - trimmed_tokens).max(0) + overhead_tokens,
+            total_tokens: message_tokens + overhead_tokens,
             spent,
             model: None,
             context_window: None,
         });
     }
 
+    // The members' totals, so a compaction shows here as it does per chat.
+    let total_tokens = agents.iter().map(|a| a.total_tokens).sum();
     Ok(SessionUsage {
         root_chat_id: root,
         agents,
         input_tokens,
         output_tokens,
         overhead_tokens: overhead_total,
-        total_tokens: input_tokens + output_tokens + overhead_total,
+        total_tokens,
         spent: spent_total,
     })
 }
@@ -695,6 +700,23 @@ mod tests {
             me.overhead_tokens, empty.agents[0].overhead_tokens,
             "talking does not change the baseline",
         );
+    }
+
+    /// After a smart compact the meter dropped but `messageTokens` did not, so
+    /// a script reading `/api/chats/:id/usage` saw the old size (audit B).
+    #[tokio::test]
+    async fn message_tokens_drop_after_a_smart_compact() {
+        let db = fixture().await;
+        add_message(&db, "u1", "user", "read the log").await;
+        add_message(&db, "t1", "tool", &"a line of build output\n".repeat(2000)).await;
+        let before = session_usage(&db, "c1").await.unwrap();
+        sqlx::query("UPDATE chats SET smart_compact_through = 1 WHERE id = 'c1'").execute(&db).await.unwrap();
+        let after = session_usage(&db, "c1").await.unwrap();
+        let (b, a) = (&before.agents[0], &after.agents[0]);
+        assert!(a.trimmed_tokens > 0);
+        assert_eq!(a.message_tokens, b.message_tokens - a.trimmed_tokens);
+        assert!(a.message_tokens < b.message_tokens / 2, "{} -> {}", b.message_tokens, a.message_tokens);
+        assert_eq!(after.total_tokens, a.total_tokens);
     }
 
     /// Each sub-agent pays its own baseline, which is most of why a team is

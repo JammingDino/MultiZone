@@ -254,6 +254,58 @@ pub async fn get_db_stats(state: State<'_, AppState>) -> AppResult<DbStats> {
     Ok(DbStats { chats, messages, zones, projects, tags })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VacuumResult {
+    /// The database file plus its write-ahead log, before and after.
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+}
+
+/// Compact the database: `VACUUM`, fold the WAL back in, then `PRAGMA optimize`.
+///
+/// Refused, not queued, while any chat is mid-turn. VACUUM rewrites the whole
+/// file under SQLite's write lock, and a turn writes every streamed step; a
+/// writer blocked past the pool's 10 s busy timeout fails, and a failed write
+/// mid-turn loses that step. A queued vacuum would only move that risk to some
+/// unattended moment later. The streams lock is held for the whole run, so a
+/// turn that starts meanwhile waits at the same lock every sender passes
+/// (`send_message_inner`) instead of racing the vacuum.
+#[tauri::command]
+pub async fn vacuum_database(state: State<'_, AppState>) -> AppResult<VacuumResult> {
+    let streams = state.active_streams.write().await;
+    if !streams.is_empty() {
+        let n = streams.len();
+        return Err(crate::error::AppError::Invalid(format!(
+            "{n} chat{} still working. The database can only be compacted when no chat is running; \
+             try again when {} finished.",
+            if n == 1 { " is" } else { "s are" },
+            if n == 1 { "it has" } else { "they have" },
+        )));
+    }
+    let result = vacuum(&state.db, &state.app_data_dir.join("multizone.db")).await;
+    drop(streams);
+    result
+}
+
+pub(crate) async fn vacuum(db: &SqlitePool, db_path: &Path) -> AppResult<VacuumResult> {
+    let bytes_before = on_disk(db_path);
+    sqlx::query("VACUUM").execute(db).await?;
+    // In WAL mode the rewritten pages sit in the -wal file until a checkpoint;
+    // without this the main file doesn't shrink and the log grows instead.
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(db).await?;
+    sqlx::query("PRAGMA optimize").execute(db).await?;
+    Ok(VacuumResult { bytes_before, bytes_after: on_disk(db_path) })
+}
+
+fn on_disk(db_path: &Path) -> u64 {
+    ["", "-wal"]
+        .iter()
+        .filter_map(|ext| std::fs::metadata(format!("{}{ext}", db_path.display())).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
 /// Closes all DB connections, deletes the database file and attachments
 /// directory, then exits the process. On next launch everything starts fresh.
 #[tauri::command]
@@ -334,5 +386,34 @@ mod merge_tests {
         let db = pool().await;
         write_row(&db, "default_zone_id", "z1").await.unwrap();
         assert!(merge_row(&db, "default_zone_id", obj(json!({"a": 1}))).await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod vacuum_tests {
+    use super::*;
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+
+    #[tokio::test]
+    async fn vacuum_shrinks_a_file_with_deleted_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multizone.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let db = SqlitePoolOptions::new().max_connections(2).connect_with(opts).await.unwrap();
+        sqlx::query("CREATE TABLE t (v TEXT)").execute(&db).await.unwrap();
+        for _ in 0..200 {
+            sqlx::query("INSERT INTO t VALUES (?1)").bind("x".repeat(10_000)).execute(&db).await.unwrap();
+        }
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM t").execute(&db).await.unwrap();
+
+        let r = vacuum(&db, &path).await.unwrap();
+        assert!(r.bytes_before > 1_000_000, "before: {}", r.bytes_before);
+        assert!(r.bytes_after < r.bytes_before / 10, "{r:?}");
+        let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM t").fetch_one(&db).await.unwrap();
+        assert_eq!(left, 0);
     }
 }

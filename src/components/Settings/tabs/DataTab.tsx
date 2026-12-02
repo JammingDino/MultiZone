@@ -39,6 +39,8 @@ export function DataTab() {
   // After the mirror moves: the old folder and how many of the app's copies it still holds.
   const [oldMirror, setOldMirror] = useState<{ dir: string; count: number } | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [vacuumBusy, setVacuumBusy] = useState(false);
+  const [vacuumMsg, setVacuumMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setLoadingStats(true);
@@ -104,6 +106,23 @@ export function DataTab() {
     }
   }
 
+  async function compactDb() {
+    setVacuumBusy(true);
+    setVacuumMsg(null);
+    try {
+      const r = await api.vacuumDatabase();
+      const freed = r.bytesBefore - r.bytesAfter;
+      setVacuumMsg(
+        `${formatBytes(r.bytesBefore)} → ${formatBytes(r.bytesAfter)}` +
+          (freed > 0 ? `, ${formatBytes(freed)} freed.` : ". Nothing to free."),
+      );
+    } catch (e) {
+      setVacuumMsg(`Not compacted. ${errorText(e)}`);
+    } finally {
+      setVacuumBusy(false);
+    }
+  }
+
   async function doReset() {
     setResetStage("resetting");
     try {
@@ -165,6 +184,22 @@ export function DataTab() {
             ))}
           </div>
         ) : null}
+        <p className="mt-3 text-xs text-[var(--color-text-muted)]">
+          Deleted chats leave free space inside the file. Compacting (SQLite VACUUM) gives it back to the disk. It
+          only runs while no chat is working.
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            data-vacuum
+            onClick={compactDb}
+            disabled={vacuumBusy}
+            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {vacuumBusy ? <Loader2 size={13} className="animate-spin" /> : <Database size={13} />}
+            Compact the database
+          </button>
+          {vacuumMsg && <span data-vacuum-msg className="text-xs text-[var(--color-text-muted)]">{vacuumMsg}</span>}
+        </div>
       </section>
 
       {/* Lifetime token spend (0.9.14). The chat header's meter answers "what is

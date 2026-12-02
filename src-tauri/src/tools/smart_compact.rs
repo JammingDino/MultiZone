@@ -146,7 +146,10 @@ pub async fn run(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Stri
                      calls collapsed in your context. Re-run a tool if you need its full \
                      output again.",
         }),
-        None => json!({ "ok": false, "note": "Nothing old enough to compact yet." }),
+        None => json!({
+            "ok": false,
+            "note": format!("Nothing to compact yet: this chat is short, and the newest {keep} messages are always kept."),
+        }),
     }
     .to_string())
 }
