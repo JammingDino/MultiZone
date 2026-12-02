@@ -4,7 +4,6 @@ import type { Mermaid } from "mermaid";
 import {
   Loader2, GitBranch, Wand2, ZoomIn, ZoomOut, RotateCcw, Move,
   ChevronsUpDown, ChevronsDownUp, Maximize2, Minimize2, Shrink,
-  ChevronLeft, ChevronRight, ChevronUp, ChevronDown,
 } from "lucide-react";
 import { useApp } from "@/store/app";
 import { usePaneChatId } from "@/lib/paneChat";
@@ -13,6 +12,7 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
+import { edgeSegments, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
@@ -23,6 +23,9 @@ const VIEWPORT_PADDING = 12;
  *  drawing and the "drag to pan" hint below it, which otherwise sat on the top
  *  and bottom nodes — on a phone, over their labels. */
 const VIEWPORT_PADDING_Y = 40 + 24;
+/** The SVG's drawn parts, whose boxes say where the drawing really is — not its viewBox. */
+const DRAWN = "rect, circle, ellipse, polygon, polyline, path, line, text, foreignObject, image";
+
 /** Ceiling on the "taller" canvas, as a fraction of the window. Deliberately
  *  short of the whole thing: this is still a block in a conversation, and
  *  fullscreen is one button away. */
@@ -445,8 +448,12 @@ function MermaidViewport({ svg }: { svg: string }) {
   // Inline, a diagram wider than the column opens at its own size rather than
   // shrunk to fit (30 Nov review, BC); this is the box height that view needs.
   const [inlineHeight, setInlineHeight] = useState<number | null>(null);
-  // Which sides have more of the diagram past the edge, for the fades and chips.
-  const [more, setMore] = useState({ left: false, right: false, top: false, bottom: false });
+  // Where each side of the frame shows its edge: only along what lies past it.
+  const [edges, setEdges] = useState<{ segs: Segments; w: number; h: number; r: number } | null>(null);
+  // The drawn parts' boxes as fractions of the SVG's own box, per rendered SVG:
+  // pan and zoom move them all together, so they're measured once.
+  const boxesRef = useRef<{ svg: string; boxes: Box[] } | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   // Laid-out width ÷ own width: the label reads 100% at the diagram's own size.
   const [ratio, setRatio] = useState(1);
 
@@ -535,23 +542,48 @@ function MermaidViewport({ svg }: { svg: string }) {
     setInlineHeight(null);
   }, []);
 
-  // After every move, which sides still hide part of the diagram. Measured once
-  // the 80ms transform transition has settled.
+  // After every move, where the frame still hides part of the diagram: on the
+  // next frame (a drag has no transition), and again once the 80ms transform
+  // transition has settled.
   useEffect(() => {
-    const id = window.setTimeout(() => {
+    const measure = () => {
       const v = viewportRef.current?.getBoundingClientRect();
       const svgEl = contentRef.current?.querySelector("svg");
       const d = svgEl?.getBoundingClientRect();
-      if (!v || !d || !svgEl) return;
-      const natural = svgEl.viewBox?.baseVal?.width ?? 0;
-      setRatio(natural > 0 && svgEl.clientWidth > 0 ? svgEl.clientWidth / natural : 1);
-      const next = { left: d.left < v.left - 4, right: d.right > v.right + 4, top: d.top < v.top - 4, bottom: d.bottom > v.bottom + 4 };
-      setMore((m) => (m.left === next.left && m.right === next.right && m.top === next.top && m.bottom === next.bottom ? m : next));
+      if (!v || !d || !svgEl || d.width <= 0 || d.height <= 0) return;
+      if (boxesRef.current?.svg !== svg) {
+        const boxes: Box[] = [];
+        svgEl.querySelectorAll(DRAWN).forEach((el) => {
+          if (el.closest("defs, marker")) return;
+          const b = el.getBoundingClientRect();
+          if (b.width <= 0 && b.height <= 0) return;
+          boxes.push({ left: (b.left - d.left) / d.width, right: (b.right - d.left) / d.width, top: (b.top - d.top) / d.height, bottom: (b.bottom - d.top) / d.height });
+        });
+        boxesRef.current = { svg, boxes };
+      }
+      const at = (f: Box): Box => ({ left: d.left + f.left * d.width, right: d.left + f.right * d.width, top: d.top + f.top * d.height, bottom: d.top + f.bottom * d.height });
+      const next = {
+        segs: edgeSegments(v, boxesRef.current.boxes.map(at)),
+        w: Math.round(v.width),
+        h: Math.round(v.height),
+        r: frameRef.current ? parseFloat(getComputedStyle(frameRef.current).borderTopLeftRadius) || 0 : 0,
+      };
+      setEdges((e) => (e && JSON.stringify(e) === JSON.stringify(next) ? e : next));
+    };
+    const raf = requestAnimationFrame(measure);
+    const id = window.setTimeout(() => {
+      measure();
+      const svgEl = contentRef.current?.querySelector("svg");
+      const natural = svgEl?.viewBox?.baseVal?.width ?? 0;
+      setRatio(svgEl && natural > 0 && svgEl.clientWidth > 0 ? svgEl.clientWidth / natural : 1);
     }, 120);
-    return () => window.clearTimeout(id);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(id);
+    };
   }, [zoom, pan, svg, expanded, fullscreen, inlineHeight]);
   /** Bring more of the diagram in from that side: most of a viewport's worth. */
-  const panToward = (side: "left" | "right" | "top" | "bottom") => {
+  const panToward = (side: Side) => {
     const v = viewportRef.current;
     if (!v) return;
     const dx = side === "left" ? 1 : side === "right" ? -1 : 0;
@@ -694,10 +726,11 @@ function MermaidViewport({ svg }: { svg: string }) {
 
   const frame = (
     <div
+      ref={frameRef}
       className={
         fullscreen
-          ? "relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)]"
-          : "relative rounded border border-[var(--color-border)]"
+          ? "relative flex h-full w-full flex-col overflow-hidden rounded-lg bg-[var(--color-panel)]"
+          : "relative rounded"
       }
       style={fullscreen ? undefined : { background: "transparent" }}
     >
@@ -774,10 +807,7 @@ function MermaidViewport({ svg }: { svg: string }) {
           {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
         </ZoomButton>
       </div>
-      {/* There is more past this edge: a soft fade, and a chip that brings it in. */}
-      {(["left", "right", "top", "bottom"] as const).map((side) =>
-        more[side] ? <MoreHint key={side} side={side} onClick={() => panToward(side)} /> : null,
-      )}
+      {edges && <EdgeSegments {...edges} onPan={panToward} />}
       <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-[10px] text-[var(--color-text-muted)] opacity-50">
         <Move size={10} /> drag to pan · ctrl+wheel or pinch to zoom
         {fullscreen && " · esc to exit"}
@@ -824,31 +854,48 @@ function MermaidViewport({ svg }: { svg: string }) {
   );
 }
 
-const HINT_PLACE = {
-  left: { fade: "inset-y-0 left-0 w-8 bg-gradient-to-r", chip: "left-1 top-1/2 -translate-y-1/2", Icon: ChevronLeft },
-  right: { fade: "inset-y-0 right-0 w-8 bg-gradient-to-l", chip: "right-1 top-1/2 -translate-y-1/2", Icon: ChevronRight },
-  top: { fade: "inset-x-0 top-0 h-8 bg-gradient-to-b", chip: "left-1/2 top-1 -translate-x-1/2", Icon: ChevronUp },
-  bottom: { fade: "inset-x-0 bottom-0 h-8 bg-gradient-to-t", chip: "bottom-1 left-1/2 -translate-x-1/2", Icon: ChevronDown },
-} as const;
-
-/** "More this way": the edge fades into the page, and a small chip pans toward it. */
-function MoreHint({ side, onClick }: { side: keyof typeof HINT_PLACE; onClick: () => void }) {
-  const { fade, chip, Icon } = HINT_PLACE[side];
+/**
+ * The frame's edge, drawn only where more of the diagram lies past it. Each
+ * piece pans toward what it marks, like the chips it replaced.
+ */
+function EdgeSegments({ segs, w, h, r, onPan }: { segs: Segments; w: number; h: number; r: number; onPan: (side: Side) => void }) {
   return (
-    <>
-      <div className={`pointer-events-none absolute ${fade} from-[var(--color-bg)] to-transparent opacity-80`} />
-      <button
-        type="button"
-        onClick={onClick}
-        title={`More to the ${side === "top" ? "top" : side === "bottom" ? "bottom" : side}`}
-        aria-label={`Show more to the ${side}`}
-        className={`absolute ${chip} flex items-center gap-0.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)]/90 px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] opacity-70 backdrop-blur transition hover:opacity-100`}
-      >
-        {side === "left" && <Icon size={10} />}
-        more
-        {side !== "left" && <Icon size={10} />}
-      </button>
-    </>
+    <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={w} height={h}>
+      {(Object.keys(segs) as Side[]).flatMap((side) =>
+        segs[side].map((span) => {
+          const d = segmentPath(side, span, w, h, r);
+          const label = `Show more to the ${side}`;
+          return (
+            <g
+              key={`${side}${span[0]}`}
+              role="button"
+              tabIndex={0}
+              aria-label={label}
+              className="group cursor-pointer outline-none"
+              style={{ pointerEvents: "stroke" }}
+              onClick={() => onPan(side)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onPan(side);
+                }
+              }}
+            >
+              <title>{label}</title>
+              {/* A wider invisible stroke to hit. */}
+              <path d={d} fill="none" stroke="transparent" strokeWidth={10} />
+              <path
+                d={d}
+                fill="none"
+                strokeWidth={1.25}
+                strokeLinecap="round"
+                className="stroke-[color-mix(in_srgb,var(--color-border),var(--color-text-muted)_45%)] transition-[stroke] group-hover:stroke-[var(--color-text-muted)] group-focus-visible:stroke-[var(--color-accent)]"
+              />
+            </g>
+          );
+        }),
+      )}
+    </svg>
   );
 }
 
