@@ -225,6 +225,10 @@ pub fn narrow_arguments(name: &str, args: &Value, ps: &[Proposal], hunks: &[usiz
             out["edits"] = json!(blocks);
         }
         "edit" => {
+            // Its one file may have been named only on the `edits` blocks dropped below.
+            if let Some(p) = ps.first() {
+                out["path"] = json!(p.display);
+            }
             out["old_text"] = json!(ps.first().and_then(|p| p.before.clone()).unwrap_or_default());
             out["new_text"] = json!(narrowed_one);
             // The whole-text pair above *is* the narrowed change; a leftover
@@ -738,6 +742,28 @@ mod tests {
         let outcome = apply(&db, &queued[0].id, None, true).await.unwrap();
         assert_eq!(outcome.outcome, "applied");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the agent's version\n");
+    }
+
+    /// An edit whose one file is named only on its blocks still names that
+    /// file once narrowed to some hunks; it used to lose its path and fail.
+    #[tokio::test]
+    async fn a_narrowed_edit_keeps_a_path_named_only_on_its_blocks() {
+        let dir = workspace("narrow_block_path");
+        let db = pool().await;
+        let a = dir.join("a.txt");
+        std::fs::write(&a, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n").unwrap();
+        let p = a.to_string_lossy().to_string();
+        let args = json!({ "edits": [
+            { "path": p, "old_text": "one", "new_text": "ONE" },
+            { "path": p, "old_text": "ten", "new_text": "TEN" },
+        ]});
+        let ps = proposal(&db, "c", "edit", &args, None).await.unwrap().unwrap();
+        let narrowed = narrow_arguments("edit", &args, &ps, &[0]);
+        let groups = crate::tools::filesystem::edit_groups(&narrowed);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].0, p, "{narrowed}");
+        let r = crate::tools::filesystem::resolve_edit_args(&std::fs::read_to_string(&a).unwrap(), &groups[0].1).unwrap();
+        assert!(r.updated.starts_with("ONE\n") && r.updated.ends_with("ten\n"), "{}", r.updated);
     }
 
     /// One multi-file edit: one approval preview naming every file, one change
