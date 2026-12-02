@@ -1006,7 +1006,7 @@ export interface AgentUsage {
   messages: number;
   inputTokens: number;
   outputTokens: number;
-  /** Conversation only. */
+  /** Conversation only, less `trimmedTokens`: drops after a compaction, as the meter does. */
   messageTokens: number;
   /** System prompt: zone prompt, skills catalog, memories, project/tag context. */
   systemTokens: number;

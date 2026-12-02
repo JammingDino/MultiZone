@@ -43,11 +43,12 @@ export function CompactControls({ chatId }: { chatId: string }) {
     try {
       const r = await api.compactChat(chatId, method);
       setResult(
-        r.messages === 0
+        r.note ??
+        (r.messages === 0
           ? "Nothing old enough to compact yet."
           : method === "smart"
             ? `Trimmed ${r.messages} earlier messages.`
-            : `Summarized ${r.messages} earlier messages.`,
+            : `Summarized ${r.messages} earlier messages.`),
       );
     } catch (e) {
       reportError("Couldn't compact the chat")(e);

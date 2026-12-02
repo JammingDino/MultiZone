@@ -152,7 +152,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/rolling-context", "This chat's rolling context limit ({tokens}: a number, 0 for off, null to inherit the global default)"),
     r("GET", "/api/chats/:id/pins", "What the model marked important in this chat (rolling context)"),
     r("DELETE", "/api/chats/:id/pins/:pinId", "Remove a marked-important note"),
-    r("POST", "/api/chats/:id/compact", "Compact the chat's context ({method}: \"smart\" trims old tool output for free, \"summary\" has the model summarize)"),
+    r("POST", "/api/chats/:id/compact", "Compact the chat's context ({method}: \"smart\" trims old tool output for free, \"summary\" has the model summarize). Answers {method, messages, note?}; note says why nothing changed, e.g. a chat too short to compact"),
     r("POST", "/api/chats/:id/project", "Move the chat into a project (or out of one)"),
     r("POST", "/api/chats/:id/project-context", "Toggle project context injection"),
     r("POST", "/api/chats/:id/knowledge", "Toggle the knowledge tool for this chat"),

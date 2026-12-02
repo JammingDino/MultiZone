@@ -109,7 +109,7 @@ export function useContextUsage(chatId: string, live: boolean) {
   // current. Swapping one for the other keeps the session total consistent with
   // the per-chat number shown right above it.
   const sessionTotal = showTeam && usage
-    ? usage.totalTokens - Math.max(0, (current?.messageTokens ?? 0) - trimmed) + Math.max(0, est.totalTokens - trimmed)
+    ? usage.totalTokens - (current?.messageTokens ?? 0) + Math.max(0, est.totalTokens - trimmed)
     : null;
 
   // The spend chip tracks whichever scope the context chip beside it is showing,

@@ -1869,6 +1869,10 @@ pub struct CompactReport {
     pub method: String,
     /// Messages now at or before the cutoff; 0 when there was nothing to do.
     pub messages: i64,
+    /// Why nothing changed, when nothing did — said rather than left to a
+    /// silent `messages: 0` (audit B).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Compact a chat's context on the user's say-so (0.18), from the button under
@@ -1881,10 +1885,23 @@ pub async fn compact_chat(
     chat_id: String,
     method: String,
 ) -> AppResult<CompactReport> {
+    let mut note = None;
     let (n, text) = match method.as_str() {
         "smart" => {
-            let keep = crate::tools::smart_compact::DEFAULT_KEEP_RECENT;
-            let n = crate::tools::smart_compact::compact(&state.db, &chat_id, keep).await?;
+            use crate::tools::smart_compact as smart;
+            let keep = smart::DEFAULT_KEEP_RECENT;
+            let cpt = crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN;
+            let before = smart::saved_tokens(&state.db, &chat_id, cpt).await;
+            let n = smart::compact(&state.db, &chat_id, keep).await?;
+            note = match n {
+                None => Some(format!(
+                    "Nothing to compact yet: this chat is short. Smart compact leaves the newest {keep} messages as they are."
+                )),
+                Some(_) if smart::saved_tokens(&state.db, &chat_id, cpt).await <= before => Some(format!(
+                    "Nothing more to trim: the older messages hold no long tool output, and the newest {keep} are left as they are."
+                )),
+                Some(_) => None,
+            };
             (n, "You trimmed old tool output (smart compaction)")
         }
         "summary" => {
@@ -1892,6 +1909,9 @@ pub async fn compact_chat(
                 crate::commands::messages::effective_zone_and_provider(&state.db, &chat_id).await?;
             let n = crate::tools::compact::auto_compact(&state.db, &state.http, &chat_id, &zone, &provider)
                 .await?;
+            if n.is_none() {
+                note = Some("Nothing to summarize yet: this chat is short.".into());
+            }
             (n, "You had the model summarize the earlier conversation")
         }
         other => {
@@ -1913,7 +1933,7 @@ pub async fn compact_chat(
         .await;
     }
     let _ = app.emit("chats-changed", serde_json::json!({}));
-    Ok(CompactReport { method, messages: n.unwrap_or(0) })
+    Ok(CompactReport { method, messages: n.unwrap_or(0), note })
 }
 
 /// Set (or clear, with `None`) a chat's rolling context limit (0.18). `0`
