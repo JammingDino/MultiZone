@@ -59,20 +59,68 @@ pub fn reset_of(error: &str, info: Option<&Value>, now: i64) -> Option<i64> {
             .filter(|w| w["status"] == "rejected")
             .filter_map(|w| w["resetsAt"].as_i64())
             .max();
-        return Some(i["resetsAt"].as_i64().or(window).map(|s| s * 1000).unwrap_or(now + UNKNOWN_RESET_MS));
+        return Some(
+            i["resetsAt"]
+                .as_i64()
+                .or(window)
+                .map(|s| s * 1000)
+                .unwrap_or(now + UNKNOWN_RESET_MS),
+        );
     }
     let m = error.to_lowercase();
     (m.contains("limit") && m.contains("reset")).then_some(now + UNKNOWN_RESET_MS)
 }
 
-async fn app_setting(db: &SqlitePool, key: &str) -> Value {
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
-        .fetch_optional(db)
+/// When a CLI's plan limit lifts (ms), if its latest report says it is
+/// refusing now: the fallback probe's answer for a CLI zone. Unlike
+/// [`reset_of`] a report of any age counts, since a zone standing down sends
+/// no turns to refresh it; the reset passing is what ends it.
+pub fn limited_until(info: Option<&Value>, now: i64) -> Option<i64> {
+    let i = info.filter(|i| i["status"] == "rejected")?;
+    let windows = i["unifiedWindows"]
+        .as_object()
+        .into_iter()
+        .flat_map(|w| w.values());
+    let reset = windows
+        .filter(|w| w["status"] == "rejected")
+        .filter_map(|w| w["resetsAt"].as_i64())
+        .chain(i["resetsAt"].as_i64())
+        .max()?
+        * 1000;
+    (reset > now).then_some(reset)
+}
+
+/// The zone and the fallback that should take over a turn the zone's usage
+/// limit refused, if it names one that loads and is not already standing in
+/// for it (then the fallback is what was refused, and the chat waits).
+async fn fallback_for(
+    db: &SqlitePool,
+    zone_id: &str,
+) -> Option<(crate::db::models::Zone, crate::db::models::Zone)> {
+    if crate::fallback::standing_in(zone_id).is_some() {
+        return None;
+    }
+    let (zone, _) = crate::commands::messages::load_zone_and_provider(db, zone_id)
         .await
-        .ok()
-        .flatten()
-        .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()).map(|v| v[key].clone()).unwrap_or(Value::Null)
+        .ok()?;
+    let fid = zone.fallback_zone_id.clone().filter(|f| f != zone_id)?;
+    let (fz, _) = crate::commands::messages::load_zone_and_provider(db, &fid)
+        .await
+        .ok()?;
+    Some((zone, fz))
+}
+
+async fn app_setting(db: &SqlitePool, key: &str) -> Value {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .map(|v| v[key].clone())
+        .unwrap_or(Value::Null)
 }
 
 fn changed(app: &AppHandle, chat_id: &str) {
@@ -80,23 +128,31 @@ fn changed(app: &AppHandle, chat_id: &str) {
 }
 
 pub async fn get(db: &SqlitePool, chat_id: &str) -> AppResult<Option<LimitResume>> {
-    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM limit_resumes WHERE chat_id = ?1"))
-        .bind(chat_id)
-        .fetch_optional(db)
-        .await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLS} FROM limit_resumes WHERE chat_id = ?1"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?)
 }
 
 pub async fn list(db: &SqlitePool) -> AppResult<Vec<LimitResume>> {
-    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM limit_resumes ORDER BY resets_at")).fetch_all(db).await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLS} FROM limit_resumes ORDER BY resets_at"
+    ))
+    .fetch_all(db)
+    .await?)
 }
 
 /// Remove the chat's wait, returning it: claimed by whoever removed it, so a
 /// wait fires at most once.
 async fn take(db: &SqlitePool, chat_id: &str) -> AppResult<Option<LimitResume>> {
-    Ok(sqlx::query_as(&format!("DELETE FROM limit_resumes WHERE chat_id = ?1 RETURNING {COLS}"))
-        .bind(chat_id)
-        .fetch_optional(db)
-        .await?)
+    Ok(sqlx::query_as(&format!(
+        "DELETE FROM limit_resumes WHERE chat_id = ?1 RETURNING {COLS}"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?)
 }
 
 /// Cancel the chat's wait, if it has one (a new message, Stop, the card's Cancel).
@@ -147,8 +203,53 @@ pub async fn on_turn_error(
     error: &str,
     attempt: i64,
 ) {
-    let info = crate::llm::cli::Cli::from_base_url(base_url).and_then(crate::llm::cli::plan_usage_of);
-    let Some(resets_at) = reset_of(error, info.as_ref(), now_ts()) else { return };
+    let info =
+        crate::llm::cli::Cli::from_base_url(base_url).and_then(crate::llm::cli::plan_usage_of);
+    let Some(resets_at) = reset_of(error, info.as_ref(), now_ts()) else {
+        return;
+    };
+    // A fallback zone takes over now: the main zone stands down until its
+    // probe finds the limit lifted, and the fallback carries on from the
+    // partial answer (0.23.0).
+    if let Some((zone, fz)) = fallback_for(&ctx.db, zone_id).await {
+        crate::fallback::mark_down(
+            sink.app(),
+            &ctx.db,
+            &ctx.http,
+            (&zone.id, &zone.name),
+            (&fz.id, &fz.name),
+            error,
+        );
+        crate::events::record(
+            &ctx.db,
+            chat_id,
+            None,
+            None,
+            "zone_fallback",
+            format!(
+                "{} reached its usage limit — {} is taking over",
+                zone.name, fz.name
+            ),
+            Some(json!({ "from": zone.name, "to": fz.name, "error": error, "limit": true })),
+        )
+        .await;
+        let (app, chat_id) = (sink.app().clone(), chat_id.to_string());
+        let streams = ctx.active_streams.clone();
+        tauri::async_runtime::spawn(async move {
+            // Sent once this turn has ended, so it is a turn of its own rather
+            // than a message queued behind this one.
+            for _ in 0..600 {
+                if !streams.read().await.contains_key(&chat_id) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            if let Err(e) = send_continue(&app, &chat_id, attempt).await {
+                tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
+            }
+        });
+        return;
+    }
     if app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
         return;
     }
@@ -170,8 +271,20 @@ pub async fn on_turn_error(
             let msg = format!(
                 "Still at the usage limit after {MAX_ATTEMPTS} continue messages, so MultiZone stopped waiting. Send a message to carry on."
             );
-            crate::events::record(&ctx.db, chat_id, None, None, "limit_gave_up", msg.clone(), None).await;
-            sink.emit(chat_id, crate::commands::messages::StreamPayload::Error { message: msg });
+            crate::events::record(
+                &ctx.db,
+                chat_id,
+                None,
+                None,
+                "limit_gave_up",
+                msg.clone(),
+                None,
+            )
+            .await;
+            sink.emit(
+                chat_id,
+                crate::commands::messages::StreamPayload::Error { message: msg },
+            );
         }
         Err(e) => tracing::warn!("could not store the usage-limit wait for {chat_id}: {e}"),
     }
@@ -182,7 +295,9 @@ pub async fn on_turn_error(
 pub async fn fire(app: &AppHandle, chat_id: &str) -> AppResult<()> {
     let state = app.state::<AppState>();
     let ctx = EngineCtx::from_state(&state);
-    let row = take(&ctx.db, chat_id).await?.ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
+    let row = take(&ctx.db, chat_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
     changed(app, chat_id);
     let attempt = row.attempts + 1;
     crate::events::record(
@@ -195,28 +310,50 @@ pub async fn fire(app: &AppHandle, chat_id: &str) -> AppResult<()> {
         None,
     )
     .await;
-    let parts = vec![
+    send_continue(app, chat_id, attempt).await
+}
+
+/// Send the continue message into the chat; `attempt` counts towards the cap
+/// if the limit refuses it again.
+/// Boxed: a refused continue comes back through `on_turn_error`, which may send
+/// another, and the recursive future needs a known size.
+fn send_continue<'a>(
+    app: &'a AppHandle,
+    chat_id: &'a str,
+    attempt: i64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
+    Box::pin(async move {
+        let state = app.state::<AppState>();
+        let ctx = EngineCtx::from_state(&state);
+        let parts = vec![
         InputPart::HiddenText {
             text: "This message was sent by MultiZone, not typed by the user: your previous answer stopped at \
-                   the plan's usage limit, which has now reset. Carry on from where you stopped; do not redo \
-                   steps that already succeeded."
+                   the plan's usage limit, which has now reset or been handed to another zone. Carry on from \
+                   where you stopped; do not redo steps that already succeeded."
                 .into(),
         },
         InputPart::Text { text: CONTINUE_TEXT.into() },
     ];
-    let sink = StreamSink::tauri(app.clone());
-    // Nobody may be at the window at the reset: approvals keep their limit.
-    let ov = TurnOverride { unattended: true, limit_attempt: attempt, ..Default::default() };
-    run_send_entry(&ctx, &sink, chat_id, parts, ov).await
+        let sink = StreamSink::tauri(app.clone());
+        // Nobody may be at the window at the reset: approvals keep their limit.
+        let ov = TurnOverride {
+            unattended: true,
+            limit_attempt: attempt,
+            ..Default::default()
+        };
+        run_send_entry(&ctx, &sink, chat_id, parts, ov).await
+    })
 }
 
 /// The waits due now.
 async fn due(db: &SqlitePool, now: i64) -> AppResult<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT chat_id FROM limit_resumes WHERE resets_at + ?1 <= ?2")
-        .bind(AFTER_RESET_MS)
-        .bind(now)
-        .fetch_all(db)
-        .await?)
+    Ok(
+        sqlx::query_scalar("SELECT chat_id FROM limit_resumes WHERE resets_at + ?1 <= ?2")
+            .bind(AFTER_RESET_MS)
+            .bind(now)
+            .fetch_all(db)
+            .await?,
+    )
 }
 
 /// Start the clock. One task for the life of the app; a wait set before a
@@ -262,7 +399,10 @@ fn pause_reason(at: f64, usage: &Value, now: i64) -> Option<String> {
 // ---- Window and API ----
 
 #[tauri::command]
-pub async fn get_limit_resume(state: State<'_, AppState>, chat_id: String) -> AppResult<Option<LimitResume>> {
+pub async fn get_limit_resume(
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> AppResult<Option<LimitResume>> {
     get(&state.db, &chat_id).await
 }
 
@@ -272,15 +412,25 @@ pub async fn list_limit_resumes(state: State<'_, AppState>) -> AppResult<Vec<Lim
 }
 
 #[tauri::command]
-pub async fn cancel_limit_resume(app: AppHandle, state: State<'_, AppState>, chat_id: String) -> AppResult<()> {
+pub async fn cancel_limit_resume(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> AppResult<()> {
     cancel(&state.db, &app, &chat_id).await;
     Ok(())
 }
 
 /// Send the continue now instead of at the reset. Returns once it has started.
 #[tauri::command]
-pub async fn run_limit_resume_now(app: AppHandle, state: State<'_, AppState>, chat_id: String) -> AppResult<()> {
-    get(&state.db, &chat_id).await?.ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
+pub async fn run_limit_resume_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> AppResult<()> {
+    get(&state.db, &chat_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
     tauri::async_runtime::spawn(async move {
         if let Err(e) = fire(&app, &chat_id).await {
             tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
@@ -304,21 +454,31 @@ mod tests {
     #[test]
     fn a_rejected_event_is_the_limit_with_its_reset() {
         let info = json!({"status":"rejected","resetsAt":1796183400,"seenAt":NOW - 1000});
-        assert_eq!(reset_of("anything", Some(&info), NOW), Some(1_796_183_400_000));
+        assert_eq!(
+            reset_of("anything", Some(&info), NOW),
+            Some(1_796_183_400_000)
+        );
         // Missing top-level reset: the rejected window's.
         let info = json!({"status":"rejected","seenAt":NOW,"unifiedWindows":{
             "five_hour":{"status":"allowed","resetsAt":1},"seven_day":{"status":"rejected","resetsAt":1796324400}}});
         assert_eq!(reset_of("x", Some(&info), NOW), Some(1_796_324_400_000));
         // No reset anywhere: still a limit, try in 30 minutes.
         let info = json!({"status":"rejected","seenAt":NOW});
-        assert_eq!(reset_of("x", Some(&info), NOW), Some(NOW + UNKNOWN_RESET_MS));
+        assert_eq!(
+            reset_of("x", Some(&info), NOW),
+            Some(NOW + UNKNOWN_RESET_MS)
+        );
     }
 
     #[test]
     fn allowed_or_stale_events_are_not_a_limit() {
         for status in ["allowed", "allowed_warning"] {
             let info = json!({"status":status,"resetsAt":1796183400,"seenAt":NOW});
-            assert_eq!(reset_of("Not logged in", Some(&info), NOW), None, "{status}");
+            assert_eq!(
+                reset_of("Not logged in", Some(&info), NOW),
+                None,
+                "{status}"
+            );
         }
         let old = json!({"status":"rejected","resetsAt":1796183400,"seenAt":NOW - 3_600_000});
         assert_eq!(reset_of("Not logged in", Some(&old), NOW), None);
@@ -329,24 +489,49 @@ mod tests {
     fn the_words_are_the_fallback() {
         let e = "The connection to Claude dropped part-way through its answer (You've hit your limit · resets 9pm).";
         assert_eq!(reset_of(e, None, NOW), Some(NOW + UNKNOWN_RESET_MS));
-        assert_eq!(reset_of("chat/completions 429 Too Many Requests: rate limit", None, NOW), None);
+        assert_eq!(
+            reset_of(
+                "chat/completions 429 Too Many Requests: rate limit",
+                None,
+                NOW
+            ),
+            None
+        );
     }
 
     #[test]
     fn weekly_use_pauses_scheduled_runs_until_its_week_resets() {
         let week = |u: f64, r: i64| json!({"claude":{"unifiedWindows":{"seven_day":{"utilization":u,"resetsAt":r}}}});
         let later = NOW / 1000 + 3600;
-        assert!(pause_reason(90.0, &week(0.93, later), NOW).unwrap().contains("93%"));
+        assert!(pause_reason(90.0, &week(0.93, later), NOW)
+            .unwrap()
+            .contains("93%"));
         assert_eq!(pause_reason(90.0, &week(0.5, later), NOW), None);
-        assert_eq!(pause_reason(90.0, &week(0.93, NOW / 1000 - 1), NOW), None, "that week is over");
+        assert_eq!(
+            pause_reason(90.0, &week(0.93, NOW / 1000 - 1), NOW),
+            None,
+            "that week is over"
+        );
         assert_eq!(pause_reason(90.0, &json!({}), NOW), None);
     }
 
     async fn db() -> SqlitePool {
-        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&db)
+            .await
+            .unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
-        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
         db
     }
 
@@ -354,17 +539,37 @@ mod tests {
     async fn a_wait_is_kept_rescheduled_and_capped() {
         let db = db().await;
         let w = record(&db, "c", Some("z"), NOW, 0).await.unwrap().unwrap();
-        assert_eq!((w.resets_at, w.attempts, w.zone_id.as_deref()), (NOW, 0, Some("z")));
-        assert!(due(&db, NOW).await.unwrap().is_empty(), "not before the minute after the reset");
-        assert_eq!(due(&db, NOW + AFTER_RESET_MS).await.unwrap(), vec!["c".to_string()]);
+        assert_eq!(
+            (w.resets_at, w.attempts, w.zone_id.as_deref()),
+            (NOW, 0, Some("z"))
+        );
+        assert!(
+            due(&db, NOW).await.unwrap().is_empty(),
+            "not before the minute after the reset"
+        );
+        assert_eq!(
+            due(&db, NOW + AFTER_RESET_MS).await.unwrap(),
+            vec!["c".to_string()]
+        );
         // Fired (taken), refused again: waits for the new reset.
         assert!(take(&db, "c").await.unwrap().is_some());
         assert!(take(&db, "c").await.unwrap().is_none(), "fires once");
-        let w = record(&db, "c", Some("z"), NOW + 5, 1).await.unwrap().unwrap();
+        let w = record(&db, "c", Some("z"), NOW + 5, 1)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!((w.resets_at, w.attempts), (NOW + 5, 1));
-        record(&db, "c", Some("z"), NOW + 6, 2).await.unwrap().unwrap();
+        record(&db, "c", Some("z"), NOW + 6, 2)
+            .await
+            .unwrap()
+            .unwrap();
         // The third continue refused: give up, nothing left waiting.
-        assert_eq!(record(&db, "c", Some("z"), NOW + 7, MAX_ATTEMPTS).await.unwrap(), None);
+        assert_eq!(
+            record(&db, "c", Some("z"), NOW + 7, MAX_ATTEMPTS)
+                .await
+                .unwrap(),
+            None
+        );
         assert!(list(&db).await.unwrap().is_empty());
     }
 
@@ -372,8 +577,44 @@ mod tests {
     async fn deleting_the_chat_drops_its_wait() {
         let db = db().await;
         record(&db, "c", None, NOW, 0).await.unwrap();
-        sqlx::query("PRAGMA trusted_schema=ON").execute(&db).await.unwrap();
-        sqlx::query("DELETE FROM chats WHERE id = 'c'").execute(&db).await.unwrap();
+        sqlx::query("PRAGMA trusted_schema=ON")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'c'")
+            .execute(&db)
+            .await
+            .unwrap();
         assert!(get(&db, "c").await.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_limited_cli_stays_down_until_its_reset() {
+        let info = json!({"status":"rejected","resetsAt":1796183400,"seenAt":0,"unifiedWindows":{
+            "five_hour":{"status":"rejected","resetsAt":1796183400},"seven_day":{"status":"rejected","resetsAt":1796324400}}});
+        // However old the report: a zone standing down sends nothing to refresh it.
+        assert_eq!(limited_until(Some(&info), NOW), Some(1_796_324_400_000), "the later of the refused windows");
+        assert_eq!(limited_until(Some(&info), 1_796_324_400_000), None, "back once the reset has passed");
+        let allowed = json!({"status":"allowed","resetsAt":1796183400});
+        assert_eq!(limited_until(Some(&allowed), NOW), None);
+        assert_eq!(limited_until(None, NOW), None, "never reported: nothing says it is down");
+        assert_eq!(limited_until(Some(&json!({"status":"rejected"})), NOW), None, "no reset to wait for");
+    }
+
+    #[tokio::test]
+    async fn a_limited_zone_hands_off_only_to_a_fallback_that_loads() {
+        let db = db().await;
+        sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('p', 'p', 'cli://claude', 'm', 0)")
+            .execute(&db).await.unwrap();
+        for (id, fb) in [("fb", None), ("alone", None), ("main", Some("fb"))] {
+            sqlx::query("INSERT INTO zones (id, name, provider_id, model, fallback_zone_id, created_at, updated_at) VALUES (?1, ?1, 'p', 'm', ?2, 0, 0)")
+                .bind(id).bind(fb).execute(&db).await.unwrap();
+        }
+        let (zone, fz) = fallback_for(&db, "main").await.unwrap();
+        assert_eq!((zone.id.as_str(), fz.id.as_str()), ("main", "fb"));
+        assert!(fallback_for(&db, "alone").await.is_none(), "no fallback: wait for the reset");
+        // Deleting the fallback clears the link, so the zone waits again.
+        sqlx::query("DELETE FROM zones WHERE id = 'fb'").execute(&db).await.unwrap();
+        assert!(fallback_for(&db, "main").await.is_none(), "its fallback is gone: wait");
     }
 }
