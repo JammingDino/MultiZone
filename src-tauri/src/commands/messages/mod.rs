@@ -1497,6 +1497,7 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         fallback_zone_id: None,
         // No overrides: quick chat answers under the global approval policy.
         approvals: None,
+        library_entry_id: None,
         created_at: 0,
         updated_at: 0,
     })
@@ -4825,6 +4826,7 @@ mod tests {
             is_leader: false,
             fallback_zone_id: None,
             approvals: None,
+            library_entry_id: None,
             created_at: 0,
             updated_at: 0,
         }

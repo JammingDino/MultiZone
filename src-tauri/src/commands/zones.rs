@@ -45,6 +45,10 @@ pub struct ZoneInput {
     pub fallback_zone_id: Option<String>,
     /// JSON approval overrides for this zone (0.14.2). Null inherits.
     pub approvals: Option<String>,
+    /// The library entry it was installed from (0.23.2). Left out, an
+    /// existing zone keeps the one it has.
+    #[serde(default)]
+    pub library_entry_id: Option<String>,
 }
 
 #[tauri::command]
@@ -74,8 +78,8 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
         "INSERT INTO zones (id, name, provider_id, model, system_prompt, temperature_override,
                             max_tokens, top_p, tools_enabled, tool_config, thinking_enabled,
                             include_thinking_in_context, icon, accent_color, is_leader,
-                            fallback_zone_id, approvals, created_at, updated_at, thinking_effort)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18, ?19)
+                            fallback_zone_id, approvals, created_at, updated_at, thinking_effort, library_entry_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18, ?19, ?20)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            provider_id = excluded.provider_id,
@@ -94,6 +98,7 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
            is_leader = excluded.is_leader,
            fallback_zone_id = excluded.fallback_zone_id,
            approvals = excluded.approvals,
+           library_entry_id = COALESCE(excluded.library_entry_id, zones.library_entry_id),
            updated_at = excluded.updated_at",
     )
     .bind(&id)
@@ -123,6 +128,7 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     }))
     .bind(now)
     .bind(thinking_effort)
+    .bind(zone.library_entry_id.filter(|e| !e.trim().is_empty()))
     .execute(db)
     .await?;
 
@@ -223,5 +229,20 @@ mod tests {
         // A provider that lists `none` (LM Studio, claude --help) offers it in the picker.
         let none: ZoneInput = serde_json::from_value(serde_json::json!({ "id": z.id, "name": "Hidden", "model": "m", "thinkingEffort": "none" })).unwrap();
         assert_eq!(upsert_zone_in(&db, none).await.unwrap().thinking_effort, "none");
+    }
+
+    /// The library entry a zone came from is kept through a rename and through
+    /// a save that doesn't send it, so the link doesn't hang on the name.
+    #[tokio::test]
+    async fn the_library_link_survives_a_rename() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |v: serde_json::Value| serde_json::from_value::<ZoneInput>(v).unwrap();
+        let z = upsert_zone_in(&db, input(serde_json::json!({ "name": "Code Companion", "model": "", "libraryEntryId": "curated-code-companion" }))).await.unwrap();
+        assert_eq!(z.library_entry_id.as_deref(), Some("curated-code-companion"));
+        let renamed = upsert_zone_in(&db, input(serde_json::json!({ "id": z.id, "name": "My pair", "model": "" }))).await.unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.library_entry_id.as_deref()), ("My pair", Some("curated-code-companion")));
+        let plain = upsert_zone_in(&db, input(serde_json::json!({ "name": "Mine", "model": "" }))).await.unwrap();
+        assert_eq!(plain.library_entry_id, None);
     }
 }

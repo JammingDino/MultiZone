@@ -421,6 +421,23 @@ pub async fn finish(
             }
         }
     }
+    // Another session's agent writing in the same folder shows up in the diff;
+    // its own sub-agents' writes are this turn's work and stay.
+    let mut mine = Vec::with_capacity(files.len());
+    let mut root: Option<String> = None;
+    for f in files {
+        if let Some(w) = crate::tools::filesystem::foreign_writer(Path::new(&f.path), chat_id) {
+            if root.is_none() {
+                root = Some(crate::tools::teamwork::session_root(db, chat_id).await.unwrap_or_else(|_| chat_id.to_string()));
+            }
+            let theirs = crate::tools::teamwork::session_root(db, &w).await.unwrap_or(w);
+            if Some(&theirs) != root.as_ref() {
+                continue;
+            }
+        }
+        mine.push(f);
+    }
+    let files = mine;
     if files.is_empty() {
         return files;
     }
@@ -881,5 +898,26 @@ mod tests {
         let d = file_diff(&db, "c1", "t1", &files[0].path).await.unwrap();
         assert_eq!((d.change.as_str(), d.added), ("create", 2));
         assert!(file_diff(&db, "c1", "t1", "/etc/passwd").await.is_err());
+    }
+
+    /// A file another chat wrote during the turn (the change a refused edit
+    /// conflicted with) is not this turn's; one this chat wrote is.
+    #[tokio::test]
+    async fn another_chats_write_during_the_turn_is_not_listed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
+        write(&d, "shared.txt", "x\n");
+
+        begin("t2", vec![slash(&d)]);
+        before_tool("t2").await;
+        write(&d, "shared.txt", "theirs\n");
+        crate::tools::filesystem::note_written("other-chat", &d.join("shared.txt"), b"theirs\n");
+        write(&d, "mine.txt", "ours\n");
+        crate::tools::filesystem::note_written("c2", &d.join("mine.txt"), b"ours\n");
+        after_tool("t2", "call_1").await;
+        let files = finish(&db, "c2", "t2", None).await;
+        assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["mine.txt"]);
     }
 }

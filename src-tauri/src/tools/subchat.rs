@@ -352,7 +352,7 @@ pub async fn spawn(
     };
     let subchat_id = new_id();
     let now = now_ts();
-    let title = format!("↳ {target_zone_name}");
+    let title = distinct_title(&ctx.db, parent_chat_id, &target_zone_name).await?;
     sqlx::query(
         "INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
@@ -408,6 +408,30 @@ pub async fn spawn(
     let mut out = with_outcome(&ctx.db, &subchat_id, out).await;
     with_conflicts(&ctx.db, parent_chat_id, &mut out).await;
     Ok(out.to_string())
+}
+
+/// A sub-agent title no sibling has: a second "Audit tools" under one lead
+/// makes the first "↳ Audit tools A" and itself "↳ Audit tools B".
+async fn distinct_title(db: &SqlitePool, parent_chat_id: &str, name: &str) -> AppResult<String> {
+    let base = format!("↳ {name}");
+    let taken: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL
+            AND (title = ?2 OR (substr(title, 1, length(?2) + 1) = ?2 || ' ' AND length(title) <= length(?2) + 3))",
+    )
+    .bind(parent_chat_id)
+    .bind(&base)
+    .fetch_one(db)
+    .await?;
+    if taken == 0 {
+        return Ok(base);
+    }
+    sqlx::query("UPDATE chats SET title = ?2 || ' A' WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL AND title = ?2")
+        .bind(parent_chat_id)
+        .bind(&base)
+        .execute(db)
+        .await?;
+    let n = taken as u8;
+    Ok(if n < 26 { format!("{base} {}", (b'A' + n) as char) } else { format!("{base} {}", n + 1) })
 }
 
 /// Edit conflicts between the team's agents since the lead last heard, so it
@@ -1115,6 +1139,35 @@ mod agent_tests {
         // The parent is untouched.
         let (lead, _) = crate::commands::messages::effective_zone_and_provider(&pool, "parent").await.unwrap();
         assert_eq!(lead.name, "Leader");
+    }
+
+    /// Sub-agents on one zone under one lead get letters; the first is renamed
+    /// when the second arrives, and another zone or lead is left alone.
+    #[tokio::test]
+    async fn sub_agents_on_one_zone_get_distinct_names() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Audit tools', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'Lead', 0, 0)").execute(&db).await.unwrap();
+        let add = |id: &'static str, title: String| {
+            let db = db.clone();
+            async move {
+                sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, ?2, 'lead', 'z', 0, 0)")
+                    .bind(id).bind(title).execute(&db).await.unwrap();
+            }
+        };
+        let t = distinct_title(&db, "lead", "Audit tools").await.unwrap();
+        assert_eq!(t, "↳ Audit tools");
+        add("a", t).await;
+        add("other", "↳ Audit tools extended".into()).await;
+        let t = distinct_title(&db, "lead", "Audit tools").await.unwrap();
+        assert_eq!(t, "↳ Audit tools B");
+        add("b", t).await;
+        assert_eq!(distinct_title(&db, "lead", "Audit tools").await.unwrap(), "↳ Audit tools C");
+        let first: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert_eq!(first, "↳ Audit tools A");
+        assert_eq!(distinct_title(&db, "lead", "Coder").await.unwrap(), "↳ Coder");
+        assert_eq!(distinct_title(&db, "nobody", "Audit tools").await.unwrap(), "↳ Audit tools");
     }
 
     #[tokio::test]

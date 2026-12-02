@@ -191,7 +191,7 @@ pub(crate) fn note_seen(chat_id: &str, path: &Path) {
 }
 
 /// `chat_id` has just written `bytes` to `path`.
-fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
+pub(crate) fn note_written(chat_id: &str, path: &Path, bytes: &[u8]) {
     remember(chat_id, path, bytes);
     WRITER
         .get_or_init(Default::default)
@@ -209,6 +209,15 @@ fn last_writer(path: &Path, not: &str) -> Option<String> {
         .get(&seen_key(path))
         .filter(|c| c.as_str() != not)
         .cloned()
+}
+
+/// The other chat whose `write`/`edit` put `path`'s current bytes there, if any:
+/// a turn's diff that saw it changed is seeing that chat's work, not its own.
+pub(crate) fn foreign_writer(path: &Path, chat_id: &str) -> Option<String> {
+    let w = last_writer(path, chat_id)?;
+    let now = std::fs::read(path).ok()?;
+    let theirs = seen_map().get(&w)?.get(&seen_key(path))?.hash == sha(&now);
+    theirs.then_some(w)
 }
 
 /// How a file on disk compares with what the chat last saw of it.
@@ -1358,12 +1367,17 @@ pub async fn create_file(
     match crate::util::atomic::write_async(p.clone(), content.as_bytes().to_vec()).await {
         Ok(_) => {
             note_written(chat_id, &p, content.as_bytes());
-            Ok(json!({
+            let mut out = json!({
                 "path": p.to_string_lossy(),
                 "bytes_written": content.len(),
+                "created": current.is_none(),
                 "ok": true
-            })
-            .to_string())
+            });
+            // An overwrite is drawn as the change it made, not as a new file.
+            if let Some(before) = current.as_deref() {
+                out["diff"] = json!(crate::diffs::unified(&text_of(before), content));
+            }
+            Ok(out.to_string())
         }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
@@ -3354,7 +3368,14 @@ mod tests {
         // A write over an existing file is held to the same rule, and a fresh
         // file is not.
         let out = create_file(&json!({ "path": "new.txt", "content": "n" }), &sb.zone_config(), sb.dir(), "other-chat").await.unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["ok"], true);
+        let v = serde_json::from_str::<Value>(&out).unwrap();
+        assert_eq!((v["ok"].as_bool(), v["created"].as_bool()), (Some(true), Some(true)), "{v}");
+        assert!(v.get("diff").is_none(), "{v}");
+        // Writing over it again is a modify, with the change as a diff.
+        let out = create_file(&json!({ "path": "new.txt", "content": "m" }), &sb.zone_config(), sb.dir(), "other-chat").await.unwrap();
+        let v = serde_json::from_str::<Value>(&out).unwrap();
+        assert_eq!(v["created"], false, "{v}");
+        assert!(v["diff"].as_str().unwrap().contains("-n\n+m"), "{v}");
         let out = create_file(&json!({ "path": "x.txt", "content": "n" }), &sb.zone_config(), sb.dir(), "other-chat").await.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["error_kind"], "unread");
     }

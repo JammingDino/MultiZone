@@ -240,7 +240,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
                   style={{ paddingLeft: `${Math.min(a.depth, 4) * 10}px` }}
                 >
                   <MiniBar
-                    label={`${a.depth > 0 ? "↳ " : ""}${a.zoneName ?? a.title}${a.isCurrent ? " · here" : ""}`}
+                    label={`${a.depth > 0 ? `↳ ${a.title.replace(/^↳ /, "")}` : (a.zoneName ?? a.title)}${a.isCurrent ? " · here" : ""}`}
                     value={value}
                     max={max}
                     color={a.isCurrent ? "var(--color-accent)" : "var(--viz-1)"}

@@ -57,6 +57,10 @@ pub struct Zone {
     /// that only reads, an implementer that may edit, and neither of them
     /// holding unreviewed shell.
     pub approvals: Option<String>,
+    /// The library entry this zone was installed from (0.23.2), so the link
+    /// survives a rename. None for a zone made by hand or installed earlier.
+    #[serde(default)]
+    pub library_entry_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -72,7 +76,7 @@ pub struct Zone {
 pub const ZONE_COLS: &str = "id, name, provider_id, model, system_prompt,
     temperature_override AS temperature, max_tokens, top_p,
     tools_enabled, tool_config, thinking_enabled, thinking_effort, include_thinking_in_context,
-    icon, accent_color, is_leader, fallback_zone_id, approvals, created_at, updated_at";
+    icon, accent_color, is_leader, fallback_zone_id, approvals, library_entry_id, created_at, updated_at";
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]

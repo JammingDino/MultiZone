@@ -36,7 +36,9 @@ export function EditVisual({
   const landedFiles = files
     .map((f) => (typeof f.diff === "string" ? parseUnified(String(f.path ?? ""), f.diff) : null))
     .filter((d): d is FileDiff => !!d);
-  const landed = name !== "write" && path && typeof result?.diff === "string" && result.diff
+  // A `write` over an existing file answers `created: false` with its diff (0.23.2).
+  const overwrite = name === "write" && result?.created === false;
+  const landed = (name !== "write" || overwrite) && path && typeof result?.diff === "string" && result.diff
     ? parseUnified(path, result.diff)
     : null;
   const edits: Record<string, unknown>[] | null =
@@ -47,6 +49,8 @@ export function EditVisual({
     ? []
     : landed
       ? [landed]
+      : overwrite
+        ? [editDiff(path, String(args?.content ?? ""), String(args?.content ?? ""))].filter((d): d is FileDiff => !!d)
       : name === "write"
         ? [creationDiff(path, String(args?.content ?? ""))].filter((d): d is FileDiff => !!d)
         : (edits ?? [args ?? {}])

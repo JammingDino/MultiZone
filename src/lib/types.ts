@@ -45,6 +45,8 @@ export interface Zone {
    * tool group.
    */
   approvals: string | null;
+  /** The library entry it was installed from (0.23.2); null for older or hand-made zones. */
+  libraryEntryId?: string | null;
   /**
    * Zone to answer with when this one's provider will not serve the request —
    * rate limited past its cooldown, host down, key rejected (0.14.1). Null for

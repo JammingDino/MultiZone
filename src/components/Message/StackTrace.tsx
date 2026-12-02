@@ -205,7 +205,7 @@ function SubchatNodeRow({
           <ZoneIcon size={11} color="white" />
         </span>
         <span className="truncate font-medium text-[var(--color-text)]">
-          {zone?.name ?? node.title}
+          {node.title.replace(/^↳ /, "") || zone?.name}
         </span>
         {zone?.isLeader && <Crown size={10} className="shrink-0 text-amber-500" />}
         {/* Loop detection stopped one of this sub-agent's turns (0.14.1). The
