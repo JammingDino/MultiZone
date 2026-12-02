@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import * as api from "@/lib/tauri";
+import { useApp } from "@/store/app";
 import { buildTrace } from "@/lib/exportTrace";
 import { CHROME_ACTIVE, CHROME_OUTLINED } from "@/lib/chrome";
 import type { Message, SessionEvent } from "@/lib/types";
@@ -81,6 +82,8 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
   const [query, setQuery] = useState("");
   const [folded, setFolded] = useState<Set<number>>(new Set());
   const [tab, setTab] = useState<Tab>("summary");
+  // A sub-chat's prompts are its lead's, not the person's.
+  const who = useApp((s) => (s.chats.find((c) => c.id === chatId)?.parentChatId ? "Lead" : "You"));
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -100,7 +103,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
     };
   }, [chatId]);
 
-  const placed = useMemo(() => place(mergeTimeline(events ?? [], messages)), [events, messages]);
+  const placed = useMemo(() => place(mergeTimeline(events ?? [], messages, who)), [events, messages, who]);
   const stats = useMemo(() => runStats(placed), [placed]);
   const turns = useMemo(() => turnSummaries(placed), [placed]);
   const filtered = useMemo(
@@ -453,7 +456,7 @@ function clamp(text: string): string {
  * assistant message carrying it is saved in the same instant, and reading "ran
  * read" before "read → ok" is the order it happened in.
  */
-function mergeTimeline(events: SessionEvent[], messages: Message[]): ReplayEntry[] {
+function mergeTimeline(events: SessionEvent[], messages: Message[], who: string): ReplayEntry[] {
   const fromLog: ReplayEntry[] = events.map((e) => ({
     id: e.id,
     at: e.createdAt,
@@ -462,7 +465,7 @@ function mergeTimeline(events: SessionEvent[], messages: Message[]): ReplayEntry
     detail: e.detail,
     turnId: e.turnId,
   }));
-  const fromChat = transcriptEntries(messages);
+  const fromChat = transcriptEntries(messages, who);
   return [...fromLog.map((e, i) => ({ e, rank: [e.at, 0, i] as const })),
           ...fromChat.map((e, i) => ({ e, rank: [e.at, 1, i] as const }))]
     .sort((a, b) =>
@@ -477,7 +480,7 @@ function mergeTimeline(events: SessionEvent[], messages: Message[]): ReplayEntry
  * arguments, its output and how long it took are already matched up, and this
  * only has to decide how each piece reads as a single line.
  */
-function transcriptEntries(messages: Message[]): ReplayEntry[] {
+function transcriptEntries(messages: Message[], who: string): ReplayEntry[] {
   const out: ReplayEntry[] = [];
   let n = 0;
   const id = () => `msg-${n++}`;
@@ -490,7 +493,7 @@ function transcriptEntries(messages: Message[]): ReplayEntry[] {
           id: id(),
           at: item.timestamp,
           kind: you ? "user_message" : "assistant_text",
-          label: `${you ? "You: " : ""}${oneLine(item.text)}`,
+          label: `${you ? `${who}: ` : ""}${oneLine(item.text)}`,
           body: item.text,
         });
       } else if (item.kind === "thinking") {
