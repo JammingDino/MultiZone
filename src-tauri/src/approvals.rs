@@ -407,7 +407,7 @@ impl Policy {
                             reason: format!(
                                 "Refused: `{cmd}` runs a command that matches a denied command \
                                  prefix in this app's approval settings (commands run through \
-                                 `sudo`, `bash -c`, `env`, `xargs` or `find -exec` count too). This is not a prompt you can retry — pick a \
+                                 `sudo`, `bash -c`, `env`, `xargs` or `find -exec` count too, and `find -delete` counts as `rm`). This is not a prompt you can retry — pick a \
                                  different approach, or tell the user which rule is in your way."
                             ),
                             rule: "shellDeny",
@@ -1035,6 +1035,12 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
                     let end = rest[i + 1..].iter().position(|w| w == ";" || w == "+").map_or(rest.len(), |p| i + 1 + p);
                     unwrap(&rest[i + 1..end], next, out);
                     i = end;
+                } else if rest[i] == "-delete" {
+                    // Deletes what it finds: judged as `rm`, so allow `find` does not cover it.
+                    unwrap(&["rm".to_string()], next, out);
+                } else if matches!(rest[i].as_str(), "-fprint" | "-fprint0" | "-fprintf" | "-fls") {
+                    // Overwrites the file it names: no rule can say which, so the zone decides.
+                    out.opaque = true;
                 }
                 i += 1;
             }
@@ -1844,6 +1850,15 @@ mod tests {
         assert_eq!(run_in(&p, "find . -name '*.rs'"), Decision::Auto);
         assert_eq!(run_in(&p, "find . -exec rm -rf {} +"), Decision::Ask, "allow find does not cover find -exec rm");
         assert_eq!(run_in(&p, "find . -exec ls {} ;"), Decision::Auto, "both allowed");
+        for c in ["find . -name '*.o' -delete", r"find . -execdir rm {} \;", "find . -ok rm {} ;", "find . -okdir rm -f {} +", "find . -fprint /etc/x", "sudo find / -delete"] {
+            assert_ne!(run_in(&p, c), Decision::Auto, "allow find does not cover {c}");
+        }
+        let with_rm = policy(&[("shell", false)], &["find", "rm"], &[]);
+        assert_eq!(run_in(&with_rm, "find . -name '*.o' -delete"), Decision::Auto, "find and rm both allowed");
+        let deny_rm = policy(&[("shell", true)], &["find"], &["rm"]);
+        for c in ["find . -delete", "find . -type f -exec rm {} +", "find . -execdir /bin/rm {} ;", "find . -ok rm {} ;"] {
+            assert!(matches!(run_in(&deny_rm, c), Decision::Deny { rule: "shellDeny", .. }), "{c}");
+        }
         assert_eq!(run_in(&p, "ls | xargs ls"), Decision::Auto);
         assert_eq!(run_in(&p, "ls | xargs cat"), Decision::Ask);
         assert_eq!(run_in(&p, "bash -c 'ls'"), Decision::Auto);

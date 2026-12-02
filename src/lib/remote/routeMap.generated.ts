@@ -269,6 +269,7 @@ export const GUI_ONLY: Record<string, string> = {
   list_voice_input_devices: "this machine's microphones",
   local_stt_status: "local dictation's setup panel in Settings",
   open_path: "opens a path in this machine's shell — nothing a remote caller can observe",
+  print_html: "opens a print window on this machine's screen; a remote client prints from its own browser",
   read_output_file: "feeds the in-window report preview; the file tools read files for callers",
   remove_chat_lock: "removing a lock is the user's decision, with the password, in the window — never an agent's",
   remove_local_stt_gpu_engine: "deletes the GPU speech engine from the machine the window is on",

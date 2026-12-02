@@ -106,6 +106,42 @@ pub fn allow_preview(path: String, project: Option<String>) {
     }
 }
 
+/// Print `html` (a page with no scripts of its own: a cheat sheet's frame
+/// document) from a window of its own (2 Dec). WKWebView ignores a page's
+/// `window.print()`, so on a Mac the window could not print a sheet at all, and
+/// wry's `print()` prints a whole webview: so the page gets one, served from
+/// this scheme like any viewed file, and its print sheet opens when it has
+/// loaded. The window stays as the preview until the user closes it.
+#[tauri::command]
+pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::error::AppResult<()> {
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+    use tauri::{webview::PageLoadEvent, Manager, WebviewUrl, WebviewWindowBuilder};
+    let id = uuid::Uuid::new_v4().to_string();
+    let dir = app.path().app_cache_dir().map_err(|e| crate::error::AppError::Other(e.to_string()))?.join("print");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("{id}.html"));
+    std::fs::write(&file, html)?;
+    let path = file.to_string_lossy().replace('\\', "/");
+    allow_preview(path.clone(), None);
+    let encoded: Vec<String> = path.split('/').map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()).collect();
+    let base = if cfg!(any(windows, target_os = "android")) { "http://mzfile.localhost/" } else { "mzfile://localhost/" };
+    let url = format!("{base}{}", encoded.join("/").trim_start_matches('/'));
+    let url = url.parse().map_err(|e| crate::error::AppError::Other(format!("print: {e}")))?;
+    WebviewWindowBuilder::new(&app, format!("print-{id}"), WebviewUrl::External(url))
+        .title(format!("Print — {title}"))
+        .inner_size(820.0, 1000.0)
+        .on_page_load(move |w, load| {
+            if load.event() == PageLoadEvent::Finished {
+                let _ = w.print();
+                // Loaded and handed to the print sheet: the copy on disk has done its job.
+                let _ = std::fs::remove_file(&file);
+            }
+        })
+        .build()
+        .map_err(|e| crate::error::AppError::Other(format!("print: {e}")))?;
+    Ok(())
+}
+
 /// Whether a request carrying `referer` may have `path`: a file the window
 /// opened, or, for a served page, its own folder tree without dot-folders.
 fn allowed(referer: &str, path: &Path) -> bool {

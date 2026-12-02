@@ -281,15 +281,48 @@ pub async fn asset(State(st): State<ApiState>, uri: Uri) -> Response {
     }
 }
 
-/// One resolved asset as a response, with the CSP the window gets.
+/// One resolved asset as a response. A page gets [`ui_csp`] — or the CSP the
+/// window gets, if tauri.conf ever sets one.
 /// (Parts, not `tauri::Asset`, which is non-exhaustive and so cannot be built in a test.)
 fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>) -> Response {
+    let csp = csp_header.or_else(|| mime_type.starts_with("text/html").then(|| ui_csp(&bytes)));
     let mut res =
         ([(header::CONTENT_TYPE, mime_type), (header::CACHE_CONTROL, "no-cache".into())], bytes).into_response();
-    if let Some(csp) = csp_header.and_then(|c| c.parse().ok()) {
+    if let Some(csp) = csp.and_then(|c| c.parse().ok()) {
         res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
     }
     res
+}
+
+/// The served UI's content security policy (2 Dec): scripts only from the
+/// app's own files and the page's own inline ones (by hash, so an injected
+/// one never runs), no plugins, no `<base>` and no framing by another site.
+/// Styles may be inline (React and Mermaid write them) and fonts come from
+/// Google Fonts (Settings → Appearance). Images may come from any https site
+/// (a model's Markdown, favicons) and `fetch` too (a zone imported by URL),
+/// so this is about running code, not about where data can go.
+/// shortcut: a sheet or HTML file shown in a `srcdoc` frame inherits it, so a
+/// file's own scripts do not run in a browser; serve those from a URL to lift it.
+fn ui_csp(page: &[u8]) -> String {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let page = String::from_utf8_lossy(page);
+    let mut hashes = String::new();
+    for tag in page.split("<script").skip(1) {
+        let Some((attrs, rest)) = tag.split_once('>') else { continue };
+        if attrs.contains("src=") {
+            continue;
+        }
+        let body = rest.split("</script>").next().unwrap_or("");
+        let h = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()));
+        hashes.push_str(&format!(" 'sha256-{h}'"));
+    }
+    format!(
+        "default-src 'self'; script-src 'self'{hashes}; worker-src 'self' blob:; \
+         style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; \
+         img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https:; \
+         frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    )
 }
 
 /// Whether the network API serves the UI for `path` (0.21): only with the LAN
@@ -541,6 +574,20 @@ mod tests {
         for p in ["/api/local/invoke", "/api/local/login", "/api/local", "/api", "/api/anything"] {
             assert!(!network_serves_ui(&both, p), "{p}");
         }
+    }
+
+    #[test]
+    fn a_page_gets_the_ui_csp_with_its_inline_scripts_hashed() {
+        let page = b"<html><script>var a = 1;</script><script type=\"module\" src=\"/x.js\"></script></html>";
+        let res = asset_response(page.to_vec(), "text/html".into(), None);
+        let csp = res.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+        // sha256 of "var a = 1;" (openssl), as a browser computes it for the inline script.
+        assert!(csp.contains("script-src 'self' 'sha256-+dZ6udsWxNVoGfScAq7t5IIF5UJb4F6RhjbN6oe1p4w=';"), "{csp}");
+        assert_eq!(csp.matches("'sha256-").count(), 1, "the script with a src needs no hash");
+        assert!(csp.contains("object-src 'none'") && csp.contains("frame-ancestors 'none'"));
+        // A script or style file needs none; only a page is a document.
+        let js = asset_response(b"x".to_vec(), "text/javascript".into(), None);
+        assert!(js.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
     }
 
     #[test]
