@@ -2335,13 +2335,20 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async cancelLimitResume(chatId) {
-    await api.cancelLimitResume(chatId);
-    await get().refreshTurnState(chatId);
+    try {
+      await api.cancelLimitResume(chatId);
+    } finally {
+      await get().refreshTurnState(chatId);
+    }
   },
   async runLimitResumeNow(chatId) {
     get().dismissChatErrors(chatId);
-    await api.runLimitResumeNow(chatId);
-    await get().refreshTurnState(chatId);
+    // A wait the clock fired meanwhile is a 404: the card still has to go.
+    try {
+      await api.runLimitResumeNow(chatId);
+    } finally {
+      await get().refreshTurnState(chatId);
+    }
   },
   async refreshPlanUsage() {
     const planUsage = await api.planUsage().catch(() => null);

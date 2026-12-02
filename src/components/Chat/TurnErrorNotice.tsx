@@ -3,6 +3,7 @@ import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, Pause
 import { useApp } from "@/store/app";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { friendlyError } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 
 /** A provider error nothing recognised: say what failed rather than "something". */
@@ -79,7 +80,7 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
   const [busy, setBusy] = useState(false);
   const act = (f: (id: string) => Promise<void>) => () => {
     setBusy(true);
-    void f(chatId).finally(() => setBusy(false));
+    void f(chatId).catch(reportError("Couldn't change the usage-limit wait")).finally(() => setBusy(false));
   };
   const button =
     "flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
