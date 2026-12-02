@@ -156,6 +156,7 @@ export async function installEntry(entry: LibraryEntry, existingNames: string[])
     isLeader: entry.isLeader,
     icon: entry.icon,
     accentColor: entry.accentColor,
+    libraryEntryId: entry.id,
   });
 }
 

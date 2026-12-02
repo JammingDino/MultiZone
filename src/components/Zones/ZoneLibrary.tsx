@@ -120,13 +120,13 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   }
   useEffect(() => { load(); }, []);
 
-  const installedNames = useMemo(
-    () => new Set(zones.map((z) => z.name.toLowerCase())),
-    [zones],
-  );
-  const isInstalled = (e: LibraryEntry) => installedNames.has(e.name.toLowerCase());
+  // A zone is linked to its entry by the id stored at install (0.23.2), so a
+  // rename on either side keeps the link; zones installed before that, which
+  // have no id, still match by name.
   const liveZoneFor = (e: LibraryEntry): Zone | undefined =>
-    zones.find((z) => z.name.toLowerCase() === e.name.toLowerCase());
+    zones.find((z) => z.libraryEntryId === e.id) ??
+    zones.find((z) => !z.libraryEntryId && z.name.toLowerCase() === e.name.toLowerCase());
+  const isInstalled = (e: LibraryEntry) => !!liveZoneFor(e);
 
   // Teams are shipped sets that only work together — a Response Leader plus the
   // specialists it delegates to. They get their own section and install in one
