@@ -101,7 +101,7 @@ Needs an embedding provider (OpenAI, or Ollama serving `nomic-embed-text`).
 - [ ] A subchat is enterable and accepts a message directly
 - [ ] Cancelling the parent cancels the background sub-agents
 - [ ] 🔁 **Sub-agent approval reaches the user**: give a sub-agent a tool needing approval, stay in the leader chat. An amber banner names the waiting chat with a Review button, and the sidebar row shows the shield marker. (Was: invisible until it timed out and auto-denied ~5 min later.)
-- [ ] Teamwork: two sub-agents on one tree, `claim_files` blocks the conflicting write
+- [ ] Teamwork: two sub-agents edit one file — far apart lands rebased, the same lines come back as a conflict with the other's diff
 
 ## 7. Voice ⚙️
 
@@ -237,9 +237,8 @@ so what needs eyes is the rendering and the approval path.
 - [ ] A `spawn_subagent` step shows the zone, the task, a status pill and the reply — not a JSON object with the answer as one escaped string
 - [ ] **Transcript** expands inside that step and shows the same leader↔sub-agent exchange the stack tracer does
 - [ ] A `background: true` spawn reads as still running and names `collect_subagents` as the way to pick it up; `collect_subagents` then shows one card per agent
-- [ ] `team_status` renders as a board — agents, claims, notes — and the same agent is the same colour in the claims list and the notes feed
-- [ ] `claim_files` shows the claimed paths and the stated intent; a conflict names who holds the file and for how long
-- [ ] 🔁 **A write refused by another agent's claim** renders as a board card naming the holder and their intent, not as a red error string. (Needs two agents in one session: have one claim a file, then have the other write it)
+- [ ] `team_status` renders as a board — agents, recent edits, notes — and the same agent is the same colour in the edits list and the notes feed
+- [ ] 🔁 **An edit refused as a conflict** renders as an "Edit conflict" card naming who changed the file, with their change as a diff, not as a red error string. A multi-file edit draws one diff per file; a rebased edit says "Applied on top of …'s change".
 - [ ] An ordinary single-zone chat shows none of the teamwork UI
 
 **Editing (0.14.0 rules, landed early)**
