@@ -753,9 +753,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    compositing layer, and streaming cost about 30 % more energy for it
    (docs/RESOURCE_USAGE.md, Streaming). The line under a link or a
    strikethrough is drawn by the a/del, not the word, and a colour fade would
-   leave it fully drawn, so those few words keep opacity. */
+   leave it fully drawn, so those few words keep opacity, as do emoji, whose
+   colour glyphs ignore `color`. */
 [data-reveal="fade"] .mz-tok { animation-name: mz-tok-fade; }
-[data-reveal="fade"] :is(a, del) .mz-tok { animation-name: mz-tok-fade-box; }
+[data-reveal="fade"] :is(a, del) .mz-tok, [data-reveal="fade"] .mz-emo { animation-name: mz-tok-fade-box; }
 /* `top` rather than a transform: it moves an inline span without making it a
    box, so lines still wrap mid-paragraph exactly as plain text does. */
 [data-reveal="rise"] .mz-tok { position: relative; animation-name: mz-tok-rise; }

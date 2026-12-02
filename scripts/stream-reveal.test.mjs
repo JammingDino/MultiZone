@@ -57,6 +57,9 @@ test("by character, an emoji sequence stays one span", () => {
   rehypeReveal({ unit: "char" })(tree);
   const chars = tree.children[0].children[0].children[0].children.map((s) => s.children[0].value);
   assert.deepEqual(chars, ["a", "👍🏽", "👨‍👩‍👧", "🇳🇿"]);
+  // An emoji's colour glyph ignores `color`, so it is marked to fade by opacity; a letter is not.
+  const classes = tree.children[0].children[0].children[0].children.map((s) => s.properties.className.join(" "));
+  assert.deepEqual(classes, ["mz-tok", "mz-tok mz-emo", "mz-tok mz-emo", "mz-tok mz-emo"]);
 });
 
 test("a long paragraph keeps spans only in its last two runs, and earlier runs keep their place", () => {

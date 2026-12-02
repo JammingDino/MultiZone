@@ -65,6 +65,9 @@ const span = (className: string[], children: HNode[]): HNode => ({
 const graphemes = new Intl.Segmenter();
 const chars = (s: string) => Array.from(graphemes.segment(s), (g) => g.segment);
 
+/** A colour glyph ignores `color`, so a token with an emoji is marked to fade by opacity (styles.css). */
+const tokClass = (s: string) => (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\uFE0F/u.test(s) ? ["mz-tok", "mz-emo"] : ["mz-tok"]);
+
 /** Words per run; see `rehypeReveal`. */
 const RUN_WORDS = 32;
 
@@ -87,8 +90,8 @@ export function rehypeReveal({ unit }: { unit: RevealUnit }) {
     /^\s/.test(piece)
       ? { type: "text", value: piece }
       : byWord
-        ? span(["mz-w", "mz-tok"], [{ type: "text", value: piece }])
-        : span(["mz-w"], chars(piece).map((ch) => span(["mz-tok"], [{ type: "text", value: ch }])));
+        ? span(["mz-w", ...tokClass(piece)], [{ type: "text", value: piece }])
+        : span(["mz-w"], chars(piece).map((ch) => span(tokClass(ch), [{ type: "text", value: ch }])));
   const runs = (text: string): HNode[] => {
     const groups: string[][] = [];
     let words = RUN_WORDS;
