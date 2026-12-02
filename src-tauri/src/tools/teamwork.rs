@@ -197,12 +197,16 @@ pub async fn after_edit(
         vec![&mut v]
     };
     let mut strike_path = None;
+    let mut shortened = Vec::new();
     for e in events.iter_mut() {
-        let full = e.get("path").and_then(Value::as_str).unwrap_or("");
-        // The board reads better with the path as the agents write it.
+        let full = e.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        // The board and the refusal read better with the path as the agents write it.
         let path = project_dir
-            .and_then(|d| std::path::Path::new(full).strip_prefix(d).ok())
-            .map_or(full.to_string(), |p| p.to_string_lossy().replace('\\', "/"));
+            .and_then(|d| std::path::Path::new(&full).strip_prefix(d).ok())
+            .map_or(full.clone(), |p| p.to_string_lossy().replace('\\', "/"));
+        if path != full {
+            shortened.push((full, path.clone()));
+        }
         let other = e.get("changed_by_chat").and_then(Value::as_str).map(str::to_string);
         let other_name = match &other {
             Some(c) => owner_name(db, c, chat_zone(db, c).await.as_deref()).await,
@@ -236,6 +240,11 @@ pub async fn after_edit(
                 strike_path = Some(path);
             }
         }
+    }
+    // `path` itself stays absolute for the code that reads it.
+    if let Some(err) = v.get("error").and_then(Value::as_str) {
+        let err = shortened.iter().fold(err.to_string(), |t, (full, rel)| t.replace(full.as_str(), rel));
+        v["error"] = json!(err);
     }
     if let Some(path) = strike_path {
         v["error"] = json!(format!(
@@ -470,5 +479,16 @@ mod tests {
         let board = status_value(&db, "sub-b").await.unwrap();
         assert!(board["board"].as_array().unwrap().iter().any(|n| n["kind"] == "rebased"), "{board}");
         assert_eq!(new_conflicts(&db, "lead").await.len(), 1, "only the second conflict is new");
+    }
+
+    /// The refusal's text names the file as the agents write it; `path` stays absolute.
+    #[tokio::test]
+    async fn a_conflict_names_the_file_relative_to_the_project() {
+        let db = team().await;
+        let refusal = json!({ "error": "/p/src/f.ts changed since you read it, and both edits touch line 3",
+            "error_kind": "conflict", "path": "/p/src/f.ts", "changed_by_chat": "sub-b" }).to_string();
+        let v: Value = serde_json::from_str(&after_edit(&db, "sub-a", None, Some("/p"), refusal).await).unwrap();
+        assert!(v["error"].as_str().unwrap().starts_with("src/f.ts changed since"), "{v}");
+        assert_eq!(v["path"], "/p/src/f.ts");
     }
 }
