@@ -42,12 +42,13 @@ export function FallbackNotice({ zoneId }: { zoneId: string | null | undefined }
     f().catch(reportError(what)).finally(() => setBusy(false));
   };
 
+  // In the flow above the thread, not over it: floating, it covered the top message's header.
   return (
     <div
       data-fallback-notice
       role="status"
       title={down.lastProbeError ?? down.error}
-      className="absolute left-1/2 top-2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] py-1 pl-3 pr-1 text-xs text-[var(--color-text-muted)] shadow-sm"
+      className="mx-auto mt-2 flex w-fit max-w-[calc(100%-2rem)] shrink-0 items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--color-notice)_40%,transparent)] bg-[var(--color-panel)] py-1 pl-3 pr-1 text-xs text-[var(--color-text-muted)] shadow-sm"
     >
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-notice)]" />
       <span className="min-w-0 truncate">
