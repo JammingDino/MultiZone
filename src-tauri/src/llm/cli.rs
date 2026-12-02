@@ -781,6 +781,10 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
         tracing::debug!("cli: the parked run had exited, starting a fresh run");
         return None;
     }
+    if !run.pending().is_empty() && moved_on(&mut run).await {
+        tracing::warn!("cli: the run stopped waiting on the app's tool results, starting a fresh run");
+        return None;
+    }
     let idle = run.pending().is_empty() && run.stdin.is_some();
     let plan = resume_plan(&run.users, &run.pending(), run.stdin.is_some(), req)
         .or_else(|| idle.then(|| notes_plan(run.sent, req)).flatten());
@@ -804,6 +808,35 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
         }
     }
     Some(run)
+}
+
+/// Whether a run parked on the app's tool results went on without them: a
+/// tool result or a final answer of the CLI's own (it gave up on a call), or an
+/// exit. Its later tool calls are then stale, and replaying them would run tools
+/// whose answers nobody reads (0.23.2). Heartbeats are read and dropped.
+async fn moved_on(run: &mut Run) -> bool {
+    loop {
+        // Lines::next_line is cancel-safe, so a part-written line waits for the stream.
+        match tokio::time::timeout(std::time::Duration::ZERO, run.lines.next_line()).await {
+            Err(_) => return false,
+            Ok(Ok(Some(line))) => {
+                let kind = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["type"].as_str().map(str::to_owned));
+                if matches!(kind.as_deref(), Some("user" | "result")) {
+                    return true;
+                }
+            }
+            Ok(_) => return true,
+        }
+    }
+}
+
+/// Ends a chat's parked runs, and with them their CLI processes: Stop leaves
+/// none waiting on the bridge for a result that will not come.
+pub fn drop_runs(session: &str) {
+    let prefix = format!("{session}\u{0}");
+    if let Ok(mut map) = runs().lock() {
+        map.retain(|k, _| !k.starts_with(&prefix));
+    }
 }
 
 /// Which parked run makes room: the oldest idle one, since evicting a run
@@ -883,7 +916,10 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             }
             if let Some((url, _)) = &server {
                 let path = dir.join(format!("multizone-mcp-{}.json", uuid::Uuid::new_v4()));
-                let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url } } });
+                // `timeout`: without it Claude Code gives up on a call after 300 s
+                // with no progress (MCP_TOOL_TIMEOUT does not lift that), while
+                // the app's own tool still runs (0.23.2: a 600 s `bash`).
+                let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url, "timeout": 86_400_000 } } });
                 std::fs::write(&path, config.to_string())?;
                 cmd.arg("--mcp-config").arg(&path);
                 // The app asks for approval itself; Claude Code's own check
@@ -1503,6 +1539,100 @@ mod tests {
         assert_eq!(stream_error(r#"{"error":{"message":"usage limit reached"}}"#).as_deref(), Some("usage limit reached"));
         assert_eq!(stream_error(r#"{"choices":[],"error":null}"#), None);
         assert_eq!(stream_error(r#"{"choices":[{"delta":{"content":"the error was"}}]}"#), None);
+    }
+
+    /// A fake Claude Code run parked on the app's `bash` call `toolu_1`, its
+    /// stdout written by `script`; with the request that brings the result.
+    async fn parked(session: &str, script: &str) -> (String, ChatRequest, u32) {
+        let req = |m: Vec<ChatMessage>| ChatRequest {
+            model: "m".into(), messages: m, temperature: None, max_tokens: None, top_p: None, tools: None,
+            tool_choice: None, reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(),
+            thinking_ask: None, stream_options: None, stream: true,
+        };
+        let base = vec![msg("system", "s"), msg("user", "fix it")];
+        let mut called = msg("assistant", "");
+        called.tool_calls = Some(vec![ToolCall {
+            id: "toolu_1".into(),
+            call_type: "function".into(),
+            function: FunctionCall { name: "bash".into(), arguments: "{}".into() },
+        }]);
+        let mut result = msg("tool", "Command timed out after 600s");
+        result.tool_call_id = Some("toolu_1".into());
+        let next = req([base.clone(), vec![called, result]].concat());
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        let calls: Calls = Default::default();
+        // The bridge already took its half: the CLI's tools/call came in.
+        calls.lock().unwrap().push(Call { id: "toolu_1".into(), name: "bash".into(), args: json!({}), tx: Some(tx), rx: None });
+        let run = Run {
+            cli: Cli::Claude, model: "m".into(), tools_sig: tools_sig(&next),
+            stdin: child.stdin.take(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), stderr: child.stderr.take(),
+            child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, _files: (None, None),
+        };
+        let key = run_key(session, Cli::Claude, &next, None);
+        park(key.clone(), run, &req(base));
+        (key, next, pid)
+    }
+
+    fn alive(pid: u32) -> bool {
+        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    }
+
+    async fn until(f: impl Fn() -> bool) {
+        for _ in 0..100 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("timed out");
+    }
+
+    /// 0.23.2: Claude Code gave up on a 600 s `bash` after 300 s, called tools
+    /// the app never saw and wrote its answer while parked (the pipe filled
+    /// part-way through the result line). The app's late result must not resume
+    /// that run, whose buffered calls are stale: it starts afresh, and the old
+    /// process is killed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_run_that_gave_up_on_a_tool_is_not_resumed() {
+        let dir = std::env::temp_dir().join(format!("mz-cli-{}", uuid::Uuid::new_v4()));
+        let mark = dir.join("mark");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = format!(
+            r#"echo '{{"type":"tool_progress","heartbeat":true}}'
+echo '{{"type":"user","message":{{"content":[{{"type":"tool_result","is_error":true,"tool_use_id":"toolu_1","content":"sent no response or progress for 300s; aborting"}}]}}}}'
+echo '{{"type":"stream_event","event":{{"type":"content_block_start","index":0,"content_block":{{"type":"tool_use","id":"toolu_2","name":"mcp__multizone__bash"}}}}}}'
+echo '{{"type":"stream_event","event":{{"type":"message_stop"}}}}'
+touch '{}'
+printf '{{"type":"result","result":"%0200000d"}}\n' 0
+sleep 60"#,
+            mark.display()
+        );
+        let (key, next, pid) = parked("cli-test-gave-up", &script).await;
+        until(|| mark.exists()).await;
+        assert!(resume(&key, Cli::Claude, &next).await.is_none(), "a fresh run, not the stale calls");
+        until(|| !alive(pid)).await;
+
+        // A run that is only sending heartbeats is still waiting: it takes the result.
+        let (key, next, _) = parked("cli-test-waiting", "echo '{\"type\":\"tool_progress\",\"heartbeat\":true}'; sleep 60").await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(resume(&key, Cli::Claude, &next).await.is_some());
+        // Stop ends a parked run's process.
+        let (_, _, pid2) = parked("cli-test-stop", "sleep 60").await;
+        drop_runs("cli-test-stop");
+        until(|| !alive(pid2)).await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The bridge end to end: Claude sees an app tool over MCP, calls it, and
