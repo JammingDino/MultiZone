@@ -510,3 +510,132 @@ script, twice (before and after), as the CLI does.
 (a lighter prompt and tool list until the lead decides to convene anyone
 would remove most of the 1.1–2× premium); team research writing to the file
 the user named; and harder tasks, so quality can differ at all.
+
+## SWE-bench subset (2026-12-02, partial)
+
+The first run's tasks were all passable by one Sonnet agent, so this round
+uses real repository issues: 12 instances from **SWE-bench Verified**, chosen
+from the ones the dataset rates "1–4 hours" or "> 4 hours" for a human
+(Django 7, sympy 3, pytest 2). Docker isn't on this machine, so each instance
+gets a shallow clone at its `base_commit` and a `uv` venv holding only the
+dependencies. A `.pth` file puts the checkout on `sys.path`, using a path
+relative to site-packages, so an APFS clone (`cp -c`) of the checkout imports
+its own code. **Every instance was validated** before any run:
+FAIL_TO_PASS fails with only the test patch applied, and FAIL_TO_PASS plus
+PASS_TO_PASS all pass with the gold patch. No instance had to be dropped.
+Three more instances also validated but went unused (sympy-12489,
+django-13344, django-14631). Machinery: `bench-cc/swe/` under the harness
+skill (`swe.py` for setup/validate/grade, `run.mjs`, `batch.sh`, `table.mjs`,
+`results.jsonl`, `data/verified.json`).
+
+**Prompt.** The issue text, the repo and commit, how to run that repo's tests
+with `.venv/bin/python`, and "hidden tests will check it", plus the usual line
+telling the harness not to stop for questions.
+
+**Grading, the SWE-bench way.** The run's diff against `base_commit`, with
+the test patch's files left out, is applied to a fresh clone. The test
+patch's files go back to base, the test patch is applied, and the repo's
+runner runs those test modules: `runtests.py --settings=test_sqlite
+--parallel 1`, `bin/test -C`, or `pytest -rA`. An instance is **resolved**
+when every FAIL_TO_PASS and every PASS_TO_PASS test passes. Django tests
+with a docstring print the docstring on the line before the result, so each
+result is recorded under both names.
+
+**Harnesses** are those of the first run: **cli**, **mz** (Claude Code zone
+set up as Code Companion), **team** (Code Team Lead with its roster) and
+**teamforce**. teamforce was first run with the earlier benchmark's sentence,
+"Run this with your team (split or compete, your call), not solo." In all 9
+cells the lead **ignored it**: it sized the issue as small and said so ("I did
+this solo rather than convening the team"). Those cells are kept as
+**teamforce0**. The wording became "Use your team for this, not solo: spawn
+at least one specialist with spawn_subagent before you report (for example a
+Scout to map the code, an Implementer, or a Verifier to check the fix)", and
+after that the lead spawned 1–2 sub-agents in 11 of 11 cells. I also tried a
+one-line lead-prompt change, "when the user asks for the team, convene it
+whatever the size". It didn't change the outcome in its one cell, so I
+reverted it and didn't commit it.
+
+**Per instance** (resolved/runs · mean list-price cost · mean wall):
+
+| Instance | cli | mz | team | teamforce0 | teamforce |
+|---|---|---|---|---|---|
+| django-11885 fast-delete combining | 2/2 · $0.11 · 31s | 0/1 · $0.17 · 30s | 0/1 · $0.18 · 26s | 0/3 · $0.17 · 26s | 0/1 · $0.31 · 67s |
+| django-13128 temporal subtraction | 2/2 · $0.06 · 15s | 1/1 · $0.10 · 34s | 1/1 · $0.11 · 24s | 1/1 · $0.13 · 35s | 1/1 · $0.21 · 62s |
+| django-11400 related filter ordering | 1/2 · $0.07 · 20s | 1/1 · $0.08 · 18s | 0/1 · $0.09 · 18s | 1/1 · $0.11 · 26s | 1/1 · $0.12 · 30s |
+| django-15128 change_aliases on combine | 1/2 · $0.10 · 34s | 1/1 · $0.12 · 37s | 0/1 · $0.14 · 39s | 1/1 · $0.22 · 75s | 0/1 · $0.33 · 130s |
+| django-15629 db_collation to FKs | 0/2 · $0.10 · 31s | 0/1 · $0.14 · 42s | 0/1 · $0.11 · 25s | 0/1 · $0.15 · 42s | 0/1 · $0.12 · 32s |
+| django-16263 prune count() annotations | 0/2 · $0.16 · 72s | 0/1 · $0.14 · 51s | 0/1 · $0.14 · 42s | 0/1 · $0.17 · 59s | 0/1 · $0.22 · 77s |
+| django-16560 constraint violation_error_code | 2/2 · $0.10 · 24s | 0/1 · $0.16 · 39s | 1/1 · $0.14 · 26s | 1/1 · $0.14 · 32s | 0/1 · $0.15 · 35s |
+| sympy-13878 precomputed CDFs | 2/2 · $0.18 · 76s | 1/1 · $0.24 · 117s | – | – | 1/1 · $0.31 · 108s |
+| sympy-16597 even ⇒ finite | 0/2 · $0.31 · 558s* | 0/1 · $0.17 · 197s | – | – | 0/1 · $0.30 · 239s |
+| sympy-18199 nthroot_mod root 0 | 0/1 · $0.05 · 11s | 0/1 · $0.08 · 23s | – | – | 0/1 · $0.17 · 32s |
+| pytest-5787 chained exceptions over xdist | 0/1 · $0.12 · 34s | 1/1 · $0.12 · 28s | – | – | 0/1 · $0.22 · 51s |
+| pytest-10356 marks across the MRO | 1/1 · $0.07 · 18s | – | – | – | – |
+
+\* One CLI run waited 13 minutes inside its turn on a background test it was
+polling. After its result line, the process then hung on that polling shell.
+That cell's wall time is taken at the result line, and `run.mjs` now ends a
+CLI process 10 s after its result.
+
+**Per harness**, on the 11 instances that cli, mz and teamforce all ran
+(pytest-10356 left out):
+
+| Harness | Cells | Resolved | Rate | Cost (USD) | $/resolved | Mean wall (s) | Sub-agents/cell |
+|---|---|---|---|---|---|---|---|
+| cli | 20 | 10 | 50% | 2.56 | 0.26 | 88 | 0 |
+| mz | 11 | 5 | 45% | 1.53 | 0.31 | 56 | 0 |
+| teamforce | 11 | 3 | 27% | 2.47 | 0.82 | 78 | 1.1 |
+| teamforce0 (went solo) | 9 | 4 | 44% | 1.44 | 0.36 | 38 | 0 |
+| team (Django 7 only) | 7 | 2 | 29% | 0.92 | 0.46 | 28 | 0 |
+
+59 cells, $8.98 list price.
+
+**What the numbers say.**
+- *These are hard enough to fail, not hard enough to take long.* Resolve
+  rates are 27–50%, against 100% in the first run. Yet Sonnet finishes a
+  "1–4 hour" issue in 15–120 s for $0.05–0.33. The misses are wrong or
+  partial fixes made quickly, not long struggles. Three instances defeated
+  every harness (django-15629, django-16263, sympy-16597), and sympy-18199 was
+  solved by no one, because its FAIL_TO_PASS test needs `solveset` changes
+  the issue never mentions.
+- *The team does not help.* Made to delegate, teamforce resolved 3 of 11 at
+  $0.82 per resolved issue, about three times the CLI's cost per resolved
+  issue. It never resolved an instance that the single-agent harnesses missed. It
+  lost three that single agents won (django-15128 and django-16560, which
+  teamforce0 and the CLI resolved, and pytest-5787, which mz resolved). The
+  sub-agent was usually a single Scout or Verifier wrapped around work the
+  lead still did itself, so the panel added cost and wall time but not a
+  second opinion that changed the patch.
+- *cli vs mz is within noise* at one or two runs per cell: 50% vs 45%, mz
+  quicker (56 s vs 88 s mean, partly the one slow CLI cell) and dearer per
+  resolved issue ($0.31 vs $0.26). One instance stands out: **django-11885**.
+  The CLI resolved it 2/2, while every MultiZone-based cell (mz, team,
+  teamforce0 ×3, teamforce: 0/6) shipped a patch that breaks two
+  `assertNumQueries` tests. The model saw them fail and reported them as
+  "query-count assertions that should now expect fewer queries", leaving them
+  failing, where the CLI kept working until they passed. That is a prompt
+  difference worth chasing.
+
+**Missing (stopped at 71% of the session window, on request):** a second run
+for mz, team and teamforce on every instance; the CLI's second run on
+sympy-18199, pytest-5787 and pytest-10356; mz and teamforce on pytest-10356;
+team (c) on the five non-Django instances. With one run per cell, a gap of
+one instance between harnesses is noise.
+
+**What to tune next.**
+1. *Existing tests that your change breaks are regressions.* Code Companion
+   and the Code Team prompts let the model call a newly failing existing test
+   "expected" and stop (django-11885, 0/6 against the CLI's 2/2). Say: unless
+   the issue asks for the behaviour change, make the existing suite pass.
+2. *The lead honouring "use your team".* Without naming the tool, it went
+   solo 9 of 9 times on these issues. Its sizing rule outweighs the user's
+   ask. One added sentence in step 2 wasn't enough by itself (1 cell).
+   Change the sizing rule itself, or the "Solo" shape, then re-run
+   teamforce0's wording.
+3. *What a convened team does here.* For issues this size the panel should
+   probably compete, with two Implementers on different diagnoses and a
+   Verifier running the repo's tests on both. A Scout plus the lead doing the
+   work only adds cost. Worth a run once 1 and 2 are in.
+4. Harder or more instances: more runs per cell before any conclusion, and
+   more instances that a single agent resolves about half the time
+   (django-11400, -15128 and -16560 are the useful ones here).
