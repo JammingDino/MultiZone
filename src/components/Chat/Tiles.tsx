@@ -546,6 +546,9 @@ function SectionView({ section }: { section: Section }) {
   const chatId = useApp((s) => s.activeChatId);
   const pendingPlan = useApp((s) => (chatId ? !!s.pendingPlanByChat[chatId] : false));
   useViewBadge(section === "plan" && pendingPlan ? true : null);
+  // Behind another tab these two only poll (every 4–5 s), and both re-read everything when shown.
+  const visible = useView().visible;
+  if (!visible && (section === "terminals" || section === "context")) return null;
   if (!chatId) {
     return (
       <p className="p-3 text-[11px] text-[var(--color-text-muted)]">
