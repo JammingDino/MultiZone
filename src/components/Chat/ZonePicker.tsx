@@ -5,6 +5,7 @@ import { getZoneIcon } from "@/lib/zoneIcons";
 import { CHROME_ACTIVE, CHROME_QUIET, HEADER_CHEVRON, HEADER_ICON } from "@/lib/chrome";
 import { Popover } from "@/components/common/Popover";
 import { useZoneModel } from "@/lib/useZoneModel";
+import { agentsChipLabel, zoneAgentsMode } from "@/lib/agentsMode";
 
 type RoutingState =
   | { status: "routing" }
@@ -37,6 +38,19 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
       ? (zones.find((z) => z.id === routingState.zoneId) ?? null)
       : null;
   const RoutedIcon = getZoneIcon(routedZone?.icon);
+
+  // Sub-agents only when asked (0.24): say so, and whether the latest message asked.
+  const agentsDefault = useApp((s) => s.appSettings.agentsDefault);
+  const asked = useApp((s) => {
+    const msgs = s.messagesByChat[chatId] ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user" && !msgs[i].zoneId) return Boolean(msgs[i].agentsAsked);
+    }
+    return false;
+  });
+  const answering = routedZone ?? (smartRouting ? null : current);
+  const agentsNote =
+    answering && !answering.isLeader ? agentsChipLabel(zoneAgentsMode(answering.toolConfig, agentsDefault), asked) : null;
 
   async function pick(zoneId: string | null) {
     setOpen(false);
@@ -111,6 +125,14 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
             </span>
           );
         })()}
+        {agentsNote && (
+          <span
+            className={`shrink-0 text-[10px] ${asked ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
+            title={asked ? "Your last message asked for sub-agents, so this turn may start them" : "This zone starts sub-agents only when a message asks (/agents)"}
+          >
+            {agentsNote}
+          </span>
+        )}
         <ChevronDown size={HEADER_CHEVRON} className="shrink-0" />
       </button>
 

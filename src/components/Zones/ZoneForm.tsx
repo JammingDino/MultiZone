@@ -20,7 +20,7 @@ import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/appro
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
 import { OptionCards } from "@/components/Settings/controls";
-import { setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
+import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
 
@@ -903,6 +903,11 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   ? "No sub-agents, teamwork or asking other zones unless a message asks (/agents, Options for this message, or \"use sub-agents\"). Shorter requests."
                   : "The zone starts sub-agents and asks other zones when it judges it useful."}
               </div>
+              {zoneAgentsMode(toolConfig, agentsDefault) === "on_request" && promptUsesAgents(systemPrompt) && (
+                <div className="mt-1 text-xs text-amber-500">
+                  This zone's prompt mentions sub-agents, but it only gets them on messages that ask.
+                </div>
+              )}
             </>
           )}
         </div>
