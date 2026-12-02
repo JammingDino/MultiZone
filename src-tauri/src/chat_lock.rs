@@ -4,7 +4,8 @@
 //! transcript, and every path that would read the chat back out — the API,
 //! search, export, the markdown mirror, another chat's tools, a scheduled run —
 //! refuses or leaves it out while it is locked. Encryption (0.21): while nobody
-//! has it open, its messages, title and files are ciphertext on disk, so a
+//! has it open, its messages, title and files (and since 2 Dec the plans,
+//! research runs and memories that quote it) are ciphertext on disk, so a
 //! database viewer or a copied file shows nothing — see [`seal`] for the keys,
 //! the format and when it happens.
 //!
@@ -1582,6 +1583,27 @@ mod tests {
                 .bind(id).bind(msg).bind(chat).bind(name).bind(path).bind(content)
                 .execute(&db).await.unwrap();
         }
+        // The rows elsewhere that quote it: a plan with its Markdown copy, a
+        // research run, a memory kept in the sub-agent and a project topic
+        // remembered in the branch; and a global memory that quotes nothing.
+        crate::plans::set_docs_root(std::env::temp_dir().join("mz-lock-plan-docs"));
+        let steps = serde_json::json!([{ "title": format!("check the {SECRET_WORD} flashing"), "status": "pending" }]).to_string();
+        sqlx::query("INSERT INTO plans (id, chat_id, title, goal, context, steps, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?3, ?3, ?4, 'approved', 0, 0)")
+            .bind(format!("plan-{root}")).bind(root).bind(format!("{SECRET_WORD} plan")).bind(steps)
+            .execute(&db).await.unwrap();
+        crate::plans::refresh_doc(&db, &format!("plan-{root}")).await.unwrap();
+        sqlx::query("INSERT INTO research_runs (id, chat_id, question, max_searches, max_fetches, notes, created_at, updated_at) VALUES ('rr', ?1, ?2, 1, 1, ?3, 0, 0)")
+            .bind(&branch).bind(format!("is {SECRET_WORD} rust-proof?")).bind(format!(r#"["{SECRET_WORD} lasts"]"#))
+            .execute(&db).await.unwrap();
+        for (id, scope, scope_id, origin, content, title) in [
+            ("mem-chat", "chat", Some(sub.as_str()), None, format!("{SECRET_WORD} is green"), None),
+            ("mem-topic", "project", Some("p1"), Some(branch.as_str()), format!("{SECRET_WORD} supplier"), Some(format!("{SECRET_WORD} roofing"))),
+            ("mem-free", "global", None, None, "the user likes tea".to_string(), None),
+        ] {
+            sqlx::query("INSERT INTO memories (id, scope, scope_id, origin_chat_id, content, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0)")
+                .bind(id).bind(scope).bind(scope_id).bind(origin).bind(content).bind(title)
+                .execute(&db).await.unwrap();
+        }
         (db, dir)
     }
 
@@ -1595,7 +1617,22 @@ mod tests {
             sqlx::query_as("SELECT id, file_name, content FROM attachments ORDER BY id").fetch_all(db).await.unwrap();
         let files = [dir.join("notes.txt"), dir.join("pdf").join("page_0001.jpg")]
             .map(|f| String::from_utf8_lossy(&std::fs::read(f).unwrap()).to_string());
-        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}")
+        type PlanRow = (String, String, Option<String>, Option<String>, String, Option<String>);
+        let plans: Vec<PlanRow> =
+            sqlx::query_as("SELECT id, title, goal, context, steps, doc_path FROM plans ORDER BY id").fetch_all(db).await.unwrap();
+        let runs: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT id, question, notes FROM research_runs ORDER BY id").fetch_all(db).await.unwrap();
+        let mems: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, content, title FROM memories ORDER BY id").fetch_all(db).await.unwrap();
+        // This fixture's plan documents, by the plan id at the end of the name.
+        let mut docs: Vec<(String, String)> = std::fs::read_dir(crate::plans::docs_root().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|f| plans.iter().any(|p| f.to_string_lossy().ends_with(&format!("--{}.md", p.0))))
+            .map(|f| (f.to_string_lossy().to_string(), std::fs::read_to_string(&f).unwrap()))
+            .collect();
+        docs.sort();
+        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}")
     }
 
     async fn fts_hits(db: &SqlitePool) -> i64 {
@@ -1630,6 +1667,10 @@ mod tests {
         seal_closed(&db, &HashSet::new()).await;
         sealed_everywhere(&db, &dir).await;
         let sealed = dump(&db, &dir).await;
+        let free: String = sqlx::query_scalar("SELECT content FROM memories WHERE id = 'mem-free'").fetch_one(&db).await.unwrap();
+        assert_eq!(free, "the user likes tea", "a memory that quotes no locked chat stays as it is");
+        let topic: Option<String> = sqlx::query_scalar("SELECT title FROM memories WHERE id = 'mem-topic'").fetch_one(&db).await.unwrap();
+        assert!(topic.as_deref().is_some_and(seal::is_sealed), "a topic stays a topic (title not NULL), encrypted");
 
         // A wrong password opens nothing and changes nothing.
         assert!(!unlock_as(&db, &Holder::Window, "enc-sub", "guess").await.unwrap());

@@ -10,9 +10,11 @@
 //! the lock. An encrypted message is not valid JSON, so the `messages_fts`
 //! triggers drop its row and search has nothing to find; decrypting writes the
 //! JSON back and the triggers index it again. The title column holds
-//! [`super::LOCKED_TITLE`] while the real one is in `sealed_title`. Not
-//! covered: other tables that quote a chat (plans, research runs, memories,
-//! the event log) — the access checks in `chat_lock` still keep those out.
+//! [`super::LOCKED_TITLE`] while the real one is in `sealed_title`. The rows
+//! elsewhere that quote a member chat are encrypted with it (2 Dec, [`QUOTES`]):
+//! its plans (their Markdown copy on disk is deleted and written again on
+//! unlock), research runs, and memories kept in or remembered from it. Not
+//! covered: the event log — the access checks in `chat_lock` keep it out.
 //!
 //! **Keys.** Each lock root has an X25519 key pair (`chats.lock_public`). Its
 //! secret is never stored as it is: it is wrapped under a key derived from the
@@ -58,7 +60,7 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use sqlx::SqlitePool;
+use sqlx::{Row, SqlitePool};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -291,6 +293,59 @@ async fn public_key(db: &SqlitePool, root: &str) -> AppResult<Option<Key>> {
     Ok(v.flatten().as_deref().and_then(decode_key))
 }
 
+/// Other tables that quote a member chat: (table, its rows under the lock,
+/// the columns that say anything). Each value carries its own marker, so a
+/// row is picked up while any of them is in the clear (or encrypted).
+const QUOTES: &[(&str, &str, &[&str])] = &[
+    ("plans", "chat_id IN t", &["title", "goal", "context", "steps", "doc_path"]),
+    ("research_runs", "chat_id IN t", &["question", "queries", "sources", "sub_questions", "notes"]),
+    ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title"]),
+];
+
+/// Pass the [`QUOTES`] values of `root`'s rows that `which` picks
+/// (`plain_sql` or `sealed_sql`) through `f`; a row is only updated if it
+/// still holds what was read.
+async fn pass_quotes(
+    tx: &mut sqlx::SqliteConnection,
+    root: &str,
+    which: fn(&str) -> String,
+    mut f: impl FnMut(&Option<String>) -> AppResult<Option<String>>,
+) -> AppResult<()> {
+    for (table, members, cols) in QUOTES {
+        let any = cols.iter().map(|c| which(c)).collect::<Vec<_>>().join(" OR ");
+        let rows = sqlx::query(&format!("{MEMBERS} SELECT id, {} FROM {table} WHERE {members} AND ({any})", cols.join(", ")))
+            .bind(root)
+            .fetch_all(&mut *tx)
+            .await?;
+        let n = cols.len();
+        let set = cols.iter().enumerate().map(|(i, c)| format!("{c} = ?{}", i + 2)).collect::<Vec<_>>().join(", ");
+        let same = cols.iter().enumerate().map(|(i, c)| format!("{c} IS ?{}", i + 2 + n)).collect::<Vec<_>>().join(" AND ");
+        let update = format!("UPDATE {table} SET {set} WHERE id = ?1 AND {same}");
+        for row in rows {
+            let old = (1..=n).map(|i| row.try_get::<Option<String>, _>(i)).collect::<Result<Vec<_>, _>>()?;
+            let mut q = sqlx::query(&update).bind(row.try_get::<String, _>(0)?);
+            for v in &old {
+                q = q.bind(f(v)?);
+            }
+            for v in old {
+                q = q.bind(v);
+            }
+            q.execute(&mut *tx).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The plan documents (`plans.doc_path`) of `root`'s plans whose path is in
+/// the clear (`plain`) or encrypted: (plan id, path).
+async fn plan_docs(db: &SqlitePool, root: &str, plain: bool) -> AppResult<Vec<(String, String)>> {
+    let which = if plain { plain_sql("doc_path") } else { sealed_sql("doc_path") };
+    Ok(sqlx::query_as(&format!("{MEMBERS} SELECT id, doc_path FROM plans WHERE chat_id IN t AND {which}"))
+        .bind(root)
+        .fetch_all(db)
+        .await?)
+}
+
 type MsgRow = (String, Option<String>, Option<String>, Option<String>);
 type AttRow = (String, Option<String>, Option<String>);
 type ChatRow = (String, String, Option<String>, Option<String>, Option<String>);
@@ -328,7 +383,21 @@ pub async fn seal_root(db: &SqlitePool, root: &str) -> AppResult<()> {
         }
     }
 
+    // A plan's Markdown copy is named and filled from the plan: it goes, and
+    // unsealing writes it again from the row. Only inside the plans folder.
+    for (_, doc) in plan_docs(db, root, true).await? {
+        if crate::plans::docs_root().is_some_and(|r| Path::new(&doc).starts_with(r)) {
+            match std::fs::remove_file(&doc) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!("chat lock: could not remove plan document {doc}: {e}")
+                }
+                _ => {}
+            }
+        }
+    }
+
     let mut tx = db.begin().await?;
+    pass_quotes(&mut tx, root, plain_sql, |v| s.seal_opt(v)).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
           WHERE chat_id IN t AND ({} OR {} OR {})",
@@ -430,7 +499,9 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
         }
     }
 
+    let docs = plan_docs(db, root, false).await?;
     let mut tx = db.begin().await?;
+    pass_quotes(&mut tx, root, sealed_sql, |v| Ok(o.open_opt(v, &mut failures))).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
           WHERE chat_id IN t AND ({} OR {} OR {})",
@@ -519,6 +590,10 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
         .await?;
     }
     tx.commit().await?;
+    let still: Vec<String> = plan_docs(db, root, false).await?.into_iter().map(|(id, _)| id).collect();
+    for (plan, _) in docs.iter().filter(|(id, _)| !still.contains(id)) {
+        crate::plans::refresh_doc(db, plan).await;
+    }
     if failures > 0 {
         tracing::warn!("chat lock: {failures} encrypted value(s) under {root} did not open with its key; left as they are");
     }
@@ -545,6 +620,16 @@ pub async fn has_sealed(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
     .await?;
     if n > 0 {
         return Ok(true);
+    }
+    for (table, members, cols) in QUOTES {
+        let any = cols.iter().map(|c| sealed_sql(c)).collect::<Vec<_>>().join(" OR ");
+        let found: bool = sqlx::query_scalar(&format!("{MEMBERS} SELECT EXISTS(SELECT 1 FROM {table} WHERE {members} AND ({any}))"))
+            .bind(chat_id)
+            .fetch_one(db)
+            .await?;
+        if found {
+            return Ok(true);
+        }
     }
     let paths: Vec<String> =
         sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))
