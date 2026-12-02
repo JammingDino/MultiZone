@@ -2763,18 +2763,23 @@ async fn run_participant_turn_inner(
                 // overflows again and lands in the arm below.
                 trimmed_for_overflow = true;
                 let keep = crate::tools::smart_compact::DEFAULT_KEEP_RECENT;
+                let cpt = crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN;
+                let saved = crate::tools::smart_compact::saved_tokens(&ctx.db, chat_id, cpt).await;
                 match crate::tools::smart_compact::compact(&ctx.db, chat_id, keep).await {
                     Ok(Some(n)) => {
-                        crate::events::record(
-                            &ctx.db,
-                            chat_id,
-                            Some(&turn_id),
-                            persp,
-                            "compacted",
-                            format!("The model's context window overflowed; trimmed old tool output across {n} messages and retried"),
-                            None,
-                        )
-                        .await;
+                        // Freed nothing: no event; the retry overflows again and condenses below.
+                        if crate::tools::smart_compact::saved_tokens(&ctx.db, chat_id, cpt).await > saved {
+                            crate::events::record(
+                                &ctx.db,
+                                chat_id,
+                                Some(&turn_id),
+                                persp,
+                                "compacted",
+                                format!("The model's context window overflowed; trimmed old tool output across {n} messages and retried"),
+                                None,
+                            )
+                            .await;
+                        }
                         sink.notify_chats_changed();
                         api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
                         context_epoch = compaction_epoch(&ctx.db, chat_id).await;

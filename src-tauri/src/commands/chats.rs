@@ -1920,7 +1920,8 @@ pub async fn compact_chat(
             )))
         }
     };
-    if let Some(count) = n {
+    // A compact that freed nothing says so in `note` and leaves no event.
+    if let (Some(count), None) = (n, &note) {
         crate::events::record(
             &state.db,
             &chat_id,
