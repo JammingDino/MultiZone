@@ -626,6 +626,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [ ] **Deep research you can find** — an obvious way to start it and a clear look while it runs; then the sub-agent version (0.23.3).
 - [ ] **A reviewer, off by default** — an optional per-project toggle: a background agent checks finished answers or file changes and speaks up only when it finds something.
 - [ ] **A cost and usage dashboard** — spend and tokens per provider and zone, and for Claude Code and Codex how often the 5-hour and weekly limits are used, with a prompt to set up scheduled runs for windows that go unused.
+- [x] **Pane gap and corner roundness in Settings → Appearance → Panes** — two sliders (gap 0–24 px, corners 0–20 px) and a reset; `paneGap`/`paneRadius` on the theme row, validated and described by `PATCH`/`GET /api/theme`, drawn as Trellis's gap and radius tokens. Defaults are Trellis's own 6 and 10 px, so nothing moves until changed; layout rather than palette, so a built-in theme stays itself. Floating windows, the docked sidebar and workspace, and glass follow; the phone layout has no Trellis panes and ignores both — *2026-12-02, `pw/w3-panegap.mjs` (measured gaps and radii at 6/10, 0/0, 16/16, a live change, the reset)*
 - [ ] *Deferred (decided 2 Dec):* a sandbox for agent shell and code runs.
 
 ## 1.0.0 — Hardening & Public Release

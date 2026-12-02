@@ -168,6 +168,10 @@ fn fields() -> Vec<Field> {
             doc: "What the OS does to the desktop behind a see-through window: none, blur (Acrylic on Windows, vibrancy on macOS) or mica (Windows 11 wallpaper tint; macOS window material)." },
         Field { name: "titleBar", kind: Enum(TITLE_BARS), default: json!("shown"),
             doc: "The window's title bar. shown: always there · autohide: collapsed to a strip along the top edge, slides in when the pointer reaches the top (or a title-bar control has keyboard focus) · hidden: no bar; the window buttons appear in a small cluster at the top-right when the pointer reaches the top edge, and the window is dragged from that edge or the cluster's grip." },
+        Field { name: "paneGap", kind: Number { min: 0.0, max: 24.0 }, default: json!(6),
+            doc: "The gap between panes (and around the edge of the window), in px. Layout, not palette: changing it keeps the built-in theme. The phone layout has no gaps and ignores it." },
+        Field { name: "paneRadius", kind: Number { min: 0.0, max: 20.0 }, default: json!(10),
+            doc: "How round the panes' corners are, in px (floating windows too); 0 is square. Layout, not palette: changing it keeps the built-in theme. The phone layout ignores it." },
         Field { name: "customCssEnabled", kind: Bool, default: json!(false),
             doc: "Whether customCss is applied. Kept separate so a sheet can be switched off without being deleted." },
         Field { name: "customCss", kind: Css, default: json!(""),
@@ -354,6 +358,7 @@ mod tests {
                 "backdrop",
                 "backdropFrom", "backdropTo", "backdropAngle", "backdropMotion",
                 "windowTransparent", "windowOpacity", "windowBlur", "titleBar",
+                "paneGap", "paneRadius",
                 "customCssEnabled", "customCss",
             ],
         );
@@ -368,6 +373,7 @@ mod tests {
         assert!(validate_patch(&patch(r#"{"colorsLight":{}}"#)).is_ok());
         assert!(validate_patch(&patch(r#"{"glassBlur":0,"glassStrength":1.5}"#)).is_ok());
         assert!(validate_patch(&patch(r#"{"titleBar":"autohide"}"#)).is_ok());
+        assert!(validate_patch(&patch(r#"{"paneGap":0,"paneRadius":20}"#)).is_ok());
         assert!(validate_patch(
             &patch(r#"{"customCss":".sidebar{width:220px}","customCssEnabled":true}"#)
         )
@@ -394,6 +400,9 @@ mod tests {
             (r#"{"customCss":42}"#, "must be a string"),
             (r#"{"glassBlur":3}"#, "outside 0–2"),
             (r#"{"titleBar":"auto"}"#, "one of: shown, autohide, hidden"),
+            (r#"{"paneGap":30}"#, "outside 0–24"),
+            (r#"{"paneRadius":-1}"#, "outside 0–20"),
+            (r#"{"paneRadius":"8px"}"#, "must be a number"),
         ];
         for (raw, expected) in cases {
             let err = validate_patch(&patch(raw)).expect_err(raw);

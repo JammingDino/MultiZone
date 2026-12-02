@@ -4,7 +4,8 @@ import { useApp } from "@/store/app";
 import type { BackgroundEffect, GlassStyle, ThemeColorKey, TitleBarMode } from "@/store/app";
 import { MAX_CUSTOM_CSS, THEME_COLOR_KEYS } from "@/store/app";
 import {
-  BACKDROPS, BASE_PALETTE, CUSTOM_GRADIENT, GLASS_STRENGTH_MAX, THEME_PRESETS, activePreset, backdropImage, paneAlpha,
+  BACKDROPS, BASE_PALETTE, CUSTOM_GRADIENT, GLASS_STRENGTH_MAX, PANE_GAP_DEFAULT, PANE_GAP_MAX, PANE_RADIUS_DEFAULT,
+  PANE_RADIUS_MAX, THEME_PRESETS, activePreset, backdropImage, paneAlpha,
   paneBlur, presetPalette, presetPrefs,
   type BackdropId, type ThemePreset, type WindowBlur,
 } from "@/lib/themes";
@@ -123,6 +124,8 @@ export function AppearanceTab() {
   const active = activePreset(theme);
   const glassStrength = theme.glassStrength ?? 0.5;
   const windowOpacity = theme.windowOpacity ?? 0.85;
+  const paneGap = theme.paneGap ?? PANE_GAP_DEFAULT;
+  const paneRadius = theme.paneRadius ?? PANE_RADIUS_DEFAULT;
   const nothingBehind = (theme.backdrop ?? "solid") === "solid" && theme.backgroundEffect === "none";
 
   return (
@@ -277,6 +280,36 @@ export function AppearanceTab() {
           <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">
             {TITLE_BAR_HINTS[theme.titleBar ?? "shown"]}
           </p>
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-baseline justify-between gap-3">
+            <h3 className="text-sm font-medium">Panes</h3>
+            {(paneGap !== PANE_GAP_DEFAULT || paneRadius !== PANE_RADIUS_DEFAULT) && (
+              <button
+                onClick={() => setTheme({ paneGap: PANE_GAP_DEFAULT, paneRadius: PANE_RADIUS_DEFAULT })}
+                className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 narrow:grid-cols-1 gap-4">
+            <SliderRow
+              label="Gap between panes"
+              value={paneGap}
+              min={0} max={PANE_GAP_MAX} step={1}
+              display={`${paneGap}px`}
+              onChange={(v) => setTheme({ paneGap: v })}
+            />
+            <SliderRow
+              label="Corner roundness"
+              value={paneRadius}
+              min={0} max={PANE_RADIUS_MAX} step={1}
+              display={`${paneRadius}px`}
+              onChange={(v) => setTheme({ paneRadius: v })}
+            />
+          </div>
         </div>
 
         <div>

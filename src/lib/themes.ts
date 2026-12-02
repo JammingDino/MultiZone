@@ -116,6 +116,20 @@ export function surfaceVars(t: ThemePrefs): Record<string, string> {
   };
 }
 
+/** Trellis's own defaults (its style.css), so an untouched theme looks exactly as before. */
+export const PANE_GAP_DEFAULT = 6;
+export const PANE_RADIUS_DEFAULT = 10;
+export const PANE_GAP_MAX = 24;
+export const PANE_RADIUS_MAX = 20;
+
+/** The pane gap and corner radius as the Trellis tokens that draw them. */
+export function paneTokens(t: Pick<ThemePrefs, "paneGap" | "paneRadius">): Record<string, string> {
+  return {
+    "--trellis-gap": `${clamp(t.paneGap ?? PANE_GAP_DEFAULT, 0, PANE_GAP_MAX)}px`,
+    "--trellis-radius": `${clamp(t.paneRadius ?? PANE_RADIUS_DEFAULT, 0, PANE_RADIUS_MAX)}px`,
+  };
+}
+
 // ─── Built-in themes ──────────────────────────────────────────────────────────
 
 /** The fields a built-in theme sets. Everything else (effects, fonts, the
