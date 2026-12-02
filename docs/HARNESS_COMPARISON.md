@@ -511,7 +511,7 @@ script, twice (before and after), as the CLI does.
 would remove most of the 1.1–2× premium); team research writing to the file
 the user named; and harder tasks, so quality can differ at all.
 
-## SWE-bench subset (2026-12-02, partial)
+## SWE-bench subset (2026-12-02)
 
 The first run's tasks were all passable by one Sonnet agent, so this round
 uses real repository issues: 12 instances from **SWE-bench Verified**, chosen
@@ -559,83 +559,105 @@ reverted it and didn't commit it.
 
 | Instance | cli | mz | team | teamforce0 | teamforce |
 |---|---|---|---|---|---|
-| django-11885 fast-delete combining | 2/2 · $0.11 · 31s | 0/1 · $0.17 · 30s | 0/1 · $0.18 · 26s | 0/3 · $0.17 · 26s | 0/1 · $0.31 · 67s |
-| django-13128 temporal subtraction | 2/2 · $0.06 · 15s | 1/1 · $0.10 · 34s | 1/1 · $0.11 · 24s | 1/1 · $0.13 · 35s | 1/1 · $0.21 · 62s |
-| django-11400 related filter ordering | 1/2 · $0.07 · 20s | 1/1 · $0.08 · 18s | 0/1 · $0.09 · 18s | 1/1 · $0.11 · 26s | 1/1 · $0.12 · 30s |
-| django-15128 change_aliases on combine | 1/2 · $0.10 · 34s | 1/1 · $0.12 · 37s | 0/1 · $0.14 · 39s | 1/1 · $0.22 · 75s | 0/1 · $0.33 · 130s |
-| django-15629 db_collation to FKs | 0/2 · $0.10 · 31s | 0/1 · $0.14 · 42s | 0/1 · $0.11 · 25s | 0/1 · $0.15 · 42s | 0/1 · $0.12 · 32s |
-| django-16263 prune count() annotations | 0/2 · $0.16 · 72s | 0/1 · $0.14 · 51s | 0/1 · $0.14 · 42s | 0/1 · $0.17 · 59s | 0/1 · $0.22 · 77s |
-| django-16560 constraint violation_error_code | 2/2 · $0.10 · 24s | 0/1 · $0.16 · 39s | 1/1 · $0.14 · 26s | 1/1 · $0.14 · 32s | 0/1 · $0.15 · 35s |
-| sympy-13878 precomputed CDFs | 2/2 · $0.18 · 76s | 1/1 · $0.24 · 117s | – | – | 1/1 · $0.31 · 108s |
-| sympy-16597 even ⇒ finite | 0/2 · $0.31 · 558s* | 0/1 · $0.17 · 197s | – | – | 0/1 · $0.30 · 239s |
-| sympy-18199 nthroot_mod root 0 | 0/1 · $0.05 · 11s | 0/1 · $0.08 · 23s | – | – | 0/1 · $0.17 · 32s |
-| pytest-5787 chained exceptions over xdist | 0/1 · $0.12 · 34s | 1/1 · $0.12 · 28s | – | – | 0/1 · $0.22 · 51s |
-| pytest-10356 marks across the MRO | 1/1 · $0.07 · 18s | – | – | – | – |
+| django-11885 fast-delete combining | 2/2 · $0.11 · 31s | 1/2 · $0.14 · 31s | 0/1 · $0.18 · 26s | 0/3 · $0.17 · 26s | 0/2 · $0.29 · 57s |
+| django-13128 temporal subtraction | 2/2 · $0.06 · 15s | 2/2 · $0.10 · 30s | 1/1 · $0.11 · 24s | 1/1 · $0.13 · 35s | 2/2 · $0.20 · 54s |
+| django-11400 related filter ordering | 1/2 · $0.07 · 20s | 1/2 · $0.08 · 19s | 0/1 · $0.09 · 18s | 1/1 · $0.11 · 26s | 1/2 · $0.14 · 38s |
+| django-15128 change_aliases on combine | 1/2 · $0.10 · 34s | 1/2 · $0.12 · 38s | 0/1 · $0.14 · 39s | 1/1 · $0.22 · 75s | 1/2 · $0.35 · 120s |
+| django-15629 db_collation to FKs | 0/2 · $0.10 · 31s | 0/2 · $0.12 · 33s | 0/1 · $0.11 · 25s | 0/1 · $0.15 · 42s | 0/2 · $0.19 · 51s |
+| django-16263 prune count() annotations | 0/2 · $0.16 · 72s | 0/2 · $0.12 · 40s | 0/1 · $0.14 · 42s | 0/1 · $0.17 · 59s | 0/2 · $0.25 · 80s |
+| django-16560 constraint violation_error_code | 2/2 · $0.10 · 24s | 0/2 · $0.19 · 42s | 1/1 · $0.14 · 26s | 1/1 · $0.14 · 32s | 0/2 · $0.18 · 36s |
+| sympy-13878 precomputed CDFs | 2/2 · $0.18 · 76s | 1/2 · $0.26 · 102s | – | – | 2/2 · $0.32 · 103s |
+| sympy-16597 even ⇒ finite | 0/2 · $0.31 · 558s* | 0/2 · $0.20 · 480s* | – | – | 0/2 · $0.23 · 593s |
+| sympy-18199 nthroot_mod root 0 | 0/2 · $0.05 · 12s | 0/2 · $0.07 · 20s | – | – | 0/2 · $0.17 · 29s |
+| pytest-5787 chained exceptions over xdist | 0/2 · $0.12 · 34s | 1/1 · $0.12 · 28s | – | – | 0/1 · $0.22 · 51s |
+| pytest-10356 marks across the MRO | 1/2 · $0.07 · 17s | 1/1 · $0.11 · 30s | – | – | 0/1 · $0.20 · 48s |
 
-\* One CLI run waited 13 minutes inside its turn on a background test it was
-polling. After its result line, the process then hung on that polling shell.
-That cell's wall time is taken at the result line, and `run.mjs` now ends a
-CLI process 10 s after its result.
+\* Two cells hung after the model had finished, and their wall time is taken
+at the model's last output. In one, the CLI waited 13 minutes inside its turn
+on a background test it was polling, then hung on that shell; `run.mjs` now
+ends a CLI process 10 s after its result line. In the other (mz, run 2), a
+`bash` call hit the 600 s limit and the MultiZone turn never ended: the
+CLI's result line was only half written and the turn stayed `running` until
+the process was killed 9 minutes later. That one is a MultiZone bug (below).
 
-**Per harness**, on the 11 instances that cli, mz and teamforce all ran
-(pytest-10356 left out):
+**Per harness** (every cell; a or b or d on all 12 instances):
 
-| Harness | Cells | Resolved | Rate | Cost (USD) | $/resolved | Mean wall (s) | Sub-agents/cell |
-|---|---|---|---|---|---|---|---|
-| cli | 20 | 10 | 50% | 2.56 | 0.26 | 88 | 0 |
-| mz | 11 | 5 | 45% | 1.53 | 0.31 | 56 | 0 |
-| teamforce | 11 | 3 | 27% | 2.47 | 0.82 | 78 | 1.1 |
-| teamforce0 (went solo) | 9 | 4 | 44% | 1.44 | 0.36 | 38 | 0 |
-| team (Django 7 only) | 7 | 2 | 29% | 0.92 | 0.46 | 28 | 0 |
+| Harness | Cells | Resolved | Rate | Instances solved at least once | Cost (USD) | $/resolved | Mean wall (s) | Tool calls | Sub-agents/cell |
+|---|---|---|---|---|---|---|---|---|---|
+| (a) cli | 24 | 11 | 46% | 7 of 12 | 2.86 | 0.26 | 77 | 7.5 | 0 |
+| (b) mz | 22 | 8 | 36% | 7 of 12 | 2.99 | 0.37 | 79 | 9.1 | 0 |
+| (d) teamforce | 22 | 6 | 27% | 4 of 12 | 5.07 | 0.84 | 110 | 10.5 | 1.0 |
+| teamforce0 (asked, went solo) | 9 | 4 | 44% | 3 of 7 | 1.44 | 0.36 | 38 | 5.4 | 0 |
+| (c) team (Django 7 only) | 7 | 2 | 29% | 2 of 7 | 0.92 | 0.46 | 28 | 4.9 | 0 |
 
-59 cells, $8.98 list price.
+84 cells, $13.27 list price. Every instance has at least one run on (a), (b)
+and (d); (a) has two runs on all 12, while (b) and (d) have two on 10 of 12.
 
 **What the numbers say.**
 - *These are hard enough to fail, not hard enough to take long.* Resolve
-  rates are 27–50%, against 100% in the first run. Yet Sonnet finishes a
-  "1–4 hour" issue in 15–120 s for $0.05–0.33. The misses are wrong or
-  partial fixes made quickly, not long struggles. Three instances defeated
-  every harness (django-15629, django-16263, sympy-16597), and sympy-18199 was
-  solved by no one, because its FAIL_TO_PASS test needs `solveset` changes
-  the issue never mentions.
-- *The team does not help.* Made to delegate, teamforce resolved 3 of 11 at
-  $0.82 per resolved issue, about three times the CLI's cost per resolved
-  issue. It never resolved an instance that the single-agent harnesses missed. It
-  lost three that single agents won (django-15128 and django-16560, which
-  teamforce0 and the CLI resolved, and pytest-5787, which mz resolved). The
-  sub-agent was usually a single Scout or Verifier wrapped around work the
-  lead still did itself, so the panel added cost and wall time but not a
-  second opinion that changed the patch.
-- *cli vs mz is within noise* at one or two runs per cell: 50% vs 45%, mz
-  quicker (56 s vs 88 s mean, partly the one slow CLI cell) and dearer per
-  resolved issue ($0.31 vs $0.26). One instance stands out: **django-11885**.
-  The CLI resolved it 2/2, while every MultiZone-based cell (mz, team,
-  teamforce0 ×3, teamforce: 0/6) shipped a patch that breaks two
-  `assertNumQueries` tests. The model saw them fail and reported them as
-  "query-count assertions that should now expect fewer queries", leaving them
-  failing, where the CLI kept working until they passed. That is a prompt
-  difference worth chasing.
+  rates are 27–46%, against 100% in the first run. Yet Sonnet finishes a
+  "1–4 hour" issue in 15–120 s for $0.05–0.35. The misses are wrong or
+  partial fixes made quickly, not long struggles. Four instances defeated
+  every harness: django-15629, django-16263, sympy-16597, and sympy-18199,
+  whose FAIL_TO_PASS test needs `solveset` changes the issue never mentions.
+- *The team does not help; made to delegate, it does worse.* teamforce
+  resolved 27% at $0.84 per resolved issue, 3.2× the CLI's cost per resolved
+  issue and 1.4× its wall time. It never resolved an instance that a
+  single-agent harness missed. It lost instances that single agents won:
+  django-16560 (CLI 2/2, and even the solo lead 1/1, against teamforce 0/2),
+  pytest-5787 and pytest-10356 (mz 1/1, teamforce 0/1). Asked plainly to use
+  the team (teamforce0), the lead ignored the ask, went solo, and scored like
+  a single agent (44%). The sub-agent was usually one Scout or Verifier
+  wrapped around work the lead still did itself, so the panel added cost and
+  wall time but not a second opinion that changed the patch.
+- *cli vs mz:* 46% vs 36% at about the same cost per cell. Both solved 7 of
+  the 12 instances at least once, so the gap is mostly run-to-run variance at
+  two runs a cell. Two instances lean the CLI's way:
+  - **django-11885.** The CLI resolved it 2/2, and the MultiZone-based cells
+    1 of 8. The others shipped a patch that breaks two `assertNumQueries`
+    tests, saw them fail, and reported them as "query-count assertions that
+    should now expect fewer queries", leaving them failing. The CLI kept
+    working until they passed.
+  - **django-16560.** The CLI resolved it 2/2, mz 0/2.
 
-**Missing (stopped at 71% of the session window, on request):** a second run
-for mz, team and teamforce on every instance; the CLI's second run on
-sympy-18199, pytest-5787 and pytest-10356; mz and teamforce on pytest-10356;
-team (c) on the five non-Django instances. With one run per cell, a gap of
-one instance between harnesses is noise.
+  mz won pytest-5787, which the CLI failed twice.
+
+**Our harness: one bug found, not fixed in this run.** After a `bash` call
+timed out at 600 s, MultiZone stopped reading the Claude Code process's
+output part-way through its final result line. The turn then stayed
+`running` (and `/cancel` did not end it) until the CLI process was killed.
+It happened once in 22 mz cells. It needs a repro against the
+stream reader (likely the read loop blocking on the timed-out tool's
+cleanup), so it wasn't patched here.
+
+**Benchmark fixes (outside the repo):** Node's `fetch` gives up on
+response headers after 300 s while the turn carries on, so one cell was
+graded mid-turn. That cell was dropped and re-run, and `run.mjs` now polls
+`/turn-state` after a fetch failure. A CLI cell's wall time now stops at
+its result line.
+
+**Not run:** (c) team on the five sympy/pytest instances; second runs of mz
+and teamforce on pytest-5787 and pytest-10356; third runs anywhere. Stopped
+at 89% of the session window. With two runs per cell, one instance either
+way between cli and mz is noise. The team's deficit holds on every instance
+where they differ.
 
 **What to tune next.**
 1. *Existing tests that your change breaks are regressions.* Code Companion
-   and the Code Team prompts let the model call a newly failing existing test
-   "expected" and stop (django-11885, 0/6 against the CLI's 2/2). Say: unless
-   the issue asks for the behaviour change, make the existing suite pass.
-2. *The lead honouring "use your team".* Without naming the tool, it went
-   solo 9 of 9 times on these issues. Its sizing rule outweighs the user's
-   ask. One added sentence in step 2 wasn't enough by itself (1 cell).
-   Change the sizing rule itself, or the "Solo" shape, then re-run
-   teamforce0's wording.
-3. *What a convened team does here.* For issues this size the panel should
-   probably compete, with two Implementers on different diagnoses and a
-   Verifier running the repo's tests on both. A Scout plus the lead doing the
-   work only adds cost. Worth a run once 1 and 2 are in.
-4. Harder or more instances: more runs per cell before any conclusion, and
-   more instances that a single agent resolves about half the time
-   (django-11400, -15128 and -16560 are the useful ones here).
+   and the Code Team prompts let the model call a newly failing existing
+   test "expected" and stop (django-11885: MultiZone 1/8, CLI 2/2). Say:
+   unless the issue asks for the behaviour change, make the existing suite
+   pass.
+2. *The 600 s tool timeout hang* above: reproduce it with a long `sleep` on
+   the Claude Code provider and fix the reader.
+3. *The lead honouring "use your team".* Without the tool named, it went
+   solo 9 of 9 times here, because its sizing rule outweighs the user's ask.
+   One added sentence in step 2 wasn't enough by itself (1 cell, reverted).
+   Change the sizing rule or the "Solo" shape.
+4. *What a convened team does.* For issues this size, a Scout plus the lead
+   doing the work only adds cost. If the panel is to beat one model, it
+   should compete, with two Implementers on different diagnoses and a
+   Verifier running the repo's tests on both, then pick. Run that on the
+   instances a single agent resolves about half the time (django-11400,
+   -15128, -16560, -11885, sympy-13878, pytest-5787, -10356), with 3+ runs a
+   cell.
