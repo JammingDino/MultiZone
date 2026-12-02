@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Telescope, Square } from "lucide-react";
+import { ChevronDown, ChevronRight, Square, Telescope, X } from "lucide-react";
 import type { ResearchRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
@@ -10,71 +10,216 @@ import { useApp } from "@/store/app";
 export const budgetLine = (r: ResearchRun) =>
   `searches ${r.searches}/${r.maxSearches} · pages ${r.fetches}/${r.maxFetches}`;
 
-/**
- * A research run's budget as it is spent (0.22.x), above the composer while
- * the run is armed or running. The answer carries the sources, so a finished
- * run shows nothing here.
- */
-export function ResearchStrip({ chatId }: { chatId: string }) {
-  const [run, setRun] = useState<ResearchRun | null>(null);
-  const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
-  // Read at load rather than heard from a turn: only then can it be left over from a quit.
-  const [loaded, setLoaded] = useState(false);
+const live = (r: ResearchRun) => r.status === "queued" || r.status === "running";
 
+/**
+ * A chat's research runs, newest first, kept current from the `research`
+ * stream event (a stop announces itself there too). `heard` holds the ids that
+ * moved while this was mounted: a run that finished then is news, one loaded
+ * finished is history.
+ */
+export function useResearchRuns(chatId: string) {
+  const [runs, setRuns] = useState<ResearchRun[]>([]);
+  const [heard, setHeard] = useState<Set<string>>(new Set());
   useEffect(() => {
-    let live = true;
-    setRun(null);
-    api.listResearch(chatId).then((runs) => {
-      if (!live) return;
-      setRun(runs[0] ?? null);
-      setLoaded(true);
-    }, () => {});
+    let on = true;
+    setRuns([]);
+    setHeard(new Set());
+    api.listResearch(chatId).then((rs) => on && setRuns(rs), () => {});
     const off = api.onStream((env) => {
       if (env.chatId !== chatId || env.event.type !== "research") return;
-      setRun(env.event.run);
-      setLoaded(false);
+      const run = env.event.run;
+      setRuns((cur) => (cur.some((r) => r.id === run.id) ? cur.map((r) => (r.id === run.id ? run : r)) : [run, ...cur]));
+      setHeard((h) => new Set(h).add(run.id));
     });
     return () => {
-      live = false;
+      on = false;
       void off.then((u) => u());
     };
   }, [chatId]);
+  return { runs, heard };
+}
 
-  if (!run || (run.status !== "queued" && run.status !== "running")) return null;
-  // Running with no turn going: the app quit mid-run. Close closes it (the backend's "interrupted").
-  const orphan = loaded && run.status === "running" && !streaming;
-  const spent = run.stopReason === "budget" && !orphan;
-  const status =
-    run.status === "queued" ? "Starts with your message" : orphan ? "Interrupted" : spent ? "Writing the answer" : "Researching";
+function statusOf(run: ResearchRun, orphan: boolean): string {
+  if (run.status === "queued") return "Starts with your message";
+  if (run.status === "done") return "Done";
+  if (orphan || run.stopReason === "interrupted") return "Interrupted";
+  if (run.status === "stopped") return "Stopped";
+  return run.stopReason === "budget" ? "Writing the answer" : "Researching";
+}
+
+/** A thin bar of `used` out of `max`. */
+function Bar({ label, used, max }: { label: string; used: number; max: number }) {
   return (
-    <div
-      data-testid="research-strip"
-      className="mx-auto mb-2 flex max-w-3xl items-center gap-2 rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] px-2.5 py-1.5 text-xs"
-    >
-      <Telescope size={13} className="shrink-0 text-[var(--color-accent)]" />
-      <span className="min-w-0 max-w-[16rem] truncate font-medium" title={run.question}>
-        {run.question}
-      </span>
-      <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
-        {status}
-      </span>
-      <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]" data-testid="research-budget">
-        {budgetLine(run)}
-      </span>
-      {run.notes.length > 0 && (
-        <span className="hidden shrink-0 text-[var(--color-text-muted)] sm:inline">
-          · {run.notes.length} {run.notes.length === 1 ? "note" : "notes"}
-        </span>
+    <div className="flex items-center gap-2">
+      <span className="w-14 shrink-0 text-[var(--color-text-muted)]">{label}</span>
+      <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--color-panel-hover)]">
+        <div className="h-full rounded-full bg-[var(--color-accent)] transition-[width]" style={{ width: `${max ? Math.min(100, (used / max) * 100) : 0}%` }} />
+      </div>
+      <span className="w-10 shrink-0 text-right tabular-nums text-[var(--color-text-muted)]">{used}/{max}</span>
+    </div>
+  );
+}
+
+/** What a run has so far: its bars, sub-questions, pages read and the way to its answer. */
+function RunDetail({ run }: { run: ResearchRun }) {
+  const jumpToMessage = useApp((s) => s.jumpToMessage);
+  return (
+    <div className="mt-1.5 space-y-1.5 text-[11px]">
+      <Bar label="Searches" used={run.searches} max={run.maxSearches} />
+      <Bar label="Pages" used={run.fetches} max={run.maxFetches} />
+      {run.subQuestions.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4 text-[var(--color-text-muted)]">
+          {run.subQuestions.map((q, i) => <li key={i}>{q}</li>)}
+        </ul>
       )}
-      {!spent && (
+      {run.sources.length > 0 && (
+        <ol className="space-y-0.5">
+          {run.sources.map((s) => (
+            <li key={s.n} className="truncate">
+              <span className="tabular-nums text-[var(--color-text-muted)]">[{s.n}] </span>
+              <a href={s.url} target="_blank" rel="noreferrer" title={s.url} className="text-[var(--color-accent)] hover:underline">
+                {s.title || s.url}
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
+      {run.notes.length > 0 && (
+        <div className="text-[var(--color-text-muted)]">{run.notes.length} {run.notes.length === 1 ? "note" : "notes"}</div>
+      )}
+      {run.answerMessageId && (
         <button
-          onClick={() => void api.stopResearch(run.id).then(setRun, reportError("Couldn't stop the research"))}
-          className={`ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
-          title={run.status === "queued" ? "Don't research the next message" : orphan ? "Close this run" : "Stop searching and answer from what it has"}
+          onClick={() => void jumpToMessage(run.chatId, run.answerMessageId!)}
+          className={`rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
+          title="Scroll to the answer this run wrote"
         >
-          <Square size={10} /> {run.status === "queued" ? "Cancel" : orphan ? "Close" : "Answer now"}
+          Open the answer
         </button>
       )}
     </div>
+  );
+}
+
+function StopButton({ run, orphan }: { run: ResearchRun; orphan: boolean }) {
+  if (!live(run) || (run.stopReason === "budget" && !orphan)) return null;
+  return (
+    <button
+      onClick={() => void api.stopResearch(run.id).catch(reportError("Couldn't stop the research"))}
+      className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
+      title={run.status === "queued" ? "Don't research the next message" : orphan ? "Close this run" : "Stop searching and answer from what it has"}
+    >
+      <Square size={10} /> {run.status === "queued" ? "Cancel" : orphan ? "Close" : "Answer now"}
+    </button>
+  );
+}
+
+// Cards hidden this session. shortcut: not stored, so a reload shows a live run's card again; keep it per run if that grates.
+const hidden = new Set<string>();
+
+/**
+ * The chat's research run above the composer (0.22.x; a card since 0.23.x):
+ * the question, where it is, and its budget as it is spent, with the details
+ * a click away. A run that finishes while the chat is open stays until hidden;
+ * every run, hidden or not, is listed in the workspace's Research section.
+ */
+export function ResearchStrip({ chatId }: { chatId: string }) {
+  const { runs, heard } = useResearchRuns(chatId);
+  const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const focusWorkspace = useApp((s) => s.focusWorkspace);
+  const [open, setOpen] = useState(true);
+  const [, rerender] = useState(0);
+  const run = runs[0];
+  if (!run || hidden.has(run.id) || (!live(run) && !heard.has(run.id))) return null;
+  // Running with no turn going, as loaded: the app quit mid-run. Close closes it (the backend's "interrupted").
+  const orphan = !heard.has(run.id) && run.status === "running" && !streaming;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <div
+      data-testid="research-strip"
+      className="mx-auto mb-2 max-w-3xl rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] px-2.5 py-1.5 text-xs"
+    >
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-label={open ? "Hide the research details" : "Show the research details"}
+          className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}
+        >
+          <Chevron size={12} />
+        </button>
+        <Telescope size={13} className="shrink-0 text-[var(--color-accent)]" />
+        <span className="min-w-0 truncate font-medium" title={run.question}>
+          {run.question}
+        </span>
+        <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+          {statusOf(run, orphan)}
+        </span>
+        <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline" data-testid="research-budget">
+          {budgetLine(run)}
+        </span>
+        <span className="ml-auto" />
+        <StopButton run={run} orphan={orphan} />
+        <button
+          onClick={() => focusWorkspace("research")}
+          className={`hidden shrink-0 rounded px-1.5 py-0.5 sm:block ${CHROME_QUIET}`}
+          title="Every research run in this chat, in the workspace's Research section"
+        >
+          All research
+        </button>
+        <button
+          onClick={() => { hidden.add(run.id); rerender((n) => n + 1); }}
+          aria-label="Hide the research card"
+          title="Hide this card. The run carries on, and stays in the Research section"
+          className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}
+        >
+          <X size={12} />
+        </button>
+      </div>
+      {open && <RunDetail run={run} />}
+    </div>
+  );
+}
+
+/** The workspace's Research section (0.23.x): every run in the chat, newest first. */
+export function ResearchSection({ chatId }: { chatId: string }) {
+  const { runs } = useResearchRuns(chatId);
+  const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const [open, setOpen] = useState<string | null>(null);
+  if (runs.length === 0) {
+    return (
+      <p className="text-[11px] text-[var(--color-text-muted)]">
+        No research in this chat yet. Press the telescope in the composer, or type /research and a question: the agent
+        searches and reads pages on a budget, then answers with its sources.
+      </p>
+    );
+  }
+  return (
+    <ul className="space-y-1.5" data-testid="research-section">
+      {runs.map((r) => {
+        // The newest is open until another is picked; "" closes every one.
+        const isOpen = open === r.id || (open === null && r === runs[0]);
+        const orphan = r.status === "running" && !streaming;
+        const Chevron = isOpen ? ChevronDown : ChevronRight;
+        return (
+          <li key={r.id} className="rounded-md border border-[var(--color-border)] px-2 py-1.5">
+            <button onClick={() => setOpen(isOpen ? "" : r.id)} aria-expanded={isOpen} className="flex w-full items-start gap-1.5 text-left">
+              <Chevron size={12} className="mt-0.5 shrink-0 text-[var(--color-text-muted)]" />
+              <span className="line-clamp-3 min-w-0 flex-1 font-medium" title={r.question}>{r.question}</span>
+              <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+                {statusOf(r, orphan)}
+              </span>
+            </button>
+            <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-[10px] text-[var(--color-text-muted)]">
+              <span className="tabular-nums">{budgetLine(r)}</span>
+              <span>· {r.sources.length} {r.sources.length === 1 ? "source" : "sources"}</span>
+              <span className="ml-auto" />
+              <StopButton run={r} orphan={orphan} />
+            </div>
+            {isOpen && <div className="pl-[18px]"><RunDetail run={r} /></div>}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
