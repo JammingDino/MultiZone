@@ -86,7 +86,7 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
 }
 
 const SECTION_NAMES: Record<Section, string> = {
-  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study",
+  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research",
 };
 
 /**
@@ -347,8 +347,8 @@ function fileMenu(view: { id: string }): MenuEntry[] {
 function sectionMenu(): MenuEntry[] {
   const s = useApp.getState();
   const open = new Set(allGroups(s.tabLayout).flatMap((g) => g.tabs));
-  // Study only belongs to study projects; it is listed once it is open.
-  const shown = open.has(sectionTab("study")) ? [...DEFAULT_SECTIONS, "study" as const] : DEFAULT_SECTIONS;
+  // Study only belongs to study projects; it is listed once it is open. Research is opt-in, always listed.
+  const shown = [...DEFAULT_SECTIONS, ...(open.has(sectionTab("study")) ? ["study" as const] : []), "research" as const];
   return [
     ...shown.map((section): MenuEntry => {
       const tab = sectionTab(section);

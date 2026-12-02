@@ -69,7 +69,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises"),
     r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolConfig` (a JSON string) takes `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),

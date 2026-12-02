@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
-import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Minimize2, Zap, Brain, ScanText, AudioLines, Clock, CornerDownRight, ClipboardList } from "lucide-react";
+import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Minimize2, Zap, Brain, ScanText, AudioLines, Clock, CornerDownRight, ClipboardList, Telescope } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
+import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
@@ -133,6 +134,9 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const audioOverrides = useApp((s) => s.appSettings.audioOverrides);
   const videoOverrides = useApp((s) => s.appSettings.videoOverrides);
   const planMode = !!chats.find((c) => c.id === chatId)?.planMode;
+  // The Telescope button, the options switch and ⌘K arm the next message as research (0.23.x).
+  const researchArmed = useApp((s) => s.researchArmed);
+  const setResearchArmed = useApp((s) => s.setResearchArmed);
   const planWaiting = useApp((s) => !!s.pendingPlanByChat[chatId]);
   const approveByReply = useApp((s) => s.appSettings.planApproveByMessage);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
@@ -397,7 +401,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     }
     // `/research <question>` (0.22.x) arms a research run for this message:
     // one agent, a budget of searches and page reads, a cited answer.
-    const researched = commandsIn(typed, RESEARCH_SET).length > 0;
+    const researched = researchArmed || commandsIn(typed, RESEARCH_SET).length > 0;
     let sourceText = planned ? withoutCommand(typed, "plan") : typed;
     if (researched) {
       sourceText = withoutCommand(sourceText, "research");
@@ -411,6 +415,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         reportError("Couldn't start the research")(e);
         return;
       }
+      setResearchArmed(false);
     }
     const hasText = sourceText.trim().length > 0;
     if (!hasText && pending.length === 0) {
@@ -494,12 +499,17 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       }
     }
     if (!body) return;
+    // Research starts a turn of its own: it waits for this one, and the
+    // backend arms it when it is sent (`research::arm`).
+    const research = researchArmed || commandsIn(body, RESEARCH_SET).length > 0;
+    if (research && commandsIn(body, RESEARCH_SET).length === 0) body = `/research ${body}`;
     setSending(true);
     setText("");
+    if (research) setResearchArmed(false);
     try {
       // A `/skill` in a queued message loads like one sent directly.
       const skills = await skillParts(commandsIn(body, tokens.skillNames), chatId);
-      const accepted = await queuePendingMessage(chatId, body, queueMode, skills.map((p) => p.text));
+      const accepted = await queuePendingMessage(chatId, body, research ? "next" : queueMode, skills.map((p) => p.text));
       // The turn finished between the keystroke and the call — there is nothing
       // left to queue behind, so send it as an ordinary message.
       if (!accepted) {
@@ -650,6 +660,22 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             </span>
           </div>
         )}
+        {researchArmed && (
+          <div className="mb-2 flex items-center gap-2">
+            <button
+              onClick={() => setResearchArmed(false)}
+              title="Send the next message as a plain one"
+              className="flex items-center gap-1.5 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20"
+            >
+              <Telescope size={11} />
+              Deep research
+              <X size={11} />
+            </button>
+            <span className="text-[11px] text-[var(--color-text-muted)]">
+              The next message is researched on a search budget and answered with sources.
+            </span>
+          </div>
+        )}
         <DictationMeter dictation={dictation} />
         {dictation.voiceError && (
           <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs text-red-600 dark:text-red-400">
@@ -737,6 +763,14 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             <Paperclip size={16} />
           </button>
           <AddFolderButton onPick={(paths) => void grantAll(chatId, paths, "picker")} />
+          <button
+            onClick={() => { setResearchArmed(!researchArmed); taRef.current?.focus(); }}
+            aria-pressed={researchArmed}
+            className={`rounded p-1.5 ${researchArmed ? CHROME_ACTIVE : CHROME_QUIET}`}
+            title={researchArmed ? "Don't research the next message" : "Deep research: search the web on a budget and answer with sources (/research)"}
+          >
+            <Telescope size={16} />
+          </button>
           <input
             ref={fileRef}
             type="file"
@@ -812,6 +846,11 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     className={OV_FIELD_CLS}
                     placeholder="Zone's default model"
                   />
+
+                  <label className="mt-3 flex items-center justify-between gap-2 text-xs">
+                    <span title="Search the web on a budget and answer with sources, as /research does">Deep research</span>
+                    <Toggle checked={researchArmed} onChange={setResearchArmed} />
+                  </label>
                 </div>
             </Popover>
           </div>

@@ -119,6 +119,10 @@ export function finishedNotice(
     case "runaway":
       endings.set(chatId, { title: "Stopped", body: event.label });
       return null;
+    case "research":
+      // A research run's answer is announced as that (0.23.x), with its question.
+      if (event.run.status === "done") endings.set(chatId, { title: "Research finished", body: event.run.question });
+      return null;
     case "spend_limit":
       endings.set(chatId, { title: "Spend limit reached", body: `${event.spent.toLocaleString()} of ${event.cap.toLocaleString()} tokens` });
       return null;

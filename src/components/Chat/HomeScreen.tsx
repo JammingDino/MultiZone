@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
+import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, Telescope } from "lucide-react";
 import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
 import * as api from "@/lib/tauri";
@@ -39,6 +39,9 @@ import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
 import { PromptHighlight, insertAtCaret, skillParts, usePromptTokens } from "./PromptHighlight";
 import { commandsIn } from "@/lib/promptTokens";
+
+/** The app's own command the new-chat screen knows; the backend acts on it (`research::arm`). */
+const RESEARCH = new Set(["research"]);
 
 /**
  * What the landing view says hello with, by hour.
@@ -304,7 +307,9 @@ export function HomeScreen() {
     });
   }
   // Commands and folders as words, the same as in a chat's composer (0.20.1).
-  const tokens = usePromptTokens(text, setText, taRef, pendingPaths.map((p) => p.ctx.path), [], selectedProjectId);
+  const tokens = usePromptTokens(text, setText, taRef, pendingPaths.map((p) => p.ctx.path), ["research"], selectedProjectId);
+  const researchArmed = useApp((s) => s.researchArmed);
+  const setResearchArmed = useApp((s) => s.setResearchArmed);
 
   // Persist draft text across navigations — and the files staged with it, which
   // are as much of the draft as the words are.
@@ -469,8 +474,10 @@ export function HomeScreen() {
     // component is still mounted and all state is current. (The dictation stop
     // above is the one exception, and it deliberately leaves the composer
     // alone — its transcript arrives as `dictated` instead.)
-    const currentText = dictated ?? text;
-    const skillNames = tokens.names;
+    // Armed research goes as `/research`, which the backend arms on send (`research::arm`).
+    const typed = dictated ?? text;
+    const currentText = researchArmed && typed.trim() && commandsIn(typed, RESEARCH).length === 0 ? `/research ${typed.trim()}` : typed;
+    const skillNames = tokens.skillNames;
     const currentPending = pending;
     const currentMode = mode;
 
@@ -604,6 +611,7 @@ export function HomeScreen() {
       setText("");
       setHomeScreenDraft("");
       setHomeScreenAttachments([]);
+      setResearchArmed(false);
       tray.clear();
       setPendingPaths([]);
       pasteOffers.clear();
@@ -734,7 +742,13 @@ export function HomeScreen() {
           <SkillQueue names={commandsIn(text, tokens.skillNames)} loading={sending} />
           <div className="relative">
           {tokens.slash !== null && (
-            <SlashMenu query={tokens.slash} onPick={tokens.pick} onClose={tokens.dismiss} home={selectedProjectId} />
+            <SlashMenu
+              query={tokens.slash}
+              onPick={tokens.pick}
+              onClose={tokens.dismiss}
+              home={selectedProjectId}
+              builtins={[{ name: "research", description: "Research the question on a search budget, with sources" }]}
+            />
           )}
           {tokens.highlighted && (
             <PromptHighlight
@@ -1202,6 +1216,24 @@ export function HomeScreen() {
           </div>
         </div>
 
+        {/* The one example the new-chat screen offers (0.23.x): deep research is
+            otherwise a command nobody finds. On, it arms the first message. */}
+        <div className="mt-2 flex justify-center">
+          <button
+            onClick={() => { setResearchArmed(!researchArmed); taRef.current?.focus(); }}
+            aria-pressed={researchArmed}
+            title={researchArmed ? "Send the first message as a plain one" : "Deep research: search the web on a budget and answer with sources (/research)"}
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
+              researchArmed
+                ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
+                : `border-[var(--color-border)] ${CHROME_QUIET}`
+            }`}
+          >
+            <Telescope size={11} />
+            {researchArmed ? "Deep research is on" : "Research a question, with sources"}
+            {researchArmed && <X size={11} />}
+          </button>
+        </div>
         {quickSelectedButUnavailable && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             {mode.type === "smart" ? "Smart chat" : "Quick chat"} needs a default model.

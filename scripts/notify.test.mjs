@@ -43,3 +43,10 @@ test("the next turn starts clean", () => {
   finishedNotice("e", { type: "user_message_saved" }, []);
   assert.equal(finishedNotice("e", { type: "done" }, [answer("ok")]).title, "Finished");
 });
+
+test("a research run's end names its question", () => {
+  finishedNotice("f", { type: "user_message_saved" }, []);
+  finishedNotice("f", { type: "research", run: { status: "running", question: "Why is the sky blue?" } }, []);
+  finishedNotice("f", { type: "research", run: { status: "done", question: "Why is the sky blue?" } }, []);
+  assert.deepEqual(finishedNotice("f", { type: "done" }, [answer("Rayleigh")]), { title: "Research finished", body: "Why is the sky blue?" });
+});

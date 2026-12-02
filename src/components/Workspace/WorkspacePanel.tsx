@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, TerminalSquare } from "lucide-react";
+import { ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
@@ -14,6 +14,7 @@ import { openBeside, planTab } from "@/lib/tabLayout";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { ReviewQueue } from "@/components/Chat/ReviewQueue";
+import { ResearchSection, useResearchRuns } from "@/components/Chat/ResearchStrip";
 import { TerminalPanel } from "@/components/Chat/TerminalPanel";
 import { ContextPanel } from "./ContextPanel";
 import { FilesPanel } from "./FilesPanel";
@@ -121,6 +122,8 @@ export const TABS: { id: WorkspaceSection; label: string; title: string; icon: R
   { id: "terminals", label: "Term", title: "Terminals", icon: <TerminalSquare size={13} /> },
   { id: "files", label: "Files", title: "The chat's working directory", icon: <FolderTree size={13} /> },
   { id: "context", label: "Ctx", title: "What is in the context window", icon: <Gauge size={13} /> },
+  // Only shown once the chat has researched something; see `PanelBody`.
+  { id: "research", label: "Web", title: "Deep research runs: questions, progress, sources", icon: <Telescope size={13} /> },
 ];
 
 /** The chat's study project, when it is in one — the Study section's subject. */
@@ -147,7 +150,8 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
   // "study" in any other chat falls back to Files rather than a blank panel.
   const studyProjectId = useStudyProject(chatId);
   const studyDue = useStudyDue(studyProjectId);
-  const tabs = studyProjectId ? TABS : TABS.filter((t) => t.id !== "study");
+  const researched = useResearchRuns(chatId).runs.length > 0;
+  const tabs = TABS.filter((t) => (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research"));
   const tab: WorkspaceSection = savedTab === "study" && !studyProjectId ? "files" : savedTab;
   const focus = useApp((s) => s.workspaceFocus);
   useEffect(() => {
@@ -219,6 +223,7 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         ))}
       {section === "terminals" && <TerminalPanel chatId={chatId} embedded />}
       {section === "context" && <ContextPanel chatId={chatId} />}
+      {section === "research" && <ResearchSection chatId={chatId} />}
     </div>
   );
 }

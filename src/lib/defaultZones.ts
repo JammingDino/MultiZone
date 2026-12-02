@@ -43,6 +43,8 @@ export interface DefaultZoneDef {
   /** Name of the multi-zone team this zone is part of, if any. Team zones are
    * grouped in the library and installed together. */
   team?: string;
+  /** The zone's tool config JSON. Defaults to "{}". */
+  toolConfig?: string;
 }
 
 /** The team name for the shared-workspace coding team, shared by its members. */
@@ -111,6 +113,8 @@ Conversational and pointed. Make one strong argument per turn, then invite a reb
     icon: "Microscope",
     accentColor: "#14b8a6",
     temperature: 0.5,
+    // Every message is a deep research run (0.23.x), so the name means what it says.
+    toolConfig: JSON.stringify({ research: "always" }),
     tools: ["smart_search", "smart_fetch", "smart_crawl", "plan", "render_graph", "memory", "compact", "context_usage", "ask_user", "date_time", "skills"],
     description: "Explains topics in depth with sources, separates consensus from debate, and maps structure visually.",
     version: "v2.0.0",
@@ -736,7 +740,7 @@ export async function seedDefaultZones(
         maxTokens: null,
         topP: null,
         toolsEnabled: JSON.stringify(z.tools),
-        toolConfig: "{}",
+        toolConfig: z.toolConfig ?? "{}",
         thinkingEnabled: z.thinking ?? true,
         includeThinkingInContext: false,
         isLeader: z.isLeader ?? false,

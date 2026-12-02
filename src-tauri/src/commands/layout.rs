@@ -17,7 +17,7 @@ static LAST: Mutex<Option<Value>> = Mutex::new(None);
 /// What a tab id names, for whoever reads the layout without the source.
 const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@settings` (Settings \
                     as a tab; one at most, and while it is open, opening Settings goes to it), \
-                    `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study>` \
+                    `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research>` \
                     (a workspace section), `study:set:<set id>`, \
                     `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), or a file's absolute path. Three ids are overlays, \
                     not tabs, opened by any `show` but close: `@replay:<chat id>` (a chat's \
@@ -55,7 +55,7 @@ pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
 /// The `@` tabs and the workspace sections, as the window's tabLayout.ts lists
 /// them (AT_TABS, WS_SECTIONS); scripts/tab-layout.test.mjs reads these lines.
 const AT_TABS: [&str; 3] = ["home", "sidebar", "settings"];
-const WS_SECTIONS: [&str; 6] = ["chat", "plan", "study", "terminals", "files", "context"];
+const WS_SECTIONS: [&str; 7] = ["chat", "plan", "study", "terminals", "files", "context", "research"];
 
 /// A tab id as the window names them; anything else would open as a file that
 /// does not exist (a bare chat id did, 0.22).
@@ -120,7 +120,7 @@ pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppR
 mod tests {
     #[test]
     fn a_bare_id_is_not_a_tab() {
-        for ok in ["chat:abc", "@settings", "@ws:files", "study:set:1", "plan:abc", "/Users/a/b.md"] {
+        for ok in ["chat:abc", "@settings", "@ws:files", "@ws:research", "study:set:1", "plan:abc", "/Users/a/b.md"] {
             assert!(super::is_tab_id(ok), "{ok}");
         }
         for bad in ["", "6be3e7ff-1984", "chat:", "notes.md", "@replay:abc", "@settings:colours", "@projects", "@ws:nope", "@x"] {

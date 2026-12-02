@@ -908,6 +908,23 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             )}
           </div>
         </div>
+        {/* A deep research run for every message (0.23.x): `research: "always"` in the tool config. */}
+        <Field label="Deep research">
+          <label className="flex items-center gap-2 text-xs" title="Each message searches the web on a budget and is answered with sources, as /research does for one">
+            <input
+              type="checkbox"
+              checked={(() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })()}
+              onChange={(e) => {
+                try {
+                  const o = JSON.parse(toolConfig || "{}");
+                  if (e.target.checked) o.research = "always"; else delete o.research;
+                  setToolConfig(JSON.stringify(o));
+                } catch { /* the JSON is mid-edit in Advanced; leave it */ }
+              }}
+            />
+            Research every message, with sources
+          </label>
+        </Field>
         </Section>
 
         <Section id="prompt" label="Prompt" refs={sectionRefs}>

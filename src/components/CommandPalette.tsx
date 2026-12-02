@@ -12,6 +12,7 @@ import {
   PanelLeft,
   Keyboard,
   CornerDownLeft,
+  Telescope,
 } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
@@ -26,7 +27,7 @@ import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
 
-const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context" };
+const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research" };
 const WORKSPACE_TABS = TABS.map((t) => ({ ...t, name: NAMES[t.id] ?? t.label }));
 
 /**
@@ -129,6 +130,8 @@ function Palette() {
     out.push(
       { id: "act:new", label: "New chat", group: "Actions", icon: <Plus size={14} />,
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
+      { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
+        icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },

@@ -136,7 +136,7 @@ test("overlay ids a stale window stored as tabs are closed on load (@replay, @pr
   const back = parseLayout(stored);
   assert.deepEqual(groups(back.root)[0].tabs, [A, "@settings"]);
   assert.ok(groups(back.root)[0].tabs.includes(groups(back.root)[0].active));
-  for (const ok of ["@home", "@sidebar", "@settings", "@ws:study", "@ws:context"]) assert.ok(isTabId(ok), ok);
+  for (const ok of ["@home", "@sidebar", "@settings", "@ws:study", "@ws:context", "@ws:research"]) assert.ok(isTabId(ok), ok);
 });
 
 test("a chat that is not open yet can be dropped into a strip or onto an edge", () => {

@@ -1180,19 +1180,26 @@ async fn run_send(
     // Resolve the mode now (honouring any override) so we fail fast before
     // persisting. Smart/Simple both just need a usable default provider+model
     // (Smart uses it as the router); a fixed zone must load.
-    match resolve_turn_mode(&ctx.db, chat_id, ov).await? {
-        TurnMode::Zone(z) => {
-            load_zone_and_provider(&ctx.db, &z).await?;
-        }
+    let always_research = match resolve_turn_mode(&ctx.db, chat_id, ov).await? {
+        TurnMode::Zone(z) => crate::research::always(&load_zone_and_provider(&ctx.db, &z).await?.0.tool_config),
         TurnMode::Simple | TurnMode::Smart => {
             let p = default_provider(&ctx.db).await?;
             simple_zone(&p)?;
+            false
+        }
+    };
+
+    let mut parts = parts;
+    // `/research` (or a zone that always researches) arms a run before the
+    // message is saved, so the word never reaches the model.
+    if let Some(InputPart::Text { text }) = parts.iter_mut().find(|p| matches!(p, InputPart::Text { .. })) {
+        if let Some(run) = crate::research::arm(&ctx.db, chat_id, text, always_research).await? {
+            sink.emit(chat_id, StreamPayload::Research { run: &run });
         }
     }
 
     // "Looks good, go ahead" in reply to a waiting plan approves it (0.22.1),
     // before the message is saved, so this very turn runs the plan.
-    let mut parts = parts;
     if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
         parts.push(InputPart::HiddenText { text: note });
     }
