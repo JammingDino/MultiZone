@@ -69,7 +69,8 @@ export function EditVisual({
       : "Applied on top of a change made since the file was read"
     : result && result.matched === "whitespace-tolerant"
       ? "Anchor matched ignoring indentation and trailing whitespace"
-      : typeof result?.replacements === "number" && (result.replacements as number) > 1
+      : // `replacements` also counts the blocks of an `edits[]` call, which are not occurrences.
+        args?.replace_all === true && typeof result?.replacements === "number" && (result.replacements as number) > 1
         ? `Applied to ${result.replacements} occurrences`
         : null;
 
