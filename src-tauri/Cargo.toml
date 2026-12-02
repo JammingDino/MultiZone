@@ -1,6 +1,6 @@
 [package]
 name = "multizone"
-version = "0.22.2"
+version = "0.23.0"
 description = "MultiZone — LLM interface"
 authors = ["MultiZone"]
 edition = "2021"
