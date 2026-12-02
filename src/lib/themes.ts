@@ -124,9 +124,12 @@ export const PANE_RADIUS_MAX = 20;
 
 /** The pane gap and corner radius as the Trellis tokens that draw them. */
 export function paneTokens(t: Pick<ThemePrefs, "paneGap" | "paneRadius">): Record<string, string> {
+  const radius = clamp(t.paneRadius ?? PANE_RADIUS_DEFAULT, 0, PANE_RADIUS_MAX);
   return {
     "--trellis-gap": `${clamp(t.paneGap ?? PANE_GAP_DEFAULT, 0, PANE_GAP_MAX)}px`,
-    "--trellis-radius": `${clamp(t.paneRadius ?? PANE_RADIUS_DEFAULT, 0, PANE_RADIUS_MAX)}px`,
+    "--trellis-radius": `${radius}px`,
+    // Tabs keep Trellis's 7px until the panes are squarer than that, so square panes get square tabs.
+    "--trellis-tab-radius": `${Math.min(7, radius)}px`,
   };
 }
 
