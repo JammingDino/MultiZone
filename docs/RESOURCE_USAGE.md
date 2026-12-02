@@ -248,13 +248,71 @@ An `ImageBitmap` as the sprite source (via `OffscreenCanvas.transferToImageBitma
 
 ### Not checked
 
-- **The other canvas effects** (stars, fireflies, orbs, shooting stars and the rest) still make a gradient per element per frame. The same sprite approach would apply to stars and fireflies.
+- **The other canvas effects** were ranked and the worst three fixed afterwards. See Other canvas effects below.
 - **Glass over the effect** wasn't re-measured. Earlier it added nothing measurable over the effect alone.
 - **The real window at 20 fps** (behind another app), and a Retina display.
 
+## Other canvas effects (2026-12-03): ranked, and the three worst fixed
+
+Every canvas effect was measured alone in the bare `WKWebView` (scratchpad `blank/blankview`), at the app's 60 fps pacing on a 1280×800 canvas at 0.5 opacity, with the defaults: density 60, ±20° of hue, `#7c6af7`. The pages come from `pw/w2-effects.mjs` (`PAGES=`), which lifts the whole canvas loop out of `BackgroundEffect.tsx` and generalises `pw/w2-particles.mjs` to every effect. Each figure is energy from `rusage.py`, summed over the host, GPU and WebContent processes.
+
+### The ranking (one 40 s run each, before any change)
+
+| Effect | Total (mW) | GPU (mW) | What it does each frame |
+|---|---|---|---|
+| mountains | 560 | 522 | fills a window-sized radial gradient for the sun's halo |
+| fireflies | 257 | 231 | a radial gradient and two fills per firefly (42) |
+| matrix | 148 | 68 (WebContent 74) | about 394 `fillText` calls |
+| puzzle | 82 | 66 | 35 jigsaw pieces, each a Bézier path filled and stroked under a transform |
+| orbs | 47 | 36 | 14 large radial gradients |
+| fish | 45 | 28 | about 190 small fills and strokes |
+| particles | 35 | 22 | already fixed (see Particles above) |
+| stars | 34 | 24 | 196 arc fills, 16 of them small gradients |
+| waves | 32 | 21 | 7 strokes |
+| aurora | 25 | 14 | 4 gradient fills and about 187 short strokes |
+| topography | 23 | 9 | 11 strokes |
+| shooting stars | 23 | 13 | about 180 arc fills |
+| boids | 22 | 11 | 72 small fills under a transform |
+
+A bare page with no effect measures 0. The number of calls doesn't predict the cost: aurora makes about 190 calls a frame and costs 25 mW, while mountains makes about 100 and costs 560. What costs is shading gradients over many pixels, and laying out text. To find the cost in mountains, each part was removed in turn (30 s each). Without the halo the effect costs 23 mW. Without the stars, the mist or the ridge fills it still costs 530–550 mW.
+
+### What changed (`perf(effects)`, fcd2e3d)
+
+- **Mountains:** the halo is drawn once into a canvas for each colour and window height, and copied each frame at whole pixels. Its colour steps about every 3 s as the sun moves, so it is redrawn about that often.
+- **Fireflies:** each firefly's glow and core come from `glowSprite` sheets, as the particles' do, drawn with `globalAlpha` because they pulse. The glow and core are separate sprites because they pulse by different amounts. Under `"lighter"` the result adds up the same. `glowSprite` now takes the glow's radius and stops and the core's alpha, and the copy is shared in `drawSprite`.
+- **Matrix:** every glyph is drawn once per colour into a strip, and each frame copies from the strip at whole pixels under `globalAlpha`. Column colours are rounded to about 2° of hue, as for the particles' lines. At the defaults that is 22 strips of 330 KB.
+
+### Before and after: the bare WKWebView
+
+Two interleaved pairs of 40 s runs per effect. The pairs agreed to within 2 mW.
+
+| Effect | Host (mW) | GPU (mW) | WebContent (mW) | Total (mW) | GPU instructions/s |
+|---|---|---|---|---|---|
+| mountains | 8.3 → 3.3 | 520 → 14.7 | 29.4 → 7.8 | **558 → 26 (−95 %)** | 3.08 → 0.27 G |
+| fireflies | 7.1 → 3.5 | 232 → 14.9 | 18.5 → 5.6 | **258 → 24 (−91 %)** | 1.29 → 0.22 G |
+| matrix | 5.1 → 3.5 | 71 → 44 | 79 → 8.2 | **155 → 56 (−64 %)** | 0.83 → 0.77 G |
+
+As with the particles, the processes moved from the performance cores (100 % of their time) to the efficiency cores (2–7 %), so CPU time is not comparable. For matrix most of the saving is in WebContent, where instructions fell from 0.91 to 0.14 G/s. The 394 copies a frame still cost the GPU process about as many instructions as the text did.
+
+**Stars were tried as sprites and made worse.** Drawing the 196 stars as `glowSprite` copies under `globalAlpha` took them from 34 to 52 mW (GPU 24 → 40), over two interleaved pairs. They are discs a pixel or two across, and an arc fill of one costs less than a copy. The change was dropped before the commit, and shooting stars and the mountains' stars were left alone for the same reason.
+
+### Looks the same
+
+- **WebKit:** 300 seeded frames of each effect before and after, in the bare `WKWebView` at 0.5 opacity over the app's background, captured with MZ Helper (`FROZEN=300`, scratchpad `w2-fx/fz/`). Mountains: no pixel differs by more than 2/255. Fireflies: 127 pixels differ by more than 8/255, none by more than 27/255, and the mean over lit pixels is 1.0/255. Matrix: 160 pixels differ by more than 8/255 and 11 by more than 32/255 (at most 55/255). The differences are anti-aliasing at glyph edges, and the glyphs are the same.
+- **Chromium** (`pw/w2-effects.mjs`, frames 1, 200 and 600, transparent canvas): mountains differs by at most 3/255 and matrix by at most 7/255. For fireflies, 39–66 of about 11,000 lit pixels differ by more than 32/255, all at the edges of the cores, from the quarter-pixel positions. The mean over lit pixels is 1.6–1.7/255.
+- Zoomed side by side, the fireflies and the glyphs can't be told apart.
+
+### Not checked
+
+- **The real window** (release build). Only the bare WebView was measured. For particles the two agreed in pattern.
+- **Densities and hue spreads other than the defaults.** At ±180° of hue, matrix can have one strip per column, which is about 50 strips (16 MB) at density 60.
+- **Memory** of the new images wasn't measured. By size: the halo is 2.5 MB at this window height, the fireflies' sheets total about 4 MB, and the matrix strips about 7 MB.
+- **20 fps** (behind another app), Retina, and glass over the effects.
+- **Puzzle** (82 mW) was not changed. Its cost is filling and stroking pieces that cover the window under transforms, not gradients or text. Caching each piece as an image would need two large images per piece.
+
 ## Left for later (measured, not changed)
 
-- **Particles: fixed** (see Particles above). The four processes went from about 253 to 28 mW at 60 fps, with the same look. **The other canvas effects** were not changed. Stars and fireflies still make a radial gradient per element per frame, and the same sprite approach would apply to them. Each needs its own measurement and look check.
+- **Canvas effects:** particles, mountains, fireflies and matrix were fixed (see Particles, and Other canvas effects above). At 60 fps they went from about 253 to 28, 558 to 26, 258 to 24 and 155 to 56 mW, with the same look. **Puzzle** (82 mW) is now the most expensive and wasn't changed. Every other effect costs 47 mW or less. Stars measured worse as sprites, so they stay as arc fills.
 - **Streaming:** profiled and partly fixed, see Streaming above. The reveal fade still costs about 110 mW of the remaining 188 mW.
 - **The focused composer's caret** is WebKit's (see above). We could blur the composer when the window has been idle for a while, but that would change behaviour people rely on, so it was left alone.
 
