@@ -1,0 +1,371 @@
+//! Sub-agents only when asked (0.24).
+//!
+//! A zone whose tool config says `"agents": "on_request"` (or any zone without
+//! the key, when the app setting `agentsDefault` says so) is not offered the
+//! tools that start or reach other agents, nor told about them, unless the
+//! user asked for agents in this message. Smaller plans then pay for agents
+//! only when someone wants them, and every other request is shorter.
+//!
+//! Held back: `spawn_subagent` and `send_subchat_message`; `collect_subagents`,
+//! `list_subchats` and `read_subchat` while the chat has no sub-agents (so work
+//! already running is never stranded); `ask_zone`; the `teamwork` group unless
+//! the chat is itself a sub-agent's or already has sub-agents; and the Leader
+//! prompt section. Exempt: leader zones (they exist to delegate) and a chat
+//! with a Multizone roster (the user picked its agents). Perspective zones are
+//! never touched: the user added them, which is already asking.
+//!
+//! Asking, for one turn: the `/agents` command, the composer's "Allow
+//! sub-agents" switch (it sends `/agents`), words that read as a request for
+//! agents (`reads_as_request`), or a `/skill` whose instructions use sub-agents.
+
+use crate::db::models::Zone;
+use crate::llm::types::Tool;
+use crate::tools::{ToolContext, ToolId};
+use serde_json::Value;
+use sqlx::SqlitePool;
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+/// Gone whenever agents are held back.
+const START: &[&str] = &["spawn_subagent", "send_subchat_message", "ask_zone"];
+/// Gone while held back and the chat has no sub-agents yet.
+const FOLLOW_UP: &[&str] = &["collect_subagents", "list_subchats", "read_subchat"];
+
+/// Chats whose running turn the user asked agents for.
+static ASKED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn asked_set() -> &'static Mutex<HashSet<String>> {
+    ASKED.get_or_init(Default::default)
+}
+
+/// Agents are asked for in this chat for as long as this lives: the turn holds
+/// it, so its every step, fallback and zone switch sees the same answer.
+pub struct Asked(String);
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        asked_set().lock().unwrap().remove(&self.0);
+    }
+}
+
+pub fn ask(chat_id: &str) -> Asked {
+    asked_set().lock().unwrap().insert(chat_id.to_string());
+    Asked(chat_id.to_string())
+}
+
+fn asked(chat_id: &str) -> bool {
+    asked_set().lock().unwrap().contains(chat_id)
+}
+
+/// The zone's `agents` setting, else the app default; true for "on_request".
+/// A leader never is.
+pub async fn on_request(db: &SqlitePool, zone: &Zone) -> bool {
+    if zone.is_leader {
+        return false;
+    }
+    let own = serde_json::from_str::<Value>(&zone.tool_config)
+        .ok()
+        .and_then(|v| v.get("agents")?.as_str().map(String::from));
+    let mode = match own {
+        Some(m) => m,
+        None => sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = 'app_settings'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.get("agentsDefault")?.as_str().map(String::from))
+            .unwrap_or_default(),
+    };
+    mode == "on_request"
+}
+
+/// Whether this turn holds agents back: the zone is on request, nobody asked,
+/// and the chat has no Multizone roster.
+pub async fn held(db: &SqlitePool, chat_id: &str, zone: &Zone) -> bool {
+    if asked(chat_id) || !on_request(db, zone).await {
+        return false;
+    }
+    let roster: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat_subagents WHERE chat_id = ?1")
+        .bind(chat_id)
+        .fetch_one(db)
+        .await
+        .unwrap_or(0);
+    roster == 0
+}
+
+/// Take the agent tools out of a turn's toolset when `held`. By tool name and
+/// by group (teamwork's names come from the group), so a group that changes
+/// its tools needs no change here.
+pub async fn filter(db: &SqlitePool, chat_id: &str, zone: &Zone, ctx: &ToolContext, tools: &mut Vec<Tool>) {
+    if !held(db, chat_id, zone).await {
+        return;
+    }
+    let (has_subagents, is_subagent): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL),
+                EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND initiated_by_zone_id IS NOT NULL)",
+    )
+    .bind(chat_id)
+    .fetch_one(db)
+    .await
+    .unwrap_or((false, false));
+    let teamwork: HashSet<String> =
+        ToolId::Teamwork.definitions(ctx).into_iter().map(|t| t.function.name).collect();
+    tools.retain(|t| {
+        let n = t.function.name.as_str();
+        !(START.contains(&n)
+            || (!has_subagents && FOLLOW_UP.contains(&n))
+            || (!has_subagents && !is_subagent && teamwork.contains(n)))
+    });
+}
+
+/// Lower case, apostrophes straightened, "subagent"/"sub agent" read as
+/// "sub-agent", punctuation as spaces, and padded so phrases match whole words.
+fn normalise(text: &str) -> String {
+    let lower = text
+        .to_lowercase()
+        .replace(['\u{2019}', '\u{02BC}'], "'")
+        .replace("subagent", "sub-agent")
+        .replace("sub agent", "sub-agent");
+    let words: String = lower
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '\'' { c } else { ' ' })
+        .collect();
+    format!(" {} ", words.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Phrases that ask for agents. Requests, not mentions: "the agent I spawned
+/// yesterday" must not count. A false positive costs one turn with the tools;
+/// a false negative costs nothing, since `/agents` is always there.
+const REQUEST_PHRASES: &[&str] = &[
+    "use sub-agents", "use a sub-agent", "use sub-agent", "using sub-agents", "with sub-agents",
+    "spawn sub-agents", "spawn a sub-agent", "spawn agents", "spawn an agent", "start sub-agents",
+    "use agents", "use multiple agents", "use several agents", "a team of agents", "a team of sub-agents",
+    "in parallel", "fan out",
+    "delegate this", "delegate it", "delegate to", "delegate the",
+    "split this up", "split it up", "split the work",
+    "ask the other zones", "ask the other zone", "ask another zone", "second opinion from",
+];
+
+/// Does this message read as asking for agents?
+pub fn reads_as_request(text: &str) -> bool {
+    let hay = normalise(text);
+    REQUEST_PHRASES.iter().any(|p| hay.contains(&format!(" {p} ")))
+}
+
+/// A `/skill` the composer loaded (its hidden part starts "The user ran the
+/// /…") whose instructions use sub-agents.
+pub fn skill_uses_agents(hidden: &str) -> bool {
+    hidden.starts_with("The user ran the /")
+        && (hidden.contains("spawn_subagent") || normalise(hidden).contains("sub-agent"))
+}
+
+/// The message without `/agents`, when it holds the command. Left as typed
+/// when the command is all there is, so the message is never empty.
+pub fn take_command(text: &mut String) -> bool {
+    match crate::research::take_word(text, "/agents") {
+        Some(rest) => {
+            if !rest.is_empty() {
+                *text = rest;
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm::types::ToolFunction;
+
+    async fn pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1','Z','m',0,0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for id in ["c1", "c2", "c3", "c4"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1,'t',0,0)")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool
+    }
+
+    fn zone(tool_config: &str, leader: bool) -> Zone {
+        Zone {
+            id: "z1".into(),
+            name: "Z".into(),
+            provider_id: None,
+            model: "m".into(),
+            system_prompt: None,
+            temperature: None,
+            max_tokens: None,
+            top_p: None,
+            tools_enabled: r#"["subchat","teamwork"]"#.into(),
+            tool_config: tool_config.into(),
+            thinking_enabled: false,
+            thinking_effort: "medium".into(),
+            include_thinking_in_context: false,
+            icon: None,
+            accent_color: None,
+            is_leader: leader,
+            fallback_zone_id: None,
+            approvals: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    fn tools() -> Vec<Tool> {
+        let mut out = crate::tools::subchat::definitions();
+        out.extend(crate::tools::teamwork::definitions());
+        out.push(Tool {
+            tool_type: "function".into(),
+            function: ToolFunction { name: "ask_zone".into(), description: String::new(), parameters: Value::Null },
+        });
+        out.push(Tool {
+            tool_type: "function".into(),
+            function: ToolFunction { name: "read_file".into(), description: String::new(), parameters: Value::Null },
+        });
+        out
+    }
+
+    async fn names(pool: &SqlitePool, chat: &str, z: &Zone) -> Vec<String> {
+        let ctx = ToolContext::default();
+        let mut t = tools();
+        filter(pool, chat, z, &ctx, &mut t).await;
+        t.into_iter().map(|t| t.function.name).collect()
+    }
+
+    #[tokio::test]
+    async fn on_request_holds_every_agent_tool_back_and_keeps_the_rest() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        assert_eq!(names(&pool, "c1", &z).await, vec!["read_file"]);
+        // Automatic, and a zone that says nothing under the default, keep all.
+        assert_eq!(names(&pool, "c1", &zone(r#"{"agents":"auto"}"#, false)).await.len(), tools().len());
+        assert_eq!(names(&pool, "c1", &zone("{}", false)).await.len(), tools().len());
+    }
+
+    #[tokio::test]
+    async fn the_app_default_applies_when_the_zone_is_silent_and_the_zone_wins() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"agentsDefault\":\"on_request\"}')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(on_request(&pool, &zone("{}", false)).await);
+        assert!(!on_request(&pool, &zone(r#"{"agents":"auto"}"#, false)).await);
+    }
+
+    #[tokio::test]
+    async fn leaders_rosters_and_live_sub_agents_are_exempt() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        // A leader is never held.
+        assert_eq!(names(&pool, "c1", &zone(r#"{"agents":"on_request"}"#, true)).await.len(), tools().len());
+        // A Multizone roster is the user's choice of agents.
+        sqlx::query("INSERT INTO chat_subagents (chat_id, zone_id) VALUES ('c2','z1')").execute(&pool).await.unwrap();
+        assert_eq!(names(&pool, "c2", &z).await.len(), tools().len());
+        // A chat with a sub-agent keeps collect/list/read and teamwork; still no spawn.
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub','s','c3','z1',0,0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let kept = names(&pool, "c3", &z).await;
+        assert!(kept.contains(&"collect_subagents".into()) && kept.contains(&"read_subchat".into()), "{kept:?}");
+        assert!(kept.contains(&"team_status".into()), "{kept:?}");
+        assert!(!kept.contains(&"spawn_subagent".into()) && !kept.contains(&"ask_zone".into()), "{kept:?}");
+        // A sub-agent's own (agent-driven) chat keeps teamwork, not spawn or collect.
+        let sub = names(&pool, "sub", &z).await;
+        assert!(sub.contains(&"team_status".into()), "{sub:?}");
+        assert!(!sub.contains(&"spawn_subagent".into()) && !sub.contains(&"collect_subagents".into()), "{sub:?}");
+    }
+
+    #[tokio::test]
+    async fn asking_brings_the_tools_back_for_that_turn_only() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        {
+            let _asked = ask("c4");
+            assert!(!held(&pool, "c4", &z).await);
+            assert_eq!(names(&pool, "c4", &z).await.len(), tools().len());
+            assert!(held(&pool, "c1", &z).await, "another chat is not asked");
+        }
+        assert!(held(&pool, "c4", &z).await);
+    }
+
+    /// The zone field as `POST /api/zones` takes it (camelCase, `toolConfig` a
+    /// JSON string) is stored and read back by the gate.
+    #[tokio::test]
+    async fn the_zone_field_round_trips_through_the_zone_upsert() {
+        let pool = pool().await;
+        let body = serde_json::json!({
+            "name": "Helper", "model": "m", "toolsEnabled": "[\"subchat\"]",
+            "toolConfig": "{\"agents\":\"on_request\"}"
+        });
+        let input: crate::commands::zones::ZoneInput = serde_json::from_value(body).unwrap();
+        let saved = crate::commands::zones::upsert_zone_in(&pool, input).await.unwrap();
+        assert!(on_request(&pool, &saved).await);
+        assert_eq!(serde_json::from_str::<Value>(&saved.tool_config).unwrap()["agents"], "on_request");
+    }
+
+    #[test]
+    fn the_agents_command_is_taken_out() {
+        let mut t = "/agents review the parser".to_string();
+        assert!(take_command(&mut t));
+        assert_eq!(t, "review the parser");
+        let mut t = "review this /Agents".to_string();
+        assert!(take_command(&mut t));
+        assert_eq!(t, "review this");
+        let mut t = "/agents".to_string();
+        assert!(take_command(&mut t));
+        assert_eq!(t, "/agents");
+        let mut t = "see /agentsfile and agents/x".to_string();
+        assert!(!take_command(&mut t));
+    }
+
+    #[test]
+    fn the_phrase_list_reads_requests_not_mentions() {
+        for hit in [
+            "Use sub-agents to review each module",
+            "can you use subagents for this?",
+            "Spawn agents for the three parsers",
+            "Do these in parallel, please",
+            "delegate this to a reviewer",
+            "Split this up between a few agents",
+            "Ask the other zones what they think",
+            "Get a second opinion from the critic",
+            "use a sub agent for the tests",
+        ] {
+            assert!(reads_as_request(hit), "should ask: {hit}");
+        }
+        for miss in [
+            "the agent I spawned yesterday broke the build",
+            "what is a sub-agent?",
+            "A team of engineers wrote this parser",
+            "parallelise the loop",
+            "the delegated tasks finished",
+            "",
+        ] {
+            assert!(!reads_as_request(miss), "should not ask: {miss}");
+        }
+    }
+
+    #[test]
+    fn a_skill_that_uses_sub_agents_asks() {
+        assert!(skill_uses_agents("The user ran the /audit skill. …\n\nSpawn one sub-agent per folder."));
+        assert!(skill_uses_agents("The user ran the /x skill. …\n\nCall spawn_subagent for each."));
+        assert!(!skill_uses_agents("The user ran the /x skill. …\n\nRead the file."));
+        assert!(!skill_uses_agents("Some attached file mentions a sub-agent."));
+    }
+}

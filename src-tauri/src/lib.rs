@@ -75,6 +75,9 @@ mod study;
 mod research;
 #[cfg(desktop)]
 mod review;
+// Sub-agents only when asked (0.24): a zone toggle and an app default.
+#[cfg(desktop)]
+mod agent_gate;
 #[cfg(desktop)]
 mod pdf_bridge;
 #[cfg(desktop)]

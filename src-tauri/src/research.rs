@@ -289,12 +289,17 @@ pub async fn start(
 /// The question when `text` holds the `/research` command, with the word taken
 /// out (anywhere a whole word, as the composer reads it). `None` without it.
 pub fn take_command(text: &str) -> Option<String> {
-    const WORD: &str = "/research";
+    take_word(text, "/research")
+}
+
+/// `text` without the command `word` (`/research`, `/agents`) when it holds it
+/// as a whole word, matched without case (`word` is lower case); `None` without it.
+pub fn take_word(text: &str, word: &str) -> Option<String> {
     // ASCII lowercasing keeps byte offsets, so indexes into `lower` fit `text`.
     let lower = text.to_ascii_lowercase();
     let (mut out, mut at, mut from, mut found) = (String::new(), 0, 0, false);
-    while let Some(i) = lower[from..].find(WORD).map(|i| i + from) {
-        let end = i + WORD.len();
+    while let Some(i) = lower[from..].find(word).map(|i| i + from) {
+        let end = i + word.len();
         let next = lower[end..].chars().next();
         if lower[..i].chars().next_back().map_or(true, char::is_whitespace) && next.map_or(true, char::is_whitespace) {
             out.push_str(&text[at..i]);

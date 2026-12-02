@@ -1210,6 +1210,23 @@ async fn run_send(
         }
     }
 
+    // Sub-agents only when asked (0.24): `/agents` (taken out of the message,
+    // like `/research`), words that ask for agents, or a `/skill` that uses
+    // them bring the agent tools back for this turn. Words count only from a
+    // person, not from a leader briefing its sub-agent.
+    let mut agents_asked = false;
+    for p in parts.iter_mut() {
+        match p {
+            InputPart::Text { text } => {
+                agents_asked |= crate::agent_gate::take_command(text)
+                    || (!ov.agent_driven && crate::agent_gate::reads_as_request(text));
+            }
+            InputPart::HiddenText { text } => agents_asked |= crate::agent_gate::skill_uses_agents(text),
+            _ => {}
+        }
+    }
+    let _agents_asked = agents_asked.then(|| crate::agent_gate::ask(chat_id));
+
     // "Looks good, go ahead" in reply to a waiting plan approves it (0.22.1),
     // before the message is saved, so this very turn runs the plan.
     if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {

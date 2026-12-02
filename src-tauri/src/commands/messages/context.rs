@@ -313,6 +313,9 @@ pub async fn build_system_snippets(
     }
 
     let zone_tool_ids: Vec<String> = serde_json::from_str(&zone.tools_enabled).unwrap_or_default();
+    // Sub-agents only when asked (0.24): a held turn is told nothing about
+    // agents, matching the tools `turn_toolset` leaves out.
+    let agents_held = crate::agent_gate::held(db, chat_id, zone).await;
 
     // A zone with tools but no prompt (0.18). The shipped zones carry their
     // working rules in their own prompts; a blank custom zone used to get the
@@ -361,7 +364,7 @@ pub async fn build_system_snippets(
         ));
         // What read text may do and what a refusal means (0.18.1). As stable
         // as the loop preamble, so it sits beside it.
-        snippets.push((SnippetKind::Trust, trust_block(has("subchat"))));
+        snippets.push((SnippetKind::Trust, trust_block(has("subchat") && !agents_held)));
     }
 
     // The environment (0.18): where paths resolve, said once. It used to be a
@@ -512,7 +515,7 @@ pub async fn build_system_snippets(
     // its prompt about delegating is the inverse of the "never describe a tool
     // that is not offered" rule, and it was how ~1.6k tokens of sub-agent
     // schema reached zones with zero words of guidance (0.18.1).
-    if zone.is_leader || zone_tool_ids.iter().any(|t| t == "subchat") {
+    if (zone.is_leader || zone_tool_ids.iter().any(|t| t == "subchat")) && !agents_held {
         if let Some(block) = build_leader_preamble(db, chat_id, zone).await? {
             snippets.push((SnippetKind::Leader, block));
         }
@@ -716,6 +719,7 @@ pub(super) async fn turn_toolset(
     if extras.no_ask_user {
         strip_ask_user(&mut tools);
     }
+    crate::agent_gate::filter(db, chat_id, zone, ctx, &mut tools).await;
     // A research run (0.22.x) has the turn to itself: search, read, notes.
     // Before study mode, which still takes the web away from a study project.
     if !is_perspective && crate::research::running(db, chat_id).await.is_some() {
@@ -2049,5 +2053,65 @@ mod section_tests {
         assert!(lean.sections.iter().all(|s| s.id != "memory"));
         assert!(lean.tools_tokens < fr.tools_tokens);
         assert!(lean.total_tokens < fr.total_tokens);
+    }
+
+    /// Sub-agents only when asked (0.24), measured with the dry run: the same
+    /// zone with `agents` on Automatic and on Only when I ask. A leader-shaped
+    /// zone (Code Team Lead's tools, not marked leader) loses its agent tools
+    /// and the Leader section; Code Companion in a chat with another zone loses
+    /// `ask_zone`; a real leader loses nothing. Run with `--nocapture` for the figures.
+    #[tokio::test]
+    async fn on_request_makes_the_request_smaller() {
+        let pool = pool().await;
+        for (id, name) in [("p1", "Local")] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES (?1, ?2, 'http://127.0.0.1:1234/v1', 'm', 0)")
+                .bind(id).bind(name).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO zones (id, name, provider_id, model, created_at, updated_at) VALUES ('z2', 'Other', 'p1', 'm', 0, 0)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('c1', 'z2')").execute(&pool).await.unwrap();
+        let draft = |tools: &str, agents: &str, leader: bool| crate::commands::zones::ZoneInput {
+            id: Some("z1".into()),
+            name: "Z".into(),
+            provider_id: Some("p1".into()),
+            model: "m".into(),
+            system_prompt: Some("You are a careful engineer.".into()),
+            temperature: None,
+            max_tokens: None,
+            top_p: None,
+            tools_enabled: Some(tools.into()),
+            tool_config: Some(format!(r#"{{"agents": "{agents}"}}"#)),
+            thinking_enabled: Some(false),
+            thinking_effort: None,
+            include_thinking_in_context: None,
+            icon: None,
+            accent_color: None,
+            is_leader: Some(leader),
+            fallback_zone_id: None,
+            approvals: None,
+        };
+        let lead = r#"["subchat","teamwork","plan","file_system","file_search","present_file","shell_exec","code_exec","smart_search","smart_fetch","memory","compact","context_usage","render_graph","ask_user","date_time","skills"]"#;
+        let companion = r#"["file_system","file_search","file_manage","code_exec","shell_exec","smart_search","smart_fetch","plan","render_graph","memory","compact","context_usage","date_time","skills"]"#;
+        let scout = r#"["file_search","file_system","shell_exec","smart_search","smart_fetch","smart_crawl","teamwork","memory","plan","render_graph","date_time","skills"]"#;
+        for (label, tools, leader) in [("leader-shaped", lead, false), ("Code Companion", companion, false), ("Code Scout", scout, false), ("leader", lead, true)] {
+            let auto = first_request(&pool, Some("c1"), None, Some(draft(tools, "auto", leader))).await.unwrap();
+            let held = first_request(&pool, Some("c1"), None, Some(draft(tools, "on_request", leader))).await.unwrap();
+            eprintln!(
+                "{label}: tools {} -> {} ({} -> {} tok), system {} -> {} tok, total {} -> {} tok (-{})",
+                auto.tools.len(), held.tools.len(), auto.tools_tokens, held.tools_tokens,
+                auto.system_tokens, held.system_tokens, auto.total_tokens, held.total_tokens,
+                auto.total_tokens - held.total_tokens,
+            );
+            let names: Vec<&str> = held.tools.iter().map(|t| t.name.as_str()).collect();
+            if leader {
+                assert_eq!(auto.total_tokens, held.total_tokens);
+                continue;
+            }
+            for gone in ["spawn_subagent", "collect_subagents", "team_status", "ask_zone"] {
+                assert!(!names.contains(&gone), "{label}: {names:?}");
+            }
+            assert!(held.total_tokens < auto.total_tokens, "{label}");
+            assert!(held.sections.iter().all(|s| s.id != "leader"), "{label}");
+        }
     }
 }
