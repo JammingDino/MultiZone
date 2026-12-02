@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Send,
   X,
+  Redo2,
 } from "lucide-react";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
 import { analyzeToolStep } from "@/lib/stepSummary";
@@ -44,6 +45,7 @@ export function StepBlock({
   index,
   chatId,
   hideVisual = false,
+  redone = false,
 }: {
   step: Step;
   index: number;
@@ -54,12 +56,14 @@ export function StepBlock({
    * the expanded card doesn't show a second copy.
    */
   hideVisual?: boolean;
+  /** A refused edit a later step redid (`redoneKeys`): shown as redone, not failed. */
+  redone?: boolean;
 }) {
   if (step.kind === "thinking") {
     return <ThinkingStepView step={step} index={index} />;
   }
   return (
-    <ToolStepView step={step} index={index} chatId={chatId} hideVisual={hideVisual} />
+    <ToolStepView step={step} index={index} chatId={chatId} hideVisual={hideVisual} redone={redone} />
   );
 }
 
@@ -140,11 +144,13 @@ function ToolStepView({
   index,
   chatId,
   hideVisual = false,
+  redone = false,
 }: {
   step: ToolStep;
   index: number;
   chatId: string;
   hideVisual?: boolean;
+  redone?: boolean;
 }) {
   // Auto-expand while tool args are streaming so the user can see them build up.
   const [open, setOpen] = useState(step.pending);
@@ -191,6 +197,10 @@ function ToolStepView({
   const statusIcon =
     status === "running" || status === "pending" ? (
       <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
+    ) : status === "error" && redone ? (
+      <span className="flex items-center gap-1 text-[10px] text-amber-500" title="Refused, then redone in a later step">
+        <Redo2 size={12} /> redone
+      </span>
     ) : status === "error" ? (
       <AlertCircle size={12} className="text-[var(--color-danger)]" />
     ) : status === "warning" ? (

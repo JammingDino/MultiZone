@@ -42,6 +42,7 @@ import { useSkillCommands } from "@/components/Chat/PromptHighlight";
 import { SkillRuns, useSkillRuns } from "@/components/Chat/SkillRuns";
 import { segments } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
+import { redoneKeys } from "@/lib/stepSummary";
 
 /** Path-shaped words in a sent prompt: `C:\…` or `\\server\…`, up to the next space. */
 const PATH_WORD = /(?:[A-Za-z]:[\\/]|\\\\)[^\s"']+/g;
@@ -520,9 +521,10 @@ function TurnBody({
         />,
       );
     } else {
+      const redone = redoneKeys(run);
       for (const [i, step] of run.entries()) {
         blockElements.push(
-          <StepBlock key={step.key} step={step} index={runStart + i} chatId={chatId} />,
+          <StepBlock key={step.key} step={step} index={runStart + i} chatId={chatId} redone={redone.has(step.key)} />,
         );
       }
     }

@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeRun } from "../src/lib/stepSummary.ts";
+import { summarizeRun, redoneKeys } from "../src/lib/stepSummary.ts";
 
 let n = 0;
 const step = (name, args, result) => ({
@@ -45,4 +45,9 @@ test("a conflict never redone, or redone on another file, still fails", () => {
 test("other refusals are still failures even when redone", () => {
   const syntax = step("edit", { path: "src/a.ts" }, { error: "bad", error_kind: "syntax" });
   assert.equal(summarizeRun([syntax, ok("edit", { path: "src/a.ts" })]).errors, 1);
+});
+
+test("the step cards are told which refusal was redone, and only that one", () => {
+  const steps = [conflict("src/a.ts"), conflict("src/b.ts"), ok("edit", { path: "src/a.ts" })];
+  assert.deepEqual([...redoneKeys(steps)], [steps[0].key]);
 });
