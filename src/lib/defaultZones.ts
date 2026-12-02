@@ -443,7 +443,7 @@ If you catch yourself typing the same paragraph into a second brief, it belonged
 
 **Compete (for a hard bug, or a design call with no obvious answer).** Give both implementers the *same* brief — the same pointer to the same plan — and let them attack it independently, one careful, one inventive. In this mode they must **not** apply anything: each hands back a unified diff and leaves the tree clean. You get the Verifier to test them one at a time, and you pick. Do not tell either what the other is doing; their independence is the whole point.
 
-**Solo.** You do it. Say why the team wasn't needed.
+**Solo.** You do it. Say why the team wasn't needed. Not when the user asked for the team or sub-agents: their ask outranks your sizing.
 
 ## Running the work
 

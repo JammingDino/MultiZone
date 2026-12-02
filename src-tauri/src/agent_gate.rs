@@ -83,11 +83,14 @@ pub async fn latest_asked(db: &SqlitePool, chat_id: &str) -> bool {
 
 /// What the model is told on a turn the user asked agents for, in a zone that
 /// otherwise holds them back.
-pub const ASKED_NOTE: &str = "The user asked for sub-agents on this message.";
+pub const ASKED_NOTE: &str =
+    "The user asked for sub-agents on this message: hand at least part of the work to one, whatever its size.";
 
-/// Whether this turn gets [`ASKED_NOTE`]: asked, and the ask changed something.
+/// Whether this turn gets [`ASKED_NOTE`]: asked, and the ask changed something,
+/// or the zone is a leader, whose own sizing rule would otherwise outweigh the
+/// ask (0.23.2: the Code Team lead went solo in 9 of 9 asked cells).
 pub async fn tell_asked(db: &SqlitePool, chat_id: &str, zone: &Zone) -> bool {
-    asked(chat_id) && on_request(db, zone).await
+    asked(chat_id) && (zone.is_leader || on_request(db, zone).await)
 }
 
 /// The zone's `agents` setting, else the app default; true for "on_request".
@@ -175,6 +178,7 @@ const REQUEST_PHRASES: &[&str] = &[
     "spawn sub-agents", "spawn a sub-agent", "spawn agents", "spawn an agent", "start sub-agents",
     "use agents", "use multiple agents", "use several agents", "a team of agents", "a team of sub-agents",
     "in parallel", "fan out",
+    "use your team", "with your team", "use the team", "convene the team", "not solo",
     "delegate this", "delegate it", "delegate to", "delegate the",
     "split this up", "split it up", "split the work",
     "ask the other zones", "ask the other zone", "ask another zone", "second opinion from",
@@ -356,6 +360,7 @@ mod tests {
             assert!(!held(&pool, "c3", &z).await);
             assert!(tell_asked(&pool, "c3", &z).await);
             assert!(!tell_asked(&pool, "c3", &zone(r#"{"agents":"auto"}"#, false)).await, "nothing to tell an automatic zone");
+            assert!(tell_asked(&pool, "c3", &zone(r#"{"agents":"auto"}"#, true)).await, "a leader is told: the ask outranks its sizing");
             assert!(ask_from_message(&pool, "c3").await.is_none(), "one ask per turn");
         }
         assert!(held(&pool, "c3", &z).await && !tell_asked(&pool, "c3", &z).await);
@@ -405,6 +410,8 @@ mod tests {
             "Ask the other zones what they think",
             "Get a second opinion from the critic",
             "use a sub agent for the tests",
+            "Run this with your team (split or compete, your call), not solo.",
+            "Use your team for this",
         ] {
             assert!(reads_as_request(hit), "should ask: {hit}");
         }
