@@ -728,8 +728,8 @@ pub(super) async fn turn_toolset(
     crate::agent_gate::filter(db, chat_id, zone, ctx, &mut tools).await;
     // A research run (0.22.x) has the turn to itself: search, read, notes.
     // Before study mode, which still takes the web away from a study project.
-    if !is_perspective && crate::research::running(db, chat_id).await.is_some() {
-        crate::research::apply(&mut tools);
+    if let Some(run) = crate::research::running(db, chat_id).await.filter(|_| !is_perspective) {
+        crate::research::apply(&mut tools, crate::research::may_split(db, &run).await);
     }
     crate::study::apply(db, chat_id, &mut tools).await;
     // Auto-save off (`memoryAutoSave`): the model can still read and forget,

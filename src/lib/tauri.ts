@@ -966,7 +966,7 @@ export const getAttachmentImages = (attachmentId: string) =>
  * sends the question itself, so `send` is false here; the API's default starts
  * the turn.
  */
-export const startResearch = (chatId: string, question: string, budget: { searches?: number; fetches?: number } = {}) =>
+export const startResearch = (chatId: string, question: string, budget: { searches?: number; fetches?: number; team?: boolean } = {}) =>
   invoke<ResearchRun>("start_research", { chatId, question, ...budget, send: false });
 export const listResearch = (chatId: string) => invoke<ResearchRun[]>("list_research", { chatId });
 /** The reviewer's reviews of a chat's responses (0.24). */

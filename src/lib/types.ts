@@ -1158,6 +1158,8 @@ export interface AppSettings {
   researchSearches: number;
   researchFetches: number;
   researchExcerptChars: number;
+  /** Team research (0.23.3): `/research` splits the question across 2-4 sub-agents on the same budget. Off: one agent. */
+  researchTeam: boolean;
   /** Automatically generate a chat title after the first assistant response. */
   autoTitle: boolean;
   /** Start thinking/reasoning blocks expanded instead of collapsed. */
@@ -1750,6 +1752,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   researchSearches: 8,
   researchFetches: 6,
   researchExcerptChars: 1500,
+  researchTeam: false,
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,
@@ -2008,6 +2011,12 @@ export interface ResearchRun {
   answerMessageId: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Team research (0.23.3): this run may split; a part names its lead and its sub-chat. */
+  team?: boolean;
+  parentRunId?: string | null;
+  subchatId?: string | null;
+  /** A team lead's parts, once it has split. */
+  parts?: ResearchRun[];
 }
 
 /** `GET /api/quick` (0.22.2). `registered` is false when another app holds the shortcut. */

@@ -73,6 +73,7 @@ mod study;
 // Deep research with one agent (0.22.x): a search budget and a cited answer.
 #[cfg(desktop)]
 mod research;
+mod research_team;
 #[cfg(desktop)]
 mod review;
 // The optional reviewer (0.24): a read-only check of each response that changed files.

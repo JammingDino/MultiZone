@@ -83,6 +83,14 @@ export function ChatTab() {
             <NumberField value={appSettings.researchExcerptChars} min={300} max={8000} onCommit={(v) => setAppSettings({ researchExcerptChars: v })} />
           </label>
         </div>
+        <div className="mt-3">
+          <ToggleRow
+            label="Team research"
+            description="Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once."
+            checked={Boolean(appSettings.researchTeam)}
+            onChange={(researchTeam) => setAppSettings({ researchTeam })}
+          />
+        </div>
       </section>
       <section>
         <h3 className="mb-3 text-sm font-medium">Send key</h3>

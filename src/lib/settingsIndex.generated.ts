@@ -225,7 +225,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "The same budget for every question",
       "Searches",
       "Pages read",
-      "Characters kept per page"
+      "Characters kept per page",
+      "Team research",
+      "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once."
     ]
   },
   {

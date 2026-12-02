@@ -43,6 +43,9 @@ export function useResearchRuns(chatId: string) {
 function statusOf(run: ResearchRun, orphan: boolean): string {
   if (run.status === "queued") return "Starts with your message";
   if (run.status === "done") return "Done";
+  // A team lead waiting on its parts, then writing from them (0.23.3).
+  if (run.status === "running" && run.parts?.some(live)) return "Parts researching";
+  if (run.status === "running" && run.parts?.length && run.stopReason !== "budget") return "Reconciling";
   if (orphan || run.stopReason === "interrupted") return "Interrupted";
   if (run.status === "stopped") return "Stopped";
   return run.stopReason === "budget" ? "Writing the answer" : "Researching";
@@ -61,6 +64,37 @@ function Bar({ label, used, max }: { label: string; used: number; max: number })
   );
 }
 
+/** A team lead's parts (0.23.3): one row each, with its own bars and a way to its sub-chat. */
+function Parts({ parts }: { parts: ResearchRun[] }) {
+  const setActiveChat = useApp((s) => s.setActiveChat);
+  return (
+    <ol className="space-y-1" data-testid="research-parts">
+      {parts.map((p, i) => (
+        <li key={p.id} className="rounded border border-[var(--color-border)] px-1.5 py-1" data-testid="research-part">
+          <div className="flex items-center gap-1.5">
+            <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{i + 1}.</span>
+            <span className="min-w-0 flex-1 truncate" title={p.question}>{p.question}</span>
+            <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{statusOf(p, false)}</span>
+            {p.subchatId && (
+              <button
+                onClick={() => void setActiveChat(p.subchatId!, "right")}
+                className={`shrink-0 rounded px-1 ${CHROME_QUIET}`}
+                title="Open this part's sub-chat"
+              >
+                Open
+              </button>
+            )}
+          </div>
+          <div className="mt-1 space-y-0.5">
+            <Bar label="Searches" used={p.searches} max={p.maxSearches} />
+            <Bar label="Pages" used={p.fetches} max={p.maxFetches} />
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** What a run has so far: its bars, sub-questions, pages read and the way to its answer. */
 function RunDetail({ run }: { run: ResearchRun }) {
   const jumpToMessage = useApp((s) => s.jumpToMessage);
@@ -68,6 +102,7 @@ function RunDetail({ run }: { run: ResearchRun }) {
     <div className="mt-1.5 space-y-1.5 text-[11px]">
       <Bar label="Searches" used={run.searches} max={run.maxSearches} />
       <Bar label="Pages" used={run.fetches} max={run.maxFetches} />
+      {run.parts && run.parts.length > 0 && <Parts parts={run.parts} />}
       {run.subQuestions.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-4 text-[var(--color-text-muted)]">
           {run.subQuestions.map((q, i) => <li key={i}>{q}</li>)}
@@ -213,6 +248,7 @@ export function ResearchSection({ chatId }: { chatId: string }) {
             <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-[10px] text-[var(--color-text-muted)]">
               <span className="tabular-nums">{budgetLine(r)}</span>
               <span>· {r.sources.length} {r.sources.length === 1 ? "source" : "sources"}</span>
+              {r.parts && r.parts.length > 0 && <span>· team of {r.parts.length}</span>}
               <span className="ml-auto" />
               <StopButton run={r} orphan={orphan} />
             </div>
