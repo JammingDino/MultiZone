@@ -161,7 +161,7 @@ impl Drop for TempFile {
     }
 }
 
-fn command(cli: Cli) -> tokio::process::Command {
+pub(crate) fn command(cli: Cli) -> tokio::process::Command {
     #[cfg(windows)]
     {
         // `codex` from npm is `codex.cmd`, which a bare name does not find;

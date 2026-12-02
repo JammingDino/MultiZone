@@ -179,15 +179,22 @@ async fn from_models_endpoint(
     api_key: Option<&str>,
     model: &str,
 ) -> Option<i64> {
+    models_entry(http, base, api_key, model).await.as_ref().and_then(window_field)
+}
+
+/// `model`'s entry in the provider's `/models` list, if it lists it.
+pub(crate) async fn models_entry(
+    http: &reqwest::Client,
+    base: &str,
+    api_key: Option<&str>,
+    model: &str,
+) -> Option<Value> {
     let mut req = http.get(format!("{base}/models")).timeout(PROBE_TIMEOUT);
     if let Some(k) = api_key.filter(|k| !k.is_empty()) {
         req = req.bearer_auth(k);
     }
     let body: Value = req.send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-    let list = body.get("data").and_then(Value::as_array)?;
-    list.iter()
-        .find(|e| e.get("id").and_then(Value::as_str) == Some(model))
-        .and_then(window_field)
+    body.get("data")?.as_array()?.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(model)).cloned()
 }
 
 // ── 2. Local servers ────────────────────────────────────────────────────────
@@ -216,13 +223,13 @@ pub fn is_private_host(base: &str) -> bool {
 
 /// `scheme://host:port` with any path removed, for a server whose native API
 /// sits beside its OpenAI-compatible one rather than under it.
-fn origin_of(base: &str) -> String {
+pub(crate) fn origin_of(base: &str) -> String {
     let (scheme, rest) = base.split_once("://").unwrap_or(("http", base));
     let authority = rest.split('/').next().unwrap_or(rest);
     format!("{scheme}://{authority}")
 }
 
-fn host_of(base: &str) -> String {
+pub(crate) fn host_of(base: &str) -> String {
     let rest = base.split_once("://").map_or(base, |(_, r)| r);
     let authority = rest.split('/').next().unwrap_or(rest);
     let authority = authority.rsplit('@').next().unwrap_or(authority);

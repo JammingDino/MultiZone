@@ -746,18 +746,24 @@ pub(super) async fn step_request(
     // models and hosted gateways, a chat-template toggle for local Qwen and
     // DeepSeek servers, nothing at all for Gemma (inline tags) or gpt-4o
     // (no reasoning to switch on). See `llm::thinking::profile_with`.
+    let hint = thinking_hint(db, &provider.base_url, provider.api_key.as_deref(), &zone.model).await;
     let thinking = crate::llm::thinking::controls_with(
         &zone.model,
         &provider.base_url,
         zone.thinking_enabled,
         &zone.thinking_effort,
-        thinking_hint(db, &zone.model).await,
+        &hint,
     );
+    // A thinking budget must fit under max_tokens.
+    let max_tokens = match thinking.max_tokens_floor {
+        Some(floor) => Some(zone.max_tokens.map_or(floor, |m| m.max(floor))),
+        None => zone.max_tokens,
+    };
     let req = ChatRequest {
         model: zone.model.clone(),
         messages,
         temperature: zone.temperature,
-        max_tokens: zone.max_tokens,
+        max_tokens,
         top_p: zone.top_p,
         tools,
         tool_choice: None,

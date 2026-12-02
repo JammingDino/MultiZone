@@ -82,10 +82,11 @@ pub async fn run(args: &Value, zone_config: &Value) -> AppResult<String> {
         }
     };
 
+    // On unless a zone says otherwise (0.24): the console flash is never wanted.
     let headless = cfg
         .get("headless")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .unwrap_or(true);
 
     let mut child: Option<Child> = None;
     let mut used_program: Option<&str> = None;

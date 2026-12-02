@@ -33,7 +33,8 @@ pub struct ZoneInput {
     /// JSON-encoded config object
     pub tool_config: Option<String>,
     pub thinking_enabled: Option<bool>,
-    /// `low` / `medium` / `high`; anything else is stored as medium.
+    /// A rung of `llm::thinking::LADDER` (`minimal` … `max`); anything else is
+    /// stored as medium. What the model takes is snapped at request time.
     pub thinking_effort: Option<String>,
     pub include_thinking_in_context: Option<bool>,
     pub icon: Option<String>,
@@ -48,6 +49,10 @@ pub struct ZoneInput {
 
 #[tauri::command]
 pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResult<Zone> {
+    upsert_zone_in(&state.db, zone).await
+}
+
+pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
     let id = crate::commands::id_or_new(zone.id);
     crate::commands::plain_id(&id, "zone")?;
     let now = now_ts();
@@ -57,11 +62,11 @@ pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResu
     // it into nothing for a model with no reasoning mode, so on costs nothing
     // there, and off hid the feature from every model that has one.
     let thinking_enabled = zone.thinking_enabled.unwrap_or(true);
-    let thinking_effort = match zone.thinking_effort.as_deref().map(str::trim) {
-        Some("low") => "low",
-        Some("high") => "high",
-        _ => "medium",
-    };
+    let thinking_effort = zone
+        .thinking_effort
+        .as_deref()
+        .and_then(|e| crate::llm::thinking::LADDER.iter().copied().find(|l| *l != "none" && *l == e.trim()))
+        .unwrap_or("medium");
     let include_thinking_in_context = zone.include_thinking_in_context.unwrap_or(false);
     let is_leader = zone.is_leader.unwrap_or(false);
 
@@ -118,14 +123,14 @@ pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResu
     }))
     .bind(now)
     .bind(thinking_effort)
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     let row = sqlx::query_as::<_, Zone>(&format!(
         "SELECT {ZONE_COLS} FROM zones WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
     Ok(row)
 }
@@ -152,21 +157,22 @@ pub async fn thinking_profile(
     provider_id: Option<String>,
     model: String,
 ) -> AppResult<crate::llm::thinking::Profile> {
-    let base_url: Option<String> = match provider_id.filter(|p| !p.is_empty()) {
+    let row: Option<(String, Option<String>)> = match provider_id.filter(|p| !p.is_empty()) {
         Some(id) => {
-            sqlx::query_scalar("SELECT base_url FROM providers WHERE id = ?1")
+            sqlx::query_as("SELECT base_url, api_key FROM providers WHERE id = ?1")
                 .bind(id)
                 .fetch_optional(&state.db)
                 .await?
         }
         None => {
-            sqlx::query_scalar("SELECT base_url FROM providers ORDER BY created_at ASC LIMIT 1")
+            sqlx::query_as("SELECT base_url, api_key FROM providers ORDER BY created_at ASC LIMIT 1")
                 .fetch_optional(&state.db)
                 .await?
         }
     };
-    let hint = crate::commands::messages::thinking_hint(&state.db, &model).await;
-    Ok(crate::llm::thinking::profile_with(&model, base_url.as_deref().unwrap_or(""), hint))
+    let (base_url, api_key) = row.unwrap_or_default();
+    let hint = crate::commands::messages::thinking_hint(&state.db, &base_url, api_key.as_deref(), &model).await;
+    Ok(crate::llm::thinking::profile_with(&model, &base_url, &hint))
 }
 
 // ── Fallback zones coming back (0.22) ────────────────────────────────────────
@@ -189,4 +195,30 @@ pub async fn probe_zone(app: tauri::AppHandle, state: State<'_, AppState>, zone_
 #[tauri::command]
 pub fn return_zone(app: tauri::AppHandle, zone_id: String) -> bool {
     crate::fallback::return_now(&app, &zone_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The editor no longer shows sampling, thinking-in-history or headless
+    /// (0.24); the API still sets them, and a zone keeps what it had.
+    #[tokio::test]
+    async fn fields_the_editor_hides_still_round_trip() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input: ZoneInput = serde_json::from_value(serde_json::json!({
+            "name": "Hidden", "model": "m", "temperature": 0.3, "maxTokens": 777, "topP": 0.9,
+            "includeThinkingInContext": true, "thinkingEffort": "xhigh",
+            "toolConfig": "{\"code_exec\":{\"headless\":false}}"
+        }))
+        .unwrap();
+        let z = upsert_zone_in(&db, input).await.unwrap();
+        assert_eq!((z.temperature, z.max_tokens, z.top_p), (Some(0.3), Some(777), Some(0.9)));
+        assert!(z.include_thinking_in_context);
+        assert_eq!(z.thinking_effort, "xhigh", "levels past high are kept for models that take them");
+        assert!(z.tool_config.contains("\"headless\":false"));
+        let odd: ZoneInput = serde_json::from_value(serde_json::json!({ "id": z.id, "name": "Hidden", "model": "m", "thinkingEffort": "ultra" })).unwrap();
+        assert_eq!(upsert_zone_in(&db, odd).await.unwrap().thinking_effort, "medium");
+    }
 }

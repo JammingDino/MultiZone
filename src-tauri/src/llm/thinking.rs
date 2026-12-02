@@ -52,6 +52,27 @@ pub enum Control {
     Always,
     /// Has no reasoning mode at all. Nothing is sent, the switch is inert.
     None,
+    /// `thinking: {"type": "enabled", "budget_tokens": n}` — Anthropic's
+    /// OpenAI-compatible endpoint, which ignores `reasoning_effort`. The level
+    /// picks the budget (0.24).
+    Budget,
+}
+
+/// Every effort name a profile may offer, lowest first (0.24). Detected levels
+/// are mapped onto these, so a level is always one of a known set.
+pub const LADDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn ladder_name(s: &str) -> Option<&'static str> {
+    LADDER.iter().copied().find(|l| l.eq_ignore_ascii_case(s.trim()))
+}
+
+/// The thinking budget a level asks Anthropic for.
+fn budget_for(level: &str) -> i64 {
+    match level {
+        "none" | "minimal" | "low" => 2048,
+        "medium" => 8192,
+        _ => 16384,
+    }
 }
 
 /// How to talk to one model about thinking, as the zone editor shows it and
@@ -83,6 +104,9 @@ pub struct Controls {
     /// Set when the shape was a guess the client may swap for the next one in
     /// [`FALLBACK_CHAIN`] if the provider refuses it.
     pub ask: Option<Ask>,
+    /// A thinking budget must sit below `max_tokens`; the request raises
+    /// `max_tokens` to at least this when one is sent.
+    pub max_tokens_floor: Option<i64>,
 }
 
 /// What a zone asked for, kept so a refused shape can be re-expressed.
@@ -101,12 +125,25 @@ pub struct Ask {
 pub const FALLBACK_CHAIN: &[Control] =
     &[Control::Effort, Control::ReasoningObject, Control::ThinkingObject, Control::EnableThinking];
 
-/// Evidence beyond the name: the user's per-model choice, and whether the
-/// models.dev catalogue lists the model as a reasoning model.
-#[derive(Debug, Clone, Copy, Default)]
+/// Evidence beyond the name: the user's per-model choice, what the provider
+/// itself reports, and whether the models.dev catalogue lists the model as a
+/// reasoning model.
+#[derive(Debug, Clone, Default)]
 pub struct Hint {
     pub control: Option<Control>,
+    pub detected: Option<Detected>,
     pub catalog_reasoning: Option<bool>,
+}
+
+/// What the provider (or the CLI) said about one model's reasoning (0.24).
+/// `None` fields keep what the name guess had.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detected {
+    pub family: &'static str,
+    pub control: Option<Control>,
+    pub levels: Option<Vec<&'static str>>,
+    pub can_disable: Option<bool>,
+    pub note: String,
 }
 
 /// Is this base URL a server on this machine or LAN, rather than a hosted API?
@@ -148,17 +185,37 @@ pub fn is_local_server(base_url: &str) -> bool {
 
 /// Work out the family and its knob from a model name and where it is served,
 /// corrected by what the user chose and what the catalogue says.
-pub fn profile_with(model: &str, base_url: &str, hint: Hint) -> Profile {
+pub fn profile_with(model: &str, base_url: &str, hint: &Hint) -> Profile {
     let mut p = guess(model, base_url);
     if let Some(control) = hint.control {
         p.control = control;
         p.levels = match control {
-            Control::Effort | Control::ReasoningObject if p.levels.is_empty() => vec!["low", "medium", "high"],
-            Control::Effort | Control::ReasoningObject => p.levels,
+            Control::Effort | Control::ReasoningObject | Control::Budget if p.levels.is_empty() => {
+                vec!["low", "medium", "high"]
+            }
+            Control::Effort | Control::ReasoningObject | Control::Budget => p.levels,
             _ => vec![],
         };
         p.can_disable = !matches!(control, Control::Always | Control::None | Control::Inline);
         p.note = format!("Set by you: {}.", describe(control));
+        return p;
+    }
+    // What the provider reports beats what the name suggests.
+    if let Some(d) = &hint.detected {
+        p.family = d.family;
+        if let Some(c) = d.control {
+            p.control = c;
+        }
+        if let Some(l) = &d.levels {
+            p.levels = l.clone();
+        }
+        if let Some(cd) = d.can_disable {
+            p.can_disable = cd;
+        }
+        if !matches!(p.control, Control::Effort | Control::ReasoningObject | Control::Budget) {
+            p.levels.clear();
+        }
+        p.note = d.note.clone();
         return p;
     }
     // An unrecognised model is the case the catalogue can settle: it knows
@@ -191,6 +248,7 @@ fn describe(control: Control) -> &'static str {
         Control::Inline => "read from inline <think> tags, nothing sent",
         Control::Always => "the model always reasons, nothing sent",
         Control::None => "nothing is sent",
+        Control::Budget => "sent as thinking: {type: enabled, budget_tokens}",
     }
 }
 
@@ -212,9 +270,17 @@ fn guess(model: &str, base_url: &str) -> Profile {
     };
 
     // Its model names (opus, sonnet, haiku) say nothing; the provider does.
-    if base_url.trim().trim_end_matches('/').eq_ignore_ascii_case("cli://claude") {
-        return p("Claude Code", Control::Effort, levels3, true,
+    let cli = base_url.trim().trim_end_matches('/').to_lowercase();
+    if cli == "cli://claude" {
+        return p("Claude Code", Control::Effort, vec!["low", "medium", "high", "xhigh", "max"], true,
             "Sent to Claude Code as --effort. Off sends nothing, and Claude Code uses its own default.".into());
+    }
+    if cli == "cli://codex" {
+        return p("Codex", Control::Effort, levels3, true,
+            "Sent to Codex as model_reasoning_effort. Off sends nothing, and Codex uses its own default.".into());
+    }
+    if has("claude") && crate::llm::context_window::host_of(base_url) == "api.anthropic.com" {
+        return anthropic_by_name(&m);
     }
     if has("gemma") {
         return p("Gemma", Control::Inline, vec![], false,
@@ -270,10 +336,29 @@ fn guess(model: &str, base_url: &str) -> Profile {
     }
 }
 
+/// Claude on Anthropic's own OpenAI-compatible endpoint, by name, for when its
+/// model list does not answer. That endpoint ignores `reasoning_effort` and
+/// takes only `thinking: {type: enabled, budget_tokens}`, which the newest
+/// models refuse: the Claude 5 family thinks by default, and Opus 4.7/4.8 can
+/// only think adaptively, which the endpoint does not accept.
+fn anthropic_by_name(m: &str) -> Profile {
+    let five = ["opus-5", "sonnet-5", "haiku-5", "fable", "mythos"].iter().any(|n| m.contains(n));
+    if five {
+        return Profile { family: "Claude (Anthropic)", control: Control::Always, levels: vec![], can_disable: false,
+            note: "Thinks by default; Anthropic's OpenAI-compatible endpoint has no switch for it.".into() };
+    }
+    if m.contains("opus-4-7") || m.contains("opus-4-8") {
+        return Profile { family: "Claude (Anthropic)", control: Control::None, levels: vec![], can_disable: true,
+            note: "Thinking can't be turned on through Anthropic's OpenAI-compatible endpoint for this model.".into() };
+    }
+    Profile { family: "Claude (Anthropic)", control: Control::Budget, levels: vec!["low", "medium", "high"], can_disable: true,
+        note: "Sent as a thinking budget (Anthropic's OpenAI-compatible endpoint ignores reasoning_effort).".into() }
+}
+
 /// [`controls_with`] with no hint: the tests' shorthand.
 #[cfg(test)]
 pub fn controls(model: &str, base_url: &str, enabled: bool, effort: &str) -> Controls {
-    controls_with(model, base_url, enabled, effort, Hint::default())
+    controls_with(model, base_url, enabled, effort, &Hint::default())
 }
 
 /// Turn a zone's switch and level into request fields for this model, with
@@ -283,13 +368,14 @@ pub fn controls(model: &str, base_url: &str, enabled: bool, effort: &str) -> Con
 /// not offer is snapped to the nearest one it does. Only a hosted guess
 /// carries an [`Ask`]: a shape the user picked is theirs, and a local server
 /// ignores what it does not read rather than refusing it.
-pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, hint: Hint) -> Controls {
+pub fn controls_with(model: &str, base_url: &str, enabled: bool, effort: &str, hint: &Hint) -> Controls {
     let prof = profile_with(model, base_url, hint);
     let level = snap_level(&effort.trim().to_lowercase(), &prof.levels);
     let mut c = fields_for(prof.control, enabled, &level, prof.family);
     let sends_something =
         c.reasoning_effort.is_some() || c.chat_template_kwargs.is_some() || !c.extra.is_empty();
-    if hint.control.is_none() && sends_something && FALLBACK_CHAIN.contains(&prof.control) && enabled {
+    let chosen = hint.control.is_some() || hint.detected.is_some();
+    if !chosen && sends_something && FALLBACK_CHAIN.contains(&prof.control) && enabled {
         c.ask = Some(Ask { enabled, level, style: prof.control, family: prof.family });
     }
     c
@@ -309,10 +395,17 @@ pub fn fields_for(style: Control, enabled: bool, level: &str, family: &'static s
                 match family {
                     "gpt-oss" => Some("low".to_string()),
                     "GPT-5" => Some("minimal".to_string()),
-                    "Gemini" => Some("none".to_string()),
+                    "Gemini" | "Ollama" => Some("none".to_string()),
                     _ => None,
                 }
             };
+        }
+        Control::Budget => {
+            if enabled {
+                let budget = budget_for(level);
+                c.extra.insert("thinking".into(), json!({ "type": "enabled", "budget_tokens": budget }));
+                c.max_tokens_floor = Some(budget * 2);
+            }
         }
         Control::ReasoningObject => {
             let v = if enabled { json!({ "effort": level }) } else { json!({ "enabled": false }) };
@@ -335,23 +428,21 @@ pub fn next_style(style: Control) -> Option<Control> {
     FALLBACK_CHAIN.get(i + 1).copied()
 }
 
-/// The nearest level a model offers to the one asked for. Levels are ordered
-/// ascending, so an unknown or middling request lands in the middle.
+/// The nearest level a model offers to the one asked for, by rung on
+/// [`LADDER`]; a tie goes up, and an unknown name counts as medium.
 fn snap_level(asked: &str, levels: &[&str]) -> String {
-    if levels.iter().any(|l| *l == asked) {
-        return asked.to_string();
-    }
-    let rank = match asked {
-        "none" | "minimal" => 0.0,
-        "low" => 0.25,
-        "high" => 1.0,
-        _ => 0.5,
-    };
     if levels.is_empty() {
         return "medium".into();
     }
-    let idx = ((levels.len() - 1) as f64 * rank).round() as usize;
-    levels[idx.min(levels.len() - 1)].to_string()
+    if levels.contains(&asked) {
+        return asked.to_string();
+    }
+    let rank = |l: &str| LADDER.iter().position(|x| *x == l).unwrap_or(3) as i32;
+    let a = rank(asked);
+    levels
+        .iter()
+        .min_by_key(|l| ((rank(l) - a).abs(), -rank(l)))
+        .map_or_else(|| "medium".into(), |l| l.to_string())
 }
 
 /// Does a provider's rejection name one of the thinking fields? Used to blame
@@ -364,6 +455,198 @@ pub fn rejection_names_thinking(body: &str) -> bool {
         || b.contains("enable_thinking")
         || b.contains("reasoning")
         || b.contains("thinking")
+}
+
+// ── Detection (0.24) ─────────────────────────────────────────────────────────
+//
+// The name table above is a guess. Most servers can say for themselves whether
+// a model reasons and how: OpenRouter's model list carries
+// `supported_parameters`, Anthropic's carries `capabilities`, Ollama's
+// `/api/show` lists `thinking`, LM Studio's `/api/v1/models` gives the
+// reasoning options, and `claude --help` names its effort levels. Each answer
+// is cached for an hour, misses included; nothing here is an error.
+
+const DETECT_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const DETECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+fn detect_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Option<Detected>)>> {
+    static C: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Option<Detected>)>>,
+    > = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn probe_http() -> &'static reqwest::Client {
+    static H: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    H.get_or_init(|| reqwest::Client::builder().timeout(DETECT_TIMEOUT).build().unwrap_or_default())
+}
+
+/// What the server behind `base_url` reports about `model`'s reasoning, if it
+/// says anything.
+pub async fn detect(base_url: &str, api_key: Option<&str>, model: &str) -> Option<Detected> {
+    let key = format!("{}\u{0}{model}", base_url.trim_end_matches('/'));
+    if let Some(hit) = detect_cache()
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&key).filter(|(at, _)| at.elapsed() < DETECT_TTL).map(|(_, d)| d.clone()))
+    {
+        return hit;
+    }
+    let found = resolve_detect(base_url.trim_end_matches('/'), api_key, model).await;
+    if let Ok(mut c) = detect_cache().lock() {
+        c.insert(key, (std::time::Instant::now(), found.clone()));
+    }
+    found
+}
+
+async fn resolve_detect(base: &str, api_key: Option<&str>, model: &str) -> Option<Detected> {
+    use crate::llm::context_window as cw;
+    if model.trim().is_empty() {
+        return None;
+    }
+    match crate::llm::cli::Cli::from_base_url(base) {
+        Some(crate::llm::cli::Cli::Claude) => {
+            let out = crate::llm::cli::command(crate::llm::cli::Cli::Claude).arg("--help").output();
+            let out = tokio::time::timeout(DETECT_TIMEOUT, out).await.ok()?.ok()?;
+            return parse_cli_efforts(&String::from_utf8_lossy(&out.stdout)).map(|levels| Detected {
+                family: "Claude Code",
+                control: Some(Control::Effort),
+                levels: Some(levels),
+                can_disable: Some(true),
+                note: "Levels read from claude --help, sent as --effort. Off leaves Claude Code on its default.".into(),
+            });
+        }
+        Some(_) => return None,
+        None => {}
+    }
+    let http = probe_http();
+    let host = cw::host_of(base);
+    let key = api_key.filter(|k| !k.is_empty());
+    if host == "api.anthropic.com" {
+        let mut req = http.get(format!("{base}/models/{model}")).header("anthropic-version", "2023-06-01");
+        if let Some(k) = key {
+            req = req.header("x-api-key", k).bearer_auth(k);
+        }
+        let body: Value = req.send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        return from_anthropic_model(&body, model);
+    }
+    if let Some(entry) = cw::models_entry(http, base, key, model).await {
+        if let Some(d) = from_supported_parameters(&entry, host == "openrouter.ai") {
+            return Some(d);
+        }
+    }
+    if cw::is_private_host(base) {
+        let origin = cw::origin_of(base);
+        let show = http.post(format!("{origin}/api/show")).json(&json!({ "model": model })).send().await;
+        if let Some(body) = match show {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+            _ => None,
+        } {
+            if let Some(d) = from_ollama_show(&body, model) {
+                return Some(d);
+            }
+        }
+        let list = http.get(format!("{origin}/api/v1/models")).send().await;
+        if let Some(body) = match list {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok(),
+            _ => None,
+        } {
+            return from_lmstudio(&body, model);
+        }
+    }
+    None
+}
+
+/// The effort levels in `claude --help`: `--effort <level> … (low, medium, …)`.
+pub fn parse_cli_efforts(help: &str) -> Option<Vec<&'static str>> {
+    let at = help.find("--effort")?;
+    let rest = &help[at..help.len().min(at + 400)];
+    let open = rest.find('(')?;
+    let close = open + rest[open..].find(')')?;
+    let levels: Vec<&'static str> = rest[open + 1..close].split(',').filter_map(ladder_name).collect();
+    (!levels.is_empty()).then_some(levels)
+}
+
+/// A `/models` entry with `supported_parameters` (OpenRouter, and gateways
+/// that copy its list format).
+pub fn from_supported_parameters(entry: &Value, openrouter: bool) -> Option<Detected> {
+    let params: Vec<&str> = entry.get("supported_parameters")?.as_array()?.iter().filter_map(Value::as_str).collect();
+    let family = if openrouter { "OpenRouter" } else { "Model list" };
+    let d = |control, levels: Vec<&'static str>, note: &str| Detected {
+        family,
+        control: Some(control),
+        levels: Some(levels),
+        can_disable: Some(true),
+        note: note.into(),
+    };
+    Some(if params.contains(&"reasoning") || params.contains(&"include_reasoning") {
+        d(Control::ReasoningObject, vec!["low", "medium", "high"],
+            "The provider's model list says it reasons; sent as reasoning: {effort}.")
+    } else if params.contains(&"reasoning_effort") {
+        d(Control::Effort, vec!["low", "medium", "high"],
+            "The provider's model list says it takes reasoning_effort.")
+    } else {
+        d(Control::None, vec![], "The provider's model list says it has no reasoning mode; nothing is sent.")
+    })
+}
+
+/// Anthropic's `GET /v1/models/{id}`: `capabilities.thinking`.
+pub fn from_anthropic_model(body: &Value, model: &str) -> Option<Detected> {
+    let thinking = body.get("capabilities")?.get("thinking")?;
+    let supported = thinking.get("supported")?.as_bool()?;
+    let budget = thinking.pointer("/types/enabled/supported").and_then(Value::as_bool) == Some(true);
+    let p = if !supported {
+        Profile { family: "Claude (Anthropic)", control: Control::None, levels: vec![], can_disable: true,
+            note: "Anthropic's model list says it has no thinking mode.".into() }
+    } else if budget {
+        Profile { family: "Claude (Anthropic)", control: Control::Budget, levels: vec!["low", "medium", "high"],
+            can_disable: true,
+            note: "Anthropic's model list says it takes a thinking budget; sent as thinking.budget_tokens.".into() }
+    } else {
+        anthropic_by_name(&model.to_lowercase())
+    };
+    Some(Detected { family: p.family, control: Some(p.control), levels: Some(p.levels), can_disable: Some(p.can_disable), note: p.note })
+}
+
+/// Ollama's `POST /api/show`: `capabilities` lists `thinking` for a model that
+/// can. Its OpenAI endpoint reads `reasoning_effort`; `none` turns thinking off
+/// on a model that can stop, and gpt-oss takes levels but always reasons.
+pub fn from_ollama_show(body: &Value, model: &str) -> Option<Detected> {
+    let caps: Vec<&str> = body.get("capabilities")?.as_array()?.iter().filter_map(Value::as_str).collect();
+    let (control, levels, can_disable, note) = if !caps.contains(&"thinking") {
+        (Control::None, vec![], true, "Ollama says this model has no thinking mode; nothing is sent.")
+    } else if model.to_lowercase().contains("gpt-oss") {
+        (Control::Effort, vec!["low", "medium", "high"], false, "Ollama says it thinks; the level is sent as reasoning_effort.")
+    } else {
+        (Control::Effort, vec![], true, "Ollama says it thinks; switched with reasoning_effort (off sends none).")
+    };
+    Some(Detected { family: "Ollama", control: Some(control), levels: Some(levels), can_disable: Some(can_disable), note: note.into() })
+}
+
+/// LM Studio's `GET /api/v1/models`: `capabilities.reasoning.allowed_options`
+/// (`off`, `on`, `low`, `medium`, `high`), absent when the model does not reason.
+pub fn from_lmstudio(body: &Value, model: &str) -> Option<Detected> {
+    let list = body.get("models").or_else(|| body.get("data"))?.as_array()?;
+    let entry = list.iter().find(|e| {
+        ["key", "id", "model_key"].iter().any(|k| e.get(*k).and_then(Value::as_str) == Some(model))
+    })?;
+    let caps = entry.get("capabilities")?.as_object()?;
+    let Some(r) = caps.get("reasoning") else {
+        return Some(Detected { family: "LM Studio", control: Some(Control::None), levels: Some(vec![]),
+            can_disable: Some(true), note: "LM Studio says this model has no reasoning mode; nothing is sent.".into() });
+    };
+    let opts: Vec<&str> = r.get("allowed_options").and_then(Value::as_array).map_or(vec![], |a| a.iter().filter_map(Value::as_str).collect());
+    let levels: Vec<&'static str> = opts.iter().filter_map(|o| ladder_name(o)).collect();
+    let can_disable = opts.is_empty() || opts.contains(&"off");
+    Some(if levels.is_empty() {
+        // On/off only: keep the local server's switch.
+        Detected { family: "LM Studio", control: None, levels: None, can_disable: Some(can_disable),
+            note: "LM Studio says it reasons; switched with enable_thinking.".into() }
+    } else {
+        Detected { family: "LM Studio", control: Some(Control::Effort), levels: Some(levels), can_disable: Some(can_disable),
+            note: "LM Studio's model list gives its reasoning levels; sent as reasoning_effort.".into() }
+    })
 }
 
 // ── Inline tags ──────────────────────────────────────────────────────────────
@@ -442,8 +725,8 @@ mod tests {
 
     #[test]
     fn a_users_choice_is_sent_as_chosen_and_never_swapped() {
-        let hint = Hint { control: Some(Control::ThinkingObject), catalog_reasoning: None };
-        let c = controls_with("glm-4.6", "https://opencode.ai/zen/go/v1", true, "medium", hint);
+        let hint = Hint { control: Some(Control::ThinkingObject), ..Default::default() };
+        let c = controls_with("glm-4.6", "https://opencode.ai/zen/go/v1", true, "medium", &hint);
         assert_eq!(c.extra.get("thinking"), Some(&json!({ "type": "enabled" })));
         assert_eq!(c.reasoning_effort, None);
         assert!(c.ask.is_none());
@@ -451,10 +734,10 @@ mod tests {
 
     #[test]
     fn the_catalogue_settles_an_unrecognised_model() {
-        let no = Hint { control: None, catalog_reasoning: Some(false) };
-        assert_eq!(profile_with("mystery-9000", "https://x.example/v1", no).control, Control::None);
-        let yes = Hint { control: None, catalog_reasoning: Some(true) };
-        assert_eq!(profile_with("mystery-9000", "https://x.example/v1", yes).family, "reasoning model");
+        let no = Hint { catalog_reasoning: Some(false), ..Default::default() };
+        assert_eq!(profile_with("mystery-9000", "https://x.example/v1", &no).control, Control::None);
+        let yes = Hint { catalog_reasoning: Some(true), ..Default::default() };
+        assert_eq!(profile_with("mystery-9000", "https://x.example/v1", &yes).family, "reasoning model");
     }
 
     #[test]
@@ -526,6 +809,144 @@ mod tests {
     fn rejections_are_attributed() {
         assert!(rejection_names_thinking(r#"{"error":{"message":"Unsupported parameter: 'reasoning_effort'"}}"#));
         assert!(!rejection_names_thinking(r#"{"error":{"message":"Unrecognized request argument supplied: stream_options"}}"#));
+    }
+
+    // ── Detection, per provider kind (0.24) ──
+
+    fn with(d: Option<Detected>) -> Hint {
+        Hint { detected: d, ..Default::default() }
+    }
+
+    #[test]
+    fn claude_code_levels_come_from_its_help() {
+        let help = "  --effort <level>                      Effort level for the current session\n                                        (low, medium, high, xhigh, max)\n  --environment <id>  x (a, b)";
+        assert_eq!(parse_cli_efforts(help), Some(vec!["low", "medium", "high", "xhigh", "max"]));
+        assert_eq!(parse_cli_efforts("no such flag"), None);
+        // Without detection the fallback table offers the same five, and max reaches --effort.
+        let p = profile_with("opus", "cli://claude", &Hint::default());
+        assert_eq!(p.levels, vec!["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(controls("opus", "cli://claude", true, "max").reasoning_effort.as_deref(), Some("max"));
+        assert_eq!(controls("opus", "cli://claude", false, "max").reasoning_effort, None);
+    }
+
+    #[test]
+    fn openrouter_supported_parameters_decide() {
+        let yes = json!({ "id": "x/y", "supported_parameters": ["tools", "reasoning", "include_reasoning"] });
+        let d = from_supported_parameters(&yes, true);
+        let c = controls_with("x/y", "https://openrouter.ai/api/v1", true, "high", &with(d.clone()));
+        assert_eq!(c.extra.get("reasoning"), Some(&json!({ "effort": "high" })));
+        assert_eq!(c.reasoning_effort, None);
+        assert!(c.ask.is_none(), "a detected shape is not walked");
+        let off = controls_with("x/y", "https://openrouter.ai/api/v1", false, "high", &with(d));
+        assert_eq!(off.extra.get("reasoning"), Some(&json!({ "enabled": false })));
+        // An o-series name would guess effort; the list saying "no reasoning" wins.
+        let no = from_supported_parameters(&json!({ "supported_parameters": ["tools"] }), true);
+        let p = profile_with("openai/o3-mini", "https://openrouter.ai/api/v1", &with(no));
+        assert_eq!(p.control, Control::None);
+        assert!(p.levels.is_empty());
+        assert_eq!(from_supported_parameters(&json!({ "id": "plain" }), false), None);
+    }
+
+    #[test]
+    fn anthropic_capabilities_pick_budget_or_nothing() {
+        let budget = json!({ "capabilities": { "thinking": { "supported": true,
+            "types": { "enabled": { "supported": true }, "adaptive": { "supported": true } } } } });
+        let d = from_anthropic_model(&budget, "claude-sonnet-4-6");
+        let c = controls_with("claude-sonnet-4-6", "https://api.anthropic.com/v1", true, "medium", &with(d.clone()));
+        assert_eq!(c.extra.get("thinking"), Some(&json!({ "type": "enabled", "budget_tokens": 8192 })));
+        assert_eq!(c.reasoning_effort, None, "Anthropic's compat endpoint ignores reasoning_effort");
+        assert_eq!(c.max_tokens_floor, Some(16384));
+        assert_eq!(controls_with("claude-sonnet-4-6", "https://api.anthropic.com/v1", false, "high", &with(d)), Controls::default());
+        let none = json!({ "capabilities": { "thinking": { "supported": false } } });
+        assert_eq!(from_anthropic_model(&none, "claude-3-haiku").unwrap().control, Some(Control::None));
+        let adaptive = json!({ "capabilities": { "thinking": { "supported": true,
+            "types": { "enabled": { "supported": false }, "adaptive": { "supported": true } } } } });
+        assert_eq!(from_anthropic_model(&adaptive, "claude-opus-5-5").unwrap().control, Some(Control::Always));
+        assert_eq!(from_anthropic_model(&adaptive, "claude-opus-4-8").unwrap().control, Some(Control::None));
+        // With no model list, the name decides the same way.
+        assert_eq!(profile_with("claude-sonnet-4-5", "https://api.anthropic.com/v1", &Hint::default()).control, Control::Budget);
+        assert_eq!(profile_with("claude-opus-5-5", "https://api.anthropic.com/v1", &Hint::default()).control, Control::Always);
+    }
+
+    #[test]
+    fn ollama_capabilities_switch_with_reasoning_effort() {
+        let thinks = json!({ "capabilities": ["completion", "tools", "thinking"] });
+        let d = from_ollama_show(&thinks, "qwen3:8b");
+        let base = "http://localhost:11434/v1";
+        let on = controls_with("qwen3:8b", base, true, "medium", &with(d.clone()));
+        assert_eq!(on.reasoning_effort.as_deref(), Some("medium"));
+        assert_eq!(on.chat_template_kwargs, None, "Ollama ignores chat_template_kwargs");
+        let off = controls_with("qwen3:8b", base, false, "medium", &with(d));
+        assert_eq!(off.reasoning_effort.as_deref(), Some("none"));
+        let p = profile_with("qwen3:8b", base, &with(from_ollama_show(&thinks, "qwen3:8b")));
+        assert!(p.levels.is_empty() && p.can_disable, "on/off only");
+        let oss = profile_with("gpt-oss:20b", base, &with(from_ollama_show(&thinks, "gpt-oss:20b")));
+        assert_eq!((oss.levels.clone(), oss.can_disable), (vec!["low", "medium", "high"], false));
+        let plain = from_ollama_show(&json!({ "capabilities": ["completion"] }), "llama3");
+        assert_eq!(controls_with("llama3", base, true, "high", &with(plain)), Controls::default());
+        assert_eq!(from_ollama_show(&json!({ "modelfile": "" }), "old"), None, "an old Ollama says nothing");
+    }
+
+    #[test]
+    fn lmstudio_reasoning_options() {
+        let body = json!({ "models": [
+            { "key": "qwen3-8b", "capabilities": { "reasoning": { "allowed_options": ["off", "on"], "default": "on" } } },
+            { "key": "gpt-oss-20b", "capabilities": { "reasoning": { "allowed_options": ["low", "medium", "high"] } } },
+            { "key": "llama-3", "capabilities": { "vision": false } }
+        ] });
+        let base = "http://localhost:1234/v1";
+        let q = profile_with("qwen3-8b", base, &with(from_lmstudio(&body, "qwen3-8b")));
+        assert_eq!((q.control, q.can_disable, q.levels.is_empty()), (Control::Toggle, true, true));
+        let o = profile_with("gpt-oss-20b", base, &with(from_lmstudio(&body, "gpt-oss-20b")));
+        assert_eq!((o.control, o.can_disable), (Control::Effort, false));
+        assert_eq!(o.levels, vec!["low", "medium", "high"]);
+        assert_eq!(profile_with("llama-3", base, &with(from_lmstudio(&body, "llama-3"))).control, Control::None);
+        assert_eq!(from_lmstudio(&body, "missing"), None);
+    }
+
+    /// The body each dialect puts on the wire for a set of controls.
+    fn bodies(c: Controls, max_tokens: Option<i64>) -> (Value, Value) {
+        let req = crate::llm::types::ChatRequest {
+            model: "m".into(),
+            messages: vec![],
+            temperature: None,
+            max_tokens: c.max_tokens_floor.or(max_tokens),
+            top_p: None,
+            tools: None,
+            tool_choice: None,
+            reasoning_effort: c.reasoning_effort,
+            chat_template_kwargs: c.chat_template_kwargs,
+            thinking_extra: c.extra,
+            thinking_ask: None,
+            stream_options: None,
+            stream: true,
+        };
+        (serde_json::to_value(&req).unwrap(), crate::llm::responses::request(&req))
+    }
+
+    #[test]
+    fn each_shape_reaches_the_request_body() {
+        let (chat, responses) = bodies(controls("gpt-5", "https://api.openai.com/v1", true, "high"), None);
+        assert_eq!(chat["reasoning_effort"], "high");
+        assert_eq!(responses["reasoning"]["effort"], "high");
+        let d = from_supported_parameters(&json!({ "supported_parameters": ["reasoning"] }), true);
+        let (chat, _) = bodies(controls_with("a/b", "https://openrouter.ai/api/v1", true, "low", &with(d)), None);
+        assert_eq!(chat["reasoning"], json!({ "effort": "low" }));
+        assert!(chat.get("reasoning_effort").is_none());
+        let (chat, _) = bodies(controls("claude-sonnet-4-5", "https://api.anthropic.com/v1", true, "high"), None);
+        assert_eq!(chat["thinking"], json!({ "type": "enabled", "budget_tokens": 16384 }));
+        assert!(chat["max_tokens"].as_i64().unwrap() > 16384, "the budget fits under max_tokens");
+        let (chat, _) = bodies(controls("qwen3-8b", "http://localhost:1234/v1", false, "high"), None);
+        assert_eq!(chat["chat_template_kwargs"], json!({ "enable_thinking": false }));
+    }
+
+    #[test]
+    fn levels_snap_by_rung() {
+        assert_eq!(snap_level("max", &["low", "medium", "high"]), "high");
+        assert_eq!(snap_level("xhigh", &["minimal", "low", "medium", "high"]), "high");
+        assert_eq!(snap_level("minimal", &["low", "medium", "high", "xhigh", "max"]), "low");
+        assert_eq!(snap_level("medium", &["low", "high"]), "high");
+        assert_eq!(snap_level("whatever", &["low", "medium", "high"]), "medium");
     }
 
     #[test]
