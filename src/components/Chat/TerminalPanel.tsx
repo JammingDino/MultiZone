@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Square, TerminalSquare, X } from "lucide-react";
 import * as api from "@/lib/tauri";
+import { useOptionalView } from "@danfessler/trellis-react";
 import { useApp } from "@/store/app";
 import type { TerminalInfo } from "@/lib/types";
 import { usePersistentBool } from "@/lib/uiState";
@@ -58,11 +59,14 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
     lastToolRef.current = runningTool;
     if (was?.startsWith("terminal_") && runningTool === null) void refresh();
   }, [runningTool, refresh]);
+  // Behind another tab of its pane the list stops polling; it re-reads when shown again.
+  const hidden = useOptionalView()?.visible === false;
   useEffect(() => {
+    if (hidden) return;
     void refresh();
     const id = window.setInterval(() => void refresh(), 4000);
     return () => window.clearInterval(id);
-  }, [refresh]);
+  }, [refresh, hidden]);
 
   const start = async () => {
     setError(null);
