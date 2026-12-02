@@ -150,6 +150,10 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         if let Some(dir) = &workdir {
             cmd.current_dir(dir);
         }
+        // Its own process group, so a timeout or Stop ends what the shell
+        // started too, not only the shell (see `Group`).
+        #[cfg(unix)]
+        cmd.process_group(0);
 
         // Suppress the transient console window on Windows.
         #[cfg(windows)]
@@ -183,6 +187,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         }).to_string());
     };
 
+    let mut group = Group(child.id());
     // Read the pipes as the command runs, so a timeout still returns what it
     // printed (a test runner's last lines say how far it got).
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
@@ -196,6 +201,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
 
     match timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => {
+            // Finished: a job it left running in the background is its to keep.
+            group.0 = None;
             // EOF on the pipes, bounded by the same deadline: a job the
             // command left running in the background can hold them open.
             let _ = timeout_at(deadline, readers).await;
@@ -214,6 +221,23 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             });
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
             Ok(v.to_string())
+        }
+    }
+}
+
+/// Kills a command's process group unless disarmed: on a timeout, and when
+/// the call is dropped (Stop, 0.23.2), whatever the shell started goes too.
+/// `kill(1)` with a negative pid, as `terminal::kill_tree`, from a Drop.
+struct Group(Option<u32>);
+impl Drop for Group {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.0 {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &format!("-{pid}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
     }
 }
@@ -361,5 +385,25 @@ mod tests {
         let v: Value = serde_json::from_str(&run(&args, &Value::Null, None).await.unwrap()).unwrap();
         assert_eq!(v["error_kind"], "timeout");
         assert_eq!(v["stdout"], "before\n");
+    }
+
+    /// A timeout or Stop ends the command's children too; a finished
+    /// command's background job is left alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_ended_call_takes_what_it_started_with_it() {
+        let up = |tag: &str| std::process::Command::new("pgrep").args(["-f", tag]).output().unwrap().status.success();
+        // A killed process can take a moment to leave the table.
+        let alive = |tag: &str| (0..20).all(|_| up(tag) && { std::thread::sleep(Duration::from_millis(50)); true });
+        let args = json!({ "command": "sleep 41.5 & sleep 41.5", "timeout": 1 });
+        run(&args, &Value::Null, None).await.unwrap();
+        assert!(!alive("sleep 41.5"), "timed out");
+        let args = json!({ "command": "sleep 42.5 & sleep 42.5" });
+        let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None)).await;
+        assert!(!alive("sleep 42.5"), "dropped, as Stop does");
+        let args = json!({ "command": "nohup sleep 43.5 >/dev/null 2>&1 &" });
+        run(&args, &Value::Null, None).await.unwrap();
+        assert!(alive("sleep 43.5"), "finished: its job keeps running");
+        let _ = std::process::Command::new("pkill").args(["-f", "sleep 43.5"]).status();
     }
 }
