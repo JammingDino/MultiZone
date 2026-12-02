@@ -89,17 +89,26 @@ fn agent_turn() -> TurnOverride {
     TurnOverride { agent_driven: true, ..Default::default() }
 }
 
-/// Run a subchat turn behind a `dyn Future + Send` boundary. The explicit
-/// trait-object erases the concrete future type, breaking the recursive async
-/// cycle (run_turn → dispatch → here → run_send_entry → run_turn) that would
-/// otherwise make the future fail `Send` inference.
-fn run_turn_boxed<'a>(
-    ctx: &'a EngineCtx,
-    sink: &'a StreamSink,
-    chat_id: &'a str,
-    parts: Vec<InputPart>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
-    Box::pin(run_send_entry(ctx, sink, chat_id, parts, agent_turn()))
+/// A foreground sub-agent's turn, run as a task of its own and awaited. Stop
+/// drops the lead's running tool (0.23.2); cut off inline, the sub-agent's turn
+/// never reached its end and its chat stayed "running" until a restart, so a
+/// send to it queued for good and vacuum refused. Dropped, the wait instead
+/// stops the sub-agent as Stop stops a chat, and its task ends the turn itself.
+async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
+    struct StopOnDrop(Option<(EngineCtx, tauri::AppHandle, String)>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            if let Some((ctx, app, id)) = self.0.take() {
+                tokio::spawn(async move {
+                    crate::commands::messages::cancel_chat(&app, &ctx.active_streams, &ctx.tool_approvals, &id).await
+                });
+            }
+        }
+    }
+    let mut stop = StopOnDrop(Some((ctx.clone(), sink.app().clone(), chat_id.to_string())));
+    let run = tokio::spawn(run_turn_owned(ctx.clone(), sink.clone(), chat_id.to_string(), parts)).await;
+    stop.0 = None;
+    run.map_err(|e| crate::error::AppError::Other(format!("the sub-agent's turn failed unexpectedly: {e}")))?
 }
 
 /// The same erasure, but owning everything it needs so the future can be handed
@@ -414,15 +423,15 @@ pub async fn spawn(
 /// makes the first "↳ Audit tools A" and itself "↳ Audit tools B".
 async fn distinct_title(db: &SqlitePool, parent_chat_id: &str, name: &str) -> AppResult<String> {
     let base = format!("↳ {name}");
-    let taken: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL
+    let taken: Vec<String> = sqlx::query_scalar(
+        "SELECT title FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL
             AND (title = ?2 OR (substr(title, 1, length(?2) + 1) = ?2 || ' ' AND length(title) <= length(?2) + 3))",
     )
     .bind(parent_chat_id)
     .bind(&base)
-    .fetch_one(db)
+    .fetch_all(db)
     .await?;
-    if taken == 0 {
+    if taken.is_empty() {
         return Ok(base);
     }
     sqlx::query("UPDATE chats SET title = ?2 || ' A' WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL AND title = ?2")
@@ -430,8 +439,10 @@ async fn distinct_title(db: &SqlitePool, parent_chat_id: &str, name: &str) -> Ap
         .bind(&base)
         .execute(db)
         .await?;
-    let n = taken as u8;
-    Ok(if n < 26 { format!("{base} {}", (b'A' + n) as char) } else { format!("{base} {}", n + 1) })
+    let label = |n: usize| if n < 26 { format!("{base} {}", (b'A' + n as u8) as char) } else { format!("{base} {}", n + 1) };
+    // The first letter after A that no sibling holds: one deleted leaves a gap
+    // that a count would hand out again over a live one.
+    Ok((1..).map(label).find(|t| !taken.contains(t)).expect("an unbounded range finds one"))
 }
 
 /// Edit conflicts between the team's agents since the lead last heard, so it
@@ -1167,6 +1178,11 @@ mod agent_tests {
         let first: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = 'a'").fetch_one(&db).await.unwrap();
         assert_eq!(first, "↳ Audit tools A");
         assert_eq!(distinct_title(&db, "lead", "Coder").await.unwrap(), "↳ Coder");
+        // A deleted sibling's letter is not handed out again over a live one.
+        sqlx::query("DELETE FROM chats WHERE id = 'a'").execute(&db).await.unwrap();
+        add("c", "↳ Audit tools C".into()).await;
+        let t = distinct_title(&db, "lead", "Audit tools").await.unwrap();
+        assert!(t != "↳ Audit tools B" && t != "↳ Audit tools C", "{t}");
         assert_eq!(distinct_title(&db, "nobody", "Audit tools").await.unwrap(), "↳ Audit tools");
     }
 

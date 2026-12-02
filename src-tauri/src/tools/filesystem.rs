@@ -1374,7 +1374,8 @@ pub async fn create_file(
                 "ok": true
             });
             // An overwrite is drawn as the change it made, not as a new file.
-            if let Some(before) = current.as_deref() {
+            // Text only: a binary file's bytes are no diff a model can read.
+            if let Some(before) = current.as_deref().filter(|b| std::str::from_utf8(b).is_ok()) {
                 out["diff"] = json!(crate::diffs::unified(&text_of(before), content));
             }
             Ok(out.to_string())
@@ -3378,6 +3379,23 @@ mod tests {
         assert!(v["diff"].as_str().unwrap().contains("-n\n+m"), "{v}");
         let out = create_file(&json!({ "path": "x.txt", "content": "n" }), &sb.zone_config(), sb.dir(), "other-chat").await.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["error_kind"], "unread");
+    }
+
+    /// A write over a binary or minified file answers a diff a model can
+    /// afford: none for bytes that are not text, and no line echoed whole.
+    #[tokio::test]
+    async fn a_write_over_a_big_or_binary_file_answers_a_short_diff() {
+        let sb = Sandbox::new("write_short_diff");
+        let bin = sb.root.join("blob.bin");
+        std::fs::write(&bin, [0xffu8, 0xfe, 0x00, 0x80].repeat(50_000)).unwrap();
+        note_seen(CHAT, &bin);
+        let out = create_file(&json!({ "path": "blob.bin", "content": "text" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+        let v = serde_json::from_str::<Value>(&out).unwrap();
+        assert_eq!(v["created"], false, "{v}");
+        assert!(v.get("diff").is_none(), "no diff of bytes: {} chars", out.len());
+        sb.write("min.js", &"x".repeat(200_000));
+        let out = create_file(&json!({ "path": "min.js", "content": "y" }), &sb.zone_config(), sb.dir(), CHAT).await.unwrap();
+        assert!(out.len() < 5_000, "a minified line is not echoed whole: {} chars", out.len());
     }
 
     // ─── Stale edits rebase themselves (0.23.3) ──────────────────────────────

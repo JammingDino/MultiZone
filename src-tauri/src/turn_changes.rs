@@ -422,11 +422,16 @@ pub async fn finish(
         }
     }
     // Another session's agent writing in the same folder shows up in the diff;
-    // its own sub-agents' writes are this turn's work and stay.
+    // its own sub-agents' writes are this turn's work and stay, and so does a
+    // file this turn's file tools changed before the other chat wrote it.
     let mut mine = Vec::with_capacity(files.len());
     let mut root: Option<String> = None;
     for f in files {
         if let Some(w) = crate::tools::filesystem::foreign_writer(Path::new(&f.path), chat_id) {
+            if crate::checkpoints::turn_covers(db, turn_id, &f.path).await {
+                mine.push(f);
+                continue;
+            }
             if root.is_none() {
                 root = Some(crate::tools::teamwork::session_root(db, chat_id).await.unwrap_or_else(|_| chat_id.to_string()));
             }
@@ -919,5 +924,29 @@ mod tests {
         after_tool("t2", "call_1").await;
         let files = finish(&db, "c2", "t2", None).await;
         assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["mine.txt"]);
+    }
+
+    /// A file this turn changed stays listed when another chat wrote it after:
+    /// the turn's change is still in it.
+    #[tokio::test]
+    async fn a_file_this_turn_changed_stays_listed_after_another_chat_writes_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().canonicalize().unwrap();
+        let file = d.join("both.txt");
+        let args = serde_json::json!({ "path": file.to_string_lossy() });
+
+        begin("t3", vec![slash(&d)]);
+        before_tool("t3").await;
+        crate::checkpoints::capture(&db, "c3", "t3", None, "write", &args, None).await.unwrap();
+        write(&d, "both.txt", "ours\n");
+        crate::tools::filesystem::note_written("c3", &file, b"ours\n");
+        crate::checkpoints::record_after(&db, "c3", "t3", None, "write", &args, None).await.unwrap();
+        write(&d, "both.txt", "ours\ntheirs\n");
+        crate::tools::filesystem::note_written("other-chat-3", &file, b"ours\ntheirs\n");
+        after_tool("t3", "call_1").await;
+        let files = finish(&db, "c3", "t3", None).await;
+        assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["both.txt"]);
     }
 }
