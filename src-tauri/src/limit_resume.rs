@@ -340,6 +340,7 @@ fn send_continue<'a>(
         let ov = TurnOverride {
             unattended: true,
             limit_attempt: attempt,
+            continues: true,
             ..Default::default()
         };
         run_send_entry(&ctx, &sink, chat_id, parts, ov).await
