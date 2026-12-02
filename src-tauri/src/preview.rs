@@ -112,6 +112,7 @@ pub fn allow_preview(path: String, project: Option<String>) {
 /// wry's `print()` prints a whole webview: so the page gets one, served from
 /// this scheme like any viewed file, and its print sheet opens when it has
 /// loaded. The window stays as the preview until the user closes it.
+#[cfg(desktop)]
 #[tauri::command]
 pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::error::AppResult<()> {
     use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};

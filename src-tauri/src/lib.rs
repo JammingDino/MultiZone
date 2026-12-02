@@ -63,6 +63,7 @@ mod repomap;
 mod runs;
 #[cfg(desktop)]
 mod schedule;
+#[cfg(desktop)]
 mod limit_resume;
 #[cfg(desktop)]
 mod search;
@@ -73,6 +74,7 @@ mod study;
 // Deep research with one agent (0.22.x): a search budget and a cited answer.
 #[cfg(desktop)]
 mod research;
+#[cfg(desktop)]
 mod research_team;
 #[cfg(desktop)]
 mod review;
