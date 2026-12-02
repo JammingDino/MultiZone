@@ -51,11 +51,9 @@ fn blob_path(hash: &str) -> Option<PathBuf> {
 
 /// The paths a tool call is about to change, as the model wrote them.
 ///
-/// Deliberately parallel to `teamwork::guarded_paths` — the set of tools that
-/// need a claim and the set that need a checkpoint are the same question asked
-/// twice — but not shared with it, because they answer differently for `copy_file`
-/// and `create_folder`: a copy only *writes* its destination, and a folder
-/// creation is worth being able to undo even though it holds no content.
+/// A copy only *writes* its destination, and a folder creation is worth being
+/// able to undo even though it holds no content. An `edit` names every file of
+/// a multi-file change (0.23.3), so one turn checkpoint covers them all.
 fn mutating_paths(name: &str, args: &Value) -> Vec<String> {
     let pick = |keys: &[&str]| -> Vec<String> {
         keys.iter()
@@ -65,6 +63,9 @@ fn mutating_paths(name: &str, args: &Value) -> Vec<String> {
             .collect()
     };
     match name {
+        "edit" if args.get("edits").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) => {
+            crate::tools::filesystem::edit_groups(args).into_iter().map(|(p, _)| p).filter(|p| !p.is_empty()).collect()
+        }
         "write" | "edit" | "delete_file" => pick(&["path", "file_path"]),
         // A move changes both ends: the source stops existing and the
         // destination starts, so both have to be restorable.
@@ -76,7 +77,7 @@ fn mutating_paths(name: &str, args: &Value) -> Vec<String> {
 }
 
 /// Absolute, normalised form — the key a path is recorded under. Matches
-/// `teamwork::norm_path` so the same file named three ways is one row.
+/// the review queue's key so the same file named three ways is one row.
 fn norm_path(path: &str, project_dir: Option<&str>) -> String {
     let resolved = crate::tools::filesystem::resolve_path(path, project_dir);
     let s = resolved.to_string_lossy().replace('\\', "/");
@@ -1176,6 +1177,33 @@ mod tests {
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].outcome, "restored");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    }
+
+    /// One multi-file edit is one change: the turn's checkpoint holds every
+    /// file it named, and a restore puts them all back.
+    #[tokio::test]
+    async fn a_multi_file_edit_is_checkpointed_and_restored_whole() {
+        let dir = workspace("a_multi_file_edit_is_checkpointed_and_restored_whole");
+        let db = pool().await;
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&a, "a\n").unwrap();
+        std::fs::write(&b, "b\n").unwrap();
+        let args = json!({ "path": a.to_string_lossy(), "edits": [
+            { "old_text": "a", "new_text": "A" },
+            { "path": b.to_string_lossy(), "old_text": "b", "new_text": "B" },
+        ]});
+        assert_eq!(mutating_paths("edit", &args).len(), 2);
+
+        capture(&db, "chat1", "turn1", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&a, "A\n").unwrap();
+        std::fs::write(&b, "B\n").unwrap();
+        record_after(&db, "chat1", "turn1", None, "edit", &args, None).await.unwrap();
+
+        let id = find_checkpoint(&db, "chat1", "turn1", None).await.unwrap().unwrap();
+        let report = restore(&db, &id, None, false).await.unwrap();
+        assert_eq!(report.files.len(), 2);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b\n");
     }
 
     /// A crash takes a turn's in-memory change tracker with it; the resume rebuilds

@@ -2033,6 +2033,8 @@ export interface Hunk {
   added: number;
   removed: number;
   lines: DiffLine[];
+  /** The hunk's file, when one diff shows a change to several (a multi-file edit). */
+  file?: string;
 }
 
 /** A proposed change to one path, as the approval prompt shows it. */
@@ -2060,6 +2062,8 @@ export interface StagedEdit {
   /** The file changed on disk after this was queued — applying discards that. */
   diverged: boolean;
   diff: FileDiff;
+  /** Shared by the files of one multi-file change; they apply and discard together. */
+  changeId: string | null;
 }
 
 /** What applying a queued change did. */
