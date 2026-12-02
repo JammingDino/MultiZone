@@ -116,12 +116,12 @@ shows one row per sub-agent with its result folded. This is the family that most
 changes how a Multizone run reads, because the leader's step list is currently
 the least legible part of the app.
 
-### 10 · Team board — `claim_files`, `release_files`, `post_note`, `team_status`
-File chips tinted by owning agent, with the stated intent on hover. A refused
-write shows who holds the file and since when. `post_note` renders as a board
-entry with author avatar and timestamp; `team_status` as the whole board —
-agents down one side, claims and notes beside them. The teamwork layer is a
-genuine differentiator and currently invisible.
+### 10 · Team board — `post_note`, `team_status`
+`post_note` renders as a board entry with author and kind; `team_status` as the
+whole board — agents, the files each has edited, and the notes, including the
+conflicts and rebases the edit tools post (0.23.3; file claims are gone). An
+edit refused as a conflict shows who changed the file and their change as a
+diff; an edit applied on top of another change says so under its diff.
 
 ### 11 · Memory — `save_memory`, `read_memory`, `delete_memory`
 Scope chip (global / project / chat), the fact itself as prose, and on an
@@ -184,10 +184,8 @@ use it to label columns.
 | `collect_subagents` | 9 Agent | Row per agent, results folded |
 | `list_subchats` | 9 Agent | Roster with status pills |
 | `read_subchat` | 9 Agent | Transcript preview + open |
-| `claim_files` | 10 Board | File chips tinted by owner, intent on hover |
-| `release_files` | 10 Board | Released chips, greyed |
 | `post_note` | 10 Board | Board entry, author, timestamp |
-| `team_status` | 10 Board | Agents, claims and notes as one board |
+| `team_status` | 10 Board | Agents, recent edits and notes as one board |
 | `save_memory` | 11 Memory | Scope chip, fact, previous struck |
 | `read_memory` | 11 Memory | Matched entries by scope |
 | `delete_memory` | 11 Memory | What was forgotten |
@@ -213,8 +211,8 @@ use it to label columns.
 ## Errors
 
 Every family needs its failure look, because failures are what people expand.
-The rule: the error is the visual, in the family's own language. A refused write
-shows the claim that blocked it (family 10), not a red box with a string. A
+The rule: the error is the visual, in the family's own language. An edit refused
+as a conflict shows the other agent's change (family 10), not a red box with a string. A
 non-zero exit shows the exit pill and stderr (family 5). A 404 shows the status
 pill (family 8). Where a tool returns `{"error": ...}` and nothing else, the card
 is the error text plus the input tab pre-opened — because that is the tab you

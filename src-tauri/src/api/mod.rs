@@ -408,6 +408,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/staged-edits/apply", post(h::apply_all_staged))
         .route("/api/staged-edits/:id/apply", post(h::apply_staged))
         .route("/api/staged-edits/:id", axum::routing::delete(h::discard_staged))
+        .route("/api/chats/:id/team", get(h::team_board))
+        .route("/api/chats/:id/team/notes", post(h::post_team_note))
         // Skills, memory, MCP
         .route("/api/skills", get(h::list_skills).post(h::upsert_skill))
         .route("/api/skills/:id", axum::routing::delete(h::delete_skill))

@@ -1309,8 +1309,6 @@ mod tests {
             "change_zone",
             "tag_chat",
             "compact_context",
-            "claim_files",
-            "release_files",
             "post_note",
         ] {
             assert!(

@@ -410,6 +410,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "load_skill" | "read_subchat" | "list_subchats" | "collect_subagents"
         // Asking a zone the user put in this chat; `zoneAsk: off` withholds it.
         | "ask_zone"
+        // `claim_files`/`release_files` answer "not needed" until 0.24 (teamwork::retired_claim).
         | "team_status" | "claim_files" | "release_files" | "post_note"
         // Watching a terminal someone already approved starting is a read.
         | "terminal_read" | "terminal_list"
@@ -539,10 +540,15 @@ pub async fn dispatch(
     {
         tracing::warn!("checkpoint capture failed for {name}: {e}");
     }
-    let out = dispatch_inner(
+    let out = match dispatch_inner(
         name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id,
     )
-    .await;
+    .await
+    {
+        // An edit that ran into another agent's change names them, and goes on the board.
+        Ok(o) if matches!(name, "edit" | "write") => Ok(teamwork::after_edit(db, chat_id, caller_zone_id, project_dir, o).await),
+        o => o,
+    };
     // What the tool left behind, so a later restore can tell "the agent wrote
     // this" from "somebody edited it afterwards".
     if let Err(e) = crate::checkpoints::record_after(
@@ -581,16 +587,6 @@ async fn dispatch_inner(
             .and_then(Value::as_bool)
             .unwrap_or(true);
         return crate::mcp::manager().call(name, call_args, can_see).await;
-    }
-
-    // Multi-agent write coordination (0.9.10). In a session that has sub-agents,
-    // a write to a file another agent is editing is refused instead of silently
-    // clobbering it, and an unclaimed write takes an implicit claim so the writer
-    // is protected in turn. A no-op for an ordinary single-zone chat.
-    if let Some(refusal) =
-        teamwork::guard_write(name, args, db, chat_id, caller_zone_id, project_dir).await?
-    {
-        return Ok(refusal);
     }
 
     // Review queue (0.10.2). With review mode on, a content write is staged for
@@ -736,8 +732,7 @@ async fn dispatch_inner(
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
         "team_status" => teamwork::status(db, chat_id).await,
-        "claim_files" => teamwork::claim(args, db, chat_id, caller_zone_id, project_dir).await,
-        "release_files" => teamwork::release(args, db, chat_id, caller_zone_id, project_dir).await,
+        "claim_files" | "release_files" => Ok(teamwork::retired_claim()),
         "post_note" => teamwork::note(args, db, chat_id, caller_zone_id).await,
         other => Ok(serde_json::json!({
             "error": format!("unknown tool: {other}")

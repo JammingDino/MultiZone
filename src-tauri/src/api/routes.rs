@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 19;
+pub const ROUTE_SET_VERSION: u32 = 20;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -217,6 +217,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/staged-edits", "Discard every queued change in this chat"),
     r("POST", "/api/staged-edits/:id/apply", "Apply one queued change; optional hunk subset and force"),
     r("DELETE", "/api/staged-edits/:id", "Discard one queued change"),
+    r("GET", "/api/chats/:id/team", "The chat's team: agents, recent edits by each, and the board's notes and conflicts"),
+    r("POST", "/api/chats/:id/team/notes", "Post to the team board: {text, kind: note|decision|blocked|done}"),
 
     // Skills, memory, MCP
     r("GET", "/api/skills", "All skills"),
@@ -1871,6 +1873,27 @@ pub async fn discard_staged(
 ) -> ApiResult<StatusCode> {
     commands::review::discard_staged_edit(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+// ── Team board (0.23.3) ──────────────────────────────────────────────────────
+
+/// What `team_status` shows the agents, for an outside agent or a test.
+pub async fn team_board(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::tools::teamwork::status_value(&st.db, &id).await?).into_response())
+}
+
+/// `post_note`, from outside: the note is posted as the chat.
+pub async fn post_team_note(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let out: Value = serde_json::from_str(&crate::tools::teamwork::note(&body, &st.db, &id, None).await?)
+        .unwrap_or(Value::Null);
+    if let Some(e) = out.get("error").and_then(Value::as_str) {
+        return Err(super::ApiError(crate::error::AppError::Invalid(e.to_string())));
+    }
+    Ok(Json(out).into_response())
 }
 
 // ── Skills, memory, MCP ──────────────────────────────────────────────────────

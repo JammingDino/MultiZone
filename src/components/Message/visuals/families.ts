@@ -67,8 +67,6 @@ export const FAMILY: Record<string, Family> = {
   list_subchats: "agent",
   read_subchat: "agent",
   // 10 · team board
-  claim_files: "board",
-  release_files: "board",
   post_note: "board",
   team_status: "board",
   // 11 · memory

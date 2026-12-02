@@ -76,65 +76,80 @@ fn hash(s: &str) -> String {
 /// Work out what a call would write, taking any staged version of the file as
 /// the base rather than the disk — otherwise a second edit in review-queue mode
 /// would be computed against content the model has already superseded.
+///
+/// One proposal per file: an `edit` may change several as one (0.23.3).
 pub async fn proposal(
     db: &SqlitePool,
     chat_id: &str,
     name: &str,
     args: &Value,
     project_dir: Option<&str>,
-) -> Option<Result<Proposal, String>> {
+) -> Option<Result<Vec<Proposal>, String>> {
     if !is_reviewable(name) {
         return None;
     }
-    let display = args.get("path").and_then(|v| v.as_str())?.trim().to_string();
-    if display.is_empty() {
-        return None;
+    let groups = match name {
+        "edit" => crate::tools::filesystem::edit_groups(args),
+        _ => vec![(args.get("path").and_then(|v| v.as_str())?.trim().to_string(), args.clone())],
+    };
+    let multi = groups.len() > 1;
+    let mut out = Vec::with_capacity(groups.len());
+    for (display, call) in groups {
+        if display.is_empty() {
+            return None;
+        }
+        let label = |why: String| if multi && why != "binary" { format!("files[{display}].{why}") } else { why };
+        match one_proposal(db, chat_id, name, display.clone(), &call, project_dir).await {
+            Ok(p) => out.push(p),
+            Err(why) => return Some(Err(label(why))),
+        }
     }
-    let path = resolve_path(&display, project_dir);
+    Some(Ok(out))
+}
 
-    let staged = staged_content(db, chat_id, &path).await;
-    let base = match staged {
+async fn one_proposal(
+    db: &SqlitePool,
+    chat_id: &str,
+    name: &str,
+    display: String,
+    args: &Value,
+    project_dir: Option<&str>,
+) -> Result<Proposal, String> {
+    let path = resolve_path(&display, project_dir);
+    let base = match staged_content(db, chat_id, &path).await {
         Some(text) => Current::Text(text),
         None => read_current(&path),
     };
-
     match name {
         "write" => {
             let after = args.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let before = match base {
                 Current::Absent => None,
                 Current::Text(s) => Some(s),
-                Current::Binary => return Some(Err("binary".into())),
+                Current::Binary => return Err("binary".into()),
             };
-            Some(Ok(Proposal { path, display, before, after }))
+            Ok(Proposal { path, display, before, after })
         }
-        "edit" => {
+        _ => {
             let current = match base {
                 Current::Text(s) => s,
-                Current::Absent => return Some(Err("the file does not exist yet".into())),
-                Current::Binary => return Some(Err("binary".into())),
+                Current::Absent => return Err("the file does not exist yet".into()),
+                Current::Binary => return Err("binary".into()),
             };
             // Resolved by the tool's own function rather than a second copy of
             // the rule: the diff shown here is the one that will land, down to
             // the tolerant match and the re-indentation. A refusal is surfaced
             // in the tool's own words, so the user isn't asked to approve
             // something that cannot work.
-            match crate::tools::filesystem::resolve_edit_args(&current, args) {
-                Ok(r) => Some(Ok(Proposal {
-                    path,
-                    display,
-                    before: Some(current),
-                    after: r.updated,
-                })),
-                Err(why) => Some(Err(why)),
-            }
+            let r = crate::tools::filesystem::resolve_edit_args(&current, args)?;
+            Ok(Proposal { path, display, before: Some(current), after: r.updated })
         }
-        _ => None,
     }
 }
 
 /// The diff an approval prompt shows for a pending call, or `None` when the
-/// tool isn't one with a reviewable change.
+/// tool isn't one with a reviewable change. A change to several files is one
+/// diff whose hunks each name their file.
 pub async fn preview(
     db: &SqlitePool,
     chat_id: &str,
@@ -152,7 +167,26 @@ pub async fn preview(
     Ok(Some(match result {
         Err(why) if why == "binary" => diffs::binary_diff(&path, &display, "modify"),
         Err(why) => diffs::summary_diff(&path, &display, "modify", &why),
-        Ok(p) => diffs::file_diff(&path, &display, p.before.as_deref(), &p.after),
+        Ok(ps) if ps.len() == 1 => {
+            let p = &ps[0];
+            diffs::file_diff(&p.path.to_string_lossy(), &p.display, p.before.as_deref(), &p.after)
+        }
+        Ok(ps) => {
+            let mut all = diffs::file_diff(&path, &format!("{} files", ps.len()), Some(""), "");
+            for p in &ps {
+                let d = diffs::file_diff(&p.path.to_string_lossy(), &p.display, p.before.as_deref(), &p.after);
+                all.added += d.added;
+                all.removed += d.removed;
+                for mut h in d.hunks {
+                    h.index = all.hunks.len();
+                    h.file = Some(p.display.clone());
+                    all.hunks.push(h);
+                }
+            }
+            all.change = "modify".into();
+            all.note = None;
+            all
+        }
     }))
 }
 
@@ -162,21 +196,37 @@ pub async fn preview(
 /// usage counters all key on it, and a call that changed identity between
 /// approval and execution would be unreadable afterwards. For `edit` that
 /// means expressing the narrowed result as a replacement of the whole current
-/// text, which is exactly what it is.
-pub fn narrow_arguments(name: &str, args: &Value, p: &Proposal, hunks: &[usize]) -> Value {
-    let before = p.before.clone().unwrap_or_default();
+/// text, which is exactly what it is — one block per file of the change, with
+/// `hunks` numbered across the files in order as [`preview`] numbers them.
+pub fn narrow_arguments(name: &str, args: &Value, ps: &[Proposal], hunks: &[usize]) -> Value {
     let selected: HashSet<usize> = hunks.iter().copied().collect();
-    let all = diffs::diff_hunks(&before, &p.after);
-    let narrowed = diffs::apply_hunks(&before, &p.after, &all, &selected);
+    let mut offset = 0;
+    let mut blocks = Vec::new();
+    let mut narrowed_one = String::new();
+    for p in ps {
+        let before = p.before.clone().unwrap_or_default();
+        let all = diffs::diff_hunks(&before, &p.after);
+        let mine: HashSet<usize> =
+            (0..all.len()).filter(|i| selected.contains(&(i + offset))).collect();
+        offset += all.len();
+        let narrowed = diffs::apply_hunks(&before, &p.after, &all, &mine);
+        if narrowed != before {
+            blocks.push(json!({ "path": p.display, "old_text": before, "new_text": narrowed }));
+        }
+        narrowed_one = narrowed;
+    }
 
     let mut out = args.clone();
     match name {
         "write" => {
-            out["content"] = json!(narrowed);
+            out["content"] = json!(narrowed_one);
+        }
+        "edit" if ps.len() > 1 => {
+            out["edits"] = json!(blocks);
         }
         "edit" => {
-            out["old_text"] = json!(before);
-            out["new_text"] = json!(narrowed);
+            out["old_text"] = json!(ps.first().and_then(|p| p.before.clone()).unwrap_or_default());
+            out["new_text"] = json!(narrowed_one);
             // The whole-text pair above *is* the narrowed change; a leftover
             // `edits` list would be applied instead of it.
             if let Some(o) = out.as_object_mut() {
@@ -236,54 +286,63 @@ pub async fn staged_content(db: &SqlitePool, chat_id: &str, path: &Path) -> Opti
 ///
 /// The tool result is honest about the state of the world — the model is told
 /// the change is queued and not yet on disk, so it doesn't report to the user
-/// that a file has been written when it hasn't.
+/// that a file has been written when it hasn't. The files of one call share a
+/// `change_id`, so they are applied or discarded together.
 pub async fn stage(
     db: &SqlitePool,
     chat_id: &str,
     zone_id: Option<&str>,
     name: &str,
-    p: &Proposal,
+    ps: &[Proposal],
 ) -> AppResult<String> {
-    let k = key(&p.path);
-    let existed = std::fs::metadata(&p.path).is_ok();
-    // The hash of what was on disk when this was staged, so applying it can
-    // tell "nothing has moved" from "somebody edited the file meanwhile".
-    let disk_hash = std::fs::read_to_string(&p.path).ok().map(|s| hash(&s));
+    let change_id = (ps.len() > 1).then(new_id);
+    let (mut added, mut removed) = (0, 0);
+    for p in ps {
+        let k = key(&p.path);
+        let existed = std::fs::metadata(&p.path).is_ok();
+        // The hash of what was on disk when this was staged, so applying it can
+        // tell "nothing has moved" from "somebody edited the file meanwhile".
+        let disk_hash = std::fs::read_to_string(&p.path).ok().map(|s| hash(&s));
 
-    // One row per path per chat: a second staged edit to the same file replaces
-    // the first, because the proposal was computed on top of it. Keeping both
-    // would offer the user a choice between two versions of which only the
-    // newest is coherent.
-    sqlx::query("DELETE FROM staged_edits WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL")
+        // One row per path per chat: a second staged edit to the same file replaces
+        // the first, because the proposal was computed on top of it. Keeping both
+        // would offer the user a choice between two versions of which only the
+        // newest is coherent.
+        sqlx::query("DELETE FROM staged_edits WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL")
+            .bind(chat_id)
+            .bind(&k)
+            .execute(db)
+            .await?;
+
+        sqlx::query(
+            "INSERT INTO staged_edits
+               (id, chat_id, zone_id, path, display_path, tool, existed, disk_hash, content, created_at, change_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )
+        .bind(new_id())
         .bind(chat_id)
+        .bind(zone_id)
         .bind(&k)
+        .bind(&p.display)
+        .bind(name)
+        .bind(existed as i64)
+        .bind(&disk_hash)
+        .bind(&p.after)
+        .bind(now_ts())
+        .bind(&change_id)
         .execute(db)
         .await?;
 
-    sqlx::query(
-        "INSERT INTO staged_edits
-           (id, chat_id, zone_id, path, display_path, tool, existed, disk_hash, content, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-    )
-    .bind(new_id())
-    .bind(chat_id)
-    .bind(zone_id)
-    .bind(&k)
-    .bind(&p.display)
-    .bind(name)
-    .bind(existed as i64)
-    .bind(&disk_hash)
-    .bind(&p.after)
-    .bind(now_ts())
-    .execute(db)
-    .await?;
-
-    let diff = diffs::file_diff(&k, &p.display, p.before.as_deref(), &p.after);
+        let diff = diffs::file_diff(&k, &p.display, p.before.as_deref(), &p.after);
+        added += diff.added;
+        removed += diff.removed;
+    }
+    let paths: Vec<&str> = ps.iter().map(|p| p.display.as_str()).collect();
     Ok(json!({
         "staged": true,
-        "path": p.display,
-        "lines_added": diff.added,
-        "lines_removed": diff.removed,
+        "path": paths.join(", "),
+        "lines_added": added,
+        "lines_removed": removed,
         "note": "Review mode is on: this change is queued for the user to review and \
                  has NOT been written to disk. Carry on as if it had — reading this \
                  file returns your staged version — but do not tell the user the file \
@@ -308,12 +367,15 @@ pub struct StagedEdit {
     /// discard that edit.
     pub diverged: bool,
     pub diff: FileDiff,
+    /// Shared by the files of one multi-file change, which apply and discard together.
+    pub change_id: Option<String>,
 }
 
 pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<StagedEdit>> {
-    let rows: Vec<(String, String, Option<String>, String, String, String, i64, Option<String>, String)> =
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, Option<String>, String, String, String, i64, Option<String>, String, Option<String>)> =
         sqlx::query_as(
-            "SELECT id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content
+            "SELECT id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content, change_id
                FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL
               ORDER BY created_at ASC",
         )
@@ -322,14 +384,9 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<StagedEdit>> 
         .await?;
 
     let mut out = Vec::with_capacity(rows.len());
-    for (id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content) in rows {
+    for (id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content, change_id) in rows {
         let current = std::fs::read_to_string(&path).ok();
-        let diverged = match (&disk_hash, &current) {
-            (Some(h), Some(c)) => hash(c) != *h,
-            (Some(_), None) => true,
-            (None, Some(_)) => true,
-            (None, None) => false,
-        };
+        let diverged = diverged(&disk_hash, &path);
         let diff = diffs::file_diff(&path, &display_path, current.as_deref(), &content);
         out.push(StagedEdit {
             id,
@@ -341,6 +398,7 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<StagedEdit>> 
             created_at,
             diverged,
             diff,
+            change_id,
         });
     }
     Ok(out)
@@ -365,7 +423,58 @@ pub struct ApplyOutcome {
 /// whole release exists to prevent.
 ///
 /// The write is checkpointed, so an applied batch is revertible like any turn.
+///
+/// The files of one change (a multi-file `edit`) go together: one that moved
+/// holds them all back, and applying any applies the rest. `hunks` narrows
+/// only the named file.
 pub async fn apply(
+    db: &SqlitePool,
+    id: &str,
+    hunks: Option<&[usize]>,
+    force: bool,
+) -> AppResult<ApplyOutcome> {
+    let siblings: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, path, disk_hash FROM staged_edits
+          WHERE applied_at IS NULL AND change_id IS NOT NULL
+            AND change_id = (SELECT change_id FROM staged_edits WHERE id = ?1)
+          ORDER BY created_at ASC",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    if !force {
+        if let Some((_, path, _)) = siblings.iter().find(|(_, path, h)| diverged(h, path)) {
+            return Ok(ApplyOutcome {
+                id: id.to_string(),
+                display_path: path.clone(),
+                outcome: "conflict".into(),
+                detail: Some(format!(
+                    "{path} changed on disk after this change was queued — applying would discard \
+                     that change, so none of the change's files were written"
+                )),
+            });
+        }
+    }
+    let out = apply_row(db, id, hunks, force).await?;
+    if out.outcome == "applied" {
+        for (sid, _, _) in siblings.iter().filter(|(sid, _, _)| sid != id) {
+            // shortcut: a sibling that fails to write here leaves the change half applied; the checkpoint restores it.
+            apply_row(db, sid, None, force).await?;
+        }
+    }
+    Ok(out)
+}
+
+/// The file changed on disk since it was staged with `disk_hash`.
+fn diverged(disk_hash: &Option<String>, path: &str) -> bool {
+    match (disk_hash, std::fs::read_to_string(path).ok()) {
+        (Some(h), Some(c)) => hash(&c) != *h,
+        (Some(_), None) | (None, Some(_)) => true,
+        (None, None) => false,
+    }
+}
+
+async fn apply_row(
     db: &SqlitePool,
     id: &str,
     hunks: Option<&[usize]>,
@@ -390,12 +499,7 @@ pub async fn apply(
 
     let current = std::fs::read_to_string(&path).ok();
     if !force {
-        let moved = match (&disk_hash, &current) {
-            (Some(h), Some(c)) => hash(c) != *h,
-            (Some(_), None) | (None, Some(_)) => true,
-            (None, None) => false,
-        };
-        if moved {
+        if diverged(&disk_hash, &path) {
             return Ok(ApplyOutcome {
                 id: id.to_string(),
                 display_path,
@@ -466,8 +570,12 @@ pub async fn apply(
 }
 
 /// Drop a staged edit without writing it.
+/// The other files of the same change go with it.
 pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<()> {
-    sqlx::query("DELETE FROM staged_edits WHERE id = ?1 AND applied_at IS NULL")
+    sqlx::query(
+        "DELETE FROM staged_edits WHERE applied_at IS NULL AND (id = ?1 OR (change_id IS NOT NULL
+           AND change_id = (SELECT change_id FROM staged_edits WHERE id = ?1)))",
+    )
         .bind(id)
         .execute(db)
         .await?;
@@ -476,14 +584,16 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<()> {
 
 /// Every queued edit in a chat, oldest first — the order they were proposed in,
 /// which is the order they have to be applied in when they build on each other.
+/// One id per change: applying or discarding it takes the change's other files.
 pub async fn ids_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL
-          ORDER BY created_at ASC",
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id, MIN(created_at) FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL
+          GROUP BY COALESCE(change_id, id) ORDER BY 2 ASC",
     )
     .bind(chat_id)
     .fetch_all(db)
-    .await?)
+    .await?;
+    Ok(rows.into_iter().map(|(id, _)| id).collect())
 }
 
 #[cfg(test)]
@@ -589,7 +699,7 @@ mod tests {
             "new_text": "twice staged",
         });
         let p2 = proposal(&db, "c", "edit", &args2, None).await.unwrap().unwrap();
-        assert_eq!(p2.after, "twice staged version\n");
+        assert_eq!(p2[0].after, "twice staged version\n");
         stage(&db, "c", None, "edit", &p2).await.unwrap();
 
         // One row per path: the newest proposal is the only coherent one.
@@ -628,6 +738,47 @@ mod tests {
         let outcome = apply(&db, &queued[0].id, None, true).await.unwrap();
         assert_eq!(outcome.outcome, "applied");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the agent's version\n");
+    }
+
+    /// One multi-file edit: one approval preview naming every file, one change
+    /// in the queue, and discarding any of its files drops them all.
+    #[tokio::test]
+    async fn a_multi_file_edit_previews_and_queues_as_one_change() {
+        let dir = workspace("multi");
+        let db = pool().await;
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&a, "a\n").unwrap();
+        std::fs::write(&b, "b\n").unwrap();
+        let args = json!({ "edits": [
+            { "path": a.to_string_lossy(), "old_text": "a", "new_text": "A" },
+            { "path": b.to_string_lossy(), "old_text": "b", "new_text": "B" },
+        ]});
+
+        let d = preview(&db, "c", "edit", &args.to_string(), None).await.unwrap().unwrap();
+        assert_eq!(d.hunks.len(), 2);
+        assert_eq!((d.added, d.removed), (2, 2));
+        let files: Vec<_> = d.hunks.iter().map(|h| h.file.clone().unwrap()).collect();
+        assert_eq!(files, vec![a.to_string_lossy().to_string(), b.to_string_lossy().to_string()]);
+
+        // Taking only the second hunk changes only the second file.
+        let ps = proposal(&db, "c", "edit", &args, None).await.unwrap().unwrap();
+        let narrowed = narrow_arguments("edit", &args, &ps, &[1]);
+        assert_eq!(narrowed["edits"].as_array().unwrap().len(), 1);
+        assert_eq!(narrowed["edits"][0]["new_text"], "B\n");
+
+        stage(&db, "c", None, "edit", &ps).await.unwrap();
+        assert_eq!(list(&db, "c").await.unwrap().len(), 2);
+        assert_eq!(ids_for_chat(&db, "c").await.unwrap().len(), 1, "one change");
+        let first = list(&db, "c").await.unwrap()[0].id.clone();
+        discard(&db, &first).await.unwrap();
+        assert!(list(&db, "c").await.unwrap().is_empty(), "both files go");
+
+        // Applying one applies both.
+        stage(&db, "c", None, "edit", &ps).await.unwrap();
+        let id = ids_for_chat(&db, "c").await.unwrap()[0].clone();
+        assert_eq!(apply(&db, &id, None, false).await.unwrap().outcome, "applied");
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "A\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "B\n");
     }
 
     /// Discarding leaves the disk alone and empties the queue.

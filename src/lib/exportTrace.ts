@@ -437,8 +437,6 @@ const LABELS: Record<string, { label: string; icon: ToolIcon }> = {
   collect_subagents: { label: "Collected subagents", icon: "users" },
   list_subchats: { label: "Listed subagents", icon: "users" },
   team_status: { label: "Read the team board", icon: "users" },
-  claim_files: { label: "Claimed files", icon: "users" },
-  release_files: { label: "Released files", icon: "users" },
   post_note: { label: "Posted to the team board", icon: "users" },
   list_zones: { label: "Listed zones", icon: "users" },
   change_zone: { label: "Switched zone", icon: "users" },
