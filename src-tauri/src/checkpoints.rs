@@ -241,7 +241,21 @@ pub async fn record_after(
             .bind(&key)
             .execute(db)
             .await?;
+        // Left as it was before the turn (a refused or no-op call): nothing to
+        // list or revert, and a revert would undo someone else's change.
+        sqlx::query(
+            "DELETE FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2
+               AND ((existed = 1 AND before_hash = after_hash) OR (existed = 0 AND after_hash IS NULL))",
+        )
+        .bind(&checkpoint_id)
+        .bind(&key)
+        .execute(db)
+        .await?;
     }
+    sqlx::query("DELETE FROM checkpoints WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM checkpoint_files WHERE checkpoint_id = ?1)")
+        .bind(&checkpoint_id)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -1177,6 +1191,24 @@ mod tests {
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].outcome, "restored");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    }
+
+    /// A call that left the file as it was (an edit refused as a conflict)
+    /// leaves nothing to list or revert, even when another chat changed it.
+    #[tokio::test]
+    async fn a_call_that_changed_nothing_leaves_no_checkpoint() {
+        let dir = workspace("a_call_that_changed_nothing_leaves_no_checkpoint");
+        let db = pool().await;
+        let file = dir.join("shared.md");
+        std::fs::write(&file, "theirs").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        capture(&db, "chat1", "turn1", None, "edit", &args, None).await.unwrap();
+        record_after(&db, "chat1", "turn1", None, "edit", &args, None).await.unwrap();
+        assert!(find_checkpoint(&db, "chat1", "turn1", None).await.unwrap().is_none());
+        let missing = json!({ "path": dir.join("never.md").to_string_lossy() });
+        capture(&db, "chat1", "turn1", None, "write", &missing, None).await.unwrap();
+        record_after(&db, "chat1", "turn1", None, "write", &missing, None).await.unwrap();
+        assert!(find_checkpoint(&db, "chat1", "turn1", None).await.unwrap().is_none());
     }
 
     /// One multi-file edit is one change: the turn's checkpoint holds every
