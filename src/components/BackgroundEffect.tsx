@@ -162,6 +162,40 @@ function hash2(a: number, b: number): number {
   return x - Math.floor(x);
 }
 
+/**
+ * A particle's glow and core, drawn once into a small canvas. Drawing it with
+ * drawImage each frame replaces a new radial gradient and two fills per
+ * particle: WebKit replays every canvas call in its GPU process, so the number
+ * of calls is what the effect costs. The sheet holds the sprite at 4×4
+ * quarter-pixel offsets, so it is always drawn at whole pixels: resampling it
+ * would blur the core, which is only a pixel or two across.
+ */
+const SPRITE_PHASES = 4;
+function glowSprite(c: string, size: number): HTMLCanvasElement {
+  const glow = size * 4, cell = (Math.ceil(glow) + 2) * 2;
+  const s = document.createElement("canvas");
+  s.width = s.height = cell * SPRITE_PHASES;
+  const g = s.getContext("2d")!;
+  g.globalCompositeOperation = "lighter";
+  for (let qy = 0; qy < SPRITE_PHASES; qy++) {
+    for (let qx = 0; qx < SPRITE_PHASES; qx++) {
+      const x = (qx + 0.5) * cell + qx / SPRITE_PHASES, y = (qy + 0.5) * cell + qy / SPRITE_PHASES;
+      const grad = g.createRadialGradient(x, y, 0, x, y, glow);
+      grad.addColorStop(0, `rgba(${c},0.5)`);
+      grad.addColorStop(1, `rgba(${c},0)`);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(x, y, glow, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = `rgba(${c},0.95)`;
+      g.beginPath();
+      g.arc(x, y, size, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  return s;
+}
+
 interface Particle {
   x: number; y: number;
   /** Ambient drift velocity — never decays, so motion is perpetual. */
@@ -169,6 +203,8 @@ interface Particle {
   /** Mouse-induced impulse — decays back to zero each frame. */
   ix: number; iy: number;
   size: number;
+  /** Its glow and core, drawn once (see glowSprite). */
+  sprite?: HTMLCanvasElement;
 }
 interface Orb {
   baseX: number; baseY: number; r: number;
@@ -549,37 +585,46 @@ export function BackgroundEffect() {
       }
 
       ctx!.globalCompositeOperation = "lighter";
+      // One stroke per colour and alpha step rather than one per pair, for the
+      // same reason as glowSprite. Steps of 0.025 alpha and about 2° of hue
+      // are below what the eye picks out on a 0.8 px line.
       const thresh = 130, thresh2 = thresh * thresh;
-      for (let i = 0; i < particles.length; i++) {
-        for (let j = i + 1; j < particles.length; j++) {
-          const dx = particles[i].x - particles[j].x;
-          const dy = particles[i].y - particles[j].y;
+      const n = particles.length;
+      const hueSteps = Math.max(1, Math.ceil(hueSpread / 2));
+      const lines = new Map<string, number[]>();
+      for (let i = 0; i < n; i++) {
+        const a = particles[i];
+        for (let j = i + 1; j < n; j++) {
+          const b = particles[j];
+          const dx = a.x - b.x, dy = a.y - b.y;
           const d2 = dx * dx + dy * dy;
-          if (d2 < thresh2) {
-            ctx!.strokeStyle = `rgba(${tint((i / particles.length) * 2 - 1)},${(1 - Math.sqrt(d2) / thresh) * 0.4})`;
-            ctx!.lineWidth = 0.8;
-            ctx!.beginPath();
-            ctx!.moveTo(particles[i].x, particles[i].y);
-            ctx!.lineTo(particles[j].x, particles[j].y);
-            ctx!.stroke();
-          }
+          if (d2 >= thresh2) continue;
+          const alpha = Math.round((1 - Math.sqrt(d2) / thresh) * 16) / 40;
+          if (alpha <= 0) continue;
+          const style = `rgba(${tint(Math.round(((i / n) * 2 - 1) * hueSteps) / hueSteps)},${alpha})`;
+          let pts = lines.get(style);
+          if (!pts) lines.set(style, pts = []);
+          pts.push(a.x, a.y, b.x, b.y);
         }
       }
-      for (let i = 0; i < particles.length; i++) {
+      ctx!.lineWidth = 0.8;
+      for (const [style, pts] of lines) {
+        ctx!.strokeStyle = style;
+        ctx!.beginPath();
+        for (let k = 0; k < pts.length; k += 4) {
+          ctx!.moveTo(pts[k], pts[k + 1]);
+          ctx!.lineTo(pts[k + 2], pts[k + 3]);
+        }
+        ctx!.stroke();
+      }
+      for (let i = 0; i < n; i++) {
         const p = particles[i];
-        const c = tint((i / particles.length) * 2 - 1);
-        const glow = p.size * 4;
-        const grad = ctx!.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
-        grad.addColorStop(0, `rgba(${c},0.5)`);
-        grad.addColorStop(1, `rgba(${c},0)`);
-        ctx!.fillStyle = grad;
-        ctx!.beginPath();
-        ctx!.arc(p.x, p.y, glow, 0, Math.PI * 2);
-        ctx!.fill();
-        ctx!.fillStyle = `rgba(${c},0.95)`;
-        ctx!.beginPath();
-        ctx!.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx!.fill();
+        const s = p.sprite ??= glowSprite(tint((i / n) * 2 - 1), p.size);
+        const cell = s.width / SPRITE_PHASES;
+        const x = Math.round(p.x * SPRITE_PHASES), y = Math.round(p.y * SPRITE_PHASES);
+        const qx = x % SPRITE_PHASES, qy = y % SPRITE_PHASES;
+        ctx!.drawImage(s, qx * cell, qy * cell, cell, cell,
+          (x - qx) / SPRITE_PHASES - cell / 2, (y - qy) / SPRITE_PHASES - cell / 2, cell, cell);
       }
       ctx!.globalCompositeOperation = "source-over";
       dataRef.current.t = (t ?? 0) + 1;
