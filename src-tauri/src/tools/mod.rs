@@ -508,6 +508,7 @@ pub fn canonical_name(name: &str) -> &str {
         "find_files" => "glob",
         "search_file_text" | "search_file_content" | "search_files" => "grep",
         "run_command" | "run_shell_command" | "execute_command" | "shell" => "bash",
+        "create_directory" | "make_directory" | "mkdir" => "create_folder",
         other => other,
     }
 }

@@ -375,7 +375,7 @@ fn fit_to_schema(obj: &mut Map<String, Value>, schema: &Value, fixes: &mut Vec<S
     // Other harnesses' argument names for ours (Claude Code's `file_path`,
     // Cline's `regex`, ...), under the same rule: only into a declared key
     // that was not sent, from one that is not declared.
-    for (from, to) in [("file_path", "path"), ("filepath", "path"), ("file", "path"), ("pattern", "query"), ("regex", "query"), ("contents", "content")] {
+    for (from, to) in [("file_path", "path"), ("filepath", "path"), ("file", "path"), ("pattern", "query"), ("regex", "query"), ("contents", "content"), ("source", "from"), ("destination", "to")] {
         if props.contains_key(to) && !props.contains_key(from) && !obj.contains_key(to) {
             if let Some(v) = obj.remove(from) {
                 fixes.push(format!("argument `{from}` → `{to}`"));
@@ -472,6 +472,12 @@ mod tests {
             tool("grep", json!({"type": "object", "properties": {
                 "query": {"type": "string"}, "path": {"type": "string"}
             }, "required": ["query"]})),
+            tool("copy_file", json!({"type": "object", "properties": {
+                "from": {"type": "string"}, "to": {"type": "string"}, "overwrite": {"type": "boolean"}
+            }, "required": ["from", "to"]})),
+            tool("create_folder", json!({"type": "object", "properties": {
+                "path": {"type": "string"}
+            }, "required": ["path"]})),
         ]
     }
 
@@ -545,6 +551,11 @@ mod tests {
         // loop's to answer.
         assert_eq!(repair("reed", r#"{"path": "a"}"#, &tools()), Outcome::Unchanged);
         assert_eq!(repair("publish", r#"{"path": "a"}"#, &tools()), Outcome::Unchanged);
+
+        // The MCP filesystem server's names: `create_directory`, and `source`/`destination`.
+        assert_eq!(fixed("create_directory", r#"{"path": "sub"}"#).0, "create_folder");
+        let (_, v, _) = fixed("copy_file", r#"{"source": "a", "destination": "b"}"#);
+        assert_eq!(v, json!({"from": "a", "to": "b"}));
 
         let (_, v, f) = fixed("read", r#"{"Path": "a"}"#);
         assert_eq!(v, json!({"path": "a"}));
