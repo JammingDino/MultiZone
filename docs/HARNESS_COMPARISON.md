@@ -255,3 +255,85 @@ Re-measured (same probe, no project dir): Code Companion 25 tools /
 moved — the `PATHS:` saving was spent on `bash`'s git rules and the
 `edits[]` schema. The remaining lever is the *zone's* toolset, not the
 harness: the six rarely-used-in-coding tools are still on by default.
+
+## Claude Code zone against the real CLI, before and after the 30 Nov fixes (2026-12-02)
+
+The 30 Nov usage fixes (9d28294…19eef5a) measured on the real Claude Code CLI
+(2.1.332, Sonnet, plan login), through a Claude Code zone (`cli://claude`) set up
+as Code Companion (its prompt and 14 tool groups, thinking off) in a project with
+every approval category on. **Before** is 0.22.2 (6a1f133), **after** is
+feat/0.21 at 89230fe; each on a fresh profile, driven over the API.
+
+**Task.** A throwaway git repo (a small Python `inventory` package, 3 modules,
+5 unittest tests of which 4 fail). Turn 1: "The tests fail. Run them, find out
+why, and fix the code so they pass — don't change the tests. Then run them
+again." Turn 2, same chat: "Make the ValueError for an unknown item name the
+item, add a test for that message, and run the tests again." Passing = the
+suite passes, no existing test line removed, and the new message names the item.
+The work: read three files, change `store.py` and `report.py`, run the tests;
+then change `store.py` and the tests and run them again.
+
+**Method.** A `claude` shim first on the app's PATH logged every CLI start (its
+arguments) and kept its stream-json. Prompt tokens per step = `input_tokens +
+cache_read + cache_creation` of each assistant message id; output tokens are
+left out (the partial-message lines under-report them). "Booked" is what the
+app wrote to `chat_usage` for the chat. Compactions = `compact` system events
+from the CLI and compaction messages in the chat.
+
+| Run | Pass | Wall (s) | Zone CLI starts (turn 2 continued?) | Side starts | Steps (t1+t2) | Prompt tokens, CLI | Uncached (in + cache write) | Booked by the app | Compactions |
+|---|---|---|---|---|---|---|---|---|---|
+| before-1 | yes | 15.4 | 1 (yes) | title on sonnet | 4+2 | 125,441 | 3,030 | 209,863 (1.67×) | 0 |
+| before-2 | yes | 22.4 | 1 (yes) | title on sonnet | 4+6 | 221,501 | 15,591 | 399,537 (1.80×) | 0 |
+| after-1 | yes | 28.2 | 1 (yes) | title on haiku (+ one `claude --help` probe) | 7+4 | 258,830 | 27,095 | 259,604 (1.00×) | 0 |
+| after-2 | yes | 23.5 | 1 (yes) | title on haiku | 4+6 | 220,766 | 15,416 | 221,540 (1.00×) | 0 |
+
+First step's prompt: 18,585 tokens before, 18,643 after (+58, the tool list).
+Each later step adds ~0.4–1.5k on both sides. before-2 and after-2 took the
+same 10 steps and sent the same tokens (221.5k vs 220.8k); the other two runs
+differ by how many steps the model chose (6 vs 11), which is the model, not the
+harness. Wall time follows the step count.
+
+A second, tool-less check: a zone with no tools, two turns ("three primes
+between 10 and 30", "their sum").
+
+| | Turn 1 starts | Turn 2 starts |
+|---|---|---|
+| before | zone (sonnet) + title (sonnet) | **a fresh zone CLI** (whole history re-sent) |
+| after | zone (sonnet) + title (haiku) | none: the parked CLI continued |
+
+**What the numbers say.**
+- *Booking* (9d28294) is the largest visible change: before, the app booked
+  1.7–1.8× the tokens the CLI used (each step added the turn's running total);
+  after, it matches within 0.4%.
+- *Titles on haiku* (605cf7a): the title call moved from sonnet with a 3.2k
+  prompt to haiku with a 0.8k prompt.
+- *Effort* (d2a4021): the zone CLI now gets `--effort medium`.
+- *Respawns*: on a tool-using zone, an ordinary follow-up turn already
+  continued the parked CLI in 0.22.2, so prompt tokens per step are unchanged;
+  the tool-less zone (19eef5a) no longer respawns. No compaction on either side
+  (the task never got near the window).
+- *Not exercised here*: answers to `ask_user`, stall nudges and checks notes,
+  a plan's task list, steers delivered as notes, and parked-run eviction. Those
+  need a scripted user mid-turn, and are left for the 0.23.2 benchmark.
+
+### Tree memories with a real model (same zone, after build)
+
+Three chats in one project: chat 1 gives a release rule, a test-style rule and
+a personal preference; chat 2 a staging host, a DBA sign-off rule for
+migrations and a commit style; chat 3 asks what to watch for when shipping a
+migration on a Friday.
+
+- **Scopes** were right from the first run: project facts in the project, the
+  preference ("short answers") in the app.
+- **Topics** were not: with the old `save_memory` wording ("Pass `topic` …, or
+  it is filed by keyword") Sonnet passed no topic on any of the six saves, and
+  on an empty tree keyword filing has nothing to match, so all six sat at the
+  top level and chat 3's topic map was empty. The description now asks for a
+  topic on every fact (one from the map, or a new short one related facts can
+  share). Re-run: Release (make release / not on Fridays, staging host, DBA
+  sign-off), Testing, Commits, and Preferences in the app; chat 2 reused
+  Release from the map, and chat 3's map listed all four.
+- **Recall** worked in both runs: chat 3, without calling `read_memory`, named
+  the Friday rule, the DBA sign-off and the pytest-style asserts. It did not
+  follow the "short answers" preference closely (numbered paragraphs with
+  bullets), which is compliance rather than recall.
