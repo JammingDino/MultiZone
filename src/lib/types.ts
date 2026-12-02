@@ -2538,7 +2538,7 @@ export interface PathContext {
 
 // ── Thinking (0.17.9) ───────────────────────────────────────────────────────
 
-export type ThinkingEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ThinkingEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * How one model is asked to think, from `thinking_profile`. `control` says
