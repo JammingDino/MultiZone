@@ -108,7 +108,7 @@ So of the 135–200 MB, about 53 MB is the price of having a WebView at all. Abo
 
 **CPU under load.**
 - **Streaming** costs 28.6 % of a core and about 630 mW. 19.7 % of that is WebContent parsing markdown, laying out and painting at about 28 tokens/s. That is React and WebKit layout doing work we ask for, not a fixed cost.
-- **The particles effect** costs 19 % of a core in the GPU process, about 325 mW. Each frame issues hundreds of small Canvas 2D calls: a stroke per close pair of particles, and a new radial gradient for every particle's glow. WebKit records them in WebContent and replays them in the GPU process. This is our drawing code, made expensive by WebKit's out-of-process canvas.
+- **The particles effect** costs 19 % of a core in the GPU process, about 325 mW. Each frame issues hundreds of small Canvas 2D calls: a stroke per close pair of particles, and a new radial gradient for every particle's glow. WebKit records them in WebContent and replays them in the GPU process. This is our drawing code, made expensive by WebKit's out-of-process canvas. It now costs about a tenth of that; see Particles below.
 
 ## What a native GPU UI (GPUI, iced, Slint) would plausibly save
 
@@ -200,11 +200,61 @@ The same scripted answer, with code, a table with inline maths, a Mermaid flowch
 - **The fade still costs about 110 mW** of the remaining 188. A colour animation is still a style and paint pass per frame for the words in flight. Showing words without the fade costs about 75–80 mW in total, but that changes the look, so it stays the user's choice (Settings → Appearance → Streaming text → Animation).
 - **Rise, blur and grow** still animate opacity, and blur and grow also animate filter or transform. They aren't the default and weren't changed.
 
+## Particles (3 Dec, later): sprites instead of gradients
+
+Same machine and release-build method. The scenario is the particles effect alone (no glass) at its defaults: density 60, which is 48 particles, and ±20° of hue. The window is frontmost, so it runs at 60 fps. The panes are opaque, so the canvas is drawn in full while little of it shows. Each run starts the app fresh, waits 20 s, then samples for 150 s, and the two builds alternate, three runs each.
+
+### What it cost, and why
+
+Each frame made a new radial gradient and two fills for every particle, and set a style and stroked a path for every pair closer than 130 px. Counted in Chromium on seeded frames, that is 48 gradients, 96 fills and about 58 strokes a frame at the default density, and 150, 300 and about 520 at density 190 (150 particles). WebKit records each call in WebContent and replays it in the GPU process.
+
+### What changed (`perf(effects)`)
+
+- **Each particle's glow and core are drawn once** into a small sheet, at 4×4 quarter-pixel offsets. Each frame copies the right one onto the canvas at a whole-pixel position with `drawImage`. Drawing one sprite at fractional positions blurred the cores, which are only one to three pixels across, so the sheet holds the offsets instead.
+- **The lines are stroked once per colour and alpha step**, not once per pair. Alpha is rounded to steps of 0.025, out of 0.4 at most, and the line's hue to about 2°.
+
+Now a frame is 48 `drawImage` calls and about 46 strokes at the default density, 13 strokes with a single colour, and 150 `drawImage` calls and about 197 strokes at density 190. At the default hue spread most lines still have a colour of their own, so the sprites are most of the saving.
+
+### Before and after: the real window (release build)
+
+The before binary is `feat/0.21` at a5c768c and the after binary is the same plus `perf(effects)`. Each figure is the average of three interleaved runs. The GPU process's energy ranged 215–222 mW before and 14–20 mW after.
+
+| Process | CPU % before → after | Wakeups/s | Energy before → after (mW) |
+|---|---|---|---|
+| app | 1.1 → 4.9 | 90 → 94 | 8.8 → 4.0 |
+| GPU | 31.1 → 20.1 | 62 → 32 | 218 → 17 |
+| WebContent | 2.3 → 9.6 | 23 → 24 | 25 → 7.0 |
+| **total** | **34.4 → 34.6** | **175 → 150** | **253 → 28 (−89 %)** |
+
+The before figure is lower than the 325 mW in the results above because the machine's load had changed since then. Only the interleaved pairs are compared.
+
+**CPU time is not comparable here; instructions and energy are.** A bare `WKWebView` running the same code on the same 1280×800 canvas (scratchpad `blank/blankview` with pages made by `pw/w2-particles.mjs`, `PAGES=`) shows the same pattern, and `ri_instructions`, `ri_cycles` and P-core time from `proc_pid_rusage` explain it. Two interleaved pairs, 60 s each:
+
+| Process | Instructions/s before → after | Time on P-cores | Energy (mW) |
+|---|---|---|---|
+| host | 0.031 → 0.032 G | 96–99 % → 1 % | 7.1 → 3.3 |
+| GPU | 0.88 → 0.21 G (−76 %) | 98–100 % → 1 % | 191 → 14 |
+| WebContent | 0.106 → 0.073 G (−31 %) | 95–99 % → 1 % | 20 → 5.3 |
+
+Before, all three processes ran on the performance cores. After, with about a third of the instructions, they ran on the efficiency cores, at a lower clock. The same work takes more CPU time there, which is why CPU time rose in the app and WebContent while their instructions stayed level or fell. The frame rate didn't change: 59.2–59.8 fps before and after in the bare WebView, from the page's own counter. Wakeups in the GPU process fell from about 60 to about 32 a second, which matches fewer flushes per frame, not fewer frames.
+
+An `ImageBitmap` as the sprite source (via `OffscreenCanvas.transferToImageBitmap`) was also tried in the bare WebView. It made no difference: 14.6–15.2 mW in the GPU process either way, so the sprite stays a plain canvas.
+
+### Looks the same
+
+- **WebKit:** the same 48 seeded particles were drawn for 300 frames by the before and after code in the bare `WKWebView`, at the app's 0.5 opacity over its background, and the window was captured with MZ Helper (`FROZEN=300`, scratchpad `w2-pp/frozen-*.png`). 205 pixels differ by more than 8/255, none by more than 25/255, and the mean difference over lit pixels is 0.3/255. The differences are at the edges of the cores, from the quarter-pixel positions.
+- **Chromium** (`pw/w2-particles.mjs`, both versions on the same seeded particles and pointer, compared at frames 1, 200 and 600, on a transparent canvas without the 0.5 opacity): at the default settings, about 100 of 13,500 lit pixels differ by more than 32/255, all at core edges or where lines cross. Crossing lines in the same stroke no longer add up. The mean difference over lit pixels is 2.6–2.9/255. Single colour, ±180° of hue and density 190 come out the same way: 2.4–5.1/255 mean.
+- Zoomed side by side, before and after can't be told apart.
+
+### Not checked
+
+- **The other canvas effects** (stars, fireflies, orbs, shooting stars and the rest) still make a gradient per element per frame. The same sprite approach would apply to stars and fireflies.
+- **Glass over the effect** wasn't re-measured. Earlier it added nothing measurable over the effect alone.
+- **The real window at 20 fps** (behind another app), and a Retina display.
+
 ## Left for later (measured, not changed)
 
-- **Particles and the other canvas effects: about 325 mW at 60 fps.** The cost scales with frame rate: about 108 mW at the 20 fps the effect already drops to when the window is not frontmost. Two options:
-  - **Cheap but visible:** cap it at 30 fps while focused. The effect advances one step per frame, so it would also move at half the speed.
-  - **Right:** cache each particle's glow as a sprite (`drawImage` instead of a new radial gradient every frame), batch the connecting lines by alpha into a few paths, or move the effect to WebGL. That should take it from hundreds of mW to tens without changing the look. It wasn't done here because it changes drawing code across 14 effects and needs a visual review.
+- **Particles: fixed** (see Particles above). The four processes went from about 253 to 28 mW at 60 fps, with the same look. **The other canvas effects** were not changed. Stars and fireflies still make a radial gradient per element per frame, and the same sprite approach would apply to them. Each needs its own measurement and look check.
 - **Streaming:** profiled and partly fixed, see Streaming above. The reveal fade still costs about 110 mW of the remaining 188 mW.
 - **The focused composer's caret** is WebKit's (see above). We could blur the composer when the window has been idle for a while, but that would change behaviour people rely on, so it was left alone.
 
