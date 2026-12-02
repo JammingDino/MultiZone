@@ -57,6 +57,35 @@ fn asked(chat_id: &str) -> bool {
     asked_set().lock().unwrap().contains(chat_id)
 }
 
+/// Ask for the turn when the chat's latest user message asked (its
+/// `agents_asked`, set on send), so a regenerate or a resume asks again.
+/// None when it didn't, or when a turn already holds the ask.
+pub async fn ask_from_message(db: &SqlitePool, chat_id: &str) -> Option<Asked> {
+    if asked(chat_id) {
+        return None;
+    }
+    let flagged: bool = sqlx::query_scalar(
+        "SELECT agents_asked FROM messages WHERE chat_id = ?1 AND role = 'user' AND zone_id IS NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false);
+    flagged.then(|| ask(chat_id))
+}
+
+/// What the model is told on a turn the user asked agents for, in a zone that
+/// otherwise holds them back.
+pub const ASKED_NOTE: &str = "The user asked for sub-agents on this message.";
+
+/// Whether this turn gets [`ASKED_NOTE`]: asked, and the ask changed something.
+pub async fn tell_asked(db: &SqlitePool, chat_id: &str, zone: &Zone) -> bool {
+    asked(chat_id) && on_request(db, zone).await
+}
+
 /// The zone's `agents` setting, else the app default; true for "on_request".
 /// A leader never is.
 pub async fn on_request(db: &SqlitePool, zone: &Zone) -> bool {
@@ -302,6 +331,32 @@ mod tests {
             assert!(held(&pool, "c1", &z).await, "another chat is not asked");
         }
         assert!(held(&pool, "c4", &z).await);
+    }
+
+    /// `/agents` is gone from the stored text, so the message's flag is what a
+    /// regenerate reads; the latest user message decides, not an older one.
+    #[tokio::test]
+    async fn a_regenerate_asks_again_from_the_message() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        let say = |id: &'static str, at: i64, asked: bool| {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at, agents_asked) VALUES (?1,'c3','user','[]',?2,?3)")
+                .bind(id)
+                .bind(at)
+                .bind(asked)
+        };
+        assert!(ask_from_message(&pool, "c3").await.is_none(), "no message");
+        say("m1", 1, true).execute(&pool).await.unwrap();
+        {
+            let _asked = ask_from_message(&pool, "c3").await.expect("the message asked");
+            assert!(!held(&pool, "c3", &z).await);
+            assert!(tell_asked(&pool, "c3", &z).await);
+            assert!(!tell_asked(&pool, "c3", &zone(r#"{"agents":"auto"}"#, false)).await, "nothing to tell an automatic zone");
+            assert!(ask_from_message(&pool, "c3").await.is_none(), "one ask per turn");
+        }
+        assert!(held(&pool, "c3", &z).await && !tell_asked(&pool, "c3", &z).await);
+        say("m2", 2, false).execute(&pool).await.unwrap();
+        assert!(ask_from_message(&pool, "c3").await.is_none(), "the next message did not ask");
     }
 
     /// The zone field as `POST /api/zones` takes it (camelCase, `toolConfig` a

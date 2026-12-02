@@ -222,7 +222,7 @@ use crate::db::models::ZONE_COLS;
 // then failed to decode a Chat row and the send silently did nothing.
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1225,7 +1225,8 @@ async fn run_send(
             _ => {}
         }
     }
-    let _agents_asked = agents_asked.then(|| crate::agent_gate::ask(chat_id));
+    // Kept on the message, so a regenerate or resume asks again (the loop
+    // reads it: `agent_gate::ask_from_message`).
 
     // "Looks good, go ahead" in reply to a waiting plan approves it (0.22.1),
     // before the message is saved, so this very turn runs the plan.
@@ -1261,13 +1262,14 @@ async fn run_send(
     let user_msg_id = new_id();
     let user_now = now_ts();
     sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at)
-         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4)",
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked)
+         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5)",
     )
     .bind(&user_msg_id)
     .bind(chat_id)
     .bind(&content_json)
     .bind(user_now)
+    .bind(agents_asked)
     .execute(&ctx.db)
     .await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
@@ -1921,6 +1923,9 @@ async fn run_agentic_loop(
     ov: &TurnOverride,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<()> {
+    // The message this turn answers asked for agents: every way in (send,
+    // regenerate, resume) passes here, so the ask is read once, from it.
+    let _agents_asked = crate::agent_gate::ask_from_message(&ctx.db, chat_id).await;
     // Resolve the turn's mode (override → chat state) and materialise its zone.
     // Smart mode routes here via the default model.
     let mode = resolve_turn_mode(&ctx.db, chat_id, ov).await?;
@@ -4449,6 +4454,7 @@ mod tests {
             active_zone_id: None,
             edited: false,
             consult_id: None,
+            agents_asked: false,
             created_at: 0,
         }
     }
