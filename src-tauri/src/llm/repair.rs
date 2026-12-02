@@ -563,6 +563,14 @@ mod tests {
     }
 
     #[test]
+    fn a_multi_file_edit_needs_no_top_level_path() {
+        // The edit tool says "put `path` on each block to change several files at once".
+        let tools = crate::tools::filesystem::definitions(None, false);
+        let args = r#"{"edits": [{"path": "a.txt", "old_text": "1", "new_text": "2"}, {"path": "b.txt", "old_text": "x", "new_text": "y"}]}"#;
+        assert_eq!(repair("edit", args, &tools), Outcome::Unchanged);
+    }
+
+    #[test]
     fn missing_required_uses_a_default_or_says_what_is_missing() {
         let (_, v, _) = fixed("bash", r#"{"command": "ls"}"#);
         assert_eq!(v["timeout"], 60);

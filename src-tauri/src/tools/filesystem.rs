@@ -467,7 +467,8 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                             }
                         }
                     },
-                    "required": ["path"]
+                    // Not required: a multi-file edit carries `path` on each block instead.
+                    "required": []
                 }),
             },
         },
