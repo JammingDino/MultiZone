@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Bot, ChevronRight, ChevronDown, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import { SubchatTranscript } from "../StackTrace";
 import { Shaped } from "./Shaped";
+import { useApp } from "@/store/app";
 
 /**
  * Family 9 — a sub-agent as a card (0.13.2).
@@ -108,6 +109,8 @@ function AgentCard({
   facts: (string | null)[];
 }) {
   const [openTranscript, setOpenTranscript] = useState(false);
+  // The sub-chat's title, as the sidebar shows it, tells two agents on one zone apart.
+  const title = useApp((s) => s.chats.find((c) => c.id === subchatId)?.title)?.replace(/^↳ /, "");
   const shown = facts.filter(Boolean) as string[];
   const running = status === "running" || status === "still_running";
   const failed = status === "failed";
@@ -117,7 +120,7 @@ function AgentCard({
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5 text-[11px]">
         <Bot size={12} className="shrink-0 text-[var(--color-accent)]" />
         <span className="min-w-0 truncate font-medium text-[var(--color-text)]">
-          {zone || "sub-agent"}
+          {title || zone || "sub-agent"}
         </span>
         <StatusPill status={status} />
       </div>

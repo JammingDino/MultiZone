@@ -344,6 +344,16 @@ async fn is_shared_session(db: &SqlitePool, session: &str) -> AppResult<bool> {
 /// Display name for an agent: a one-off agent's own name, else its zone's name,
 /// falling back to the chat's title.
 async fn owner_name(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>) -> String {
+    // A sub-agent goes by its title, which tells two on one zone apart ("Audit tools B").
+    if let Ok(Some(title)) = sqlx::query_scalar::<_, String>(
+        "SELECT title FROM chats WHERE id = ?1 AND parent_chat_id IS NOT NULL AND initiated_by_zone_id IS NOT NULL",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    {
+        return title.trim_start_matches("↳ ").to_string();
+    }
     if let Ok(Some(Some(name))) =
         sqlx::query_scalar::<_, Option<String>>("SELECT json_extract(agent_spec, '$.name') FROM chats WHERE id = ?1")
             .bind(chat_id)
@@ -373,7 +383,8 @@ async fn owner_name(db: &SqlitePool, chat_id: &str, zone_id: Option<&str>) -> St
 /// Every agent in the session: the root chat plus its sub-agents.
 async fn agents(db: &SqlitePool, session: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT c.id, COALESCE(json_extract(c.agent_spec, '$.name'), z.name),
+        "SELECT c.id, CASE WHEN c.id = ?1 THEN COALESCE(json_extract(c.agent_spec, '$.name'), z.name)
+                           ELSE ltrim(c.title, '↳ ') END,
                 CASE WHEN c.parent_chat_id IS NULL THEN 0 ELSE 1 END AS is_sub
            FROM chats c LEFT JOIN zones z ON z.id = c.zone_id
           WHERE c.id = ?1
