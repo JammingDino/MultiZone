@@ -291,6 +291,8 @@ export function ZoneContextMenu({
   x: number; y: number; onClose: () => void;
   onEdit: () => void; onRename: () => void; onExport: () => void; onDelete: () => void;
 }) {
+  // Deleting a zone can't be undone, so the first click only arms it.
+  const [armed, setArmed] = useState(false);
   return (
     <Popover
       open
@@ -304,7 +306,12 @@ export function ZoneContextMenu({
         <MenuItem icon={<Pencil size={13} />} label="Rename" onClick={onRename} />
         <MenuItem icon={<Download size={13} />} label="Export JSON" onClick={onExport} />
         <div className="my-1 border-t border-[var(--color-border)]" />
-        <MenuItem icon={<Trash2 size={13} />} label="Delete" onClick={onDelete} danger />
+        <MenuItem
+          icon={<Trash2 size={13} />}
+          label={armed ? "Click again to delete" : "Delete…"}
+          onClick={armed ? onDelete : () => setArmed(true)}
+          danger
+        />
       </div>
     </Popover>
   );
