@@ -1877,8 +1877,20 @@ pub async fn discard_staged(
 
 // ── Team board (0.23.3) ──────────────────────────────────────────────────────
 
+/// A 404 for a chat that isn't there: the board would read as an empty team,
+/// and a note would be "posted" where nobody can ever see it.
+async fn team_chat(db: &sqlx::SqlitePool, id: &str) -> ApiResult<()> {
+    let found: Option<String> = sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| super::ApiError(e.into()))?;
+    found.map(|_| ()).ok_or_else(|| super::ApiError(crate::error::AppError::NotFound(format!("chat {id}"))))
+}
+
 /// What `team_status` shows the agents, for an outside agent or a test.
 pub async fn team_board(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    team_chat(&st.db, &id).await?;
     Ok(Json(crate::tools::teamwork::status_value(&st.db, &id).await?).into_response())
 }
 
@@ -1888,6 +1900,7 @@ pub async fn post_team_note(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    team_chat(&st.db, &id).await?;
     let out: Value = serde_json::from_str(&crate::tools::teamwork::note(&body, &st.db, &id, None).await?)
         .unwrap_or(Value::Null);
     if let Some(e) = out.get("error").and_then(Value::as_str) {
