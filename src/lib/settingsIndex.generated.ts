@@ -63,6 +63,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Panes",
+    "description": "",
+    "keywords": [
+      "Reset",
+      "Gap between panes",
+      "Corner roundness"
+    ]
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Settings opens",
     "description": "A tab docks beside a chat, splits and floats like any other. While one is open, Settings always opens there.",
     "keywords": [

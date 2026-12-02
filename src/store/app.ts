@@ -12,7 +12,7 @@ import { toolLabel } from "@/lib/stepSummary";
 import { shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
 import { batchable } from "@/lib/batchStore";
-import { isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
+import { PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { normalizeApprovals } from "@/lib/approvals";
 import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText } from "@/lib/errors";
@@ -990,6 +990,11 @@ export interface ThemePrefs {
    * buttons in a small cluster that the top edge reveals. See TitleBar.tsx.
    */
   titleBar?: TitleBarMode;
+  /** The gap between panes and their corner radius, in px (0.24): Trellis's
+   *  --trellis-gap and --trellis-radius, handed over as tokens in Tiles.tsx.
+   *  Layout, not palette, so changing them keeps a built-in theme. */
+  paneGap?: number;
+  paneRadius?: number;
   /**
    * Per-mode overrides of the base palette (0.9.4). Kept separate for dark and
    * light so a blue background chosen for dark doesn't follow you into light,
@@ -1059,6 +1064,8 @@ const DEFAULT_THEME: ThemePrefs = {
   windowOpacity: 0.85,
   windowBlur: "blur",
   titleBar: "shown",
+  paneGap: PANE_GAP_DEFAULT,
+  paneRadius: PANE_RADIUS_DEFAULT,
   customCss: "",
   customCssEnabled: false,
 };

@@ -7,6 +7,7 @@ import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspaceP
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { useApp } from "@/store/app";
+import { paneTokens } from "@/lib/themes";
 import * as api from "@/lib/tauri";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import {
@@ -138,6 +139,10 @@ export function Tiles({ renderTab, renderBar }: {
   const layout = useApp((s) => s.tabLayout);
   const change = useApp((s) => s.updateTabLayout);
   const mode = useApp((s) => s.theme.mode);
+  const paneGap = useApp((s) => s.theme.paneGap);
+  const paneRadius = useApp((s) => s.theme.paneRadius);
+  // Tokens rather than a stylesheet rule: Trellis re-reads its gap for the layout maths only when they change.
+  const tokens = useMemo(() => ({ ...TOKENS, ...paneTokens({ paneGap, paneRadius }) }), [paneGap, paneRadius]);
   const narrow = useIsNarrow();
   const shown = narrow ? withoutPanels(layout) : layout;
   const narrowRef = useRef(narrow);
@@ -215,7 +220,7 @@ export function Tiles({ renderTab, renderBar }: {
       <Workspace
         ref={setWs}
         theme={mode === "light" ? "light" : "dark"}
-        tokens={TOKENS}
+        tokens={tokens}
         defaultLayout={initial}
         // No Hide: the app has no tray to bring a hidden pane back from.
         panelMenu={(entries) => entries

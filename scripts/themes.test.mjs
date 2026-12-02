@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  THEME_PRESETS, activePreset, presetPrefs, backdropImage, surfaceVars, isTranslucent,
+  THEME_PRESETS, activePreset, presetPrefs, backdropImage, surfaceVars, isTranslucent, paneTokens,
 } from "../src/lib/themes.ts";
 
 // The store's DEFAULT_THEME, as far as these functions read it.
@@ -31,6 +31,14 @@ test("a fresh install is the Default theme, whatever glass style is lying around
   assert.equal(activePreset({ ...DEFAULTS, colorsLight: { bg: "#ffeeee" } }), "default");
   // Effects, shadows and the window are the user's own, not the theme's.
   assert.equal(activePreset({ ...DEFAULTS, backgroundEffect: "stars", shadowsEnabled: false, windowTransparent: true }), "default");
+  // So is the pane gap and corner radius: layout, not palette.
+  assert.equal(activePreset({ ...DEFAULTS, paneGap: 0, paneRadius: 16 }), "default");
+});
+
+test("pane gap and radius: Trellis's own 6px and 10px unless set, clamped to the slider range", () => {
+  assert.deepEqual(paneTokens({}), { "--trellis-gap": "6px", "--trellis-radius": "10px" });
+  assert.deepEqual(paneTokens({ paneGap: 0, paneRadius: 0 }), { "--trellis-gap": "0px", "--trellis-radius": "0px" });
+  assert.deepEqual(paneTokens({ paneGap: 99, paneRadius: -3 }), { "--trellis-gap": "24px", "--trellis-radius": "0px" });
 });
 
 test("tweaking a theme makes it Custom", () => {
