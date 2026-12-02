@@ -7,18 +7,12 @@ import { saveTextFile } from "@/lib/saveFile";
  */
 import * as api from "@/lib/tauri";
 import type { LibraryEntry, Zone } from "@/lib/types";
-import { DEFAULT_ZONES } from "@/lib/defaultZones";
+import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
 
 /** Bump when the shipped curated set changes so existing installs re-seed the
  * library (idempotent — stable ids overwrite, user snapshots are untouched). */
 export const CURATED_LIBRARY_VERSION = 11;
-
-/** Stable, content-independent id for a curated entry so re-seeding overwrites
- * the same file instead of creating duplicates. */
-function curatedId(name: string): string {
-  return "curated-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-}
 
 /** The curated presets, derived from DEFAULT_ZONES, as library entries. */
 export function curatedEntries(): LibraryEntry[] {

@@ -245,4 +245,21 @@ mod tests {
         let plain = upsert_zone_in(&db, input(serde_json::json!({ "name": "Mine", "model": "" }))).await.unwrap();
         assert_eq!(plain.library_entry_id, None);
     }
+
+    /// Migration 075 marks the zones that had no entry id as matching by name;
+    /// a linked zone keeps its id, and a zone made after has none.
+    #[tokio::test]
+    async fn zones_from_before_the_link_match_by_name_and_new_ones_do_not() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |v: serde_json::Value| serde_json::from_value::<ZoneInput>(v).unwrap();
+        let old = upsert_zone_in(&db, input(serde_json::json!({ "name": "Data Analyst", "model": "" }))).await.unwrap();
+        let linked = upsert_zone_in(&db, input(serde_json::json!({ "name": "Coder", "model": "", "libraryEntryId": "curated-coder" }))).await.unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/075_zone_library_by_name.sql")).execute(&db).await.unwrap();
+        let id = |z: &str| sqlx::query_scalar::<_, Option<String>>("SELECT library_entry_id FROM zones WHERE id = ?1").bind(z.to_string()).fetch_one(&db);
+        assert_eq!(id(&old.id).await.unwrap().as_deref(), Some("by-name"));
+        assert_eq!(id(&linked.id).await.unwrap().as_deref(), Some("curated-coder"));
+        let mine = upsert_zone_in(&db, input(serde_json::json!({ "name": "Data Analyst", "model": "" }))).await.unwrap();
+        assert_eq!(mine.library_entry_id, None);
+    }
 }

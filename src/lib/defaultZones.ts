@@ -698,6 +698,12 @@ ${CODE_TEAM_RULES}`,
   },
 ];
 
+/** Stable, content-independent id for a curated entry so re-seeding overwrites
+ * the same file instead of creating duplicates. */
+export function curatedId(name: string): string {
+  return "curated-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+}
+
 /** The curated zones that come pre-installed (everything except the
  * community/registry extras and team members, which are library-only until
  * the user installs them). */
@@ -743,6 +749,7 @@ export async function seedDefaultZones(
         isLeader: z.isLeader ?? false,
         icon: z.icon,
         accentColor: z.accentColor,
+        libraryEntryId: curatedId(z.name),
       });
     } catch (e) {
       console.error(`failed to seed zone "${z.name}":`, e);

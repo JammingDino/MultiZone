@@ -121,11 +121,12 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   useEffect(() => { load(); }, []);
 
   // A zone is linked to its entry by the id stored at install (0.23.2), so a
-  // rename on either side keeps the link; zones installed before that, which
-  // have no id, still match by name.
+  // rename on either side keeps the link; zones from before that are marked
+  // "by-name" (migration 075) and still match by name. A zone made by hand
+  // under an entry's name has no id and is not taken for it.
   const liveZoneFor = (e: LibraryEntry): Zone | undefined =>
     zones.find((z) => z.libraryEntryId === e.id) ??
-    zones.find((z) => !z.libraryEntryId && z.name.toLowerCase() === e.name.toLowerCase());
+    zones.find((z) => z.libraryEntryId === "by-name" && z.name.toLowerCase() === e.name.toLowerCase());
   const isInstalled = (e: LibraryEntry) => !!liveZoneFor(e);
 
   // Teams are shipped sets that only work together — a Response Leader plus the
@@ -272,6 +273,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         isLeader: e.isLeader,
         icon: e.icon,
         accentColor: e.accentColor,
+        libraryEntryId: e.id,
       });
       await refreshZones();
       flash(`Updated “${z.name}” from the library`);
