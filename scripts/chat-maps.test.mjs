@@ -1,7 +1,7 @@
 // pruneChatMaps: a deleted chat's cached state leaves every *ByChat map.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pruneChatMaps } from "../src/lib/chatMaps.ts";
+import { keepUnchangedMaps, pruneChatMaps } from "../src/lib/chatMaps.ts";
 
 const state = {
   chats: [{ id: "a" }],
@@ -38,4 +38,21 @@ test("an approval waiting in the queue gets its chat's card, once, beside the ca
   assert.deepEqual(later.b, []);
   assert.deepEqual(later.a.map((p) => p.zoneId), [undefined]);
   assert.equal(adoptQueuedApprovals(later, []), null, "nothing to change");
+});
+
+test("keepUnchangedMaps: a token keeps the identity of every map it did not change", () => {
+  const msgs = [{ id: "m" }];
+  const state = { messagesByChat: { a: msgs }, pendingApprovalByChat: {}, streamingByChat: { a: { content: "hi" } } };
+  const patch = { messagesByChat: { ...state.messagesByChat }, pendingApprovalByChat: { ...state.pendingApprovalByChat }, streamingByChat: { a: { content: "hi there" } } };
+  delete patch.pendingApprovalByChat.a; // a no-op delete still leaves the same entries
+  const out = keepUnchangedMaps(state, patch);
+  assert.equal(out.messagesByChat, state.messagesByChat);
+  assert.equal(out.pendingApprovalByChat, state.pendingApprovalByChat);
+  assert.equal(out.streamingByChat, patch.streamingByChat);
+  // An added, removed or replaced entry is a change.
+  assert.equal(keepUnchangedMaps(state, { messagesByChat: { a: msgs, b: [] } }).messagesByChat.b.length, 0);
+  assert.deepEqual(keepUnchangedMaps(state, { messagesByChat: {} }).messagesByChat, {});
+  assert.notEqual(keepUnchangedMaps(state, { messagesByChat: { a: [...msgs] } }).messagesByChat, state.messagesByChat);
+  const holes = { m: { a: undefined } };
+  assert.notEqual(keepUnchangedMaps(holes, { m: { b: undefined } }).m, holes.m);
 });

@@ -24,6 +24,24 @@ export function pruneChatMaps(state: object, deleted: Set<string>): Record<strin
   return changed;
 }
 
+/**
+ * The stream reducer copies every per-chat map it might touch, on every token.
+ * This hands back the old map wherever the copy ended up with the same entries,
+ * so a selector that reads a whole map (the sidebar's approvals, a pane's
+ * messages) doesn't re-render the sidebar, pane and composer on every token.
+ */
+export function keepUnchangedMaps<P extends object>(state: object, patch: P): P {
+  const out = { ...patch } as Record<string, unknown>;
+  for (const [key, next] of Object.entries(patch)) {
+    const prev = (state as Record<string, unknown>)[key];
+    if (!prev || !next || typeof prev !== "object" || typeof next !== "object" || prev === next) continue;
+    const keys = Object.keys(next);
+    if (keys.length !== Object.keys(prev).length) continue;
+    if (keys.every((k) => k in prev && (prev as Record<string, unknown>)[k] === (next as Record<string, unknown>)[k])) out[key] = prev;
+  }
+  return out as P;
+}
+
 type Queued = { chatId: string; zoneId: string | null; tool: string; arguments: string; diff: unknown };
 type Held = { index: number; name: string; arguments: string; diff: unknown; zoneId?: string };
 
