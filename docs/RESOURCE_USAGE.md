@@ -1,0 +1,152 @@
+# Resource usage — what the WebView costs, and what is ours
+
+2026-12-03 · measured on the Mac mini (Apple M4 Pro, 64 GB, macOS 15.3.1, a 1920×1080 display) · build 0.23.2 (`feat/0.21` at 8ec8a33), `cargo build --release`
+
+The question was how much a native GPU UI (GPUI, iced, Slint) would save in passive resource use. This page answers it with numbers rather than guesses. It covers each of the four processes a Tauri window runs on macOS, five scenarios, and a bare `WKWebView` with nothing of ours in it, to show where WebKit's fixed cost ends and our code begins.
+
+## How it was measured
+
+- **Build.** Release, with the frontend embedded (`npm run build`, then `cargo build --release`). It ran on its own profile (`MULTIZONE_PROFILE=w2`) in a real window of 1280×800, the frontmost app unless a row says otherwise.
+- **Processes.** The app process (`multizone`: Rust, tao/wry, and the AppKit side of the `WKWebView`) and the three WebKit XPC services that start with it: **WebContent** (JavaScript, DOM, layout and painting), **GPU** (compositing and canvas) and **Networking**.
+- **Numbers.** These come from `proc_pid_rusage` (`RUSAGE_INFO_V6`), which needs no root for our own processes: CPU time, wakeups (package-idle plus interrupt), `ri_energy_nj` (the kernel's per-process energy estimate, so mW is energy over time) and footprint (what Activity Monitor calls Memory). There are no Activity Monitor or `powermetrics` figures, because `powermetrics` needs sudo, and `top`'s POWER column only repeats %CPU on this machine. The sampler is `rusage.py` in the session scratchpad. It samples every 5 s, and its "peak" is the worst 5 s window.
+- **Timing.** Each scenario starts the app fresh, waits 20 s, then samples for **150 s**. The bare WebView rows sample for 120 s.
+- **Noise.** Other workers' builds and four unrelated Python jobs were using the machine throughout. Per-process CPU time and energy are the process's own, so they hold up. Wall-clock effects such as scheduling latency do not.
+- **Data.** The long chat is `scripts/seed-chat.mjs --messages 600`, the seeder's usual mix of prose, code, tables and Mermaid. The rich chat has two flowcharts, a sequence diagram and four KaTeX blocks, followed by an HTML cheat sheet in its sandboxed frame. The bottom of the chat is on screen: one diagram and the cheat sheet, with the maths just above. Streaming is `mix=3 tokens=4000 delay=35` from the mock: realistic markdown, about 28 tokens/s, for the whole window. The effects scenario is `particles` with frosted glass.
+
+Columns: footprint now / peak (MB) · CPU % of one core, average / peak 5 s · wakeups per second · energy, average / peak (mW).
+
+## Results (before the fixes)
+
+### 1. Idle on the home screen (composer focused)
+
+| Process | Footprint | CPU avg / peak | Wakeups/s | Energy avg / peak |
+|---|---|---|---|---|
+| app | 34 / 35 | 0.40 / 0.6 | 74 | 3.6 / 4.5 |
+| GPU | 241 / 255 | 0.44 / 0.6 | 16 | 4.7 / 5.5 |
+| WebContent | 75 / 121 | 0.47 / 0.6 | 24 | 5.2 / 6.1 |
+| Networking | 5 / 7 | 0.00 | 0 | 0.0 |
+| **total** | **355** | **1.3** | **114** | **13.5 mW** |
+
+### 2. Idle with the 600-message chat open
+
+| Process | Footprint | CPU avg / peak | Wakeups/s | Energy avg / peak |
+|---|---|---|---|---|
+| app | 45 / 46 | 1.09 / 1.7 | 93 | 12.2 / 13.4 |
+| GPU | 243 / 259 | 0.44 / 0.6 | 15 | 4.8 / 5.3 |
+| WebContent | 119 / 207 | 1.43 / 2.3 | 22 | 18.5 / 21.0 |
+| Networking | 6 / 7 | 0.01 | 3 | 0.1 |
+| **total** | **413** | **3.0** | **133** | **35.6 mW** |
+
+### 3. Idle with Mermaid, KaTeX and a cheat-sheet frame on screen (composer not focused)
+
+| Process | Footprint | CPU avg / peak | Wakeups/s | Energy avg / peak |
+|---|---|---|---|---|
+| app | 39 / 43 | 0.34 / 0.5 | 40 | 2.5 / 3.9 |
+| GPU | 26 / 269 | 0.04 / 0.0 | 10 | 0.3 / 0.4 |
+| WebContent | 110 / 232 | 0.40 / 0.6 | 11 | 4.6 / 10.8 |
+| Networking | 5 / 7 | 0.01 | 3 | 0.1 |
+| **total** | **180** | **0.79** | **63** | **7.5 mW** |
+
+### 4. Streaming a long answer from the mock (about 28 tokens/s of markdown)
+
+| Process | Footprint | CPU avg / peak | Wakeups/s | Energy avg / peak |
+|---|---|---|---|---|
+| app | 42 / 58 | 3.79 / 5.8 | 94 | 68.9 / 82.8 |
+| GPU | 153 / 259 | 4.62 / 6.3 | 32 | 101 / 152 |
+| WebContent | 189 / 241 | 19.7 / 27.0 | 76 | 449 / 715 |
+| Networking | 6 / 8 | 0.46 / 0.5 | 9 | 7.5 / 8.7 |
+| **total** | **390** | **28.6** | **211** | **626 mW** |
+
+### 5. Background effect and glass on (particles, frosted; home screen)
+
+| Process | Footprint | CPU avg / peak | Wakeups/s | Energy avg / peak |
+|---|---|---|---|---|
+| app | 35 / 41 | 1.10 / 1.6 | 90 | 16.6 / 19.5 |
+| GPU | 152 / 272 | 19.1 / 21.2 | 62 | 325 / 350 |
+| WebContent | 116 / 140 | 2.36 / 3.4 | 24 | 37.6 / 41.4 |
+| Networking | 6 / 7 | 0.00 | 0 | 0.0 |
+| **total** | **309** | **22.6** | **176** | **379 mW** |
+
+The effect and the glass were also measured separately, after the fixes, which do not touch either:
+
+| Variant | GPU CPU | GPU energy | Total CPU | Total energy |
+|---|---|---|---|---|
+| particles only, 60 fps (frontmost) | 18.9 % | 325 mW | 22.3 % | 379 mW |
+| glass only, nothing moving behind it | 0.46 % | 4.7 mW | 1.4 % | 13.4 mW |
+| particles + glass, window behind another app (20 fps) | 5.9 % | 108 mW | 8.2 % | 138 mW |
+
+**The glass costs nothing while nothing moves behind it. The cost is the effect's own canvas**, roughly 5.4 mW per frame per second. The blur over it adds nothing measurable: 379 mW with glass and 379 mW without.
+
+### Extra: the window not frontmost, and a bare WKWebView
+
+| Scenario | app / host | GPU | WebContent | Networking | Total CPU | Wakeups/s | Energy |
+|---|---|---|---|---|---|---|---|
+| MultiZone home, another app in front (after fixes) | 35 MB · 0.01 % | 23 MB · 0.00 % | 72 MB · 0.00 % | 5 MB | **0.01 %** | 1.6 | **0.1 mW** |
+| Bare `WKWebView`, static page | 18 MB · 0.00 % | 18 MB · 0.00 % | 12 MB · 0.00 % | 5 MB | 0.00 % | 0.7 | 0.0 mW |
+| Bare `WKWebView`, focused `<textarea>` | 19 MB · 0.25 % | 236 MB · 0.39 % | 18 MB · 0.27 % | 5 MB | 0.91 % | 114 | 11.5 mW |
+
+The bare WebView is a 30-line Swift app (`scratchpad/blank/main.swift`): one 1280×800 `NSWindow` with a `WKWebView` and no Tauri. Its focused-`<textarea>` row matches our home screen almost exactly. Compare 0.25 / 0.39 / 0.27 % CPU and 74 / 16 / 24 wakeups/s with our 0.40 / 0.44 / 0.47 % and 74 / 16 / 24.
+
+## Where WebKit's fixed cost ends and ours begins
+
+**CPU while idle.**
+- **The caret is WebKit's, not ours.** A focused text field makes WebKit animate the caret: about 0.9 % of a core and about 11 mW, with 114 wakeups/s across the three processes. While the caret blinks, the GPU process also keeps about 215 MB of layer backing stores resident. Without it, the GPU process drops to 18–26 MB; with it, 236–243 MB. A bare `WKWebView` with a focused `<textarea>` costs the same. The caret only blinks while our window is key, so it goes as soon as the user is in another app.
+- **With no caret, idle is close to zero.** With nothing animating, idle is now about 0.01–0.03 % CPU, 1–2 wakeups/s and 0.1–0.3 mW for the whole app. The bare WebView idles at the same level. Nothing of ours runs while idle now (see the fixes below).
+- **What idle CPU was ours.** It came from timers in the frontend. Two workspace tabs hidden behind another tab polled every 4–5 s, and the Context tab's poll was a backend call that walks the whole chat. Off-screen Mermaid placeholders also kept their spinners turning. Each of these is fixed below.
+
+**Memory** (footprint, after the fixes, window not frontmost):
+
+| Process | MultiZone | Bare WKWebView | Ours |
+|---|---|---|---|
+| app (Rust + AppKit host) | 35 | 18 | **17 MB**: tokio, SQLite, the axum API, tauri/wry, our state |
+| WebContent | 72 (home) · 111–126 (long or rich chat) | 12 | **60–115 MB**: the JS bundle and its JIT code, the React tree, about 30 MB of JS heap on the long chat and 72 MB with Mermaid and KaTeX loaded (Chromium's figures for the same pages), DOM, style and font caches |
+| GPU | 23–26 (242 with the caret) | 18 (236 with the caret) | **about 5 MB**. The rest is WebKit's layer stores |
+| Networking | 5 | 5 | **0** |
+| **total** | **135–200 MB** | **53 MB** | **about 80–145 MB** |
+
+So of the 135–200 MB, about 53 MB is the price of having a WebView at all. About 18 MB of that is AppKit and the WebKit client in our own process, and 35 MB is the three XPC services. The rest is ours, and most of that is WebContent holding our UI: JavaScript, DOM and diagram libraries. The 600-message chat holds 119 MB with a 207 MB peak, and the rich chat peaks at 232–250 MB while Mermaid lays out.
+
+**CPU under load.**
+- **Streaming** costs 28.6 % of a core and about 630 mW. 19.7 % of that is WebContent parsing markdown, laying out and painting at about 28 tokens/s. That is React and WebKit layout doing work we ask for, not a fixed cost.
+- **The particles effect** costs 19 % of a core in the GPU process, about 325 mW. Each frame issues hundreds of small Canvas 2D calls: a stroke per close pair of particles, and a new radial gradient for every particle's glow. WebKit records them in WebContent and replays them in the GPU process. This is our drawing code, made expensive by WebKit's out-of-process canvas.
+
+## What a native GPU UI (GPUI, iced, Slint) would plausibly save
+
+The reasoning, from the numbers above:
+
+1. **Idle with the window in the background: nothing.** The app already idles at about 0.01 % CPU and 0.1 mW. No toolkit goes below zero.
+2. **Idle in front with a focused composer: about 1 % of a core and about 10 mW.** A native toolkit draws its own caret. GPUI and iced repaint on blink, which costs a frame every 500 ms rather than WebKit's continuous fade, plausibly 0.1–0.2 % and 1–2 mW. The roughly 215 MB the GPU process keeps resident while the caret animates would also go. A native window still needs its drawable surfaces, about 3 × 4 MB at 1280×800 on this 1× display and 3 × 16 MB on a Retina one, held by the app and WindowServer rather than a separate process.
+3. **Memory: about 60–110 MB of 135–200 MB, in the best case.** The 35 MB of XPC services and part of the 18 MB AppKit/WebKit client go entirely. WebContent's 60–115 MB of ours would become native data structures and a glyph atlas, plausibly 20–40 MB for the same UI. A Rust/GPUI app of this size typically sits at 60–100 MB in total. The catch: **Mermaid, KaTeX, the HTML cheat sheet, the HTML viewer and the PDF and file previews have no native equivalent.** The sandboxed frames are web content by definition. A native UI either keeps a WebView for those, and pays most of the 53 MB again the first time one opens, or reimplements a diagram renderer and a TeX layout engine. Realistically the saving is **about 50–80 MB**, less in any session that shows a diagram.
+4. **Streaming: the largest real saving, but it is not passive.** Incremental native text layout could plausibly bring 28 % of a core and 630 mW down to 5–10 % and 100–200 mW. The same could be pursued inside the WebView by doing less per token (see Left for later).
+5. **Effects: about 300 mW, and no rewrite is needed for it.** Drawing the particles in a GPU shader, natively or with WebGL in the current WebView, would cost a few mW. The saving comes from changing how the effect draws, not from the toolkit.
+
+**In short: a native rewrite saves about 50–80 MB of memory and about 10 mW while the window is in front and idle, and nothing when it is in the background.** On a 64 GB machine those are small passive savings. The bigger levers are active (streaming, and the background effect), and both can be pulled inside the WebView.
+
+## What was fixed
+
+Two commits, each passing the full gate set. Measured on the release build, same scenario, before and after:
+
+| Fix | Scenario | Before | After |
+|---|---|---|---|
+| `perf(workspace)`: the Terminals and Context tabs no longer mount while hidden behind another tab of their panel. They had polled `listTerminals` every 4 s and `sessionContextUsage` every 5 s, and the latter walks the whole chat. | long chat idle (composer focused) | app 1.09 % / 12.2 mW, WebContent 1.43 % / 18.5 mW, **total 3.0 % CPU, 35.6 mW, 133 wakeups/s** | app 0.37 % / 3.6 mW, WebContent 0.49 % / 5.4 mW, **total 1.25 % CPU, 12.9 mW, 112 wakeups/s**, which is the caret floor |
+| *(same)* | rich chat idle (no caret) | **total 0.79 % CPU, 7.5 mW, 63 wakeups/s** | **total 0.03 % CPU, 0.3 mW, 2 wakeups/s** |
+| `perf(mermaid)`: a diagram waiting off screen no longer spins its "Rendering diagram…" loader. It spins only once the diagram is near and rendering. | long chat (two placeholders were spinning) | 2 running CSS animations (`document.getAnimations()`) | 0. The energy saved is inside the long-chat row above. A spinning SVG off screen costs little in WebKit, but it is a style recalc per frame. |
+
+Before the fixes, an idle long chat in Chromium (the same page, `pw/w2-idleprobe.mjs`) ran 0.96 s of tasks per 30 s. After them it ran 0.03 s.
+
+## Left for later (measured, not changed)
+
+- **Particles and the other canvas effects: about 325 mW at 60 fps.** The cost scales with frame rate: about 108 mW at the 20 fps the effect already drops to when the window is not frontmost. Two options:
+  - **Cheap but visible:** cap it at 30 fps while focused. The effect advances one step per frame, so it would also move at half the speed.
+  - **Right:** cache each particle's glow as a sprite (`drawImage` instead of a new radial gradient every frame), batch the connecting lines by alpha into a few paths, or move the effect to WebGL. That should take it from hundreds of mW to tens without changing the look. It wasn't done here because it changes drawing code across 14 effects and needs a visual review.
+- **Streaming: WebContent at about 20 % of a core.** This is the place to profile next for the per-token re-render. `streamTick` already batches.
+- **The focused composer's caret** is WebKit's (see above). We could blur the composer when the window has been idle for a while, but that would change behaviour people rely on, so it was left alone.
+
+## Not measured
+
+- **GPU time and energy.** `ri_energy_nj` covers CPU energy. GPU time and WindowServer compositing aren't attributed per process without `powermetrics` (sudo), so the effect's true cost is higher than 325 mW.
+- **Activity Monitor's "Energy Impact" score.** It isn't available from the command line, and `powermetrics` needs sudo.
+- **A Retina display.** This display is 1×, so on a 2× screen the canvas effects and layer memory would be about 4× the pixels.
+- **Windows (WebView2) and Android.**
+- **Hours-long idle growth** (leaks). Each scenario here ran for 150 s.
+- **Tauri's own overhead apart from the app.** tao/wry sit inside the 17 MB that is "ours" in the app process. The bare Swift WebView has no Rust.

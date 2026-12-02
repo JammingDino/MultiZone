@@ -385,9 +385,10 @@ export function MermaidBlock({
             size={16}
             className="absolute text-[var(--color-text-muted)] opacity-60"
           />
+          {/* Spins only while rendering: a placeholder still waiting to scroll near would spin all day. */}
           <Loader2
             size={32}
-            className="absolute animate-spin text-[var(--color-accent)] opacity-40"
+            className={`absolute text-[var(--color-accent)] opacity-40 ${near ? "animate-spin" : ""}`}
           />
         </div>
         <div>
