@@ -11,7 +11,8 @@ export function formatTokens(n: number): string {
   if (abs < 1000) return String(Math.round(n));
   if (abs < 1_000_000) return trimDecimal(n / 1000) + "k";
   if (abs < 1_000_000_000) return trimDecimal(n / 1_000_000) + "m";
-  return trimDecimal(n / 1_000_000_000) + "b";
+  if (abs < 1e12) return trimDecimal(n / 1_000_000_000) + "b";
+  return trimDecimal(n / 1e12) + "t";
 }
 
 /**
