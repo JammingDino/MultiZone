@@ -49,6 +49,9 @@ export function Onboarding() {
   // How zones use sub-agents (0.24). On a Claude Code or Codex plan the
   // suggestion is Only when I ask, shown chosen here; nothing is saved until Start.
   const [agents, setAgents] = useState<AgentsMode>("auto");
+  // Risky actions (4 Dec): a new install asks by default. Existing installs never
+  // see this screen, so their autoApproveLevel stays as it was.
+  const [approve, setApprove] = useState<"safe_moderate" | "all">("safe_moderate");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -111,7 +114,7 @@ export function Onboarding() {
       // Library (by the app-level one-time seeder) for the user to install. The
       // home screen starts on Quick chat, so the user is productive immediately.
 
-      await setAppSettings({ agentsDefault: agents });
+      await setAppSettings({ agentsDefault: agents, autoApproveLevel: approve });
       await refreshProviders();
       // The gate condition (provider with default model) is now satisfied, so
       // this overlay unmounts on the next render.
@@ -344,6 +347,20 @@ export function Onboarding() {
                   Suggested on a subscription plan: agents use it up fast. You can change this in Settings → Chat.
                 </p>
               )}
+            </div>
+            <div>
+              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Risky actions</div>
+              <OptionCards
+                value={approve}
+                onChange={setApprove}
+                options={[
+                  ["safe_moderate", "Ask before risky actions", "Deleting files, running commands outside the project, …"],
+                  ["all", "Run everything without asking", "Faster, with nothing to approve."],
+                ]}
+              />
+              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                Models sometimes get it wrong; asking lets you stop a bad step first. Change it in Settings → Approvals.
+              </p>
             </div>
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
             <div className="mt-1 flex gap-2">
