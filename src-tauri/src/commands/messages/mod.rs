@@ -2355,6 +2355,68 @@ async fn run_participant_turn(
     result
 }
 
+/// Records a loop-guard stop in the chat's event log and shows it, and raises it
+/// to the parent chat when this chat is a sub-agent (0.14.1).
+#[allow(clippy::too_many_arguments)]
+async fn report_runaway(
+    ctx: &EngineCtx,
+    sink: &StreamSink,
+    chat_id: &str,
+    turn_id: &str,
+    persp: Option<&str>,
+    zone_name: &str,
+    kind: &'static str,
+    label: String,
+) {
+    crate::events::record(
+        &ctx.db,
+        chat_id,
+        Some(turn_id),
+        persp,
+        "runaway",
+        label.clone(),
+        Some(serde_json::json!({ "kind": kind })),
+    )
+    .await;
+    sink.emit_for(
+        chat_id,
+        persp,
+        StreamPayload::Runaway {
+            kind,
+            label: label.clone(),
+        },
+    );
+    // Raised to the parent when this is a sub-agent. A background one is
+    // the case that matters: nobody is watching its stream, its wrap-up
+    // lands in a transcript nobody has open, and the leader would
+    // otherwise collect a plausible-sounding paragraph with no sign that
+    // the run behind it went nowhere.
+    if let Some(parent_id) = subchat_parent(&ctx.db, chat_id).await {
+        crate::events::record(
+            &ctx.db,
+            &parent_id,
+            None,
+            None,
+            "runaway",
+            format!("Sub-agent {} — {}", zone_name, label.to_lowercase()),
+            Some(serde_json::json!({
+                "kind": kind,
+                "subchatId": chat_id,
+                "zone": zone_name,
+            })),
+        )
+        .await;
+        sink.emit_for(
+            &parent_id,
+            None,
+            StreamPayload::Runaway {
+                kind,
+                label: format!("{} — {}", zone_name, label.to_lowercase()),
+            },
+        );
+    }
+}
+
 async fn run_participant_turn_inner(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -2620,6 +2682,9 @@ async fn run_participant_turn_inner(
     // schema, and one corrective note per distinct failure. Both on by default.
     let repair_calls = app_flag(&ctx.db, "repairToolCalls", true).await;
     let corrective_nudge = app_flag(&ctx.db, "correctiveNudge", true).await;
+    // The reply guard (0.23.3): a reply of fake tool calls or one repeating
+    // itself is cut off mid-stream. On by default.
+    let reply_guard = app_flag(&ctx.db, "replyGuard", true).await;
     let mut nudged_failures: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Whether this turn has already spent its one fallback zone (0.14.1).
     let mut used_fallback = routed_to_fallback;
@@ -2967,7 +3032,7 @@ async fn run_participant_turn_inner(
         let sink_for_emit = sink.clone();
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
-        let mut agg = consume_stream(response, cancel.clone(), parse_inline_think, move |ev| {
+        let mut agg = consume_stream(response, cancel.clone(), parse_inline_think, reply_guard, move |ev| {
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
@@ -3001,6 +3066,11 @@ async fn run_participant_turn_inner(
             }
         })
         .await?;
+        // A reply cut off by the reply guard may hold a call whose arguments
+        // were still arriving; it is never run.
+        if agg.runaway.is_some() {
+            agg.tool_calls.clear();
+        }
         for tc in &mut agg.tool_calls {
             let canon = tools::canonical_name(&tc.function.name);
             if canon != tc.function.name {
@@ -3309,6 +3379,28 @@ async fn run_participant_turn_inner(
         }
 
         if agg.tool_calls.is_empty() {
+            // The reply guard cut this reply off (0.23.3). It ends the way a
+            // loop-guard stop does: shown, logged, and one more step for the
+            // model to say what happened — unless this already was the last.
+            if let Some(r) = agg.runaway.take() {
+                let mut label = r.label();
+                if let crate::llm::runaway::Runaway::PseudoCalls { names } = &r {
+                    let offered: Vec<String> =
+                        req.tools.iter().flatten().map(|t| t.function.name.clone()).collect();
+                    let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).map(|c| c.label());
+                    if let Some(why) = crate::llm::runaway::tool_mismatch(names, &offered, cli) {
+                        label = format!("{label}. {why}");
+                    }
+                }
+                tracing::info!("reply guard stopped step {step}/{max_steps}: {label}");
+                report_runaway(ctx, sink, chat_id, &turn_id, persp, &zone.name, r.kind(), label).await;
+                if final_step {
+                    break;
+                }
+                push_system_note(&mut api_messages, r.note());
+                stop_after_step = true;
+                continue;
+            }
             // Genuinely finished — but if this turn edited files and the project
             // carries checks, "finished" is a claim rather than a fact (0.14.5).
             // Run them and hand the result back as one more step, so the turn
@@ -3959,53 +4051,7 @@ async fn run_participant_turn_inner(
         // all, since what the parent reads is the sub-agent's last message.
         if runaway.is_some() {
             tracing::info!("runaway stopped at step {step}/{max_steps}: {}", runaway.label());
-            crate::events::record(
-                &ctx.db,
-                chat_id,
-                Some(&turn_id),
-                persp,
-                "runaway",
-                runaway.label(),
-                Some(serde_json::json!({ "kind": runaway.kind() })),
-            )
-            .await;
-            sink.emit_for(
-                chat_id,
-                persp,
-                StreamPayload::Runaway {
-                    kind: runaway.kind(),
-                    label: runaway.label(),
-                },
-            );
-            // Raised to the parent when this is a sub-agent. A background one is
-            // the case that matters: nobody is watching its stream, its wrap-up
-            // lands in a transcript nobody has open, and the leader would
-            // otherwise collect a plausible-sounding paragraph with no sign that
-            // the run behind it went nowhere.
-            if let Some(parent_id) = subchat_parent(&ctx.db, chat_id).await {
-                crate::events::record(
-                    &ctx.db,
-                    &parent_id,
-                    None,
-                    None,
-                    "runaway",
-                    format!("Sub-agent {} — {}", zone.name, runaway.label().to_lowercase()),
-                    Some(serde_json::json!({
-                        "kind": runaway.kind(),
-                        "subchatId": chat_id,
-                        "zone": zone.name,
-                    })),
-                )
-                .await;
-                sink.emit_for(
-                    &parent_id,
-                    None,
-                    StreamPayload::Runaway {
-                        kind: runaway.kind(),
-                        label: format!("{} — {}", zone.name, runaway.label().to_lowercase()),
-                    },
-                );
-            }
+            report_runaway(ctx, sink, chat_id, &turn_id, persp, &zone.name, runaway.kind(), runaway.label()).await;
             push_system_note(&mut api_messages, runaway.note());
             stop_after_step = true;
         }

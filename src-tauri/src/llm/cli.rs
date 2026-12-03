@@ -45,7 +45,7 @@ impl Cli {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Cli::Claude => "Claude Code",
             Cli::Codex => "Codex",
@@ -1737,6 +1737,32 @@ sleep 60"#,
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A fake Claude Code that writes tool calls as text, forever (0.23.3): the
+    /// reply guard cuts the reply off within a few kilobytes, and dropping the
+    /// stream ends the CLI's process rather than letting it run for minutes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_writing_fake_calls_forever_is_cut_off_and_ended() {
+        let fake = "<function_calls>\n<invoke name=\"Bash\">\n<parameter name=\"command\">ls</parameter>\n</invoke>\n</function_calls>\n";
+        let line = json!({ "type": "stream_event", "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": fake } } });
+        let script = format!("echo '{{\"type\":\"tool_progress\",\"heartbeat\":true}}'; sleep 1; exec yes '{line}'");
+        let (_, next, pid) = parked("cli-test-fake-calls", &script).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let response = stream(Cli::Claude, &next, "cli-test-fake-calls", None).await.unwrap();
+        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let agg = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}),
+        )
+        .await
+        .expect("cut off, not streamed forever")
+        .unwrap();
+        assert_eq!(agg.runaway, Some(crate::llm::runaway::Runaway::PseudoCalls { names: vec!["Bash".into()] }));
+        assert!(agg.content.len() < 10_000, "{} characters", agg.content.len());
+        until(|| !alive(pid)).await;
+    }
+
     /// The bridge end to end: Claude sees an app tool over MCP, calls it, and
     /// the call comes back as an OpenAI tool call. `-- --ignored`, as below.
     #[tokio::test]
@@ -1761,7 +1787,7 @@ sleep 60"#,
         let response = stream(Cli::Claude, &req, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert_eq!(agg.finish_reason.as_deref(), Some("tool_calls"));
         let key = run_key(session, Cli::Claude, &req, None);
@@ -1780,7 +1806,7 @@ sleep 60"#,
         let response = stream(Cli::Claude, &next, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.tool_calls.is_empty(), "called again: {:?}", agg.tool_calls);
         assert!(agg.content.contains("-3") || agg.content.to_lowercase().contains("snow"), "{}", agg.content);
@@ -1797,7 +1823,7 @@ sleep 60"#,
         let response = stream(Cli::Claude, &answered, session, None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.tool_calls[0].function.arguments.contains("Bergen"), "{:?}", agg.tool_calls);
         let u = agg.usage.clone().expect("usage");
@@ -1821,7 +1847,7 @@ sleep 60"#,
         let response = stream(Cli::Claude, &req, "live-test", None).await.unwrap();
         let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let agg = crate::llm::streaming::consume_stream(s, cancel, false, |_| {}).await.unwrap();
+        let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
         assert!(agg.content.contains("Paris"), "{}", agg.content);
         assert!(agg.usage.is_some());
