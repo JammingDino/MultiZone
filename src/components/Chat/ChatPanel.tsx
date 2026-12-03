@@ -21,7 +21,6 @@ import { ZonePicker } from "./ZonePicker";
 import { WorkspaceToggle } from "@/components/Workspace/WorkspaceToggle";
 import { ConversationIndicator } from "./ConversationIndicator";
 import { ContextMeter } from "./ContextMeter";
-import { PlanUsageMeter } from "./PlanUsageMeter";
 import { DiffView } from "@/components/common/DiffView";
 import {
   IntentVisual,
@@ -291,7 +290,6 @@ function ChatBar({ chatId }: { chatId: string }) {
     <>
       <ConversationIndicator chatId={chatId} />
       <ContextMeter chatId={chatId} />
-      <PlanUsageMeter chatId={chatId} />
       <ZonePicker
         chatId={chatId}
         currentZoneId={chat.zoneId}
