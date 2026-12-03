@@ -45,6 +45,9 @@
 //                  "message": "..." is that error's text (e.g. a usage limit
 //                  that "resets at 5pm", for the auto-resume card).
 //                  "pace": ms streams the step's text a word at a time.
+//                  "times": n streams the text n times over, one copy per
+//                  delta ("pace" ms apart, default 5): a reply that loops on
+//                  itself. Logs how many copies went out before a hang-up.
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
 //   review={...}   what the app's reviewer (0.24) replies about this message,
 //                  one line of JSON put before any script=: a request whose
@@ -135,7 +138,13 @@ async function streamStep(res, step, key = "") {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   sse(res, chunk({ role: "assistant", content: "" }));
   // "pace": ms streams the text a word at a time, for watching a scripted answer render as it arrives.
-  if (step.text && step.pace) for (const w of step.text.split(/(?<=\s)/)) { sse(res, chunk({ content: w })); await sleep(step.pace); }
+  if (step.text && step.times) {
+    for (let i = 0; i < step.times; i++) {
+      if (res.destroyed) return console.log(`mock: client hung up after ${i} of ${step.times} copies`);
+      sse(res, chunk({ content: step.text }));
+      await sleep(step.pace ?? 5);
+    }
+  } else if (step.text && step.pace) for (const w of step.text.split(/(?<=\s)/)) { sse(res, chunk({ content: w })); await sleep(step.pace); }
   else if (step.text) sse(res, chunk({ content: step.text }));
   if (step.tool) {
     // Arguments split across two deltas, as real providers split them.

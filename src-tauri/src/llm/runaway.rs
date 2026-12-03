@@ -59,6 +59,13 @@ pub enum Runaway {
     /// wrong is the shape — delegate, read the answer, delegate again, without
     /// the leader ever doing anything with what came back.
     Handoff { subchat: String, times: usize },
+    /// One reply writing tool calls out as text (`<invoke name=…>`,
+    /// `<function_calls>`) with no real call made: nothing it "called" runs, and a
+    /// model that then imagines the results can go on for minutes (0.23.3).
+    PseudoCalls { names: Vec<String> },
+    /// One reply repeating itself: the same block over and over, or the same
+    /// lines making up most of a reply that has grown past a sane size.
+    RepeatedText { chars: usize },
 }
 
 impl Runaway {
@@ -74,6 +81,8 @@ impl Runaway {
             Runaway::StuckError { .. } => "stuck_error",
             Runaway::Oscillation { .. } => "oscillation",
             Runaway::Handoff { .. } => "handoff",
+            Runaway::PseudoCalls { .. } => "pseudo_calls",
+            Runaway::RepeatedText { .. } => "repeated_text",
         }
     }
 
@@ -92,6 +101,13 @@ impl Runaway {
             }
             Runaway::Handoff { times, .. } => {
                 format!("Stopped: work was handed to the same sub-agent {times} times in one turn")
+            }
+            Runaway::PseudoCalls { names } => format!(
+                "Stopped: the reply wrote tool calls as text{} instead of making them, so none of them ran",
+                named(names)
+            ),
+            Runaway::RepeatedText { chars } => {
+                format!("Stopped: the reply was repeating itself ({chars} characters)")
             }
         }
     }
@@ -119,6 +135,16 @@ impl Runaway {
             Runaway::Handoff { subchat, times } => format!(
                 "You have handed work to the sub-agent `{subchat}` {times} times in this one turn, \
                  without doing anything with what it sent back."
+            ),
+            Runaway::PseudoCalls { names } => format!(
+                "Your last reply wrote tool calls out as text{} (`<invoke>` / `<function_calls>` \
+                 markup) instead of calling the tools. Text like that is not a tool call: nothing \
+                 ran, and any results you wrote after it were imagined.",
+                named(names)
+            ),
+            Runaway::RepeatedText { chars } => format!(
+                "Your last reply repeated the same text over and over until it was cut off at \
+                 {chars} characters."
             ),
         };
         format!(
@@ -266,6 +292,189 @@ impl LoopGuard {
             b: b.tool.clone(),
         })
     }
+}
+
+/// ` (`a`, `b`)` for a label, or nothing when no name was readable.
+fn named(names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(" (`{}`)", names.join("`, `"))
+}
+
+/// How often the reply guard looks again, in characters of new text: often
+/// enough to stop a loop within a second of streaming, rarely enough that a
+/// 100K reply is scanned a few dozen times rather than once per token.
+const REPLY_CHECK_EVERY: usize = 2_000;
+/// Fake calls in one reply before it is cut mid-stream. One or two can be a
+/// model quoting the format; three unfenced ones is a model trying to use it.
+const PSEUDO_CALLS_LIMIT: usize = 3;
+/// A reply shorter than this is never judged repetitive. Long, varied answers
+/// are fine at any length; only repetition past this size is stopped.
+const REPEAT_MIN: usize = 16_000;
+/// How much of the reply's tail the repetition rules look at.
+const REPEAT_WINDOW: usize = 24_000;
+
+/// Watches one streamed reply's text (0.23.3). The loop guard above sees tool
+/// calls, so a reply that loops *inside itself* — fake calls written as text,
+/// the same block over and over — was invisible to it and could stream for
+/// minutes. Fresh per streamed reply.
+#[derive(Debug, Default)]
+pub struct ReplyGuard {
+    checked: usize,
+}
+
+impl ReplyGuard {
+    /// Look at the reply so far. `real_calls`: the stream already carried a real
+    /// tool call, so markup in the text is not standing in for one. `done`: the
+    /// reply has ended, which is when a single fake call is judged.
+    pub fn check(&mut self, text: &str, real_calls: bool, done: bool) -> Runaway {
+        if !done && text.len() < self.checked + REPLY_CHECK_EVERY {
+            return Runaway::None;
+        }
+        self.checked = text.len();
+        if !real_calls {
+            let (calls, names, mostly) = pseudo_calls(text);
+            if calls >= PSEUDO_CALLS_LIMIT || (done && calls > 0 && mostly) {
+                return Runaway::PseudoCalls { names };
+            }
+        }
+        if text.len() >= REPEAT_MIN && repeating(text) {
+            return Runaway::RepeatedText { chars: text.chars().count() };
+        }
+        Runaway::None
+    }
+}
+
+/// The text with fenced code blocks and inline code spans blanked out, so XML
+/// a model is *showing* is never read as XML it is *writing*.
+fn outside_code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fenced = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fenced = !fenced;
+            out.push('\n');
+            continue;
+        }
+        if fenced {
+            out.push('\n');
+            continue;
+        }
+        // Inline spans: drop whatever sits between paired backticks.
+        for (i, part) in line.split('`').enumerate() {
+            if i % 2 == 0 {
+                out.push_str(part);
+            }
+        }
+    }
+    out
+}
+
+/// Fake tool calls in a reply: how many, the tool names they give, and whether
+/// the markup is most of the reply (rather than a line at the end of an answer).
+fn pseudo_calls(text: &str) -> (usize, Vec<String>, bool) {
+    const OPENS: [&str; 4] = ["<invoke", "<tool_call>", "<tool_use>", "<function_calls>"];
+    const CLOSES: [&str; 4] = ["</invoke>", "</tool_call>", "</tool_use>", "</function_calls>"];
+    let t = outside_code(text);
+    let count = |p: &str| t.matches(p).count();
+    let invokes = count("<invoke");
+    // `<function_calls>` wraps invokes; on its own (no invoke inside) it is one call.
+    let calls = invokes + count("<tool_call>") + count("<tool_use>")
+        + if invokes == 0 { count("<function_calls>") } else { 0 };
+    if calls == 0 {
+        return (0, Vec::new(), false);
+    }
+    let mut names: Vec<String> = Vec::new();
+    for part in t.split("<invoke").skip(1) {
+        let name = part
+            .split_once("name=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(n, _)| n.trim().to_string())
+            .filter(|n| !n.is_empty() && n.len() < 80);
+        if let Some(n) = name {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+    }
+    let first = OPENS.iter().filter_map(|p| t.find(p)).min().unwrap_or(0);
+    let last = CLOSES.iter().filter_map(|p| t.rfind(p).map(|i| i + p.len())).max().unwrap_or(t.len()).max(first);
+    let markup = t[first..last].trim().len();
+    let prose = t[..first].trim().len() + t[last..].trim().len();
+    (calls, names, markup >= prose)
+}
+
+/// The reply's tail repeating: exactly (one block, three or more times, over
+/// 4,000+ characters), or nearly (three quarters of its longer lines are lines
+/// already seen in the window — a loop with a counter in it).
+fn repeating(text: &str) -> bool {
+    let mut start = text.len().saturating_sub(REPEAT_WINDOW);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let w = &text[start..];
+    let n = w.len();
+
+    // Exact: find the tail's previous occurrence; its distance is the period.
+    let mut s = n.saturating_sub(256);
+    while !w.is_char_boundary(s) {
+        s += 1;
+    }
+    let mut e = n.saturating_sub(1);
+    while !w.is_char_boundary(e) {
+        e -= 1;
+    }
+    if let Some(prev) = w[..e].rfind(&w[s..]) {
+        let p = s - prev;
+        let m = (2 * p).max(4_000);
+        let b = w.as_bytes();
+        if m + p <= n && b[n - m - p..n - p] == b[n - m..] {
+            return true;
+        }
+    }
+
+    // Near: long lines, mostly repeats.
+    let lines: Vec<&str> = w.lines().map(str::trim).filter(|l| l.len() >= 24).collect();
+    if lines.len() < 60 {
+        return false;
+    }
+    let distinct: std::collections::HashSet<&str> = lines.iter().copied().collect();
+    distinct.len() * 4 < lines.len()
+}
+
+/// Why a reply full of fake calls happened, when the zone's setup explains it
+/// (0.23.3): the zone offers no tools, or not the ones the model is writing.
+/// `offered` are the tool names this step sent; `cli` names the CLI the zone
+/// runs on (Claude Code, Codex), if any.
+pub fn tool_mismatch(names: &[String], offered: &[String], cli: Option<&str>) -> Option<String> {
+    let through = cli.map(|c| format!(" {c}")).unwrap_or_default();
+    if offered.is_empty() {
+        return Some(format!(
+            "This zone offers no tools, so{through} has none to call, yet the model is writing tool \
+             calls. Turn on the zone's tools, or tell it in the zone's prompt not to use any."
+        ));
+    }
+    let strip = |n: &str| n.strip_prefix("mcp__multizone__").unwrap_or(n).to_string();
+    let missing: Vec<String> = names.iter().map(|n| strip(n)).filter(|n| !offered.contains(n)).collect();
+    if missing.is_empty() {
+        return cli.map(|c| {
+            format!("The zone offers these tools, but the model wrote them as text: {c} may not be passing them through.")
+        });
+    }
+    let mut list: Vec<&str> = offered.iter().map(String::as_str).take(8).collect();
+    if offered.len() > 8 {
+        list.push("…");
+    }
+    let builtins = cli.is_some()
+        && missing.iter().any(|n| matches!(n.as_str(), "Bash" | "Read" | "Write" | "Edit" | "Glob" | "Grep" | "Task" | "WebFetch" | "WebSearch" | "TodoWrite"));
+    Some(format!(
+        "The zone's tools don't match what the model is calling: it wrote `{}`, which this zone does not offer \
+         (it offers {}).{}",
+        missing.join("`, `"),
+        list.join(", "),
+        if builtins { format!("{through}'s own tools are off in MultiZone; the zone's tools reach it in their place.") } else { String::new() }
+    ))
 }
 
 fn clip(s: &str) -> String {
@@ -471,4 +680,103 @@ mod tests {
             other => panic!("expected a stuck error, got {other:?}"),
         }
     }
+
+    /// Streams `text` through a fresh reply guard the way `consume_stream` does,
+    /// in small deltas, and returns the first verdict with how far it had got.
+    fn stream(text: &str) -> (Runaway, usize) {
+        let mut g = ReplyGuard::default();
+        let mut so_far = String::new();
+        for ch in text.chars().collect::<Vec<_>>().chunks(40) {
+            so_far.extend(ch);
+            let v = g.check(&so_far, false, false);
+            if v.is_some() {
+                return (v, so_far.len());
+            }
+        }
+        (g.check(&so_far, false, true), so_far.len())
+    }
+
+    fn fake_call(i: usize) -> String {
+        format!(
+            "<function_calls>\n<invoke name=\"Bash\">\n<parameter name=\"command\">ls dir{i}</parameter>\n</invoke>\n</function_calls>\n<function_results>\nfile{i}.txt\n</function_results>\n\nLet me look further.\n\n"
+        )
+    }
+
+    /// A long, varied answer — far past every size threshold — is never cut.
+    #[test]
+    fn a_long_varied_answer_is_left_alone() {
+        let text: String = (0..900)
+            .map(|i| format!("Paragraph {i}: the {} widget feeds the {} queue, see section {}.\n", i * 7, i * 13 % 97, i / 3))
+            .collect();
+        assert!(text.len() > 60_000);
+        assert_eq!(stream(&text).0, Runaway::None);
+    }
+
+    /// Showing the call format in a code block, or naming a tag inline, is an
+    /// answer about XML, not a fake call.
+    #[test]
+    fn xml_in_code_fences_or_inline_code_is_not_a_fake_call() {
+        let mut text = String::from("Here is how a tool call is written, with the `<invoke>` tag:\n\n");
+        for i in 0..6 {
+            text.push_str(&format!("```xml\n{}```\n\nAnd variant {i} above.\n\n", fake_call(i)));
+        }
+        assert_eq!(stream(&text).0, Runaway::None);
+    }
+
+    #[test]
+    fn three_fake_calls_stop_the_reply_mid_stream() {
+        let text: String = (0..800).map(fake_call).collect();
+        let (v, at) = stream(&text);
+        assert_eq!(v, Runaway::PseudoCalls { names: vec!["Bash".into()] });
+        assert!(at <= REPLY_CHECK_EVERY + 40, "stopped at {at} of {}", text.len());
+        assert!(v.label().contains("`Bash`"), "{}", v.label());
+    }
+
+    /// One fake call that is the whole reply is judged when the reply ends; one
+    /// at the end of a real answer is left for the person to read.
+    #[test]
+    fn a_reply_that_is_only_a_fake_call_is_caught_at_the_end() {
+        let lone = format!("I'll check.\n{}", fake_call(0));
+        assert!(matches!(stream(&lone).0, Runaway::PseudoCalls { .. }));
+        let answer = format!("{}\n{}", "The build is fine and every test passes. ".repeat(20), fake_call(0));
+        assert_eq!(stream(&answer).0, Runaway::None);
+    }
+
+    /// Markup next to a real tool call is not standing in for one.
+    #[test]
+    fn markup_beside_a_real_call_is_not_a_fake_call() {
+        let text: String = (0..5).map(fake_call).collect();
+        assert_eq!(ReplyGuard::default().check(&text, true, true), Runaway::None);
+    }
+
+    #[test]
+    fn the_same_block_over_and_over_is_stopped() {
+        let block = "I need to verify the configuration before continuing. Checking the settings file again to be sure that nothing changed since the last time I looked at it.\n".repeat(3);
+        let text = block.repeat(200);
+        let (v, at) = stream(&text);
+        assert!(matches!(v, Runaway::RepeatedText { .. }), "{v:?}");
+        assert!(at < 25_000, "stopped at {at}");
+    }
+
+    /// A loop with a counter in it never repeats exactly; its lines still do.
+    #[test]
+    fn a_loop_with_a_counter_is_stopped() {
+        let text: String = (0..2000)
+            .map(|i| format!("Attempt {i}:\nRunning the command again to see whether it works now.\nIt did not work, so I will try once more.\n"))
+            .collect();
+        assert!(matches!(stream(&text).0, Runaway::RepeatedText { .. }));
+    }
+
+    #[test]
+    fn a_mismatch_names_what_the_zone_lacks() {
+        let none = tool_mismatch(&["Bash".into()], &[], Some("Claude Code")).unwrap();
+        assert!(none.contains("offers no tools"), "{none}");
+        let wrong = tool_mismatch(&["Bash".into()], &["read".into(), "write".into()], Some("Claude Code")).unwrap();
+        assert!(wrong.contains("`Bash`") && wrong.contains("read, write"), "{wrong}");
+        assert!(wrong.contains("Claude Code's own tools"), "{wrong}");
+        let offered = tool_mismatch(&["mcp__multizone__read".into()], &["read".into()], Some("Claude Code")).unwrap();
+        assert!(offered.contains("may not be passing them through"), "{offered}");
+        assert_eq!(tool_mismatch(&["read".into()], &["read".into()], None), None);
+    }
+
 }

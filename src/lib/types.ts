@@ -1375,6 +1375,11 @@ export interface AppSettings {
    */
   correctiveNudge: boolean;
   /**
+   * Cut off a streamed reply that writes tool calls as text (`<invoke>`) with no
+   * real call, or that keeps repeating itself, and say why (0.23.3).
+   */
+  replyGuard: boolean;
+  /**
    * Ceiling on the billed tokens one session — a chat plus every sub-agent
    * under it — may spend before the run is stopped and made to report (0.14.1).
    *
@@ -1835,6 +1840,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   modelPrices: {},
   zoneSnapshots: "live",
   correctiveNudge: true,
+  replyGuard: true,
   maxSessionTokens: 0,
   rollingContextTokens: 0,
   smartCompact: { outputChars: 1500, inputChars: 300, dedupe: true, stripThinking: true },

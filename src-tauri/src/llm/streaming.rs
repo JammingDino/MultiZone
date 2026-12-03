@@ -34,6 +34,10 @@ pub struct StreamAggregate {
     /// user cancelled generally ends before it, and the caller falls back to the
     /// local estimate for that step.
     pub usage: Option<Usage>,
+    /// Set when the reply guard cut this reply off (0.23.3): fake tool calls
+    /// written as text, or the reply repeating itself. The stream is dropped at
+    /// that point, which for a CLI zone also ends the CLI's process.
+    pub runaway: Option<crate::llm::runaway::Runaway>,
 }
 
 /// Callback signatures: invoked for each meaningful stream event.
@@ -172,6 +176,7 @@ pub async fn consume_stream<F>(
     stream: LlmStream,
     cancel: Arc<AtomicBool>,
     parse_inline_think: bool,
+    reply_guard: bool,
     mut on_event: F,
 ) -> AppResult<StreamAggregate>
 where
@@ -187,6 +192,7 @@ where
     // A Responses stream is read through a translator that turns its events
     // into the chunks below; a chat stream is the chunks themselves.
     let mut translator = (stream.dialect == Dialect::Responses).then(Translator::default);
+    let mut guard = reply_guard.then(crate::llm::runaway::ReplyGuard::default);
 
     let mut stream = stream.response.bytes_stream().eventsource();
 
@@ -298,6 +304,13 @@ where
                         }
                     }
                 }
+                if let Some(g) = &mut guard {
+                    let v = g.check(&agg.content, !tool_acc.is_empty(), false);
+                    if v.is_some() {
+                        agg.runaway = Some(v);
+                        break;
+                    }
+                }
             }
             Err(e) => {
                 // Break rather than return: the flush and flatten below still
@@ -315,6 +328,14 @@ where
     // Flush any buffered tag fragments from the inline-think parser.
     if let Some(parser) = &mut think_parser {
         parser.flush(&mut agg, &mut on_event);
+    }
+
+    // A reply that ended on its own is judged whole: a lone fake call counts there.
+    if let Some(g) = &mut guard {
+        if agg.runaway.is_none() && !agg.cancelled && agg.error.is_none() {
+            let v = g.check(&agg.content, !tool_acc.is_empty(), true);
+            agg.runaway = v.is_some().then_some(v);
+        }
     }
 
     // Flatten tool calls in index order
