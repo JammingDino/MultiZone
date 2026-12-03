@@ -862,8 +862,10 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
         <Group label="Tools">
           {/* A preset replaces the built-in tools; anything else reads as Custom (or None). */}
           {/* On a phone the labels don't fit five across: three columns, the last segment taking two.
+              The dividers are borders on the segments, not a gap over a filled box: under glass the
+              panel colour goes transparent and the fill showed through every segment.
               shortcut: assumes four presets (five segments); revisit the narrow grid if that changes. */}
-          <div role="radiogroup" aria-label="Tool preset" className="grid grid-cols-3 gap-px overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-border)] sm:flex sm:gap-0">
+          <div role="radiogroup" aria-label="Tool preset" className="grid grid-cols-3 overflow-hidden rounded border border-[var(--color-border)] sm:flex">
             {[...presets.map((p) => ({ id: p.id, label: p.label, title: p.description, pick: () => applyPreset(p) })),
               { id: "", label: tools.length ? "Custom" : "None", title: "Pick the tools one by one", pick: () => setToolsOpen(true) },
             ].map((o) => {
@@ -876,9 +878,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   aria-checked={on}
                   onClick={o.pick}
                   title={o.title}
-                  className={`min-w-0 flex-1 truncate bg-[var(--color-panel)] px-2 py-2 text-xs transition last:col-span-2 sm:border-r sm:border-[var(--color-border)] sm:last:border-r-0 ${
+                  className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
                     on
-                      ? "!bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-panel))] font-medium text-[var(--color-accent)]"
+                      ? "bg-[var(--color-accent)]/15 font-medium text-[var(--color-accent)]"
                       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                   }`}
                 >
