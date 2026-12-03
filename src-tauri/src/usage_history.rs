@@ -293,7 +293,7 @@ fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize
         days.sort_by(|a, b| by_weekday[*b].total_cmp(&by_weekday[*a]));
         // The busiest days that make up at least half the use, at most three.
         let mut sum = 0.0;
-        let days: Vec<String> = days
+        let mut days: Vec<usize> = days
             .into_iter()
             .take_while(|&d| {
                 let more = sum < seen / 2.0;
@@ -301,8 +301,9 @@ fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize
                 more
             })
             .take(3)
-            .map(|d| DAYS[d].to_string())
             .collect();
+        days.sort_unstable();
+        let days: Vec<String> = days.into_iter().map(|d| DAYS[d].to_string()).collect();
         let mut hours: Vec<usize> = (0..24).filter(|&h| by_hour[h] > 0.0).collect();
         hours.sort_by(|a, b| by_hour[*b].total_cmp(&by_hour[*a]));
         hours.truncate(3);
@@ -589,5 +590,14 @@ mod tests {
         // The rise after a 29 h gap is elsewhere, so no busiest-day line yet.
         assert_eq!(lines.len(), 3);
         assert!(lines[2].starts_with("Most of the weekly use rose between"));
+
+        // Busiest days that make half the use, in week order, then the top hours.
+        let near = |u: f64, min: i64| s("seven_day", u, reset_s, "allowed", NOW - 3 * HOUR_MS + min * 60_000);
+        let samples = [near(0.40, 1), near(0.47, 2), near(0.52, 3), near(0.60, 4)];
+        let slots = [(0, 0), (2, 9), (0, 14), (4, 10)];
+        let slot = |ms: i64| slots[((ms - (NOW - 3 * HOUR_MS)) / 60_000 - 1) as usize];
+        let t = trends_of(&samples, NOW, &slot);
+        let last = t["sentences"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string();
+        assert_eq!(last, "Most of your weekly use in the app is on Wed and Fri, busiest at 09:00, 10:00 and 14:00.");
     }
 }
