@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Square, Telescope, X } from "lucide-react";
 import type { ResearchRun } from "@/lib/types";
+import { teamProgress } from "@/lib/teamProgress";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
@@ -51,15 +52,15 @@ function statusOf(run: ResearchRun, orphan: boolean): string {
   return run.stopReason === "budget" ? "Writing the answer" : "Researching";
 }
 
-/** A thin bar of `used` out of `max`. */
-function Bar({ label, used, max }: { label: string; used: number; max: number }) {
+/** A thin bar of `used` out of `max`; `text` replaces the "used/max" figure. */
+function Bar({ label, used, max, text }: { label: string; used: number; max: number; text?: string }) {
   return (
     <div className="flex items-center gap-2">
       <span className="w-14 shrink-0 text-[var(--color-text-muted)]">{label}</span>
       <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--color-panel-hover)]">
         <div className="h-full rounded-full bg-[var(--color-accent)] transition-[width]" style={{ width: `${max ? Math.min(100, (used / max) * 100) : 0}%` }} />
       </div>
-      <span className="w-10 shrink-0 text-right tabular-nums text-[var(--color-text-muted)]">{used}/{max}</span>
+      <span className="shrink-0 text-right tabular-nums text-[var(--color-text-muted)]" style={{ minWidth: "2.5rem" }}>{text ?? `${used}/${max}`}</span>
     </div>
   );
 }
@@ -95,20 +96,37 @@ function Parts({ parts }: { parts: ResearchRun[] }) {
   );
 }
 
-/** What a run has so far: its bars, sub-questions, pages read and the way to its answer. */
-function RunDetail({ run }: { run: ResearchRun }) {
+/**
+ * What a run has so far: its bars, sub-questions, pages read and the way to its answer.
+ * `compact` (the chat's card, 3 Dec review): a team run is one merged "Research" bar
+ * with no per-part rows and no page list: the answer carries the merged list.
+ */
+function RunDetail({ run, compact = false }: { run: ResearchRun; compact?: boolean }) {
   const jumpToMessage = useApp((s) => s.jumpToMessage);
+  const team = run.parts && run.parts.length > 0 ? run.parts : null;
+  const merged = compact && team;
   return (
     <div className="mt-1.5 space-y-1.5 text-[11px]">
-      <Bar label="Searches" used={run.searches} max={run.maxSearches} />
-      <Bar label="Pages" used={run.fetches} max={run.maxFetches} />
-      {run.parts && run.parts.length > 0 && <Parts parts={run.parts} />}
+      {merged ? (
+        <Bar
+          label="Research"
+          used={live(run) ? Math.round(teamProgress(team) * 100) : 100}
+          max={100}
+          text={`${team.filter((p) => !live(p)).length}/${team.length} parts`}
+        />
+      ) : (
+        <>
+          <Bar label="Searches" used={run.searches} max={run.maxSearches} />
+          <Bar label="Pages" used={run.fetches} max={run.maxFetches} />
+          {team && <Parts parts={team} />}
+        </>
+      )}
       {run.subQuestions.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-4 text-[var(--color-text-muted)]">
           {run.subQuestions.map((q, i) => <li key={i}>{q}</li>)}
         </ul>
       )}
-      {run.sources.length > 0 && (
+      {run.sources.length > 0 && !merged && (
         <ol className="space-y-0.5">
           {run.sources.map((s) => (
             <li key={s.n} className="truncate">
@@ -211,7 +229,7 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
           <X size={12} />
         </button>
       </div>
-      {open && <RunDetail run={run} />}
+      {open && <RunDetail run={run} compact />}
     </div>
   );
 }
