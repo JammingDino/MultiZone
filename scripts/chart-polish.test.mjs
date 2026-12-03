@@ -50,3 +50,16 @@ test("the hover layer is opt-in, one group per category", () => {
   assert.match(svg, /<g class="mzc-hl" opacity="0" pointer-events="none"><line [^>]*\/><circle /);
   assert.ok(!renderChartSvg({ type: "pie", labels: ["a"], series: [{ name: "x", values: [1] }] }, undefined, { hover: true }).includes("mzc-hit"));
 });
+
+test("side-by-side bars keep a 2px gap between them", () => {
+  const svg = renderChartSvg({ type: "bar", labels: ["a"], series: [{ name: "x", values: [5] }, { name: "y", values: [6] }] }, undefined, { width: 800 });
+  // Each bar's left edge is its first arc's start minus the 4px corner; the right edge is where its top run ends plus 4.
+  const [a, b] = [...svg.matchAll(/<path d="M([\d.]+) [\d.]+ H([\d.]+) A4 4/g)].map((m) => [Number(m[1]) - 4, Number(m[2]) + 4]);
+  assert.equal(Math.round((b[0] - a[1]) * 100) / 100, 2);
+});
+
+test("trillions read as T", async () => {
+  const { formatValue } = await import("../src/lib/chart.ts");
+  assert.equal(formatValue(4.2e12), "4.2T");
+  assert.equal(formatValue(4.2e9), "4.2B");
+});

@@ -251,7 +251,8 @@ function trim(v: number, places = 1): string {
 export function formatValue(v: number, unit?: string): string {
   const abs = Math.abs(v);
   let out: string;
-  if (abs >= 1e9) out = `${trim(v / 1e9)}B`;
+  if (abs >= 1e12) out = `${trim(v / 1e12)}T`;
+  else if (abs >= 1e9) out = `${trim(v / 1e9)}B`;
   else if (abs >= 1e6) out = `${trim(v / 1e6)}M`;
   else if (abs >= 1e4) out = `${trim(v / 1e3)}k`;
   else if (Number.isInteger(v)) out = String(v);
@@ -760,9 +761,11 @@ function renderBars(
       const offset = data.stacked ? 0 : (sIdx - (groups - 1) / 2) * thickness;
       const near = Math.min(from, to);
       const size = Math.max(1, Math.abs(to - from));
+      // Side-by-side bars are parted by a 2px gap of the surface, not drawn touching.
+      const bar = groups > 1 ? Math.max(1, thickness - 2) : thickness;
       const box = horizontal
-        ? { x: near, y: center + offset - thickness / 2, w: size, h: thickness }
-        : { x: center + offset - thickness / 2, y: near, w: thickness, h: size };
+        ? { x: near, y: center + offset - bar / 2, w: size, h: bar }
+        : { x: center + offset - bar / 2, y: near, w: bar, h: size };
       const rounded = !data.stacked || sIdx === (v >= 0 ? lastPos : lastNeg);
       const d = barPath(box, rounded ? (horizontal ? (v >= 0 ? "right" : "left") : v >= 0 ? "top" : "bottom") : null);
       // A stack's segments are parted by a hairline of the surface, not an outline.
@@ -775,12 +778,12 @@ function renderBars(
         const label = formatValue(v, data.unit);
         out.push(
           horizontal
-            ? text(to + (v >= 0 ? 5 : -5), box.y + thickness / 2 + 3.5, label, {
+            ? text(to + (v >= 0 ? 5 : -5), box.y + bar / 2 + 3.5, label, {
                 anchor: v >= 0 ? "start" : "end",
                 size: AXIS_SIZE,
                 fill: theme.muted,
               })
-            : text(box.x + thickness / 2, to + (v >= 0 ? -5 : 12), label, {
+            : text(box.x + bar / 2, to + (v >= 0 ? -5 : 12), label, {
                 anchor: "middle",
                 size: AXIS_SIZE,
                 fill: theme.muted,
@@ -958,7 +961,7 @@ function renderHits(
   vAt: (v: number) => number,
   horizontal: boolean,
 ): string {
-  const out = ["<style>.mzc-hit:hover .mzc-hl{opacity:1}</style>"];
+  const out = ["<style>.mzc-hit:hover .mzc-hl,.mzc-hit.mzc-on .mzc-hl{opacity:1}</style>"];
   const isLine = data.type === "line" || data.type === "area";
   const stackedArea = data.stacked === true && data.type === "area";
   for (let i = 0; i < data.labels.length; i += 1) {

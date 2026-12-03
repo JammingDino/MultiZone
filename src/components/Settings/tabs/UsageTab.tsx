@@ -78,7 +78,10 @@ function tokensChart(daily: UsageDay[]): ChartData {
   };
 }
 
-const money = (n: number) => (n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+const money = (n: number) => (n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+
+/** A chart with nothing in it yet (no windows this week, a CLI that reports no limits) isn't drawn. */
+const hasData = (c: ChartData) => c.series.some((s) => s.values.some((v) => v !== null && v > 0));
 
 /** Tokens and cost over the 30 days, one row per zone or model, busiest first. */
 function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
@@ -289,13 +292,13 @@ function PeriodRows({ label, rise, total, models, cell }: { label: string; rise:
         const share = total.tokens ? (m.tokens / total.tokens) * 100 : 0;
         return (
           <tr key={name} className="border-b border-[var(--color-border)]/40 text-[var(--color-text-muted)]">
-            <td className="py-1 pl-5 pr-2">{name}</td>
+            <td className="min-w-[10rem] py-1 pl-5 pr-2">{name}</td>
             <td className={cell} />
             <td className={cell}>{m.requests}</td>
             <td className={cell}>{formatTokens(m.tokens)}</td>
             <td className={cell}>
               <span className="inline-flex items-center justify-end gap-1.5">
-                <span className="inline-block h-1.5 w-12 overflow-hidden rounded-full bg-[var(--color-border)]">
+                <span className="hidden h-1.5 w-12 sm:inline-block overflow-hidden rounded-full bg-[var(--color-border)]">
                   <span className="block h-full rounded-full bg-[var(--color-accent)]" style={{ width: `${share}%` }} />
                 </span>
                 <span className="w-8">{Math.round(share)}%</span>
@@ -407,7 +410,7 @@ export function UsageTab() {
                 <div className="mt-3"><UsageNudgeCard nudge={t.nudge} onChange={() => setNonce((n) => n + 1)} /></div>
               )}
               <div className="mt-2 grid gap-x-3 lg:grid-cols-2">
-                {planCharts(history?.plans[cli], t).map((c) => <ChartBlock key={c.title} data={c} height={240} />)}
+                {planCharts(history?.plans[cli], t).filter(hasData).map((c) => <ChartBlock key={c.title} data={c} height={240} />)}
               </div>
             </div>
           ))
