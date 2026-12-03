@@ -300,7 +300,8 @@ pub async fn build_system_snippets(
     // So the pieces that never move within a session go first (zone prompt,
     // agent-loop preamble, skills catalog), the ones that change when the user
     // fiddles with a chat go next (project/tag context, roster, identity), and
-    // the ones that can change on any turn go last (memory).
+    // the ones that can change on any turn go last (memory), and after them the
+    // per-project tail (environment, repository map) the CLI bridge splits off.
     // Reordering is free to do here because nothing downstream depends on the
     // order — the context meter labels each piece independently.
 
@@ -365,16 +366,6 @@ pub async fn build_system_snippets(
         // What read text may do and what a refusal means (0.18.1). As stable
         // as the loop preamble, so it sits beside it.
         snippets.push((SnippetKind::Trust, trust_block(has("subchat") && !agents_held)));
-    }
-
-    // The environment (0.18): where paths resolve, said once. It used to be a
-    // `PATHS:` paragraph in every file tool's description — eleven copies on a
-    // team lead — which is where opencode's `<env>` block and pi's `<cwd>`
-    // section put it instead. Only zones with tools have anywhere to act.
-    if !zone_tool_ids.is_empty() {
-        let dir = resolve_working_dir(db, chat_id).await.ok().flatten();
-        let granted = crate::grants::roots(db, chat_id).await;
-        snippets.push((SnippetKind::Env, env_block(dir.as_deref(), &granted)));
     }
 
     // Rolling context (0.18): standing instructions, stable for as long as the
@@ -453,26 +444,6 @@ pub async fn build_system_snippets(
         }
     }
 
-    // The repository map (0.14.5): what this project defines, ranked by how
-    // much of the rest of it depends on each thing. Offered to zones with tools
-    // for the same reason as the project's instructions — a zone that cannot
-    // open a file has no use for a map of one.
-    if !zone_tool_ids.is_empty() {
-        let budget = repo_map_tokens(db).await;
-        if budget > 0 {
-            if let Ok(Some(dir)) = resolve_working_dir(db, chat_id).await {
-                let dir = dir.trim().to_string();
-                if !dir.is_empty() {
-                    if let Some(map) =
-                        crate::repomap::cached(db, std::path::Path::new(&dir), budget).await
-                    {
-                        snippets.push((SnippetKind::RepoMap, map.text));
-                    }
-                }
-            }
-        }
-    }
-
     if let Some(c) = chat {
         // Project context
         if c.project_context_enabled {
@@ -543,6 +514,43 @@ pub async fn build_system_snippets(
     // does. Still late, for that occasional change.
     if let Some(block) = crate::tools::memory::build_memory_block(db, chat_id).await? {
         snippets.push((SnippetKind::Memory, block));
+    }
+
+    // The environment and the repository map go last, and stay together: they
+    // are what differs from one project (and one day) to the next, so
+    // everything ahead of them is the same in every chat with this zone. Claude
+    // Code caches a system prompt only whole, so the CLI bridge moves this tail
+    // into the prompt (`llm::cli::split_volatile`) and the rest is read from
+    // cache in a new chat instead of written again (0.23.3: ~20k tokens a chat).
+    //
+    // The environment (0.18): where paths resolve, said once. It used to be a
+    // `PATHS:` paragraph in every file tool's description — eleven copies on a
+    // team lead — which is where opencode's `<env>` block and pi's `<cwd>`
+    // section put it instead. Only zones with tools have anywhere to act.
+    if !zone_tool_ids.is_empty() {
+        let dir = resolve_working_dir(db, chat_id).await.ok().flatten();
+        let granted = crate::grants::roots(db, chat_id).await;
+        snippets.push((SnippetKind::Env, env_block(dir.as_deref(), &granted)));
+    }
+
+    // The repository map (0.14.5): what this project defines, ranked by how
+    // much of the rest of it depends on each thing. Offered to zones with tools
+    // for the same reason as the project's instructions — a zone that cannot
+    // open a file has no use for a map of one.
+    if !zone_tool_ids.is_empty() {
+        let budget = repo_map_tokens(db).await;
+        if budget > 0 {
+            if let Ok(Some(dir)) = resolve_working_dir(db, chat_id).await {
+                let dir = dir.trim().to_string();
+                if !dir.is_empty() {
+                    if let Some(map) =
+                        crate::repomap::cached(db, std::path::Path::new(&dir), budget).await
+                    {
+                        snippets.push((SnippetKind::RepoMap, map.text));
+                    }
+                }
+            }
+        }
     }
 
     // Switched-off sections (0.21.0) are dropped after the build rather than
@@ -1906,7 +1914,8 @@ mod section_tests {
     }
 
     /// The default prompt is what every existing zone already sends; making
-    /// it switchable must not move a byte of it (0.21.0).
+    /// it switchable must not move a byte of it (0.21.0). 0.23.3 moved the
+    /// environment to the end on purpose (see `llm::cli::split_volatile`).
     #[tokio::test]
     async fn the_default_prompt_is_unchanged() {
         let pool = pool().await;
