@@ -19,3 +19,9 @@ test("bars without value labels keep the full plot", () => {
   assert.ok(!svg.includes(">95%<"));
   assert.equal(y(svg, "100%"), 30 + 3.5); // the top tick sits at the plot's top, title room + 4
 });
+
+test("percent ticks get a gutter wide enough for their glyphs", () => {
+  const svg = renderChartSvg({ type: "line", unit: "%", labels: ["a", "b"], series: [{ name: "x", values: [10, 60] }] });
+  // "60%" renders about 23px wide at 10.5px; its right-anchored x must leave that much room.
+  assert.ok(Number(svg.match(/<text x="([^"]*)"[^>]*text-anchor="end">60%</)[1]) >= 23);
+});

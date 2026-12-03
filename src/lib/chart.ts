@@ -299,7 +299,8 @@ function niceScale(min: number, max: number, count = 5, zeroBased = false): Scal
 
 /** Rough text width. Good enough to reserve gutters; no DOM measurement needed. */
 function textWidth(s: string, size: number): number {
-  return s.length * size * 0.58;
+  // "%" is about a full em wide, not a digit's 0.58: undercounting it clipped "60%" ticks at the left edge.
+  return s.length * size * 0.58 + (s.split("%").length - 1) * size * 0.44;
 }
 
 function clip(s: string, maxWidth: number, size: number): string {
