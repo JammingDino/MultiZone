@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, SquareArrowOutUpRight, Bookmark } from "lucide-react";
+import { Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, SquareArrowOutUpRight, Bookmark, ChartColumn } from "lucide-react";
 import { useApp } from "@/store/app";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -11,6 +11,7 @@ import { ApiTab } from "./tabs/ApiTab";
 import { AppearanceTab } from "./tabs/AppearanceTab";
 import { AgentsTab, ApprovalsTab, ChatTab } from "./tabs/ChatTab";
 import { DataTab } from "./tabs/DataTab";
+import { UsageTab } from "./tabs/UsageTab";
 import { KnowledgeTab } from "./tabs/KnowledgeTab";
 import { McpTab } from "./tabs/McpTab";
 import { MemoryTab } from "./tabs/MemoryTab";
@@ -25,16 +26,16 @@ import { VoiceTab } from "./tabs/VoiceTab";
 import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
 
-type Tab = "providers" | "zones" | "appearance" | "chat" | "notifications" | "agents" | "approvals" | "schedules" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "data";
+type Tab = "providers" | "zones" | "appearance" | "chat" | "notifications" | "agents" | "approvals" | "schedules" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
-const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "data"];
+const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data"];
 
 /** The nav label for each tab, reused when a tab fails to render so the message
  * names the screen the user actually clicked. */
 const TAB_LABELS: Record<Tab, string> = {
   providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", savedRuns: "Saved runs",
   voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP",
-  knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", data: "Data",
+  knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", usage: "Usage", data: "Data",
 };
 
 function isTab(v: string | null): v is Tab {
@@ -180,6 +181,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
           thinking about REST, even though the two share a socket. */}
       <NavItem active={tab === "remote"} icon={<Smartphone size={14} />} label="Phone & remote" onClick={() => setTab("remote")} />
       <NavItem active={tab === "api"} icon={<Globe size={14} />} label="API" onClick={() => setTab("api")} />
+      <NavItem active={tab === "usage"} icon={<ChartColumn size={14} />} label="Usage" onClick={() => setTab("usage")} />
       <NavItem active={tab === "data"} icon={<Database size={14} />} label="Data" onClick={() => setTab("data")} />
     </NavRail>
   );
@@ -235,6 +237,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
                 {tab === "memory" && <MemoryTab />}
                 {tab === "remote" && <RemoteTab />}
                 {tab === "api" && <ApiTab />}
+                {tab === "usage" && <UsageTab />}
                 {tab === "data" && <DataTab />}
               </div>
             </ErrorBoundary>

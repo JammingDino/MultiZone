@@ -1066,7 +1066,7 @@ pub async fn generate_title(
         Err(e) => return Err(e),
     };
     if let Some(resp) = &resp {
-        crate::llm::tokens::record_request(&state.db, &chat_id, &model, &measure, resp.usage.as_ref())
+        crate::llm::tokens::record_request(&state.db, &chat_id, &provider.id, &model, &measure, resp.usage.as_ref())
             .await;
     }
     let raw = resp

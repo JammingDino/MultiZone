@@ -119,7 +119,7 @@ async fn fallback_for(
     Some((zone, fz))
 }
 
-async fn app_setting(db: &SqlitePool, key: &str) -> Value {
+pub(crate) async fn app_setting(db: &SqlitePool, key: &str) -> Value {
     let raw: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
             .fetch_optional(db)

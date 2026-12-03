@@ -66,6 +66,10 @@ mod schedule;
 #[cfg(desktop)]
 mod limit_resume;
 #[cfg(desktop)]
+mod usage_history;
+#[cfg(desktop)]
+mod zone_snapshot;
+#[cfg(desktop)]
 mod search;
 #[cfg(desktop)]
 mod chat_lock;
@@ -600,6 +604,10 @@ pub fn run() {
             limit_resume::cancel_limit_resume,
             limit_resume::run_limit_resume_now,
             limit_resume::plan_usage,
+            usage_history::usage_history,
+            usage_history::usage_trends,
+            zone_snapshot::get_zone_snapshot,
+            zone_snapshot::refresh_zone_snapshot,
             commands::messages::regenerate_participant,
             commands::messages::cancel_stream,
             commands::pending::queue_chat_message,

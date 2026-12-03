@@ -317,7 +317,7 @@ pub async fn auto_compact(
     };
     let client = crate::llm::client::LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
     let resp = client.chat_completion(&req).await?;
-    crate::llm::tokens::record_request(db, chat_id, &zone.model, &measure, resp.usage.as_ref()).await;
+    crate::llm::tokens::record_request(db, chat_id, &provider.id, &zone.model, &measure, resp.usage.as_ref()).await;
 
     let text = resp
         .choices

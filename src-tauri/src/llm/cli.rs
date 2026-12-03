@@ -195,8 +195,7 @@ struct Translator {
 }
 
 /// The latest `rate_limit_info` each CLI reported, with `seenAt` (ms) added.
-/// shortcut: memory only, so the meter is empty after a restart until the next
-/// turn; persist it if that matters.
+/// Seeded at startup from the usage history (`usage_history::restore`).
 fn plan_usage_map() -> &'static std::sync::Mutex<std::collections::HashMap<&'static str, Value>> {
     static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, Value>>> =
         std::sync::OnceLock::new();
@@ -211,6 +210,15 @@ fn note_plan_usage(cli: Cli, info: &Value) {
     info["seenAt"] = json!(chrono::Utc::now().timestamp_millis());
     if let Ok(mut m) = plan_usage_map().lock() {
         m.insert(cli.program(), info);
+    }
+}
+
+/// At startup: a CLI's report rebuilt from the usage history, unless a turn
+/// has already reported.
+pub fn restore_plan_usage(program: &str, info: Value) {
+    let Some(cli) = [Cli::Claude, Cli::Codex].into_iter().find(|c| c.program() == program) else { return };
+    if let Ok(mut m) = plan_usage_map().lock() {
+        m.entry(cli.program()).or_insert(info);
     }
 }
 

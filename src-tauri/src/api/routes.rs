@@ -293,6 +293,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
     r("GET", "/api/usage", "Lifetime token spend"),
+    r("GET", "/api/usage/history", "Usage history over the last ?days= (30): {since (first day recorded), plans: {claude: {samples: [{window: five_hour|seven_day, utilization 0–1, resetsAt (s), status, seenAt (ms)}], windows: [{window, resetsAt, peak, hitLimit}]}}, daily: [{day, providerId, providerName, zoneId, zoneName, model, requests, inputTokens, cachedInputTokens, outputTokens}]}. A plan sample is stored when a CLI's reported use changes; tokens are added per local day, provider, zone and model. app_settings usageHistory (true) turns recording on/off, usageRetentionDays (90) bounds what is kept (PATCH /api/settings/app_settings)"),
+    r("GET", "/api/chats/:id/zone-snapshot", "The chat's snapshot of its zone (?zoneId= for another zone it ran on), or null: {zoneId, takenAt, stale, changed: [field], promptDiff (a FileDiff, when the prompt changed), snapshot, current}. A chat's first turn on a zone snapshots its role (systemPrompt, toolsEnabled, toolConfig, approvals, temperature, maxTokens, topP, thinking fields, isLeader, fallbackZoneId); with app_settings zoneSnapshots \"keep\" (default \"live\") later turns use the snapshot, so editing the zone leaves old chats as they were. Provider and model stay live. stale: the zone was edited since and a role field differs"),
+    r("POST", "/api/chats/:id/zone-snapshot/refresh", "Re-take the chat's zone snapshot from the live zone ({zoneId?}); returns the new snapshot"),
+    r("GET", "/api/usage/trends", "Plan trends per CLI from the usage history: {claude: {fiveHour: {opened, avgPeak, hitLimit} this week, weekly: {used, projected, unused, resetsAt, msLeft} | null, byWeekday[7] (Mon first) and byHour[24]: rises in weekly use seen between turns under an hour apart, elsewhere: rises the app didn't see happen, sentences: [plain-English summary]}}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
     r("GET", "/api/settings/:key", "Read one settings row"),
@@ -587,6 +591,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("tool_usage::get_tool_usage", Route("GET /api/tool-usage")),
     ("tool_usage::reset_tool_usage", Route("DELETE /api/tool-usage")),
     ("usage::lifetime_token_usage", Route("GET /api/usage")),
+    ("usage_history::usage_history", Route("GET /api/usage/history")),
+    ("usage_history::usage_trends", Route("GET /api/usage/trends")),
+    ("zone_snapshot::get_zone_snapshot", Route("GET /api/chats/:id/zone-snapshot")),
+    ("zone_snapshot::refresh_zone_snapshot", Route("POST /api/chats/:id/zone-snapshot/refresh")),
     ("usage::session_context_usage", Route("GET /api/chats/:id/usage")),
     ("settings::get_db_stats", Route("GET /api/stats")),
     ("settings::vacuum_database", Route("POST /api/data/vacuum")),
@@ -2445,6 +2453,35 @@ pub async fn render_saved_run(
 
 pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::usage::lifetime_token_usage(app_state(&st)).await?).into_response())
+}
+
+pub async fn usage_history(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(30);
+    Ok(Json(crate::usage_history::history(&st.db, days).await?).into_response())
+}
+
+pub async fn get_zone_snapshot(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    Ok(Json(crate::zone_snapshot::get(&st.db, &id, q.get("zoneId").cloned()).await?).into_response())
+}
+
+pub async fn refresh_zone_snapshot(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> ApiResult<Response> {
+    let zone_id = body.and_then(|Json(b)| b["zoneId"].as_str().map(str::to_string));
+    Ok(Json(crate::zone_snapshot::refresh(&st.db, &id, zone_id).await?).into_response())
+}
+
+pub async fn usage_trends(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(crate::usage_history::trends(&st.db).await?).into_response())
 }
 
 pub async fn db_stats(State(st): State<ApiState>) -> ApiResult<Response> {

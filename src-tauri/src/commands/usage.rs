@@ -778,7 +778,7 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..10 {
-            crate::llm::tokens::record_request(&db, "c1", "test-model", &measure, Some(&usage))
+            crate::llm::tokens::record_request(&db, "c1", "p1", "test-model", &measure, Some(&usage))
                 .await;
         }
 
@@ -812,9 +812,9 @@ mod tests {
         .unwrap();
 
         let measure = crate::llm::tokens::RequestMeasure { input_tokens: 1_000, ..Default::default() };
-        crate::llm::tokens::record_request(&db, "c1", "test-model", &measure, None).await;
-        crate::llm::tokens::record_request(&db, "c2", "test-model", &measure, None).await;
-        crate::llm::tokens::record_request(&db, "c2", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c1", "p1", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c2", "p1", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c2", "p1", "test-model", &measure, None).await;
 
         let usage = session_usage(&db, "c1").await.unwrap();
         assert_eq!(usage.spent.requests, 3);
@@ -842,8 +842,8 @@ mod tests {
         .unwrap();
 
         let measure = crate::llm::tokens::RequestMeasure { input_tokens: 1_000, ..Default::default() };
-        crate::llm::tokens::record_request(&db, "c1", "test-model", &measure, None).await;
-        crate::llm::tokens::record_request(&db, "c2", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c1", "p1", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c2", "p1", "test-model", &measure, None).await;
 
         let meter = session_usage(&db, "c1").await.unwrap();
         let cap_sum = session_spent_tokens(&db, "c1").await.unwrap();
@@ -869,9 +869,9 @@ mod tests {
         .unwrap();
 
         let measure = crate::llm::tokens::RequestMeasure { input_tokens: 1_000, ..Default::default() };
-        crate::llm::tokens::record_request(&db, "c1", "test-model", &measure, None).await;
-        crate::llm::tokens::record_request(&db, "other", "test-model", &measure, None).await;
-        crate::llm::tokens::record_request(&db, "other", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c1", "p1", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "other", "p1", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "other", "p1", "test-model", &measure, None).await;
 
         let session = session_usage(&db, "c1").await.unwrap();
         let all = lifetime_usage(&db).await.unwrap();
@@ -892,8 +892,8 @@ mod tests {
     async fn all_time_survives_the_chat_being_deleted() {
         let db = fixture().await;
         let measure = crate::llm::tokens::RequestMeasure { input_tokens: 7_000, ..Default::default() };
-        crate::llm::tokens::record_request(&db, "c1", "test-model", &measure, None).await;
-        crate::llm::tokens::record_request(&db, "gone", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "c1", "p1", "test-model", &measure, None).await;
+        crate::llm::tokens::record_request(&db, "gone", "p1", "test-model", &measure, None).await;
         sqlx::query("DELETE FROM chats WHERE id = 'gone'").execute(&db).await.unwrap();
 
         let all = lifetime_usage(&db).await.unwrap();
