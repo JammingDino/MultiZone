@@ -26,6 +26,8 @@ test("the words people search for reach their section (audit 0.23.2)", () => {
   const top = (q) => searchSettings(SETTINGS_INDEX, q)[0]?.entry.heading;
   assert.equal(top("font size"), "Typography");
   assert.equal(top("idle"), "Chat locks");
+  // replyGuard (0.23.3) had no switch in Settings until bug sweep 5.
+  assert.equal(top("looping reply"), "When a step goes wrong");
 });
 
 test("fuzzyMatch is a subsequence match that prefers word starts", () => {

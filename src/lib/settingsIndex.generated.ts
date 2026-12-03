@@ -397,7 +397,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Repair malformed tool calls",
       "Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result.",
       "Tell the model what failed",
-      "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay."
+      "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay.",
+      "Stop a looping reply",
+      "Cut off a reply that writes tool calls as text instead of making them, or keeps repeating itself, and say why."
     ]
   },
   {
