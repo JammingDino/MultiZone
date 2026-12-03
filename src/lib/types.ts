@@ -1166,6 +1166,12 @@ export interface AppSettings {
   researchExcerptChars: number;
   /** Team research (0.23.3): `/research` splits the question across 2-4 sub-agents on the same budget. Off: one agent. */
   researchTeam: boolean;
+  /**
+   * The budget is a requirement (4 Dec review): a run answers only after every search and page read, unless a
+   * safety valve ends it early (searches finding nothing new, no progress, 8 answers sent back, the step limit).
+   * Off: the budget is a ceiling and the agent may answer sooner.
+   */
+  researchRequirement: boolean;
   /** Automatically generate a chat title after the first assistant response. */
   autoTitle: boolean;
   /** Start thinking/reasoning blocks expanded instead of collapsed. */
@@ -1795,6 +1801,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   researchFetches: 6,
   researchExcerptChars: 1500,
   researchTeam: false,
+  researchRequirement: true,
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,
@@ -2063,7 +2070,7 @@ export interface ResearchRun {
   sources: { n: number; url: string; title: string }[];
   subQuestions: string[];
   notes: { text: string; sources: number[] }[];
-  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | null;
+  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | "dry" | "stuck" | "nudges" | "limit" | null;
   answerMessageId: string | null;
   createdAt: number;
   updatedAt: number;

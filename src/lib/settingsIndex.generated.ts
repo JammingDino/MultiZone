@@ -217,7 +217,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Deep research",
-    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Basics).",
+    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes through its budget, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Basics).",
     "keywords": [
       "Agent decides",
       "It sets a budget to fit the question, up to 20 searches and 15 pages",
@@ -227,7 +227,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Pages read",
       "Characters kept per page",
       "Team research",
-      "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once."
+      "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once.",
+      "Use the whole budget",
+      "A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it makes no progress, and says so. Off: the budget is a ceiling."
     ]
   },
   {
