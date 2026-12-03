@@ -20,8 +20,11 @@ const MAX_RETURN_CHARS: usize = 30_000;
 /// out, lost the output printed before it, and cost the model a re-run plus a
 /// background-and-poll workaround the plain CLI never needed.
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
-/// The most a call may ask for with `timeout` (a zone set higher keeps its own).
-const MAX_TIMEOUT_SECS: u64 = 600;
+/// The most a call may ask for with `timeout` unless the app's
+/// `bashMaxTimeoutSecs` says otherwise (0 there is no limit); a zone set higher
+/// keeps its own. It was 600 s; a rare benchmark task needs longer, and Stop
+/// ends a running command whatever its timeout (0.23.3).
+const MAX_TIMEOUT_SECS: u64 = 3600;
 
 pub fn definition() -> Tool {
     Tool {
@@ -58,7 +61,7 @@ pub fn definition() -> Tool {
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}, at most {MAX_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark. Output printed before a timeout is still returned.")
+                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark. Output printed before a timeout is still returned.")
                     }
                 },
                 "required": ["command"]
@@ -139,7 +142,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let shell = args.get("shell").and_then(|v| v.as_str()).unwrap_or("auto");
     let cfg = zone_config.get("shell_exec").cloned().unwrap_or(Value::Null);
     let zone_secs = cfg.get("timeout_secs").and_then(|v| v.as_u64());
-    let timeout_secs = resolve_timeout(args.get("timeout").and_then(|v| v.as_u64()), zone_secs);
+    let cap = zone_config.get("bash_max_timeout_secs").and_then(Value::as_u64).unwrap_or(MAX_TIMEOUT_SECS);
+    let timeout_secs = resolve_timeout(args.get("timeout").and_then(|v| v.as_u64()), zone_secs, cap);
 
     let candidates = build_candidates(command, shell);
 
@@ -247,7 +251,10 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
             let mut v = json!({
                 "error": format!("Command timed out after {timeout_secs}s"),
                 "error_kind": "timeout",
-                "hint": format!("It was stopped; what it printed so far is below. If it needs longer, run it again with `timeout` (up to {MAX_TIMEOUT_SECS}s)."),
+                "hint": match cap {
+                    0 => "It was stopped; what it printed so far is below. If it needs longer, run it again with a larger `timeout`.".to_string(),
+                    _ => format!("It was stopped; what it printed so far is below. If it needs longer, run it again with `timeout` (up to {}s: the app setting bashMaxTimeoutSecs, in Settings → Runs, where 0 is no limit).", cap.max(zone_secs.unwrap_or(0))),
+                },
             });
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
             Ok(v.to_string())
@@ -275,11 +282,13 @@ impl Drop for Group {
 }
 
 /// The call's `timeout`, else the zone's, else the default. A call may go up to
-/// [`MAX_TIMEOUT_SECS`], or to the zone's own limit when that is higher.
-fn resolve_timeout(call: Option<u64>, zone: Option<u64>) -> u64 {
+/// `cap` (0: no limit), or to the zone's own limit when that is higher.
+fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
     let base = zone.unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let cap = if cap == 0 { u64::MAX } else { cap.max(base) };
     match call {
-        Some(secs) => secs.clamp(1, MAX_TIMEOUT_SECS.max(base)),
+        // A tokio deadline overflows near u64::MAX; ten years is no limit.
+        Some(secs) => secs.clamp(1, cap.min(315_360_000)),
         None => base,
     }
 }
@@ -402,12 +411,17 @@ mod tests {
 
     #[test]
     fn timeout_comes_from_the_call_then_the_zone_then_the_default() {
-        assert_eq!(resolve_timeout(None, None), DEFAULT_TIMEOUT_SECS);
-        assert_eq!(resolve_timeout(None, Some(30)), 30);
-        assert_eq!(resolve_timeout(Some(300), Some(30)), 300);
-        assert_eq!(resolve_timeout(Some(5000), None), MAX_TIMEOUT_SECS);
-        assert_eq!(resolve_timeout(Some(5000), Some(900)), 900, "a zone set higher keeps its own ceiling");
-        assert_eq!(resolve_timeout(Some(0), None), 1);
+        let cap = MAX_TIMEOUT_SECS;
+        assert_eq!(resolve_timeout(None, None, cap), DEFAULT_TIMEOUT_SECS);
+        assert_eq!(resolve_timeout(None, Some(30), cap), 30);
+        assert_eq!(resolve_timeout(Some(300), Some(30), cap), 300);
+        assert_eq!(resolve_timeout(Some(5000), None, cap), MAX_TIMEOUT_SECS);
+        assert_eq!(resolve_timeout(Some(5000), Some(900), 600), 900, "a zone set higher keeps its own ceiling");
+        assert_eq!(resolve_timeout(Some(0), None, cap), 1);
+        // The app setting moves the ceiling; 0 lifts it.
+        assert_eq!(resolve_timeout(Some(5000), None, 600), 600);
+        assert_eq!(resolve_timeout(Some(30_000), None, 0), 30_000);
+        assert_eq!(resolve_timeout(Some(u64::MAX), None, 0), 315_360_000);
     }
 
     #[cfg(unix)]

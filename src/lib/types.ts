@@ -1319,6 +1319,12 @@ export interface AppSettings {
   chatLockIdleMinutes: number;
   maxToolSteps: number;
   /**
+   * The longest `timeout` a `bash` call may ask for, in seconds (0.23.3); 0 is
+   * no limit. Stop still ends a running command. A zone's own
+   * shell_exec.timeout_secs, when higher, wins.
+   */
+  bashMaxTimeoutSecs: number;
+  /**
    * Repair a malformed tool call against its schema before it runs (0.22.0):
    * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
    * or argument name. What was fixed shows on the tool result and in Replay.
@@ -1789,6 +1795,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   openIn: "window",
   chatLockIdleMinutes: 15,
   maxToolSteps: 30,
+  bashMaxTimeoutSecs: 3600,
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,

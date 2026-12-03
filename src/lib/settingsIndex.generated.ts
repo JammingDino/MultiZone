@@ -372,6 +372,15 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Longest command",
+    "description": "The most a single shell command may ask to run for. A command runs 2 minutes unless the model asks for longer; Stop ends one at any time.",
+    "keywords": [
+      "minutes (0 is no limit)"
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "When a step goes wrong",
     "description": "",
     "keywords": [

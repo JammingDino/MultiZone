@@ -57,6 +57,17 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
         .unwrap_or(true)
 }
 
+/// A whole number from `app_settings`, if set.
+async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_u64()
+}
+
 /// A boolean from `app_settings`, `default` when unset — the agent loop's
 /// switches (0.22.0: `repairToolCalls`, `correctiveNudge`).
 async fn app_flag(db: &SqlitePool, key: &str, default: bool) -> bool {
@@ -793,8 +804,13 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // instead — the same call attachments make, and for the same reason:
     // extracting a PDF's own text beats OCR'ing a picture of the page.
     let vision_capable = model_vision_capable(db, model).await;
+    let bash_cap = app_settings_u64(db, "bashMaxTimeoutSecs").await;
     let Some(obj) = zone_config.as_object_mut() else { return };
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
+    // The longest `timeout` a bash call may ask for (0.23.3).
+    if let Some(secs) = bash_cap {
+        obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
+    }
     // The language an image read falls back to OCR in, for the same zones.
     if !vision_capable {
         obj.insert("ocr_language".to_string(), Value::String(ocr_language(db).await));

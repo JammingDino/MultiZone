@@ -881,6 +881,12 @@ fn park(key: String, mut run: Run, req: &ChatRequest) {
     });
 }
 
+/// How long the CLI waits on the bridge for one tool: no limit in practice
+/// (0.23.3; it was 24 h). The app's own tool decides how long it runs, and
+/// Stop ends it. The largest delay a Node timer takes: past it Claude Code's
+/// timer would fire at once.
+const BRIDGE_TIMEOUT_MS: u64 = 2_147_483_647;
+
 /// Start a CLI on this request's whole conversation.
 async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<Run> {
     let model = safe_model(&req.model)?;
@@ -929,7 +935,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
                 // `timeout`: without it Claude Code gives up on a call after 300 s
                 // with no progress (MCP_TOOL_TIMEOUT does not lift that), while
                 // the app's own tool still runs (0.23.2: a 600 s `bash`).
-                let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url, "timeout": 86_400_000 } } });
+                let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url, "timeout": BRIDGE_TIMEOUT_MS } } });
                 std::fs::write(&path, config.to_string())?;
                 cmd.arg("--mcp-config").arg(&path);
                 // The app asks for approval itself; Claude Code's own check
@@ -944,7 +950,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             cmd.arg("--system-prompt-file").arg(&path);
             prompt_file = Some(TempFile(path));
             // A tool call waits on the bridge for as long as an approval takes.
-            cmd.env("MCP_TOOL_TIMEOUT", "86400000");
+            cmd.env("MCP_TOOL_TIMEOUT", BRIDGE_TIMEOUT_MS.to_string());
         }
         Cli::Codex => {
             cmd.args(["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only"]);
@@ -956,7 +962,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             }
             if let Some((url, _)) = &server {
                 cmd.args(["-c", &format!("mcp_servers.multizone.url={}", json!(url))]);
-                cmd.args(["-c", "mcp_servers.multizone.tool_timeout_sec=86400"]);
+                cmd.args(["-c", &format!("mcp_servers.multizone.tool_timeout_sec={}", BRIDGE_TIMEOUT_MS / 1000)]);
             }
             cmd.arg("-");
         }
