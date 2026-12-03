@@ -299,7 +299,7 @@ async fn public_key(db: &SqlitePool, root: &str) -> AppResult<Option<Key>> {
 const QUOTES: &[(&str, &str, &[&str])] = &[
     ("plans", "chat_id IN t", &["title", "goal", "context", "steps", "doc_path"]),
     ("research_runs", "chat_id IN t", &["question", "queries", "sources", "sub_questions", "notes"]),
-    ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title"]),
+    ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title", "label"]),
 ];
 
 /// Pass the [`QUOTES`] values of `root`'s rows that `which` picks

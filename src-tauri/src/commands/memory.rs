@@ -27,7 +27,10 @@ async fn list(db: &SqlitePool, query: Option<&str>) -> AppResult<Vec<Memory>> {
     .bind(crate::chat_lock::hidden_chats_json(db).await?)
     .fetch_all(db)
     .await?;
-    let rows = crate::tools::memory::lifted(db, rows).await?;
+    let mut rows = crate::tools::memory::lifted(db, rows).await?;
+    for m in rows.iter_mut().filter(|m| !is_topic(m) && m.label.is_none()) {
+        m.auto_label = Some(crate::tools::memory::auto_label(&m.content));
+    }
     Ok(match query.map(str::trim).filter(|q| !q.is_empty()) {
         Some(q) => crate::tools::memory::search(rows, q),
         None => rows,
@@ -72,6 +75,9 @@ pub struct MemoryInput {
     pub parent_id: Option<String>,
     /// Makes it a topic, or renames one; `content` is then its summary.
     pub title: Option<String>,
+    /// A fact's 1-3 word title; "" clears it (listings then derive one from
+    /// the content), kept when omitted.
+    pub label: Option<String>,
 }
 
 async fn fetch(state: &AppState, id: &str) -> AppResult<Memory> {
@@ -86,6 +92,10 @@ async fn fetch(state: &AppState, id: &str) -> AppResult<Memory> {
 /// dedicated `save_memory` handler instead (dedupe and the per-scope cap).
 #[tauri::command]
 pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> AppResult<Memory> {
+    upsert(&state.db, memory).await
+}
+
+async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Memory> {
     let source = memory.source.as_deref().unwrap_or("user");
     if !matches!(source, "user" | "model") {
         return Err(crate::error::AppError::Invalid(format!("source must be user or model, not {source}")));
@@ -94,7 +104,7 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
         return Err(AppError::Invalid(format!("scope must be app, project or chat, not {}", memory.scope)));
     };
     let id = crate::commands::id_or_new(memory.id);
-    ensure_visible(&state.db, &id).await?;
+    ensure_visible(db, &id).await?;
     let now = now_ts();
     let scope_id = match scope {
         "global" => None,
@@ -103,7 +113,7 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     let title = memory.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
     let existing = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
         .bind(&id)
-        .fetch_optional(&state.db)
+        .fetch_optional(db)
         .await?;
     if let Some(m) = &existing {
         if title.is_some() && !is_topic(m) {
@@ -112,7 +122,7 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
         let moves = m.scope != scope || m.scope_id != scope_id;
         let has_kids: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memories WHERE parent_id = ?1)")
             .bind(&id)
-            .fetch_one(&state.db)
+            .fetch_one(db)
             .await?;
         if moves && has_kids {
             return Err(AppError::Invalid("move a topic to another scope with POST /api/memories/:id/move".into()));
@@ -121,11 +131,11 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     let parent = memory.parent_id.as_deref().map(str::trim);
     if let Some(p) = parent.filter(|p| !p.is_empty()) {
         let topic = title.is_some() || existing.as_ref().is_some_and(is_topic);
-        parent_ok(&state.db, (scope, scope_id.as_deref()), &id, topic, p).await?.map_err(AppError::Invalid)?;
+        parent_ok(db, (scope, scope_id.as_deref()), &id, topic, p).await?.map_err(AppError::Invalid)?;
     }
     sqlx::query(
-        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), ?7, ?8, ?10, ?11)
+        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title, label)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, COALESCE(?6, 0), ?7, ?8, ?10, ?11, ?13)
          ON CONFLICT(id) DO UPDATE SET
            parent_id = CASE WHEN ?9 THEN ?10
                             WHEN scope IS excluded.scope AND scope_id IS excluded.scope_id THEN parent_id END,
@@ -136,7 +146,8 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
            pinned = COALESCE(?6, pinned),
            source = ?7,
            origin_chat_id = COALESCE(?8, origin_chat_id),
-           title = COALESCE(?11, title)",
+           title = COALESCE(?11, title),
+           label = CASE WHEN ?12 THEN ?13 ELSE label END",
     )
     .bind(&id)
     .bind(scope)
@@ -149,9 +160,14 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     .bind(parent.is_some())
     .bind(parent.filter(|p| !p.is_empty()))
     .bind(title)
-    .execute(&state.db)
+    .bind(memory.label.is_some())
+    .bind(memory.label.as_deref().and_then(crate::tools::memory::clean_label))
+    .execute(db)
     .await?;
-    fetch(&state, &id).await
+    Ok(sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
+        .bind(&id)
+        .fetch_one(db)
+        .await?)
 }
 
 /// Move a memory to another scope — the user's call, after the model picked
@@ -565,5 +581,29 @@ mod tests {
         sqlx::query("UPDATE memories SET parent_id = ?1 WHERE id = ?2").bind(&t).bind(&fact).execute(&db).await.unwrap();
         crate::tools::memory::delete_node(&db, &t).await.unwrap();
         assert_eq!(row(&db, &fact).await.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_fact_takes_a_short_title_and_the_list_derives_one_otherwise() {
+        let db = pool().await;
+        let input = |id: Option<String>, label: Option<&str>| MemoryInput {
+            id,
+            scope: "app".into(),
+            scope_id: None,
+            content: "Release builds are signed in CI".into(),
+            pinned: None,
+            source: None,
+            origin_chat_id: None,
+            parent_id: None,
+            title: None,
+            label: label.map(String::from),
+        };
+        let m = upsert(&db, input(None, Some("Signing in CI"))).await.unwrap();
+        assert_eq!(m.label.as_deref(), Some("Signing in CI"));
+        // Omitted keeps it; "" clears it, and the list then derives one.
+        assert_eq!(upsert(&db, input(Some(m.id.clone()), None)).await.unwrap().label.as_deref(), Some("Signing in CI"));
+        assert_eq!(upsert(&db, input(Some(m.id.clone()), Some(""))).await.unwrap().label, None);
+        let listed = list(&db, None).await.unwrap();
+        assert_eq!(listed[0].auto_label.as_deref(), Some("Release builds signed"));
     }
 }

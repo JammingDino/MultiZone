@@ -90,7 +90,7 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
   const label =
     action === "updated" ? "Updated memory"
       : action === "unchanged" ? "Already remembered"
-        : action === "renamed" ? "Renamed topic"
+        : action === "renamed" ? ("previous_label" in result ? "Retitled memory" : "Renamed topic")
           : action === "moved" ? "Filed memory"
             : str(result.title) ? "New topic" : "Remembered";
 
@@ -111,6 +111,7 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
           // The earlier wording keeps its author: undoing the model's edit doesn't make it "You said".
           source: (str(result.previous_source) || "model") as Memory["source"],
           ...("previous_title" in result ? { title: str(result.previous_title) } : {}),
+          ...("previous_label" in result ? { label: str(result.previous_label) } : {}),
           ...("previous_parent_id" in result ? { parentId: str(result.previous_parent_id) } : {}),
         });
       }

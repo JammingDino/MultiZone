@@ -293,6 +293,13 @@ pub struct Memory {
     pub parent_id: Option<String>,
     /// Set on a topic, whose `content` is then its summary (066).
     pub title: Option<String>,
+    /// A fact's 1-3 word title, when one was given (076).
+    pub label: Option<String>,
+    /// The title derived from the content when none was given; filled by the
+    /// listing, not stored.
+    #[sqlx(skip)]
+    #[serde(default)]
+    pub auto_label: Option<String>,
 }
 
 /// Per-zone, per-tool call counters (0.9.3). Surfaced in the zone editor so a

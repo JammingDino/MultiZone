@@ -29,7 +29,7 @@ const DEFAULT_SCOPE_LIMIT: i64 = 50;
 pub const DEFAULT_BUDGET: i64 = 400;
 
 pub const MEMORY_COLS: &str =
-    "id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title";
+    "id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title, label";
 
 /// Default `memoryTopicLimit`: topics per scope, which keeps the map short.
 const DEFAULT_TOPIC_LIMIT: i64 = 20;
@@ -51,7 +51,8 @@ pub fn definitions() -> Vec<Tool> {
                      transient detail. One fact per entry, in the narrowest scope that fits; a \
                      near-copy updates the saved one. Give every fact a `topic`: one from the \
                      topic map, or a new short one (\"Release\", \"Testing\") that related facts \
-                     can share. Without one it lands at the top level unless a topic's words match."
+                     can share. Without one it lands at the top level unless a topic's words match. \
+                     Give a fact a 1-3 word `label` too: listings show it instead of the whole fact."
                         .into(),
                 parameters: json!({
                     "type": "object",
@@ -69,7 +70,8 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "id": { "type": "string", "description": "A memory to rewrite; with only `topic`, moves it." },
                         "topic": { "type": "string", "description": "Topic path, e.g. \"Release\" or \"Release/Signing\"; missing ones are made; \"\" with `id` moves it to the top level." },
-                        "title": { "type": "string", "description": "Makes a topic of this name, or with `id` renames one." }
+                        "title": { "type": "string", "description": "Makes a topic of this name, or with `id` renames one." },
+                        "label": { "type": "string", "description": "A fact's short title, 1-3 words (\"Signing keys\"); with `id`, retitles it. Without one it is the fact's first words." }
                     }
                 }),
             },
@@ -80,13 +82,14 @@ pub fn definitions() -> Vec<Tool> {
                 name: "read_memory".into(),
                 description:
                     "Memories relevant to each message are already in context. Call this to search \
-                     for others or open a topic; with neither, lists the top level."
+                     for others or open a topic; with neither, lists the top level (facts by label, \
+                     topics with what they hold)."
                         .into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "query": { "type": "string", "description": "Words to search for." },
-                        "topic": { "type": "string", "description": "Topic path or id to open." },
+                        "topic": { "type": "string", "description": "Topic path or id to open; a fact's id gives it in full." },
                         "scope": {
                             "type": "string",
                             "enum": ["chat", "project", "app"],
@@ -295,6 +298,32 @@ fn title(m: &Memory) -> &str {
     m.title.as_deref().unwrap_or("")
 }
 
+/// A fact's short title: the one given, or else its first three content words
+/// (no model call).
+pub fn label(m: &Memory) -> String {
+    m.label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| auto_label(&m.content))
+}
+
+/// The first three meaningful words, first letter capitalised:
+/// "Release builds are signed in CI" → "Release builds signed".
+pub fn auto_label(content: &str) -> String {
+    let picked: Vec<&str> = content
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| w.chars().count() >= 3 && !STOPWORDS.contains(&w.to_lowercase().as_str()))
+        .take(3)
+        .collect();
+    let out = picked.join(" ");
+    let mut cs = out.chars();
+    cs.next().map_or(out.clone(), |f| f.to_uppercase().chain(cs).collect())
+}
+
+/// A given label, held to three words and 40 characters; `None` when blank.
+pub fn clean_label(given: &str) -> Option<String> {
+    let l: String = given.split_whitespace().take(3).collect::<Vec<_>>().join(" ").chars().take(40).collect();
+    (!l.is_empty()).then_some(l)
+}
+
 /// Every row's stored parent, hidden rows included: what lifting and the
 /// structure checks climb.
 async fn parents(db: &SqlitePool) -> AppResult<HashMap<String, Option<String>>> {
@@ -501,7 +530,7 @@ async fn new_row(
     db: &SqlitePool,
     (scope, scope_id): (&str, Option<&str>),
     content: &str,
-    title: Option<&str>,
+    (title, label): (Option<&str>, Option<&str>),
     parent: Option<&str>,
     user_stated: bool,
     chat_id: &str,
@@ -509,8 +538,8 @@ async fn new_row(
 ) -> AppResult<String> {
     let id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
-        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, source, origin_chat_id, parent_id, title)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at, source, origin_chat_id, parent_id, title, label)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10)",
     )
     .bind(&id)
     .bind(scope)
@@ -521,6 +550,7 @@ async fn new_row(
     .bind(chat_id)
     .bind(parent)
     .bind(title)
+    .bind(label)
     .execute(db)
     .await?;
     Ok(id)
@@ -563,7 +593,7 @@ async fn ensure_path(
     }
     let mut made = Vec::new();
     for part in &parts[found..] {
-        let id = new_row(db, place, "", Some(part), parent.as_deref(), false, chat_id, now).await?;
+        let id = new_row(db, place, "", (Some(part), None), parent.as_deref(), false, chat_id, now).await?;
         made.push(id.clone());
         parent = Some(id);
     }
@@ -961,6 +991,7 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
     let content = arg("content").unwrap_or("").to_string();
     // A title can't hold the path separators.
     let name = arg("title").filter(|t| !t.is_empty()).map(|t| t.replace(['/', '›'], "-"));
+    let short_title = arg("label").and_then(clean_label);
     let topic = arg("topic");
     let user_stated = args.get("user_stated").and_then(Value::as_bool).unwrap_or(false);
     let now = chrono::Utc::now().timestamp_millis();
@@ -968,7 +999,10 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
     // An explicit rewrite, rename or move.
     if let Some(id) = arg("id").filter(|s| !s.is_empty()) {
         return match by_id(db, chat_id, id).await? {
-            Some(m) => update(db, chat_id, m, &content, name.as_deref(), topic, user_stated, now, Overlap::Replaces).await,
+            Some(m) => {
+                update(db, chat_id, m, &content, (name.as_deref(), short_title.as_deref()), topic, user_stated, now, Overlap::Replaces)
+                    .await
+            }
             None => error(format!("no memory with id {id}")),
         };
     }
@@ -984,14 +1018,14 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
             Err(why) => return error(why),
         };
         if let Some(t) = child_topic(&rows, parent.as_deref(), &name) {
-            return update(db, chat_id, t.clone(), &content, None, None, user_stated, now, Overlap::Replaces).await;
+            return update(db, chat_id, t.clone(), &content, (None, None), None, user_stated, now, Overlap::Replaces).await;
         }
         let limit = topic_limit(db).await;
         let topics = rows.iter().filter(|m| is_topic(m)).count() + made.len();
         if topics as i64 >= limit {
             return error(format!("this scope already has {topics} of its {limit} topics: reuse one (read_memory lists them)"));
         }
-        let id = new_row(db, place, &content, Some(&name), parent.as_deref(), user_stated, chat_id, now).await?;
+        let id = new_row(db, place, &content, (Some(&name), None), parent.as_deref(), user_stated, chat_id, now).await?;
         let rows = scope_rows(db, place.0, place.1).await?;
         return Ok(json!({
             "status": "ok",
@@ -1019,7 +1053,7 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         o => Some((m.clone(), o)),
     });
     if let Some((m, how)) = dup {
-        return update(db, chat_id, m, &content, None, topic, user_stated, now, how).await;
+        return update(db, chat_id, m, &content, (None, short_title.as_deref()), topic, user_stated, now, how).await;
     }
     let (parent, made, others) = match topic {
         Some(path) => match ensure_path(db, &rows, place, path, chat_id, now).await? {
@@ -1031,7 +1065,7 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
             (p, vec![], others)
         }
     };
-    let id = new_row(db, place, &content, None, parent.as_deref(), user_stated, chat_id, now).await?;
+    let id = new_row(db, place, &content, (None, short_title.as_deref()), parent.as_deref(), user_stated, chat_id, now).await?;
     let trimmed = trim(db, place).await?;
     let rows = scope_rows(db, place.0, place.1).await?;
     Ok(json!({
@@ -1044,6 +1078,7 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         "saved_to": saved_to(&scope),
         "note": note,
         "content": content,
+        "label": short_title.unwrap_or_else(|| auto_label(&content)),
         "filed_under": crumb_at(&rows, parent.as_deref()),
         "other_topics": others,
         "created_topics": made,
@@ -1061,16 +1096,18 @@ async fn update(
     chat_id: &str,
     m: Memory,
     content: &str,
-    name: Option<&str>,
+    (name, short_title): (Option<&str>, Option<&str>),
     topic: Option<&str>,
     user_stated: bool,
     now: i64,
     how: Overlap,
 ) -> AppResult<String> {
     if name.is_some() && !is_topic(&m) {
-        return error("only a topic has a title: save the fact under one with `topic`");
+        return error("only a topic has a title: give a fact a short title with `label`, or file it with `topic`");
     }
-    if content.is_empty() && name.is_none() && topic.is_none() {
+    // A topic's name is its title; a label on one would never show.
+    let short_title = short_title.filter(|_| !is_topic(&m));
+    if content.is_empty() && name.is_none() && topic.is_none() && short_title.is_none() {
         return error("save_memory requires non-empty content");
     }
     let place = (m.scope.as_str(), m.scope_id.as_deref());
@@ -1094,15 +1131,17 @@ async fn update(
     let moved = parent != m.parent_id;
     let changed = how == Overlap::Replaces && !content.is_empty() && m.content.trim() != content;
     let renamed = name.is_some_and(|n| Some(n) != m.title.as_deref());
+    let relabelled = short_title.is_some_and(|l| Some(l) != m.label.as_deref());
     let source = if user_stated || is_user(&m) { "user" } else { "model" };
     let new_content = if changed { content } else { m.content.as_str() };
     // New wording learnt here is this chat's: it locks with it.
-    let origin = if changed || renamed { Some(chat_id) } else { m.origin_chat_id.as_deref() };
+    let origin = if changed || renamed || relabelled { Some(chat_id) } else { m.origin_chat_id.as_deref() };
     // `parent_id` is written only on a move: the one read here is lifted past
     // what a locked chat hides, and writing it back would unfile it from there.
     sqlx::query(
         "UPDATE memories SET content = ?2, source = ?3, updated_at = ?4, origin_chat_id = ?5,
-           title = COALESCE(?6, title), parent_id = CASE WHEN ?7 THEN ?8 ELSE parent_id END
+           title = COALESCE(?6, title), parent_id = CASE WHEN ?7 THEN ?8 ELSE parent_id END,
+           label = COALESCE(?9, label)
          WHERE id = ?1",
     )
     .bind(&m.id)
@@ -1113,10 +1152,19 @@ async fn update(
     .bind(name)
     .bind(moved)
     .bind(&parent)
+    .bind(short_title)
     .execute(db)
     .await?;
     let rows = scope_rows(db, place.0, place.1).await?;
-    let action = if changed { "updated" } else if renamed { "renamed" } else if moved { "moved" } else { "unchanged" };
+    let action = if changed {
+        "updated"
+    } else if renamed || relabelled {
+        "renamed"
+    } else if moved {
+        "moved"
+    } else {
+        "unchanged"
+    };
     let mut out = json!({
         "status": "ok",
         "action": action,
@@ -1134,6 +1182,12 @@ async fn update(
     });
     if renamed {
         out["previous_title"] = json!(m.title);
+    }
+    if !is_topic(&m) {
+        out["label"] = json!(short_title.map(str::to_string).or(m.label.clone()).unwrap_or_else(|| auto_label(new_content)));
+    }
+    if relabelled {
+        out["previous_label"] = json!(m.label);
     }
     if moved {
         out["previous_parent_id"] = json!(m.parent_id);
@@ -1222,35 +1276,41 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         return Ok(json!({ "memories": entries, "count": entries.len() }).to_string());
     }
 
-    // Browse: a topic, or the top level of every scope.
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for m in all.iter().filter(|m| !is_topic(m)) {
+    // Browse: a topic, or the top level of every scope. Each topic says how
+    // many facts and topics sit anywhere under it, so the model knows a
+    // branch holds more than the level it was shown.
+    let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+    for m in &all {
         for t in ancestors(&by, m) {
-            *counts.entry(t.id.as_str()).or_default() += 1;
+            let c = counts.entry(t.id.as_str()).or_default();
+            if is_topic(m) { c.1 += 1 } else { c.0 += 1 }
         }
     }
     let kids = |id: Option<&str>| -> Vec<&Memory> { all.iter().filter(|m| m.parent_id.as_deref() == id).collect() };
     // A summary is stale once something under it changed after it was written.
     let stale = |t: &Memory| kids(Some(&t.id)).iter().any(|c| c.updated_at > t.updated_at);
     let topic_entry = |t: &Memory| {
+        let (memories, topics) = counts.get(t.id.as_str()).copied().unwrap_or_default();
         json!({
             "id": short(&t.id),
             "scope": tool_scope(&t.scope),
             "title": title(t),
             "summary": t.content,
-            "facts": counts.get(t.id.as_str()).copied().unwrap_or(0),
+            "memories": memories,
+            "topics": topics,
             "stale": stale(t),
         })
     };
-    let listing = |id: Option<&str>| {
-        let topics: Vec<Value> = kids(id).into_iter().filter(|m| is_topic(m)).map(topic_entry).collect();
-        let facts: Vec<Value> = kids(id).into_iter().filter(|m| !is_topic(m)).map(fact).collect();
-        (topics, facts)
+    // Where a branch goes further down than this listing.
+    let deeper = |topics: &[Value]| {
+        topics.iter().any(|t| t["memories"].as_u64() > Some(0) || t["topics"].as_u64() > Some(0)).then_some(
+            "Each topic holds the memories and topics counted on it: read_memory {topic} opens one, {query} searches them all.",
+        )
     };
     if !topic.is_empty() {
+        let id = topic.trim_matches(|c| c == '[' || c == ']');
         let found = find_path(&all, topic).or_else(|| {
-            let id = topic.trim_matches(|c| c == '[' || c == ']');
-            let mut hits = all.iter().filter(|m| is_topic(m) && id.len() >= 4 && m.id.starts_with(id));
+            let mut hits = all.iter().filter(|m| id.len() >= 4 && m.id.starts_with(id));
             match (hits.next(), hits.next()) {
                 (Some(t), None) => Some(t),
                 _ => None,
@@ -1259,21 +1319,41 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         let Some(t) = found else {
             return error(format!("no topic {topic} (read_memory with no arguments lists them)"));
         };
-        let (topics, facts) = listing(Some(&t.id));
-        return Ok(json!({
+        if !is_topic(t) {
+            let mut v = fact(t);
+            v["label"] = json!(label(t));
+            return Ok(json!({ "memory": v }).to_string());
+        }
+        // An opened topic shows its own facts in full: that is what it was opened for.
+        let topics: Vec<Value> = kids(Some(&t.id)).into_iter().filter(|m| is_topic(m)).map(topic_entry).collect();
+        let facts: Vec<Value> = kids(Some(&t.id)).into_iter().filter(|m| !is_topic(m)).map(fact).collect();
+        let hint = deeper(&topics);
+        let mut out = json!({
             "topic": crumb_at(&all, Some(&t.id)),
             "id": short(&t.id),
             "scope": tool_scope(&t.scope),
             "summary": t.content,
             "stale": stale(t),
+            "count": facts.len(),
             "topics": topics,
             "memories": facts,
-            "count": facts.len(),
-        })
-        .to_string());
+        });
+        if let Some(h) = hint {
+            out["hint"] = json!(h);
+        }
+        return Ok(out.to_string());
     }
-    let (topics, facts) = listing(None);
-    let mut out = json!({ "topics": topics, "memories": facts, "count": facts.len() });
+    // The top level lists its facts by label, which is what keeps it short.
+    let topics: Vec<Value> = kids(None).into_iter().filter(|m| is_topic(m)).map(topic_entry).collect();
+    let facts: Vec<Value> = kids(None)
+        .into_iter()
+        .filter(|m| !is_topic(m))
+        .map(|m| json!({ "id": short(&m.id), "scope": tool_scope(&m.scope), "label": label(m), "pinned": m.pinned }))
+        .collect();
+    let mut hints: Vec<String> = deeper(&topics).into_iter().map(String::from).collect();
+    if !facts.is_empty() {
+        hints.push("Facts here show their label: read_memory {topic: id} gives one in full.".into());
+    }
     let loose: Vec<String> = ["global", "project", "chat"]
         .iter()
         .filter_map(|s| {
@@ -1282,10 +1362,14 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         })
         .collect();
     if !loose.is_empty() {
-        out["hint"] = json!(format!(
+        hints.push(format!(
             "Facts sit at the top level ({}): file them under topics with save_memory {{id, topic}}.",
             loose.join(", ")
         ));
+    }
+    let mut out = json!({ "count": facts.len(), "topics": topics, "memories": facts });
+    if !hints.is_empty() {
+        out["hint"] = json!(hints.join(" "));
     }
     Ok(out.to_string())
 }
@@ -1336,6 +1420,8 @@ mod tests {
             origin_chat_id: None,
             parent_id: None,
             title: None,
+            label: None,
+            auto_label: None,
         }
     }
 
@@ -1506,7 +1592,7 @@ mod tests {
             let db = db.clone();
             async move {
                 let r: Value = serde_json::from_str(&super::read(&json!({"scope": scope}), &db, chat).await.unwrap()).unwrap();
-                r["memories"].as_array().unwrap().iter().map(|m| (m["scope"].as_str().unwrap().to_string(), m["content"].as_str().unwrap().to_string())).collect::<Vec<_>>()
+                r["memories"].as_array().unwrap().iter().map(|m| (m["scope"].as_str().unwrap().to_string(), m["label"].as_str().unwrap().to_string())).collect::<Vec<_>>()
             }
         };
         let apps = read("c", "app").await;
@@ -1766,5 +1852,51 @@ mod tests {
         assert_eq!(trimmed[0]["title"], "Drinks");
         assert_eq!(trimmed[1]["parentId"], trimmed[0]["id"], "so Undo puts it back under it");
         assert_eq!(rows(&db, "a").await.len(), 1);
+    }
+
+    #[test]
+    fn a_fact_without_a_label_gets_its_first_meaningful_words() {
+        assert_eq!(auto_label("Release builds are signed in CI"), "Release builds signed");
+        assert_eq!(auto_label("the user prefers tabs over spaces"), "Prefers tabs spaces");
+        assert_eq!(auto_label("ok"), "");
+        assert_eq!(clean_label("  Signing   keys and more words "), Some("Signing keys and".into()));
+        assert_eq!(clean_label("   "), None);
+    }
+
+    #[tokio::test]
+    async fn the_top_level_lists_facts_by_label_and_counts_what_each_topic_holds() {
+        let db = pool().await;
+        save_json(&db, "a", json!({"title": "Release", "content": "", "scope": "app"})).await;
+        for (c, t) in [
+            ("Builds are notarised with the team key", "Release/Signing"),
+            ("Tags start with v", "Release"),
+            ("The changelog is written by hand", "Release"),
+        ] {
+            save_json(&db, "a", json!({"content": c, "scope": "app", "topic": t})).await;
+        }
+        let tea = save_json(&db, "a", json!({"content": "The user drinks green tea every morning", "scope": "app", "label": "Morning tea"})).await;
+        assert_eq!(tea["label"], "Morning tea");
+        save_json(&db, "a", json!({"content": "Prefers dark mode in every editor", "scope": "app"})).await;
+
+        let top: Value = serde_json::from_str(&read(&json!({}), &db, "a").await.unwrap()).unwrap();
+        let release = &top["topics"][0];
+        assert_eq!((release["memories"].as_u64(), release["topics"].as_u64()), (Some(3), Some(1)), "{top}");
+        let labels: Vec<&str> = top["memories"].as_array().unwrap().iter().map(|m| m["label"].as_str().unwrap()).collect();
+        assert!(labels.contains(&"Morning tea") && labels.contains(&"Prefers dark mode"), "{labels:?}");
+        assert!(top["memories"][0].get("content").is_none(), "the top level shows labels, not whole facts");
+        assert!(top["hint"].as_str().unwrap().contains("read_memory {topic}"), "{top}");
+
+        // Opening a topic with a sub-topic says the branch goes further, and shows its own facts in full.
+        let rel: Value = serde_json::from_str(&read(&json!({"topic": "Release"}), &db, "a").await.unwrap()).unwrap();
+        assert_eq!((rel["topics"][0]["title"].as_str(), rel["topics"][0]["memories"].as_u64()), (Some("Signing"), Some(1)));
+        assert_eq!(rel["count"], 2);
+        assert!(rel["memories"][0]["content"].is_string() && rel["hint"].is_string(), "{rel}");
+
+        // A fact's id gives it in full; a label can be changed by id.
+        let one: Value =
+            serde_json::from_str(&read(&json!({"topic": tea["short_id"]}), &db, "a").await.unwrap()).unwrap();
+        assert_eq!(one["memory"]["content"], "The user drinks green tea every morning");
+        let re = save_json(&db, "a", json!({"id": tea["short_id"], "label": "Green tea"})).await;
+        assert_eq!((re["action"].as_str(), re["label"].as_str(), re["previous_label"].as_str()), (Some("renamed"), Some("Green tea"), Some("Morning tea")));
     }
 }

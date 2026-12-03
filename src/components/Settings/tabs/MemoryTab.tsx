@@ -47,12 +47,13 @@ export function MemoryTab() {
   function startEdit(m: Memory) {
     setEditingId(m.id);
     setDraft(m.content);
-    setDraftTitle(m.title ?? "");
+    setDraftTitle((isTopic(m) ? m.title : m.label) ?? "");
   }
 
   async function saveEdit(m: Memory) {
-    const title = isTopic(m) ? draftTitle.trim() || m.title : undefined;
-    await api.upsertMemory({ id: m.id, scope: m.scope, scopeId: m.scopeId, content: draft, title });
+    // A fact's short title: blank clears it, and the list derives one from the text.
+    const named = isTopic(m) ? { title: draftTitle.trim() || m.title } : { label: draftTitle.trim() };
+    await api.upsertMemory({ id: m.id, scope: m.scope, scopeId: m.scopeId, content: draft, ...named });
     setEditingId(null);
     await refreshMemories();
   }
@@ -172,14 +173,32 @@ export function MemoryTab() {
       </div>
       {crumb && <div className="mb-0.5 text-[10px] text-[var(--color-text-muted)]">{crumb}</div>}
       {editingId === m.id ? (
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={3}
-          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
-        />
+        <div className="flex flex-col gap-1">
+          <input
+            value={draftTitle}
+            onChange={(e) => setDraftTitle(e.target.value)}
+            placeholder={m.autoLabel ? `Short title (blank: ${m.autoLabel})` : "Short title, 1–3 words"}
+            aria-label="Short title"
+            className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
+          />
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={3}
+            aria-label="Memory"
+            className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
+          />
+        </div>
       ) : (
-        <div className="text-xs text-[var(--color-text)]">{m.content}</div>
+        <>
+          <div
+            className={`text-xs font-medium ${m.label ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}`}
+            title={m.label ? "Short title: listings show it instead of the whole fact" : "Short title taken from the text; Edit to give one"}
+          >
+            {m.label || m.autoLabel}
+          </div>
+          <div className="text-xs text-[var(--color-text)]">{m.content}</div>
+        </>
       )}
     </div>
   );

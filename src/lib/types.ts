@@ -811,6 +811,10 @@ export interface Memory {
   parentId?: string | null;
   /** Set on a topic, whose `content` is then its summary. */
   title?: string | null;
+  /** A fact's 1–3 word short title, when one was given. */
+  label?: string | null;
+  /** The title listings derive from the content when no label was given (not stored). */
+  autoLabel?: string | null;
 }
 
 /** What a turn in a chat carries from memory (`recall_memories`). */
