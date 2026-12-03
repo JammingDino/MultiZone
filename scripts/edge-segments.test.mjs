@@ -66,10 +66,11 @@ test("content on every side lights all four", () => {
 });
 
 test("a span reaching a corner carries on round it; one in the middle is a straight line", () => {
-  assert.equal(segmentPath("right", [100, 150], 400, 300, 8), "M 399.5 100 L 399.5 150");
-  assert.equal(segmentPath("right", [0, 12], 400, 300, 8), "M 392 0.5 A 7.5 7.5 0 0 1 399.5 8 L 399.5 12");
-  assert.equal(segmentPath("top", [388, 400], 400, 300, 8), "M 388 0.5 L 392 0.5 A 7.5 7.5 0 0 1 399.5 8");
-  assert.equal(segmentPath("bottom", [0, 50], 400, 300, 0), "M 0 299.5 L 50 299.5");
+  // Inset by half the 1.5 px stroke, so the line sits inside the frame.
+  assert.equal(segmentPath("right", [100, 150], 400, 300, 8), "M 399.25 100 L 399.25 150");
+  assert.equal(segmentPath("right", [0, 12], 400, 300, 8), "M 392 0.75 A 7.25 7.25 0 0 1 399.25 8 L 399.25 12");
+  assert.equal(segmentPath("top", [388, 400], 400, 300, 8), "M 388 0.75 L 392 0.75 A 7.25 7.25 0 0 1 399.25 8");
+  assert.equal(segmentPath("bottom", [0, 50], 400, 300, 0), "M 0 299.25 L 50 299.25");
 });
 
 test("something off to the side doesn't hide what is straight past an edge", () => {
