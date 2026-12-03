@@ -261,7 +261,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
           </span>
         )}
         {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
-        {interruptedByChat[chat.id] && !awaitingApproval && (
+        {interruptedByChat[chat.id] && interruptedByChat[chat.id].reason !== "stopped" && !awaitingApproval && (
           <span
             title={interruptedByChat[chat.id].reason === "outage"
               ? "Stopped when the provider went away — open to resume"

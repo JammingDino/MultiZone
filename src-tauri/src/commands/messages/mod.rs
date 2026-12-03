@@ -574,6 +574,19 @@ pub async fn cancel_chat(
     // Stop also ends a wait for the usage limit to reset (0.23.0).
     let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
+    // Once the turn has unwound and written its ending, the window offers
+    // Continue (0.23.3).
+    let app2 = app.clone();
+    let id = chat_id.to_string();
+    tokio::spawn(async move {
+        for _ in 0..600 {
+            if !tauri::Manager::state::<AppState>(&app2).active_streams.read().await.contains_key(&id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        crate::limit_resume::changed(&app2, &id);
+    });
     let mut approvals = tool_approvals.lock().await;
     let keys: Vec<String> = approvals
         .keys()
@@ -2049,6 +2062,20 @@ fn annotate_repair(result: String, fixes: &[String]) -> String {
 
 /// The note sent after a step whose tool calls failed (0.22.0): each failure,
 /// short, with what the tool takes. `None` when there is nothing new to say.
+/// The result of a call Stop ended while it ran, with what a shell had
+/// printed by then.
+fn stopped_result(output: Option<Value>) -> String {
+    let mut v = serde_json::json!({
+        "error": "The user pressed Stop while this call was running, so it was ended before it finished. \
+                  It may have taken partial effect.",
+        "error_kind": "stopped",
+    });
+    for (k, x) in output.as_ref().and_then(Value::as_object).into_iter().flatten() {
+        v[k] = x.clone();
+    }
+    v.to_string()
+}
+
 /// Why a call did not run, when the reply ran out of output tokens while
 /// writing it (0.23.3): "not valid JSON" alone made the model send the same
 /// over-long call again, to the same cut, until the loop guard stopped it.
@@ -3359,6 +3386,7 @@ async fn run_participant_turn_inner(
         // What failed this step, for the corrective note after it (0.22.0).
         // A declined approval is not in here: the user said no, nothing broke.
         let mut step_failures: Vec<(String, String)> = Vec::new();
+        let mut stopped_mid_call = false;
         for tc in &agg.tool_calls {
             if cancel.load(Ordering::Relaxed) {
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
@@ -3649,17 +3677,18 @@ async fn run_participant_turn_inner(
                     Some(zone.id.as_str()),
                 )));
                 // Stop ends a running tool too (0.23.2): dropping it kills a
-                // shell's process rather than waiting out its timeout.
+                // shell's process rather than waiting out its timeout. The call
+                // is answered as stopped, with what a shell had printed (0.23.3),
+                // so Continue picks up with it in view; the turn ends below.
                 let out = tokio::select! {
                     r = run => r,
                     _ = crate::llm::streaming::until_cancelled(&cancel) => {
-                        if may_write {
-                            crate::turn_changes::after_tool(&turn_id, &tc.id).await;
-                        }
-                        sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
-                        return Ok(());
+                        stopped_mid_call = true;
+                        Ok(Ok(String::new()))
                     }
                 };
+                // After the select: the dropped call has parked its output by now.
+                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped(chat_id)))) } else { out };
                 let out = out
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
@@ -3840,6 +3869,10 @@ async fn run_participant_turn_inner(
             .fetch_one(&ctx.db)
             .await?;
             sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved_tool });
+            if stopped_mid_call {
+                sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
+                return Ok(());
+            }
 
             api_messages.push(ChatMessage {
                 role: "tool".into(),
@@ -4469,6 +4502,14 @@ mod cut_off_tests {
         assert_eq!(super::cut_off_note(Some("tool_calls"), why()), "not valid JSON");
         assert_eq!(super::cut_off_note(None, why()), "not valid JSON");
         assert!(super::cut_off_note(Some("length"), why()).contains("output-token limit"));
+    }
+
+    #[test]
+    fn a_stopped_call_keeps_what_it_printed() {
+        let v: serde_json::Value = serde_json::from_str(&super::stopped_result(Some(serde_json::json!({ "stdout": "3 of 9 tests passed" })))).unwrap();
+        assert_eq!((v["error_kind"].as_str(), v["stdout"].as_str()), (Some("stopped"), Some("3 of 9 tests passed")));
+        let v: serde_json::Value = serde_json::from_str(&super::stopped_result(None)).unwrap();
+        assert!(v["stdout"].is_null() && v["error"].as_str().unwrap().contains("Stop"));
     }
 }
 

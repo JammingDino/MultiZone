@@ -659,7 +659,7 @@ async fn dispatch_inner(
         "tag_chat" => tags::run(args, db, chat_id).await,
         "list_zones" => zone::list_zones(db).await,
         "change_zone" => zone::change_zone(args, db, chat_id).await,
-        "bash" => shell::run(args, zone_config, project_dir).await,
+        "bash" => shell::run(args, zone_config, project_dir, Some(chat_id)).await,
         "wsl_exec" => wsl::run(args, chat_id).await,
         "save_memory" => memory::save(args, db, chat_id).await,
         "read_memory" => memory::read(args, db, chat_id).await,

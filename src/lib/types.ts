@@ -2581,7 +2581,8 @@ export interface InterruptedRun {
   chatId: string;
   chatTitle: string;
   turnId: string;
-  reason: "crash" | "outage";
+  /** "stopped": the user pressed Stop; offered as Continue in its own chat only (0.23.3). */
+  reason: "crash" | "outage" | "stopped";
   error: string | null;
   at: number;
 }

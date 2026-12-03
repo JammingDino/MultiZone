@@ -102,7 +102,7 @@ async fn run_one(label: &'static str, command: &str, project_dir: Option<&str>) 
     // of "run a command here" is how they drift.
     let args = json!({ "command": command });
     let zone_config = json!({ "shell_exec": { "timeout_secs": CHECK_TIMEOUT_SECS } });
-    let raw: AppResult<String> = crate::tools::shell::run(&args, &zone_config, project_dir).await;
+    let raw: AppResult<String> = crate::tools::shell::run(&args, &zone_config, project_dir, None).await;
     let v: Value = raw
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())

@@ -132,8 +132,9 @@ async fn app_setting(db: &SqlitePool, key: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn changed(app: &AppHandle, chat_id: &str) {
-    let _ = app.emit("limit-resume-changed", json!({ "chatId": chat_id }));
+/// The window re-reads the chat's turn state (`chat_turn_state`) on this.
+pub fn changed(app: &AppHandle, chat_id: &str) {
+    let _ = app.emit("turn-state-changed", json!({ "chatId": chat_id }));
 }
 
 pub async fn get(db: &SqlitePool, chat_id: &str) -> AppResult<Option<LimitResume>> {

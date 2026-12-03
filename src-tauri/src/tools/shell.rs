@@ -101,7 +101,36 @@ struct Candidate {
     stdin: Option<String>,
 }
 
-pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -> AppResult<String> {
+/// What a command printed before Stop ended it, by chat, for that call's
+/// result (0.23.3): Continue then picks up with the output in view.
+fn stopped() -> &'static Mutex<std::collections::HashMap<String, Value>> {
+    static STOPPED: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Value>>> = std::sync::OnceLock::new();
+    STOPPED.get_or_init(Default::default)
+}
+
+/// The output of the chat's command that Stop ended, once.
+pub fn take_stopped(chat_id: &str) -> Option<Value> {
+    stopped().lock().unwrap_or_else(|e| e.into_inner()).remove(chat_id)
+}
+
+/// Parks the output so far when the call is dropped before it returns.
+struct Unfinished {
+    chat: Option<String>,
+    out: Arc<Mutex<Vec<u8>>>,
+    err: Arc<Mutex<Vec<u8>>>,
+}
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let Some(chat) = self.chat.take() else { return };
+        let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+        let mut v = json!({});
+        put_output(&mut v, &text(&self.out), &text(&self.err));
+        stopped().lock().unwrap_or_else(|e| e.into_inner()).insert(chat, v);
+    }
+}
+
+/// `chat_id` names the chat whose Stop may end the call (see [`take_stopped`]).
+pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, chat_id: Option<&str>) -> AppResult<String> {
     let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("").trim();
     if command.is_empty() {
         return Ok(json!({ "error": "command is required", "error_kind": "invalid_args" }).to_string());
@@ -198,8 +227,9 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         let _ = err_reader.await;
     };
     let taken = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    let mut unfinished = Unfinished { chat: chat_id.map(str::to_string), out: out_buf.clone(), err: err_buf.clone() };
 
-    match timeout_at(deadline, child.wait()).await {
+    let result = match timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => {
             // Finished: a job it left running in the background is its to keep.
             group.0 = None;
@@ -222,7 +252,9 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
             Ok(v.to_string())
         }
-    }
+    };
+    unfinished.chat = None;
+    result
 }
 
 /// Kills a command's process group unless disarmed: on a timeout, and when
@@ -382,7 +414,7 @@ mod tests {
     #[tokio::test]
     async fn a_timeout_still_returns_what_was_printed() {
         let args = json!({ "command": "echo before; sleep 5; echo after", "timeout": 1 });
-        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None).await.unwrap()).unwrap();
+        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None, None).await.unwrap()).unwrap();
         assert_eq!(v["error_kind"], "timeout");
         assert_eq!(v["stdout"], "before\n");
     }
@@ -396,14 +428,29 @@ mod tests {
         // A killed process can take a moment to leave the table.
         let alive = |tag: &str| (0..20).all(|_| up(tag) && { std::thread::sleep(Duration::from_millis(50)); true });
         let args = json!({ "command": "sleep 41.5 & sleep 41.5", "timeout": 1 });
-        run(&args, &Value::Null, None).await.unwrap();
+        run(&args, &Value::Null, None, None).await.unwrap();
         assert!(!alive("sleep 41.5"), "timed out");
         let args = json!({ "command": "sleep 42.5 & sleep 42.5" });
-        let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None)).await;
+        let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None, None)).await;
         assert!(!alive("sleep 42.5"), "dropped, as Stop does");
         let args = json!({ "command": "nohup sleep 43.5 >/dev/null 2>&1 &" });
-        run(&args, &Value::Null, None).await.unwrap();
+        run(&args, &Value::Null, None, None).await.unwrap();
         assert!(alive("sleep 43.5"), "finished: its job keeps running");
         let _ = std::process::Command::new("pkill").args(["-f", "sleep 43.5"]).status();
+    }
+
+    /// Stop drops the call; what it printed is kept for its result (0.23.3),
+    /// and only for the chat it ran in, once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_call_keeps_its_output() {
+        let args = json!({ "command": "echo early; sleep 44.5" });
+        let _ = tokio::time::timeout(Duration::from_millis(1500), run(&args, &Value::Null, None, Some("shell-stop-test"))).await;
+        let v = take_stopped("shell-stop-test").expect("parked");
+        assert_eq!(v["stdout"], "early\n");
+        assert!(take_stopped("shell-stop-test").is_none());
+        // A call that finishes leaves nothing behind.
+        run(&json!({ "command": "echo done" }), &Value::Null, None, Some("shell-done-test")).await.unwrap();
+        assert!(take_stopped("shell-done-test").is_none());
     }
 }
