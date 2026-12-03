@@ -964,9 +964,10 @@ fn one_left(b: &Budget) -> &'static str {
 
 /// Under `researchRequirement`, an answer the running run wrote before making
 /// its searches and reading its pages: the note that sends it back, and the
-/// searches + pages spent now (the next call's `spent_then`). `None`: the
-/// answer stands; a valve records why the run ended early.
-pub async fn requirement(db: &SqlitePool, chat_id: &str, nudges: usize, spent_then: Option<i64>, final_step: bool) -> Option<(String, i64)> {
+/// searches + pages spent now (the next call's `spent_then`), and the line the
+/// draft is stored under ([`draft_marker`]). `None`: the answer stands; a valve
+/// records why the run ended early.
+pub async fn requirement(db: &SqlitePool, chat_id: &str, nudges: usize, spent_then: Option<i64>, final_step: bool) -> Option<(String, i64, String)> {
     if !required(db).await {
         return None;
     }
@@ -977,8 +978,16 @@ pub async fn requirement(db: &SqlitePool, chat_id: &str, nudges: usize, spent_th
             let _ = set_stop(db, &run.id, why).await;
             None
         }
-        Gate::Nudge(note) => Some((note, run.searches + run.fetches)),
+        Gate::Nudge(note) => Some((note, run.searches + run.fetches, draft_marker(&run.budget().line()))),
     }
+}
+
+/// The first line of a sent-back draft, which is stored as hidden text under
+/// it: the window shows it as one folded step, not a second answer, and the
+/// model reads it back knowing it was a draft. The window's `DRAFT_MARKER`
+/// (grouping.ts) parses this.
+pub fn draft_marker(line: &str) -> String {
+    format!("[Draft answer sent back at {line}: more research needed]")
 }
 
 /// The run's answer has been written: close the run and return the source
@@ -1220,6 +1229,11 @@ mod tests {
         let Gate::Nudge(note) = gate(&run_at(4, 10, 8, 8), 0, 0, None, false) else { panic!() };
         assert!(note.contains("Every page is read, so use the searches to check your notes"), "{note}");
         assert!(!requirement_note(&run).contains("Every"), "both left: no such line");
+        // The window parses this line (scripts/research-draft.test.mjs uses the same string).
+        assert_eq!(
+            draft_marker("searches 4/10 · pages 8/8"),
+            "[Draft answer sent back at searches 4/10 · pages 8/8: more research needed]"
+        );
         // Met, or a stop already decided: the answer stands.
         assert_eq!(gate(&run_at(20, 20, 10, 10), 0, 0, None, false), Gate::Accept);
         let stopped = ResearchRun { stop_reason: Some("budget".into()), ..run_at(2, 20, 5, 10) };

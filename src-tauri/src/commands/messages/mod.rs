@@ -3229,8 +3229,14 @@ async fn run_participant_turn_inner(
             }
         }
 
-        // Persist whatever the model produced before cancellation.
-        let assistant_content_json = if agg.content.is_empty() {
+        // Persist whatever the model produced before cancellation. A research
+        // draft sent back is kept hidden under its marker, so the window folds
+        // it into the steps rather than showing a second answer.
+        let assistant_content_json = if let Some((_, _, marker)) = &research_more {
+            serde_json::to_string(&vec![ContentPart::HiddenText {
+                text: format!("{marker}\n\n{}", agg.content),
+            }])?
+        } else if agg.content.is_empty() {
             "[]".to_string()
         } else {
             serde_json::to_string(&vec![ContentPart::Text {
@@ -3463,7 +3469,7 @@ async fn run_participant_turn_inner(
                     continue;
                 }
             }
-            if let Some((note, spent)) = research_more {
+            if let Some((note, spent, _)) = research_more {
                 research_nudges += 1;
                 research_spent_then = Some(spent);
                 crate::events::record(

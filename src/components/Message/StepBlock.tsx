@@ -113,7 +113,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Brain size={12} className="text-violet-400" />
         <span className="text-[var(--color-text-muted)]">
-          Step {index} · <span className="text-[var(--color-text)]">Thinking</span>
+          Step {index} · <span className="text-[var(--color-text)]">{step.label ?? "Thinking"}</span>
         </span>
         <span className="ml-auto flex items-center gap-1">
           {step.streaming ? (
