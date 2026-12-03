@@ -32,7 +32,7 @@ export function MediaInputToggle({ model, kind }: { model: string; kind: keyof t
 
   return (
     <div role="group" aria-label={label}>
-      <div className="mb-1 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 text-xs text-[var(--color-text-muted)]">
         <span>{label}</span>
         {pinned ? (
           <button
@@ -86,7 +86,8 @@ export function MediaInputs({ model }: { model: string }) {
       <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
         What {model.trim() || "the model"} can take in <span className="opacity-70">· applies to every zone on this model</span>
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      {/* items-end: a pinned caption can wrap to two lines on a phone; the Yes/No rows stay level. */}
+      <div className="grid grid-cols-3 items-end gap-3">
         <MediaInputToggle model={model} kind="image" />
         <MediaInputToggle model={model} kind="audio" />
         <MediaInputToggle model={model} kind="video" />
