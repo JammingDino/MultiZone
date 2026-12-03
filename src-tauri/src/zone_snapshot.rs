@@ -82,7 +82,16 @@ fn overlay(zone: &Zone, snap: &Value) -> Option<Zone> {
 }
 
 fn changed(snap: &Value, current: &Value) -> Vec<&'static str> {
-    ROLE.into_iter().filter(|k| snap[k] != current[k]).collect()
+    ROLE.into_iter().filter(|k| norm(&snap[k]) != norm(&current[k])).collect()
+}
+
+/// Tools, tool settings and approvals are JSON kept in strings: compare what
+/// they say, so a re-save that only reorders keys or spacing is no change.
+fn norm(v: &Value) -> Value {
+    match v.as_str().map(serde_json::from_str::<Value>) {
+        Some(Ok(p @ (Value::Object(_) | Value::Array(_)))) => p,
+        _ => v.clone(),
+    }
 }
 
 async fn live_zone(db: &SqlitePool, zone_id: &str) -> AppResult<Option<Zone>> {
@@ -235,6 +244,58 @@ mod tests {
         let s = refresh(&db, "c1", None).await.unwrap();
         assert_eq!(s["stale"], false);
         assert_eq!(turn(&db, "c1").await.system_prompt.as_deref(), Some("new prompt"));
+    }
+
+    #[tokio::test]
+    async fn a_resave_that_only_reorders_json_is_not_a_change() {
+        let db = db().await;
+        sqlx::query("UPDATE zones SET tool_config = '{\"a\":1,\"b\":{\"c\":2}}', approvals = '{\"edit\":\"ask\",\"shell\":\"never\"}' WHERE id = 'z'")
+            .execute(&db).await.unwrap();
+        turn(&db, "c1").await;
+        sqlx::query("UPDATE zones SET tool_config = '{ \"b\": {\"c\": 2}, \"a\": 1 }', approvals = '{\"shell\":\"never\",\"edit\":\"ask\"}', tools_enabled = '[ \"read_file\" ]', updated_at = 2 WHERE id = 'z'")
+            .execute(&db).await.unwrap();
+        let s = get(&db, "c1", None).await.unwrap();
+        assert_eq!(s["changed"], json!([]));
+        assert_eq!(s["stale"], false);
+        // A real change to one of them still counts.
+        sqlx::query("UPDATE zones SET approvals = '{\"shell\":\"ask\",\"edit\":\"ask\"}', updated_at = 3 WHERE id = 'z'")
+            .execute(&db).await.unwrap();
+        assert_eq!(get(&db, "c1", None).await.unwrap()["changed"], json!(["approvals"]));
+    }
+
+    #[tokio::test]
+    async fn perspective_and_consult_zones_keep_their_snapshot() {
+        let db = db().await;
+        keep(&db, true).await;
+        let p = |db: SqlitePool| async move {
+            crate::commands::messages::participant_zone(&db, "c1", "z").await.unwrap().0
+        };
+        assert_eq!(p(db.clone()).await.system_prompt.as_deref(), Some("old prompt"));
+        edit(&db).await;
+        let z = p(db.clone()).await;
+        assert_eq!(z.system_prompt.as_deref(), Some("old prompt"));
+        assert_eq!(z.model, "m2");
+        // Live: the edit reaches it.
+        keep(&db, false).await;
+        assert_eq!(p(db.clone()).await.system_prompt.as_deref(), Some("new prompt"));
+    }
+
+    #[tokio::test]
+    async fn a_frozen_tool_list_naming_a_removed_mcp_tool_still_runs() {
+        let db = db().await;
+        keep(&db, true).await;
+        sqlx::query("UPDATE zones SET tools_enabled = '[\"file_system\",\"mcp__deadbeef__gone\"]' WHERE id = 'z'")
+            .execute(&db).await.unwrap();
+        turn(&db, "c1").await;
+        // The zone drops the MCP tool (its server was removed); the chat keeps the old list.
+        sqlx::query("UPDATE zones SET tools_enabled = '[\"file_system\"]', updated_at = 2 WHERE id = 'z'")
+            .execute(&db).await.unwrap();
+        assert!(turn(&db, "c1").await.tools_enabled.contains("mcp__deadbeef__gone"));
+        // The dry run builds the turn's real toolset: the unknown tool is dropped, nothing fails.
+        let fr = crate::commands::messages::context::first_request(&db, Some("c1"), None, None).await.unwrap();
+        let body = serde_json::to_string(&fr).unwrap();
+        assert!(!body.contains("deadbeef"), "the removed tool is not offered");
+        assert!(body.contains("\"tools\""), "the rest of the toolset is");
     }
 
     #[tokio::test]

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{mpsc, oneshot, RwLock};
 
-mod context;
+pub(crate) mod context;
 pub mod resume;
 pub use context::*;
 
@@ -1363,6 +1363,14 @@ pub(crate) async fn load_zone_and_provider(
     .await?
     .ok_or_else(|| AppError::NotFound(format!("zone {zone_id}")))?;
     resolve_zone_model(db, zone).await
+}
+
+/// A perspective's or a consult's zone (one answering `ask_zone`): loaded
+/// live, then given the chat's snapshot of it like the chat's own zone (0.23.3).
+pub(crate) async fn participant_zone(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<(Zone, Provider)> {
+    let (mut zone, provider) = load_zone_and_provider(db, zone_id).await?;
+    crate::zone_snapshot::apply(db, chat_id, &mut zone, true).await;
+    Ok((zone, provider))
 }
 
 /// Fill in what a zone leaves to the chat (0.20.0). A zone is a role first:
@@ -4214,7 +4222,7 @@ async fn run_perspective(
     if cancel.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let (zone, provider) = load_zone_and_provider(&ctx.db, zone_id).await?;
+    let (zone, provider) = participant_zone(&ctx.db, chat_id, zone_id).await?;
     let participant = TurnParticipant {
         zone,
         provider,
@@ -4241,7 +4249,7 @@ pub fn run_consult<'a>(
     cancel: Arc<AtomicBool>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
     Box::pin(async move {
-        let (zone, provider) = load_zone_and_provider(&ctx.db, zone_id).await?;
+        let (zone, provider) = participant_zone(&ctx.db, chat_id, zone_id).await?;
         let participant = TurnParticipant {
             zone,
             provider,
