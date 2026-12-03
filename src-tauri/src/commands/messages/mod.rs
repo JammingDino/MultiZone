@@ -3214,6 +3214,8 @@ async fn run_participant_turn_inner(
             && agg.tool_calls.is_empty()
             && !agg.cancelled
             && agg.error.is_none()
+            // A reply the guard cut off is no answer: the run stays open for the next step.
+            && agg.runaway.is_none()
             && !agg.content.trim().is_empty();
         let research_more = if research_answer {
             crate::research::requirement(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await
