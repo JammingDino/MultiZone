@@ -38,11 +38,14 @@ export function Onboarding() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   const stageImport = useApp((s) => s.stageImport);
 
+  // A reload after Connect reopens setup on the provider Connect saved, so a
+  // second Connect updates it instead of adding a copy.
+  const [saved] = useState(() => useApp.getState().providers.find((p) => !p.defaultModel));
   const [step, setStep] = useState<"provider" | "model">("provider");
-  const [name, setName] = useState("Local (Ollama)");
-  const [baseUrl, setBaseUrl] = useState("http://localhost:11434/v1");
-  const [apiKey, setApiKey] = useState("");
-  const [providerId, setProviderId] = useState<string | null>(null);
+  const [name, setName] = useState(saved?.name ?? "Local (Ollama)");
+  const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? "http://localhost:11434/v1");
+  const [apiKey, setApiKey] = useState(saved?.apiKey ?? "");
+  const [providerId, setProviderId] = useState<string | null>(saved?.id ?? null);
 
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState("");
@@ -80,6 +83,7 @@ export function Onboarding() {
         defaultModel: null,
       });
       setProviderId(saved.id);
+      void setAppSettings({ onboardingStarted: true });
       // Best-effort model fetch — if it fails (offline / wrong URL) the user can
       // still type a model name by hand rather than being stuck.
       try {
@@ -114,7 +118,7 @@ export function Onboarding() {
       // Library (by the app-level one-time seeder) for the user to install. The
       // home screen starts on Quick chat, so the user is productive immediately.
 
-      await setAppSettings({ agentsDefault: agents, autoApproveLevel: approve });
+      await setAppSettings({ agentsDefault: agents, autoApproveLevel: approve, onboardingStarted: false });
       await refreshProviders();
       // The gate condition (provider with default model) is now satisfied, so
       // this overlay unmounts on the next render.

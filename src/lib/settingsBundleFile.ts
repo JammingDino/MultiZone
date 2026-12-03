@@ -26,6 +26,7 @@ export const LOCAL_ONLY_SETTINGS = [
   "seededSkillsVersion",
   "libraryCuratedVersion",
   "onboardingSkipped",     // this install's own first-run state
+  "onboardingStarted",
   "updateCheckOnLaunch",   // whether this install phones home for updates
 ] as const satisfies readonly (keyof AppSettings)[];
 
