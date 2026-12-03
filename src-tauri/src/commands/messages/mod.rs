@@ -3144,9 +3144,10 @@ async fn run_participant_turn_inner(
         // early. Every step of the turn re-sends the whole context, so this is
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
-        crate::llm::tokens::record_request(
+        crate::llm::tokens::record_request_on(
             &ctx.db,
             chat_id,
+            Some(zone.id.as_str()).filter(|z| *z != SIMPLE_ZONE_ID),
             &provider.id,
             &zone.model,
             &measure,
