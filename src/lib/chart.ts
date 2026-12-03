@@ -530,12 +530,14 @@ function renderCartesian(
   // gutter has to hold a number rather than just a stroke width.
   const right = horizontal ? 44 : 14;
   const bottom = 26 + (data.xLabel ? 12 : 0);
+  // A value printed above a full-height column needs room under the title.
+  const valueRoom = data.type === "bar" && !horizontal && barValues(data, opts) ? 14 : 0;
 
   const plot: Plot = {
     x: left,
-    y: top + 4,
+    y: top + 4 + valueRoom,
     w: Math.max(20, width - left - right),
-    h: Math.max(20, height - top - bottom),
+    h: Math.max(20, height - top - bottom - valueRoom),
   };
 
   const span = scale.max - scale.min;
@@ -691,6 +693,12 @@ function seriesPoints(s: ChartSeries, labels: string[]): ChartPoint[] {
   return out;
 }
 
+/** Whether bars print their values: when asked, else when few enough fit. */
+function barValues(data: ChartData, opts: ChartRenderOptions): boolean {
+  const groups = data.stacked ? 1 : data.series.length;
+  return opts.valueLabels ?? (data.labels.length * groups <= 12 && !data.stacked);
+}
+
 function renderBars(
   data: ChartData,
   theme: ChartTheme,
@@ -706,8 +714,7 @@ function renderBars(
   const groups = data.stacked ? 1 : data.series.length;
   const thickness = Math.max(1.5, (band * 0.76) / groups);
   const zero = vAt(Math.max(scale.min, Math.min(0, scale.max)));
-  const totalBars = data.labels.length * groups;
-  const withValues = opts.valueLabels ?? (totalBars <= 12 && !data.stacked);
+  const withValues = barValues(data, opts);
 
   for (let i = 0; i < data.labels.length; i += 1) {
     const center = (horizontal ? plot.y : plot.x) + band * (i + 0.5);
