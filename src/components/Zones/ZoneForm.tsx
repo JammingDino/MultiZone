@@ -3,7 +3,7 @@ import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "l
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
-import { MediaInputToggle } from "@/components/common/VisionOverrideSelect";
+import { MediaInputs } from "@/components/common/VisionOverrideSelect";
 import { IconPicker } from "@/components/common/IconPicker";
 import { ColorPicker } from "@/components/common/ColorPicker";
 import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage, Zone, ThinkingEffort, ThinkingProfile } from "@/lib/types";
@@ -1236,16 +1236,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               </div>
 
               {/* Per-model settings (`visionOverrides` / `audioOverrides` / `videoOverrides`), not the zone's. */}
-              <div>
-                <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
-                  What {effModel || "the model"} can take in <span className="opacity-70">· applies to every zone on this model</span>
-                </div>
-                <div className="grid grid-cols-3 gap-3">
-                  <MediaInputToggle model={effModel} kind="image" />
-                  <MediaInputToggle model={effModel} kind="audio" />
-                  <MediaInputToggle model={effModel} kind="video" />
-                </div>
-              </div>
+              <MediaInputs model={effModel} />
 
               {/* Request size: the first request's size dry run, and Lean. */}
               <PromptSections tools={tools} toolConfig={toolConfig} setToolConfig={setToolConfig} draft={buildPayload()} />
