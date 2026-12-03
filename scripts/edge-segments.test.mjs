@@ -71,3 +71,11 @@ test("a span reaching a corner carries on round it; one in the middle is a strai
   assert.equal(segmentPath("top", [388, 400], 400, 300, 8), "M 388 0.5 L 392 0.5 A 7.5 7.5 0 0 1 399.5 8");
   assert.equal(segmentPath("bottom", [0, 50], 400, 300, 0), "M 0 299.5 L 50 299.5");
 });
+
+test("something off to the side doesn't hide what is straight past an edge", () => {
+  // A node straight above the view, 60px up, and another up and off to the right, only 10px up.
+  const above = box(250, -60, 350, -10);
+  const side = box(600, 0, 700, 40);
+  // The top edge faces the node above (and still shows the corner towards the other).
+  assert.deepEqual(edgeSegments(view, [above, side]).top, [[150, 250], [388, 400]]);
+});

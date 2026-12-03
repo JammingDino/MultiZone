@@ -81,3 +81,15 @@ test("a long paragraph keeps spans only in its last two runs, and earlier runs k
   // One more word doesn't move a run boundary: run 4's spans keep their keys.
   assert.equal(runsOf(32 * 5 + 4)[4].children.length, r[4].children.length);
 });
+
+test("the pacing never stops inside an emoji sequence, by character or adaptive", () => {
+  const src = "hi 👨‍👩‍👧 and 🇳🇿 👍🏽 done";
+  const cuts = new Set(Array.from(new Intl.Segmenter().segment(src), (g) => g.index).concat(src.length));
+  for (const unit of ["char", "adaptive"]) {
+    let pos = 0, shown = 0;
+    while (shown < src.length) {
+      ({ pos, end: shown } = step(src, pos, shown, 16, 3000, unit));
+      assert.ok(cuts.has(shown), `${unit}: stopped mid-emoji at ${shown} (${JSON.stringify(src.slice(0, shown))})`);
+    }
+  }
+});

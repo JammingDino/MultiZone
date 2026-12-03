@@ -304,7 +304,7 @@ pub fn label(m: &Memory) -> String {
     m.label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| auto_label(&m.content))
 }
 
-/// The first three meaningful words, first letter capitalised:
+/// The first three meaningful words (or else the first three), first letter capitalised:
 /// "Release builds are signed in CI" → "Release builds signed".
 pub fn auto_label(content: &str) -> String {
     let picked: Vec<&str> = content
@@ -313,7 +313,8 @@ pub fn auto_label(content: &str) -> String {
         .filter(|w| w.chars().count() >= 3 && !STOPWORDS.contains(&w.to_lowercase().as_str()))
         .take(3)
         .collect();
-    let out = picked.join(" ");
+    // Only short or common words ("The user uses Go"): its first words, never an empty title.
+    let out = if picked.is_empty() { content.split_whitespace().take(3).collect::<Vec<_>>().join(" ") } else { picked.join(" ") };
     let mut cs = out.chars();
     cs.next().map_or(out.clone(), |f| f.to_uppercase().chain(cs).collect())
 }
@@ -1858,7 +1859,9 @@ mod tests {
     fn a_fact_without_a_label_gets_its_first_meaningful_words() {
         assert_eq!(auto_label("Release builds are signed in CI"), "Release builds signed");
         assert_eq!(auto_label("the user prefers tabs over spaces"), "Prefers tabs spaces");
-        assert_eq!(auto_label("ok"), "");
+        // Nothing meaningful left: its first words, not an empty title.
+        assert_eq!(auto_label("The user uses Go"), "The user uses");
+        assert_eq!(auto_label("ok"), "Ok");
         assert_eq!(clean_label("  Signing   keys and more words "), Some("Signing keys and".into()));
         assert_eq!(clean_label("   "), None);
     }
