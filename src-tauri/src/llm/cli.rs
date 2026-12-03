@@ -325,8 +325,13 @@ impl Translator {
                     match ev["type"].as_str() {
                         Some("content_block_start") if ev["content_block"]["type"] == "tool_use" => {
                             let b = &ev["content_block"];
-                            let name = b["name"].as_str().unwrap_or("");
-                            let name = name.strip_prefix(CLAUDE_PREFIX).unwrap_or(name);
+                            // A bare name (`bash`) is not a tool the CLI has: it answers
+                            // "No such tool available" itself and never asks the bridge.
+                            // Run by the app, its result went to the next call of that
+                            // name, and every later one was a step behind (2 Dec bench).
+                            let Some(name) = b["name"].as_str().unwrap_or("").strip_prefix(CLAUDE_PREFIX) else {
+                                return Ok(vec![]);
+                            };
                             let index = self.blocks.len();
                             self.blocks.insert(block, index);
                             let id = b["id"].as_str().unwrap_or("");
@@ -1444,6 +1449,15 @@ mod tests {
         let c: StreamChunk = serde_json::from_value(out[0].clone()).unwrap();
         assert_eq!(c.choices[0].finish_reason.as_deref(), Some("length"));
         assert!(short.cut && short.cut_short);
+
+        // A bare tool name is refused by the CLI itself: not the app's to run,
+        // and the message goes on to the CLI's next step uncut.
+        let mut bare = Translator::default();
+        let start_bare = ev(json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"bash","input":{}}}));
+        assert!(bare.line(Cli::Claude, &start_bare).unwrap().is_empty());
+        assert!(bare.line(Cli::Claude, &ev(json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}))).unwrap().is_empty());
+        assert!(bare.line(Cli::Claude, &ev(json!({"type":"message_stop"}))).unwrap().is_empty());
+        assert!(!bare.cut && bare.calls.is_empty());
 
         // A message with no tool calls is not cut; it ends on `result`.
         let mut plain = Translator::default();
