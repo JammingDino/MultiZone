@@ -236,6 +236,8 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   upsert_skill: { method: "POST", path: "/api/skills" },
   upsert_tag: { method: "POST", path: "/api/tags" },
   upsert_zone: { method: "POST", path: "/api/zones" },
+  usage_history: { method: "GET", path: "/api/usage/history" },
+  usage_trends: { method: "GET", path: "/api/usage/trends" },
   vacuum_database: { method: "POST", path: "/api/data/vacuum" },
   write_study_scratchpad: { method: "PUT", path: "/api/projects/:id/scratchpad" },
   write_terminal: { method: "POST", path: "/api/chats/:id/terminals/:terminalId/input" },

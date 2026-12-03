@@ -231,6 +231,7 @@ pub async fn record_calibration(db: &SqlitePool, model: &str, measure: &RequestM
 pub async fn record_request(
     db: &SqlitePool,
     chat_id: &str,
+    provider_id: &str,
     model: &str,
     measure: &RequestMeasure,
     usage: Option<&Usage>,
@@ -291,6 +292,7 @@ pub async fn record_request(
     if let Err(e) = res {
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
+    crate::usage_history::record_daily(db, chat_id, provider_id, model, input, cached, output).await;
 }
 
 /// Everything recorded for one chat. Absent rows read as zero — a chat that has
@@ -524,7 +526,7 @@ mod tests {
         };
 
         for _ in 0..10 {
-            record_request(&db, "c1", "m", &measure, Some(&usage)).await;
+            record_request(&db, "c1", "p1", "m", &measure, Some(&usage)).await;
         }
 
         let rec = recorded_usage(&db, "c1").await.unwrap();
@@ -543,9 +545,9 @@ mod tests {
         let db = pool().await;
         let measure = RequestMeasure { input_tokens: 1234, payload_chars: 5000, ..Default::default() };
 
-        record_request(&db, "c1", "local", &measure, None).await;
+        record_request(&db, "c1", "p1", "local", &measure, None).await;
         // A usage block of all zeros says nothing; it must not be preferred.
-        record_request(&db, "c1", "local", &measure, Some(&Usage::default())).await;
+        record_request(&db, "c1", "p1", "local", &measure, Some(&Usage::default())).await;
 
         let rec = recorded_usage(&db, "c1").await.unwrap();
         assert_eq!(rec.requests, 2);

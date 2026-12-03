@@ -1739,7 +1739,7 @@ async fn route_zone_id(
     let client =
         LlmClient::new(http, &provider.base_url, provider.api_key.as_deref()).for_chat(chat_id);
     let resp = client.chat_completion(&req).await?;
-    crate::llm::tokens::record_request(db, chat_id, &req.model, &measure, resp.usage.as_ref()).await;
+    crate::llm::tokens::record_request(db, chat_id, &provider.id, &req.model, &measure, resp.usage.as_ref()).await;
     let raw = resp
         .choices
         .first()
@@ -3004,6 +3004,7 @@ async fn run_participant_turn_inner(
         crate::llm::tokens::record_request(
             &ctx.db,
             chat_id,
+            &provider.id,
             &zone.model,
             &measure,
             agg.usage.as_ref(),

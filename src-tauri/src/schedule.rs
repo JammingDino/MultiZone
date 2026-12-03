@@ -214,7 +214,9 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
 /// Start the clock. One task for the life of the app.
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        crate::usage_history::restore(&app.state::<AppState>().db).await;
         loop {
+            crate::usage_history::sample(&app.state::<AppState>().db).await;
             if let Err(e) = tick(&app).await {
                 tracing::warn!("scheduler tick failed: {e}");
             }

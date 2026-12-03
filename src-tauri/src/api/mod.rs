@@ -473,6 +473,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/quick/open-in-main", post(h::quick_open_in_main))
         .route("/api/tool-usage", get(h::tool_usage).delete(h::reset_tool_usage))
         .route("/api/usage", get(h::lifetime_usage))
+        .route("/api/usage/history", get(h::usage_history))
+        .route("/api/usage/trends", get(h::usage_trends))
         .route("/api/stats", get(h::db_stats))
         .route("/api/data/vacuum", post(h::vacuum_database))
         .route(

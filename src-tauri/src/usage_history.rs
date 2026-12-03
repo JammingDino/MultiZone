@@ -1,0 +1,593 @@
+//! Usage history (0.23.3, BL3 phase A): the plan's state over time and tokens
+//! per day, for the Usage page and `/api/usage/history` and `/trends`.
+//!
+//! Passive: samples are read off the reports the CLIs already send on every
+//! turn (`cli::plan_usage`), at the scheduler's tick; the app never probes the
+//! plan, which would spend it. Setting `usageHistory: false` stops both
+//! writes; `usageRetentionDays` (90) bounds what is kept.
+
+use crate::commands::now_ts;
+use crate::error::AppResult;
+use crate::state::AppState;
+use chrono::{Datelike, Local, TimeZone, Timelike};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use sqlx::SqlitePool;
+use tauri::State;
+
+const WINDOWS: [&str; 2] = ["five_hour", "seven_day"];
+const HOUR_MS: i64 = 3_600_000;
+const WEEK_MS: i64 = 7 * 24 * HOUR_MS;
+const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+async fn enabled(db: &SqlitePool) -> bool {
+    crate::limit_resume::app_setting(db, "usageHistory").await.as_bool() != Some(false)
+}
+
+async fn retention_days(db: &SqlitePool) -> i64 {
+    crate::limit_resume::app_setting(db, "usageRetentionDays").await.as_i64().filter(|d| *d > 0).unwrap_or(90)
+}
+
+fn local_day(ms: i64) -> String {
+    Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now).format("%Y-%m-%d").to_string()
+}
+
+/// Add one request to today's row for its provider, the chat's zone and the
+/// model. Best-effort, like the `chat_usage` write beside it.
+pub async fn record_daily(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str, input: i64, cached: i64, output: i64) {
+    if !enabled(db).await {
+        return;
+    }
+    // `WHERE true`: SQLite needs it to read ON CONFLICT after INSERT … SELECT.
+    let res = sqlx::query(
+        "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens)
+         SELECT ?1, ?2, COALESCE((SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7 WHERE true
+         ON CONFLICT(day, provider_id, zone_id, model) DO UPDATE SET
+           requests = requests + 1,
+           input_tokens = input_tokens + excluded.input_tokens,
+           cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
+           output_tokens = output_tokens + excluded.output_tokens",
+    )
+    .bind(local_day(now_ts()))
+    .bind(provider_id)
+    .bind(chat_id)
+    .bind(model)
+    .bind(input)
+    .bind(cached)
+    .bind(output)
+    .execute(db)
+    .await;
+    if let Err(e) = res {
+        tracing::debug!("usage history: failed to record a request for {chat_id}: {e}");
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    pub cli: String,
+    pub window: String,
+    pub utilization: f64,
+    /// Unix seconds; identifies the window.
+    pub resets_at: i64,
+    pub status: String,
+    /// Unix ms, when the CLI reported it.
+    pub seen_at: i64,
+}
+
+const SAMPLE_COLS: &str = "cli, window, utilization, resets_at, status, seen_at";
+
+/// The samples in one `plan_usage` map (`{claude: rate_limit_info + seenAt}`).
+fn samples_of(usage: &Value) -> Vec<Sample> {
+    let mut out = vec![];
+    for (cli, info) in usage.as_object().into_iter().flatten() {
+        let Some(seen_at) = info["seenAt"].as_i64() else { continue };
+        for window in WINDOWS {
+            let w = &info["unifiedWindows"][window];
+            let (Some(utilization), Some(resets_at)) = (w["utilization"].as_f64(), w["resetsAt"].as_i64()) else { continue };
+            let status = w["status"].as_str().unwrap_or("allowed").to_string();
+            out.push(Sample { cli: cli.clone(), window: window.into(), utilization, resets_at, status, seen_at });
+        }
+    }
+    out
+}
+
+/// Store each window whose use, status or reset differs from its last row,
+/// then prune past the retention. Called from the scheduler's tick.
+pub async fn sample(db: &SqlitePool) {
+    if let Err(e) = sample_from(db, &crate::llm::cli::plan_usage(), now_ts()).await {
+        tracing::debug!("usage history: sampling failed: {e}");
+    }
+}
+
+async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> {
+    if !enabled(db).await {
+        return Ok(());
+    }
+    for s in samples_of(usage) {
+        let last: Option<(f64, i64, String)> = sqlx::query_as(
+            "SELECT utilization, resets_at, status FROM plan_usage_samples
+              WHERE cli = ?1 AND window = ?2 ORDER BY seen_at DESC LIMIT 1",
+        )
+        .bind(&s.cli)
+        .bind(&s.window)
+        .fetch_optional(db)
+        .await?;
+        if last.is_some_and(|(u, r, st)| u == s.utilization && r == s.resets_at && st == s.status) {
+            continue;
+        }
+        sqlx::query(&format!("INSERT OR IGNORE INTO plan_usage_samples ({SAMPLE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"))
+            .bind(&s.cli)
+            .bind(&s.window)
+            .bind(s.utilization)
+            .bind(s.resets_at)
+            .bind(&s.status)
+            .bind(s.seen_at)
+            .execute(db)
+            .await?;
+    }
+    let keep_ms = retention_days(db).await * 24 * HOUR_MS;
+    sqlx::query("DELETE FROM plan_usage_samples WHERE seen_at < ?1").bind(now - keep_ms).execute(db).await?;
+    sqlx::query("DELETE FROM usage_daily WHERE day < ?1").bind(local_day(now - keep_ms)).execute(db).await?;
+    Ok(())
+}
+
+/// At startup: each CLI's latest samples, in `rate_limit_info`'s shape, so
+/// the meter, the reserve pause and the limit wait know the plan before the
+/// first turn.
+pub async fn restore(db: &SqlitePool) {
+    let rows: Vec<Sample> = sqlx::query_as(&format!(
+        "SELECT {SAMPLE_COLS} FROM plan_usage_samples s
+          WHERE seen_at = (SELECT MAX(seen_at) FROM plan_usage_samples t WHERE t.cli = s.cli AND t.window = s.window)"
+    ))
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    for (cli, info) in restored(&rows) {
+        crate::llm::cli::restore_plan_usage(&cli, info);
+    }
+}
+
+fn restored(latest: &[Sample]) -> Map<String, Value> {
+    let mut out = Map::new();
+    for s in latest {
+        let info = out.entry(s.cli.clone()).or_insert_with(|| json!({"status": "allowed", "seenAt": 0, "unifiedWindows": {}}));
+        info["unifiedWindows"][&s.window] = json!({"utilization": s.utilization, "resetsAt": s.resets_at, "status": s.status});
+        if s.status == "rejected" || (s.window == "five_hour" && info["status"] != "rejected") {
+            info["status"] = json!(s.status);
+        }
+        if info["seenAt"].as_i64().unwrap_or(0) < s.seen_at {
+            info["seenAt"] = json!(s.seen_at);
+        }
+    }
+    out
+}
+
+/// One window of a plan: the highest use sampled in it, and whether it hit
+/// the limit. A lower bound, since use between turns is not seen.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Window {
+    pub window: String,
+    pub resets_at: i64,
+    pub peak: f64,
+    pub hit_limit: bool,
+}
+
+/// `samples` in seen order → one entry per (window, resets_at), oldest first.
+fn windows_of(samples: &[Sample]) -> Vec<Window> {
+    let mut out: Vec<Window> = vec![];
+    for s in samples {
+        let hit = s.status == "rejected" || s.utilization >= 1.0;
+        match out.iter_mut().find(|w| w.window == s.window && w.resets_at == s.resets_at) {
+            Some(w) => {
+                w.peak = w.peak.max(s.utilization);
+                w.hit_limit |= hit;
+            }
+            None => out.push(Window { window: s.window.clone(), resets_at: s.resets_at, peak: s.utilization, hit_limit: hit }),
+        }
+    }
+    out.sort_by_key(|w| w.resets_at);
+    out
+}
+
+/// Weekly projection: use so far over the share of the week gone by.
+fn weekly(seven_day: &[&Sample], now: i64) -> Value {
+    let Some(s) = seven_day.last().filter(|s| s.resets_at * 1000 > now) else { return Value::Null };
+    let start = s.resets_at * 1000 - WEEK_MS;
+    // At least an hour gone, so the first minutes of a week don't project wildly.
+    let gone = ((now - start) as f64 / WEEK_MS as f64).clamp(1.0 / 168.0, 1.0);
+    let projected = s.utilization / gone;
+    json!({
+        "used": s.utilization,
+        "projected": projected,
+        "unused": (1.0 - projected).max(0.0),
+        "resetsAt": s.resets_at,
+        "msLeft": s.resets_at * 1000 - now,
+    })
+}
+
+/// Rises in weekly use, by the later sample's local weekday and hour. A rise
+/// counts only when the sample before it is under an hour old; otherwise it
+/// happened outside the app or between its turns, and goes to `elsewhere`.
+/// A new week's first sample rises from 0. Falls are ignored.
+fn profile(seven_day: &[&Sample], local: &impl Fn(i64) -> (usize, usize)) -> ([f64; 7], [f64; 24], f64) {
+    let (mut days, mut hours, mut elsewhere) = ([0.0; 7], [0.0; 24], 0.0);
+    for pair in seven_day.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let before = if a.resets_at == b.resets_at { a.utilization } else { 0.0 };
+        let rise = b.utilization - before;
+        if rise <= 0.0 {
+            continue;
+        }
+        if b.seen_at - a.seen_at <= HOUR_MS {
+            let (d, h) = local(b.seen_at);
+            days[d] += rise;
+            hours[h] += rise;
+        } else {
+            elsewhere += rise;
+        }
+    }
+    (days, hours, elsewhere)
+}
+
+fn pct(f: f64) -> i64 {
+    (f * 100.0).round() as i64
+}
+
+fn list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn left(ms: i64) -> String {
+    let h = ms / HOUR_MS;
+    match h {
+        0 => "under an hour".into(),
+        1 => "1 hour".into(),
+        2..=47 => format!("{h} hours"),
+        _ => format!("{} days", h / 24),
+    }
+}
+
+/// One CLI's trends from its samples (seen order) at `now`.
+fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize)) -> Value {
+    let seven_day: Vec<&Sample> = samples.iter().filter(|s| s.window == "seven_day").collect();
+    let weekly = weekly(&seven_day, now);
+    // This week: since the current weekly window opened, else the last 7 days.
+    let week_start = weekly["resetsAt"].as_i64().map_or(now - WEEK_MS, |r| r * 1000 - WEEK_MS);
+    let five: Vec<Window> = windows_of(samples)
+        .into_iter()
+        .filter(|w| w.window == "five_hour" && w.resets_at * 1000 > week_start)
+        .collect();
+    let opened = five.len();
+    let avg_peak = if opened == 0 { 0.0 } else { five.iter().map(|w| w.peak).sum::<f64>() / opened as f64 };
+    let hit = five.iter().filter(|w| w.hit_limit).count();
+    let (by_weekday, by_hour, elsewhere) = profile(&seven_day, local);
+
+    let mut sentences = vec![];
+    if opened > 0 {
+        let s = if opened == 1 { "" } else { "s" };
+        let mut line = format!("You opened {opened} five-hour window{s} this week and used {}% of each on average.", pct(avg_peak));
+        if hit > 0 {
+            line += &format!(" {hit} hit the limit.");
+        }
+        sentences.push(line);
+    }
+    if let Some(used) = weekly["used"].as_f64() {
+        let mut line = format!("{}% of the weekly plan used, {} left.", pct(used), left(weekly["msLeft"].as_i64().unwrap_or(0)));
+        let unused = weekly["unused"].as_f64().unwrap_or(0.0);
+        if unused > 0.0 {
+            line += &format!(" At this pace about {}% goes unused.", pct(unused));
+        } else {
+            line += " At this pace it runs out before the reset.";
+        }
+        sentences.push(line);
+    }
+    let seen: f64 = by_weekday.iter().sum();
+    if seen > 0.0 {
+        let mut days: Vec<usize> = (0..7).filter(|&d| by_weekday[d] > 0.0).collect();
+        days.sort_by(|a, b| by_weekday[*b].total_cmp(&by_weekday[*a]));
+        // The busiest days that make up at least half the use, at most three.
+        let mut sum = 0.0;
+        let days: Vec<String> = days
+            .into_iter()
+            .take_while(|&d| {
+                let more = sum < seen / 2.0;
+                sum += by_weekday[d];
+                more
+            })
+            .take(3)
+            .map(|d| DAYS[d].to_string())
+            .collect();
+        let mut hours: Vec<usize> = (0..24).filter(|&h| by_hour[h] > 0.0).collect();
+        hours.sort_by(|a, b| by_hour[*b].total_cmp(&by_hour[*a]));
+        hours.truncate(3);
+        hours.sort_unstable();
+        let hours: Vec<String> = hours.into_iter().map(|h| format!("{h:02}:00")).collect();
+        sentences.push(format!("Most of your weekly use in the app is on {}, busiest at {}.", list(&days), list(&hours)));
+    }
+    if elsewhere > seen {
+        sentences.push("Most of the weekly use rose between the app's turns: in a terminal, or elsewhere.".into());
+    }
+
+    json!({
+        "fiveHour": {"opened": opened, "avgPeak": avg_peak, "hitLimit": hit},
+        "weekly": weekly,
+        "byWeekday": by_weekday,
+        "byHour": by_hour,
+        "elsewhere": elsewhere,
+        "sentences": sentences,
+    })
+}
+
+fn local_slot(ms: i64) -> (usize, usize) {
+    let t = Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now);
+    (t.weekday().num_days_from_monday() as usize, t.hour() as usize)
+}
+
+async fn samples_since(db: &SqlitePool, since_ms: i64) -> AppResult<Vec<Sample>> {
+    Ok(sqlx::query_as(&format!("SELECT {SAMPLE_COLS} FROM plan_usage_samples WHERE seen_at >= ?1 ORDER BY seen_at"))
+        .bind(since_ms)
+        .fetch_all(db)
+        .await?)
+}
+
+fn by_cli(samples: Vec<Sample>) -> std::collections::BTreeMap<String, Vec<Sample>> {
+    let mut out: std::collections::BTreeMap<String, Vec<Sample>> = Default::default();
+    for s in samples {
+        out.entry(s.cli.clone()).or_default().push(s);
+    }
+    out
+}
+
+/// `{claude: {fiveHour, weekly, byWeekday, byHour, elsewhere, sentences}}`
+/// over everything kept.
+pub async fn trends(db: &SqlitePool) -> AppResult<Value> {
+    let now = now_ts();
+    let mut out = Map::new();
+    for (cli, samples) in by_cli(samples_since(db, 0).await?) {
+        out.insert(cli, trends_of(&samples, now, &local_slot));
+    }
+    Ok(Value::Object(out))
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyRow {
+    pub day: String,
+    pub provider_id: String,
+    pub provider_name: Option<String>,
+    pub zone_id: String,
+    pub zone_name: Option<String>,
+    pub model: String,
+    pub requests: i64,
+    pub input_tokens: i64,
+    pub cached_input_tokens: i64,
+    pub output_tokens: i64,
+}
+
+/// The last `days` days: `{since, plans: {claude: {samples, windows}}, daily}`.
+/// `since` is the first day anything was recorded (history starts at 0.23.3).
+pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
+    let from = now_ts() - days.clamp(1, 366) * 24 * HOUR_MS;
+    let mut plans = Map::new();
+    for (cli, samples) in by_cli(samples_since(db, from).await?) {
+        let windows = windows_of(&samples);
+        plans.insert(cli, json!({"samples": samples, "windows": windows}));
+    }
+    let daily: Vec<DailyRow> = sqlx::query_as(
+        "SELECT d.day, d.provider_id, p.name AS provider_name, d.zone_id, z.name AS zone_name, d.model,
+                d.requests, d.input_tokens, d.cached_input_tokens, d.output_tokens
+           FROM usage_daily d
+           LEFT JOIN providers p ON p.id = d.provider_id
+           LEFT JOIN zones z ON z.id = d.zone_id
+          WHERE d.day >= ?1
+          ORDER BY d.day, d.provider_id, d.zone_id, d.model",
+    )
+    .bind(local_day(from))
+    .fetch_all(db)
+    .await?;
+    let first_day: Option<String> = sqlx::query_scalar("SELECT MIN(day) FROM usage_daily").fetch_one(db).await?;
+    let first_sample: Option<i64> = sqlx::query_scalar("SELECT MIN(seen_at) FROM plan_usage_samples").fetch_one(db).await?;
+    let since = [first_day, first_sample.map(local_day)].into_iter().flatten().min();
+    Ok(json!({"since": since, "plans": plans, "daily": daily}))
+}
+
+#[tauri::command]
+pub async fn usage_history(state: State<'_, AppState>, days: Option<i64>) -> AppResult<Value> {
+    history(&state.db, days.unwrap_or(30)).await
+}
+
+#[tauri::command]
+pub async fn usage_trends(state: State<'_, AppState>) -> AppResult<Value> {
+    trends(&state.db).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_796_180_000_000;
+
+    async fn db() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        db
+    }
+
+    fn report(five: f64, week: f64, status: &str, seen: i64) -> Value {
+        json!({"claude": {"status": status, "seenAt": seen, "unifiedWindows": {
+            "five_hour": {"utilization": five, "resetsAt": 1_796_183_400, "status": status},
+            "seven_day": {"utilization": week, "resetsAt": 1_796_324_400, "status": "allowed"}}}})
+    }
+
+    async fn count(db: &SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM plan_usage_samples").fetch_one(db).await.unwrap()
+    }
+
+    fn s(window: &str, u: f64, resets: i64, status: &str, seen: i64) -> Sample {
+        Sample { cli: "claude".into(), window: window.into(), utilization: u, resets_at: resets, status: status.into(), seen_at: seen }
+    }
+
+    #[tokio::test]
+    async fn the_sampler_skips_an_unchanged_reading_and_writes_a_changed_one() {
+        let db = db().await;
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 2);
+        // Same reading, seen again later: nothing new.
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW + 1000), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 2);
+        // The 5-hour use moved, the weekly didn't: one row.
+        sample_from(&db, &report(0.3, 0.4, "allowed", NOW + 2000), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 3);
+        // A status change alone is a row (a limit hit).
+        sample_from(&db, &report(0.3, 0.4, "rejected", NOW + 3000), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 4);
+    }
+
+    #[tokio::test]
+    async fn history_off_writes_nothing() {
+        let db = db().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"usageHistory\":false}')")
+            .execute(&db)
+            .await
+            .unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        record_daily(&db, "c1", "p1", "m", 100, 10, 5).await;
+        assert_eq!(count(&db).await, 0);
+        let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
+        assert_eq!(daily, 0);
+    }
+
+    #[tokio::test]
+    async fn prune_keeps_the_retention_window() {
+        let db = db().await;
+        let day = 24 * HOUR_MS;
+        sample_from(&db, &report(0.1, 0.1, "allowed", NOW - 91 * day), NOW - 91 * day).await.unwrap();
+        sample_from(&db, &report(0.2, 0.2, "allowed", NOW - 89 * day), NOW - 89 * day).await.unwrap();
+        for d in [local_day(NOW - 91 * day), local_day(NOW - 89 * day)] {
+            sqlx::query("INSERT INTO usage_daily (day, provider_id, model) VALUES (?1, 'p', 'm')").bind(d).execute(&db).await.unwrap();
+        }
+        sample_from(&db, &json!({}), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 2);
+        let days: Vec<String> = sqlx::query_scalar("SELECT day FROM usage_daily").fetch_all(&db).await.unwrap();
+        assert_eq!(days, vec![local_day(NOW - 89 * day)]);
+    }
+
+    #[tokio::test]
+    async fn daily_rows_add_up_per_day_zone_and_model() {
+        let db = db().await;
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'Mock', 'http://x', 0)").execute(&db).await.unwrap();
+        record_daily(&db, "c1", "p1", "m", 100, 10, 5).await;
+        record_daily(&db, "c1", "p1", "m", 50, 0, 5).await;
+        record_daily(&db, "c1", "p1", "other", 1, 0, 1).await;
+        let h = history(&db, 30).await.unwrap();
+        let daily = h["daily"].as_array().unwrap();
+        assert_eq!(daily.len(), 2);
+        assert_eq!(daily[0]["model"], "m");
+        assert_eq!(daily[0]["requests"], 2);
+        assert_eq!(daily[0]["inputTokens"], 150);
+        assert_eq!(daily[0]["cachedInputTokens"], 10);
+        assert_eq!(daily[0]["outputTokens"], 10);
+        assert_eq!(daily[0]["providerName"], "Mock");
+        assert_eq!(daily[0]["zoneId"], "");
+        assert_eq!(h["since"], local_day(now_ts()));
+    }
+
+    #[tokio::test]
+    async fn restore_rebuilds_the_report_from_the_latest_samples() {
+        let db = db().await;
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(1.0, 0.5, "rejected", NOW + 1000), NOW).await.unwrap();
+        let rows: Vec<Sample> = sqlx::query_as(&format!(
+            "SELECT {SAMPLE_COLS} FROM plan_usage_samples s
+              WHERE seen_at = (SELECT MAX(seen_at) FROM plan_usage_samples t WHERE t.cli = s.cli AND t.window = s.window)"
+        ))
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let info = &restored(&rows)["claude"];
+        assert_eq!(info["status"], "rejected");
+        assert_eq!(info["seenAt"], NOW + 1000);
+        assert_eq!(info["unifiedWindows"]["five_hour"]["utilization"], 1.0);
+        assert_eq!(info["unifiedWindows"]["seven_day"]["utilization"], 0.5);
+        // The limit logic reads it as it would the live report.
+        assert_eq!(crate::limit_resume::limited_until(Some(info), NOW), Some(1_796_183_400_000));
+    }
+
+    #[test]
+    fn window_peaks_and_limit_hits() {
+        let samples = [
+            s("five_hour", 0.2, 100, "allowed", 1),
+            s("five_hour", 0.6, 100, "allowed", 2),
+            s("five_hour", 1.0, 100, "rejected", 3),
+            s("five_hour", 0.3, 200, "allowed", 4),
+            s("seven_day", 0.4, 900, "allowed", 4),
+        ];
+        let w = windows_of(&samples);
+        assert_eq!(w.len(), 3);
+        assert_eq!((w[0].resets_at, w[0].peak, w[0].hit_limit), (100, 1.0, true));
+        assert_eq!((w[1].resets_at, w[1].peak, w[1].hit_limit), (200, 0.3, false));
+        assert_eq!(w[2].window, "seven_day");
+    }
+
+    #[test]
+    fn weekly_projection_at_zero_mid_week_and_at_reset() {
+        let reset_s = (NOW + WEEK_MS / 2) / 1000; // half the week gone
+        let mid = s("seven_day", 0.25, reset_s, "allowed", NOW);
+        let w = weekly(&[&mid], NOW);
+        assert!((w["projected"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+        assert!((w["unused"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+        let zero = s("seven_day", 0.0, reset_s, "allowed", NOW);
+        assert_eq!(weekly(&[&zero], NOW)["unused"], 1.0);
+        // Over pace: nothing unused, never below 0.
+        let hot = s("seven_day", 0.8, reset_s, "allowed", NOW);
+        assert_eq!(weekly(&[&hot], NOW)["unused"], 0.0);
+        // At the reset the week is over: the report no longer counts.
+        let done = s("seven_day", 0.3, NOW / 1000, "allowed", NOW - 1000);
+        assert_eq!(weekly(&[&done], NOW), Value::Null);
+    }
+
+    #[test]
+    fn the_profile_ignores_falls_and_rises_after_a_gap() {
+        let slot = |ms: i64| (((ms / HOUR_MS) / 24 % 7) as usize, (ms / HOUR_MS % 24) as usize);
+        let t = 30 * 24 * HOUR_MS; // a Monday-aligned origin for `slot`: day 2
+        let samples = [
+            s("seven_day", 0.10, 900, "allowed", t),
+            s("seven_day", 0.15, 900, "allowed", t + HOUR_MS / 2), // +5% at hour 0
+            s("seven_day", 0.30, 900, "allowed", t + 5 * HOUR_MS), // +15% after a gap: elsewhere
+            s("seven_day", 0.02, 1500, "allowed", t + 5 * HOUR_MS + 60_000), // new week, from 0: +2% at hour 5
+            s("seven_day", 0.01, 1500, "allowed", t + 6 * HOUR_MS), // fall: ignored
+        ];
+        let refs: Vec<&Sample> = samples.iter().collect();
+        let (days, hours, elsewhere) = profile(&refs, &slot);
+        assert!((hours[0] - 0.05).abs() < 1e-9);
+        assert!((hours[5] - 0.02).abs() < 1e-9);
+        assert!((elsewhere - 0.15).abs() < 1e-9);
+        assert!((days.iter().sum::<f64>() - 0.07).abs() < 1e-9);
+    }
+
+    #[test]
+    fn trends_say_it_in_words() {
+        let reset_s = (NOW + 3 * 24 * HOUR_MS) / 1000;
+        let samples = [
+            s("five_hour", 0.3, (NOW - 30 * HOUR_MS) / 1000, "allowed", NOW - 32 * HOUR_MS),
+            s("seven_day", 0.30, reset_s, "allowed", NOW - 32 * HOUR_MS),
+            s("five_hour", 1.0, (NOW - 2 * HOUR_MS) / 1000, "rejected", NOW - 3 * HOUR_MS),
+            s("seven_day", 0.40, reset_s, "allowed", NOW - 3 * HOUR_MS + 60_000),
+        ];
+        let t = trends_of(&samples, NOW, &|_| (1, 10));
+        assert_eq!(t["fiveHour"]["opened"], 2);
+        assert_eq!(t["fiveHour"]["hitLimit"], 1);
+        let lines: Vec<&str> = t["sentences"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+        assert_eq!(lines[0], "You opened 2 five-hour windows this week and used 65% of each on average. 1 hit the limit.");
+        assert_eq!(lines[1], "40% of the weekly plan used, 3 days left. At this pace about 30% goes unused.");
+        // The rise after a 29 h gap is elsewhere, so no busiest-day line yet.
+        assert_eq!(lines.len(), 3);
+        assert!(lines[2].starts_with("Most of the weekly use rose between"));
+    }
+}
