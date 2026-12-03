@@ -34,19 +34,31 @@ fn local_day(ms: i64) -> String {
 
 /// Add one request to today's row for its provider, the chat's zone and the
 /// model. Best-effort, like the `chat_usage` write beside it.
-pub async fn record_daily(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str, input: i64, cached: i64, output: i64) {
+#[allow(clippy::too_many_arguments)]
+pub async fn record_daily(
+    db: &SqlitePool,
+    chat_id: &str,
+    provider_id: &str,
+    model: &str,
+    input: i64,
+    cached: i64,
+    output: i64,
+    cost: Option<f64>,
+) {
     if !enabled(db).await {
         return;
     }
     // `WHERE true`: SQLite needs it to read ON CONFLICT after INSERT … SELECT.
     let res = sqlx::query(
-        "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens)
-         SELECT ?1, ?2, COALESCE((SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7 WHERE true
+        "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros)
+         SELECT ?1, ?2, COALESCE((SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8 WHERE true
          ON CONFLICT(day, provider_id, zone_id, model) DO UPDATE SET
            requests = requests + 1,
            input_tokens = input_tokens + excluded.input_tokens,
            cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
-           output_tokens = output_tokens + excluded.output_tokens",
+           output_tokens = output_tokens + excluded.output_tokens,
+           reported_cost_micros = CASE WHEN excluded.reported_cost_micros IS NULL THEN reported_cost_micros
+                                       ELSE COALESCE(reported_cost_micros, 0) + excluded.reported_cost_micros END",
     )
     .bind(local_day(now_ts()))
     .bind(provider_id)
@@ -55,6 +67,7 @@ pub async fn record_daily(db: &SqlitePool, chat_id: &str, provider_id: &str, mod
     .bind(input)
     .bind(cached)
     .bind(output)
+    .bind(cost.map(|c| (c * 1e6).round() as i64))
     .execute(db)
     .await;
     if let Err(e) = res {
@@ -352,7 +365,7 @@ pub async fn trends(db: &SqlitePool) -> AppResult<Value> {
     let mut out = Map::new();
     for (cli, samples) in by_cli(samples_since(db, 0).await?) {
         let mut t = trends_of(&samples, now, &local_slot);
-        t["nudge"] = nudge(db, &cli, &t, now).await?;
+        t["nudge"] = nudge(db, &cli, &t).await?;
         out.insert(cli, t);
     }
     Ok(Value::Object(out))
@@ -421,7 +434,7 @@ pub async fn dismiss(db: &SqlitePool, cli: &str) -> AppResult<Value> {
 /// the weekly plan is projected unused with 12 h or more to the reset, no
 /// enabled run on a zone of this CLI fires before it, and it wasn't dismissed
 /// this week. Carries a ready `suggestedRun` for `POST /api/schedules`.
-async fn nudge(db: &SqlitePool, cli: &str, t: &Value, now: i64) -> AppResult<Value> {
+async fn nudge(db: &SqlitePool, cli: &str, t: &Value) -> AppResult<Value> {
     let setting = |k| crate::limit_resume::app_setting(db, k);
     if setting("usageNudge").await.as_bool() == Some(false) {
         return Ok(Value::Null);
@@ -507,6 +520,29 @@ pub struct DailyRow {
     pub input_tokens: i64,
     pub cached_input_tokens: i64,
     pub output_tokens: i64,
+    #[serde(skip)]
+    pub reported_cost_micros: Option<i64>,
+    /// Dollars: what the provider reported, else priced from `modelPrices`.
+    #[sqlx(default)]
+    pub cost: Option<f64>,
+    /// `reported`, `price`, or null when neither is known.
+    #[sqlx(default)]
+    pub cost_source: Option<String>,
+}
+
+/// A row's cost: the provider's own figure wins; else `modelPrices[model]`
+/// (dollars per million tokens: input, cachedInput, output) prices the tokens,
+/// so fixing a price re-prices history. Cached tokens are part of the input.
+fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>) {
+    if let Some(m) = row.reported_cost_micros {
+        return (Some(m as f64 / 1e6), Some("reported"));
+    }
+    let p = &prices[&row.model];
+    let (Some(input), Some(output)) = (p["input"].as_f64(), p["output"].as_f64()) else { return (None, None) };
+    let cached_price = p["cachedInput"].as_f64().unwrap_or(input);
+    let uncached = (row.input_tokens - row.cached_input_tokens).max(0) as f64;
+    let cost = (uncached * input + row.cached_input_tokens as f64 * cached_price + row.output_tokens as f64 * output) / 1e6;
+    (Some(cost), Some("price"))
 }
 
 /// The last `days` days: `{since, plans: {claude: {samples, windows}}, daily}`.
@@ -518,9 +554,9 @@ pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
         let windows = windows_of(&samples);
         plans.insert(cli, json!({"samples": samples, "windows": windows}));
     }
-    let daily: Vec<DailyRow> = sqlx::query_as(
+    let mut daily: Vec<DailyRow> = sqlx::query_as(
         "SELECT d.day, d.provider_id, p.name AS provider_name, d.zone_id, z.name AS zone_name, d.model,
-                d.requests, d.input_tokens, d.cached_input_tokens, d.output_tokens
+                d.requests, d.input_tokens, d.cached_input_tokens, d.output_tokens, d.reported_cost_micros
            FROM usage_daily d
            LEFT JOIN providers p ON p.id = d.provider_id
            LEFT JOIN zones z ON z.id = d.zone_id
@@ -530,6 +566,11 @@ pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
     .bind(local_day(from))
     .fetch_all(db)
     .await?;
+    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
+    for row in &mut daily {
+        let (cost, source) = priced(row, &prices);
+        (row.cost, row.cost_source) = (cost, source.map(str::to_string));
+    }
     let first_day: Option<String> = sqlx::query_scalar("SELECT MIN(day) FROM usage_daily").fetch_one(db).await?;
     let first_sample: Option<i64> = sqlx::query_scalar("SELECT MIN(seen_at) FROM plan_usage_samples").fetch_one(db).await?;
     let since = [first_day, first_sample.map(local_day)].into_iter().flatten().min();
@@ -601,7 +642,7 @@ mod tests {
             .await
             .unwrap();
         sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
-        record_daily(&db, "c1", "p1", "m", 100, 10, 5).await;
+        record_daily(&db, "c1", "p1", "m", 100, 10, 5, None).await;
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(daily, 0);
@@ -626,9 +667,9 @@ mod tests {
     async fn daily_rows_add_up_per_day_zone_and_model() {
         let db = db().await;
         sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'Mock', 'http://x', 0)").execute(&db).await.unwrap();
-        record_daily(&db, "c1", "p1", "m", 100, 10, 5).await;
-        record_daily(&db, "c1", "p1", "m", 50, 0, 5).await;
-        record_daily(&db, "c1", "p1", "other", 1, 0, 1).await;
+        record_daily(&db, "c1", "p1", "m", 100, 10, 5, None).await;
+        record_daily(&db, "c1", "p1", "m", 50, 0, 5, None).await;
+        record_daily(&db, "c1", "p1", "other", 1, 0, 1, None).await;
         let h = history(&db, 30).await.unwrap();
         let daily = h["daily"].as_array().unwrap();
         assert_eq!(daily.len(), 2);
@@ -764,7 +805,7 @@ mod tests {
     #[tokio::test]
     async fn the_nudge_fires_with_a_run_ready_to_post() {
         let db = nudge_db().await;
-        let n = nudge(&db, "claude", &week(0.35, 3 * 24 * HOUR_MS), NOW).await.unwrap();
+        let n = nudge(&db, "claude", &week(0.35, 3 * 24 * HOUR_MS)).await.unwrap();
         assert_eq!(n["unusedPct"], 35);
         assert_eq!(n["sentence"], "About 35% of this week's Claude Code plan will go unused. Set up a run for 2am?");
         let run: crate::schedule::ScheduleInput = serde_json::from_value(n["suggestedRun"].clone()).unwrap();
@@ -775,16 +816,16 @@ mod tests {
         let mut t = week(0.35, 3 * 24 * HOUR_MS);
         t["byHour"][2] = json!(0.1);
         sqlx::query("DELETE FROM scheduled_runs").execute(&db).await.unwrap();
-        assert_eq!(nudge(&db, "claude", &t, NOW).await.unwrap()["timeOfDay"], "03:00");
+        assert_eq!(nudge(&db, "claude", &t).await.unwrap()["timeOfDay"], "03:00");
     }
 
     #[tokio::test]
     async fn the_nudge_stays_away_when_used_planned_late_or_dismissed() {
         let db = nudge_db().await;
         let quiet = |n: Value| assert_eq!(n, Value::Null);
-        quiet(nudge(&db, "claude", &week(0.25, 3 * 24 * HOUR_MS), NOW).await.unwrap()); // under 30%
-        quiet(nudge(&db, "claude", &week(0.5, 11 * HOUR_MS), NOW).await.unwrap()); // under 12 h left
-        quiet(nudge(&db, "codex", &week(0.5, 3 * 24 * HOUR_MS), NOW).await.unwrap()); // no zone runs on it
+        quiet(nudge(&db, "claude", &week(0.25, 3 * 24 * HOUR_MS)).await.unwrap()); // under 30%
+        quiet(nudge(&db, "claude", &week(0.5, 11 * HOUR_MS)).await.unwrap()); // under 12 h left
+        quiet(nudge(&db, "codex", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap()); // no zone runs on it
 
         // An enabled run on a Claude Code zone before the reset.
         let run = |zone: &str| crate::schedule::ScheduleInput {
@@ -798,17 +839,50 @@ mod tests {
         let other = crate::schedule::upsert(&db, run("z2")).await.unwrap();
         let mine = crate::schedule::upsert(&db, run("z1")).await.unwrap();
         sqlx::query("UPDATE scheduled_runs SET next_run_at = ?1").bind(NOW + HOUR_MS).execute(&db).await.unwrap();
-        quiet(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS), NOW).await.unwrap());
+        quiet(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap());
         crate::schedule::delete(&db, &mine.id).await.unwrap();
-        assert!(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS), NOW).await.unwrap().is_object(), "a run on another provider doesn't count: {}", other.id);
+        assert!(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap().is_object(), "a run on another provider doesn't count: {}", other.id);
 
         // Dismissed: snoozed until this week's reset, back the week after.
         sample_from(&db, &report(0.2, 0.5, "allowed", NOW), NOW).await.unwrap();
         let until = dismiss(&db, "claude").await.unwrap()["snoozedUntil"].as_i64().unwrap();
         let this_week = json!({"weekly": {"unused": 0.5, "resetsAt": until, "msLeft": 3 * 24 * HOUR_MS}, "byHour": []});
-        quiet(nudge(&db, "claude", &this_week, NOW).await.unwrap());
+        quiet(nudge(&db, "claude", &this_week).await.unwrap());
         let mut next_week = this_week.clone();
         next_week["weekly"]["resetsAt"] = json!(until + 7 * 24 * 3600);
-        assert!(nudge(&db, "claude", &next_week, NOW).await.unwrap().is_object());
+        assert!(nudge(&db, "claude", &next_week).await.unwrap().is_object());
+    }
+
+    #[tokio::test]
+    async fn cost_is_reported_else_priced_else_unknown() {
+        let db = db().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)")
+            .bind(json!({"modelPrices": {"deepseek-chat": {"input": 0.27, "cachedInput": 0.07, "output": 1.10}}}).to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        // Two reported costs add up; a request that reports none leaves the sum alone.
+        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0012)).await;
+        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0003)).await;
+        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, None).await;
+        record_daily(&db, "c", "ds", "deepseek-chat", 2_000_000, 1_000_000, 1_000_000, None).await;
+        record_daily(&db, "c", "ds", "unknown-model", 10, 0, 10, None).await;
+        let h = history(&db, 30).await.unwrap();
+        let row = |m: &str| h["daily"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap().clone();
+        assert_eq!(row("deepseek/deepseek-chat")["costSource"], "reported");
+        assert!((row("deepseek/deepseek-chat")["cost"].as_f64().unwrap() - 0.0015).abs() < 1e-9);
+        // 1M uncached × 0.27 + 1M cached × 0.07 + 1M out × 1.10
+        assert_eq!(row("deepseek-chat")["costSource"], "price");
+        assert!((row("deepseek-chat")["cost"].as_f64().unwrap() - 1.44).abs() < 1e-9);
+        assert_eq!(row("unknown-model")["cost"], Value::Null);
+        assert_eq!(row("unknown-model")["costSource"], Value::Null);
+        assert!(row("deepseek-chat").get("reportedCostMicros").is_none());
+    }
+
+    #[test]
+    fn openrouter_usage_carries_its_cost() {
+        let u: crate::llm::types::Usage =
+            serde_json::from_value(json!({"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.00042})).unwrap();
+        assert_eq!(u.cost, Some(0.00042));
     }
 }

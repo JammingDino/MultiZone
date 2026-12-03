@@ -1144,17 +1144,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "usage",
     "tabLabel": "Usage",
     "heading": "Tokens by day",
-    "description": "The last 30 days, per provider, zone and model.",
+    "description": "The last 30 days, per provider, zone and model. Cost is what the provider reported (OpenRouter), else your price for the model; no price list ships with the app.",
     "keywords": [
       "Nothing recorded yet.",
-      "Day",
-      "Provider",
-      "Zone",
-      "Model",
-      "Requests",
-      "Input",
-      "Cached",
-      "Output"
+      "By zone",
+      "By model"
     ]
   },
   {

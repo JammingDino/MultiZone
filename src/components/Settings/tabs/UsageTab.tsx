@@ -6,7 +6,7 @@ import { NumberField } from "../controls";
 import { formatTokens } from "@/lib/format";
 import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import type { ChartData } from "@/lib/chart";
-import type { UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
+import type { ModelPrice, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
 import { UsageNudgeCard } from "../UsageNudge";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
@@ -75,6 +75,104 @@ function tokensChart(daily: UsageDay[]): ChartData {
   };
 }
 
+const money = (n: number) => (n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+
+/** Tokens and cost over the 30 days, one row per zone or model, busiest first. */
+function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
+  title: string;
+  rows: UsageDay[];
+  keyOf: (d: UsageDay) => string;
+  priced?: boolean;
+  onPriced?: () => void;
+}) {
+  const groups = new Map<string, { requests: number; input: number; cached: number; output: number; cost: number; unpriced: number }>();
+  for (const d of rows) {
+    const g = groups.get(keyOf(d)) ?? { requests: 0, input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 };
+    g.requests += d.requests;
+    g.input += d.inputTokens;
+    g.cached += d.cachedInputTokens;
+    g.output += d.outputTokens;
+    if (d.cost === null) g.unpriced++;
+    else g.cost += d.cost;
+    groups.set(keyOf(d), g);
+  }
+  const sorted = [...groups].sort((a, b) => b[1].input + b[1].output - (a[1].input + a[1].output));
+  const heads = [title.replace("By ", "").replace(/^./, (c) => c.toUpperCase()), "Requests", "Input", "Cached", "Output", "Cost", ...(priced ? ["Price, $ per 1M tokens"] : [])];
+  return (
+    <div className="mt-4 overflow-x-auto">
+      <div className="mb-1 text-xs font-medium">{title}</div>
+      <table className="w-full text-xs tabular-nums">
+        <thead className="text-left text-[var(--color-text-muted)]">
+          <tr>{heads.map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 1 && i <= 5 ? "text-right" : ""}`}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {sorted.map(([key, g]) => (
+            <tr key={key} className="border-b border-[var(--color-border)]/50">
+              <td className="px-2 py-1">{key}</td>
+              <td className="px-2 py-1 text-right">{g.requests}</td>
+              <td className="px-2 py-1 text-right">{formatTokens(g.input)}</td>
+              <td className="px-2 py-1 text-right">{formatTokens(g.cached)}</td>
+              <td className="px-2 py-1 text-right">{formatTokens(g.output)}</td>
+              <td className="px-2 py-1 text-right" title={g.unpriced && g.cost ? "Some days have no price or reported cost" : undefined}>
+                {g.unpriced && !g.cost ? "—" : `${money(g.cost)}${g.unpriced ? "+" : ""}`}
+              </td>
+              {priced && <td className="px-2 py-1"><PriceCell model={key} onSaved={onPriced} /></td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A model's price, edited in place: input, cached input and output, dollars per million tokens. Clearing it removes it. */
+function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) {
+  const prices = useApp((s) => s.appSettings.modelPrices) ?? {};
+  const setAppSettings = useApp((s) => s.setAppSettings);
+  const price = prices[model];
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const field = "w-16 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-right outline-none focus:border-[var(--color-accent)]";
+  if (!draft) {
+    return (
+      <button
+        onClick={() => setDraft([price?.input, price?.cachedInput, price?.output].map((n) => (n === undefined ? "" : String(n))))}
+        className="text-[var(--color-accent)] hover:underline"
+      >
+        {price ? `${price.input} · ${price.cachedInput ?? price.input} · ${price.output}` : "Add price"}
+      </button>
+    );
+  }
+  async function save() {
+    const [input, cachedInput, output] = draft!.map((v) => (v.trim() === "" ? undefined : Number(v)));
+    const valid = input !== undefined && output !== undefined && [input, output, cachedInput ?? 0].every((n) => Number.isFinite(n) && n >= 0);
+    const { [model]: _old, ...others } = prices;
+    const next: Record<string, ModelPrice> = valid
+      ? { ...others, [model]: { input: input!, output: output!, ...(cachedInput === undefined ? {} : { cachedInput }) } }
+      : others;
+    await setAppSettings({ modelPrices: next });
+    setDraft(null);
+    onSaved?.();
+  }
+  return (
+    <span className="flex items-center gap-1">
+      {["input", "cached", "output"].map((label, i) => (
+        <input
+          key={label}
+          aria-label={`${label} price`}
+          placeholder={label}
+          inputMode="decimal"
+          className={field}
+          value={draft[i]}
+          onChange={(e) => setDraft(draft.map((v, j) => (j === i ? e.target.value : v)))}
+          onKeyDown={(e) => e.key === "Enter" && save()}
+        />
+      ))}
+      <button onClick={save} className="rounded px-1.5 py-0.5 text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]">Save</button>
+      <button onClick={() => setDraft(null)} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+    </span>
+  );
+}
+
 /**
  * Settings → Usage (0.23.3, BL3): the plan trends in words and charts, the
  * unused-plan nudge, and tokens per day. Also a main-column tab
@@ -126,36 +224,18 @@ export function UsageTab() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Tokens by day</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">The last 30 days, per provider, zone and model.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          The last 30 days, per provider, zone and model. Cost is what the provider reported (OpenRouter), else your price for
+          the model; no price list ships with the app.
+        </p>
         {spend && <ChartBlock data={spend} />}
         {!history ? null : days.length === 0 ? (
           <p className="text-xs text-[var(--color-text-muted)]">Nothing recorded yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs tabular-nums">
-              <thead className="text-left text-[var(--color-text-muted)]">
-                <tr>
-                  {["Day", "Provider", "Zone", "Model", "Requests", "Input", "Cached", "Output"].map((h, i) => (
-                    <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 4 ? "text-right" : ""}`}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {days.map((d) => (
-                  <tr key={`${d.day}|${d.providerId}|${d.zoneId}|${d.model}`} className="border-b border-[var(--color-border)]/50">
-                    <td className="px-2 py-1">{d.day}</td>
-                    <td className="px-2 py-1">{d.providerName ?? d.providerId}</td>
-                    <td className="px-2 py-1">{d.zoneName ?? (d.zoneId ? d.zoneId : "None")}</td>
-                    <td className="px-2 py-1">{d.model}</td>
-                    <td className="px-2 py-1 text-right">{d.requests}</td>
-                    <td className="px-2 py-1 text-right">{formatTokens(d.inputTokens)}</td>
-                    <td className="px-2 py-1 text-right">{formatTokens(d.cachedInputTokens)}</td>
-                    <td className="px-2 py-1 text-right">{formatTokens(d.outputTokens)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <TotalsTable title="By zone" rows={days} keyOf={(d) => d.zoneName ?? (d.zoneId || "None")} />
+            <TotalsTable title="By model" rows={days} keyOf={(d) => d.model} priced onPriced={() => setNonce((n) => n + 1)} />
+          </>
         )}
       </section>
 

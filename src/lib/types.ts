@@ -1353,6 +1353,11 @@ export interface AppSettings {
   /** The share of the weekly plan, in percent, projected unused before the nudge shows (0.23.3). */
   usageNudgeUnusedPct: number;
   /**
+   * Prices per model in dollars per million tokens (0.23.3), entered on
+   * Settings → Usage. A cost the provider reports (OpenRouter) wins.
+   */
+  modelPrices: Record<string, ModelPrice>;
+  /**
    * "keep": each chat keeps its zone's role (prompt, tools, approvals,
    * sampling, thinking) as at its first turn there; "live": edits reach old
    * chats (0.23.3).
@@ -1820,6 +1825,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   usageRetentionDays: 90,
   usageNudge: true,
   usageNudgeUnusedPct: 30,
+  modelPrices: {},
   zoneSnapshots: "live",
   correctiveNudge: true,
   maxSessionTokens: 0,
@@ -2665,6 +2671,16 @@ export interface UsageDay {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  /** Dollars: what the provider reported, else priced from `modelPrices`; null when neither. */
+  cost: number | null;
+  costSource: "reported" | "price" | null;
+}
+
+/** Dollars per million tokens; cached input falls back to the input price. */
+export interface ModelPrice {
+  input: number;
+  cachedInput?: number;
+  output: number;
 }
 
 export interface PlanSample {

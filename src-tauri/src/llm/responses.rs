@@ -237,6 +237,7 @@ fn usage_of(v: &Value) -> Option<Usage> {
         prompt_tokens_details: cached.map(|c| PromptTokensDetails {
             cached_tokens: Some(c),
         }),
+        cost: None,
     })
 }
 
