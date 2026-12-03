@@ -441,16 +441,20 @@ mod tests {
         let up = |tag: &str| std::process::Command::new("pgrep").args(["-f", tag]).output().unwrap().status.success();
         // A killed process can take a moment to leave the table.
         let alive = |tag: &str| (0..20).all(|_| up(tag) && { std::thread::sleep(Duration::from_millis(50)); true });
-        let args = json!({ "command": "sleep 41.5 & sleep 41.5", "timeout": 1 });
+        // Tags carry this process's id: another checkout running this test at
+        // once would otherwise see, and pkill, the same `sleep`s.
+        let tag = |n: u32| format!("sleep {n}.{}", std::process::id());
+        let (t1, t2, t3) = (tag(41), tag(42), tag(43));
+        let args = json!({ "command": format!("{t1} & {t1}"), "timeout": 1 });
         run(&args, &Value::Null, None, None).await.unwrap();
-        assert!(!alive("sleep 41.5"), "timed out");
-        let args = json!({ "command": "sleep 42.5 & sleep 42.5" });
+        assert!(!alive(&t1), "timed out");
+        let args = json!({ "command": format!("{t2} & {t2}") });
         let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None, None)).await;
-        assert!(!alive("sleep 42.5"), "dropped, as Stop does");
-        let args = json!({ "command": "nohup sleep 43.5 >/dev/null 2>&1 &" });
+        assert!(!alive(&t2), "dropped, as Stop does");
+        let args = json!({ "command": format!("nohup {t3} >/dev/null 2>&1 &") });
         run(&args, &Value::Null, None, None).await.unwrap();
-        assert!(alive("sleep 43.5"), "finished: its job keeps running");
-        let _ = std::process::Command::new("pkill").args(["-f", "sleep 43.5"]).status();
+        assert!(alive(&t3), "finished: its job keeps running");
+        let _ = std::process::Command::new("pkill").args(["-f", &t3]).status();
     }
 
     /// Stop drops the call; what it printed is kept for its result (0.23.3),
