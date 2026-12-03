@@ -438,19 +438,26 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn an_ended_call_takes_what_it_started_with_it() {
-        let up = |tag: &str| std::process::Command::new("pgrep").args(["-f", tag]).output().unwrap().status.success();
+        // Each sleep's duration carries this process's pid, and the pattern ends
+        // there, so pgrep/pkill see only this run's sleeps: another checkout
+        // running the same test at once (parallel workers) used to kill or hold
+        // the shared "sleep 43.5" and fail this one.
+        let pid = std::process::id();
+        let sleep = |secs: u32| format!("sleep {secs}.{pid}");
+        let pattern = |secs: u32| format!("sleep {secs}\\.{pid}( |$)");
+        let up = |secs: u32| std::process::Command::new("pgrep").args(["-f", &pattern(secs)]).output().unwrap().status.success();
         // A killed process can take a moment to leave the table.
-        let alive = |tag: &str| (0..20).all(|_| up(tag) && { std::thread::sleep(Duration::from_millis(50)); true });
-        let args = json!({ "command": "sleep 41.5 & sleep 41.5", "timeout": 1 });
+        let alive = |secs: u32| (0..20).all(|_| up(secs) && { std::thread::sleep(Duration::from_millis(50)); true });
+        let args = json!({ "command": format!("{} & {}", sleep(41), sleep(41)), "timeout": 1 });
         run(&args, &Value::Null, None, None).await.unwrap();
-        assert!(!alive("sleep 41.5"), "timed out");
-        let args = json!({ "command": "sleep 42.5 & sleep 42.5" });
+        assert!(!alive(41), "timed out");
+        let args = json!({ "command": format!("{} & {}", sleep(42), sleep(42)) });
         let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None, None)).await;
-        assert!(!alive("sleep 42.5"), "dropped, as Stop does");
-        let args = json!({ "command": "nohup sleep 43.5 >/dev/null 2>&1 &" });
+        assert!(!alive(42), "dropped, as Stop does");
+        let args = json!({ "command": format!("nohup {} >/dev/null 2>&1 &", sleep(43)) });
         run(&args, &Value::Null, None, None).await.unwrap();
-        assert!(alive("sleep 43.5"), "finished: its job keeps running");
-        let _ = std::process::Command::new("pkill").args(["-f", "sleep 43.5"]).status();
+        assert!(alive(43), "finished: its job keeps running");
+        let _ = std::process::Command::new("pkill").args(["-f", &pattern(43)]).status();
     }
 
     /// Stop drops the call; what it printed is kept for its result (0.23.3),

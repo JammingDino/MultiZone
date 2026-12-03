@@ -3,7 +3,7 @@ import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "l
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
-import { MediaInputToggle } from "@/components/common/VisionOverrideSelect";
+import { MediaInputs } from "@/components/common/VisionOverrideSelect";
 import { IconPicker } from "@/components/common/IconPicker";
 import { ColorPicker } from "@/components/common/ColorPicker";
 import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage, Zone, ThinkingEffort, ThinkingProfile } from "@/lib/types";
@@ -716,7 +716,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
   return (
     <>
-      <div data-zone-form-scroll="" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+      <div data-zone-form-scroll="" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         {/* Identity: the icon tile (icon and colour in one popover) and the name as the title. */}
         <div className="mb-7 flex items-center gap-4">
           <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} label="Icon" tile>
@@ -749,7 +749,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             {/* Only what this model supports, read from the provider where it says (0.24); none, no picker. */}
             {reasoningOptions && (
               <label
-                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-[13px] focus-within:border-[var(--color-accent)] sm:w-56"
+                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[13px] focus-within:border-[var(--color-accent)] sm:w-56"
                 title={thinkingProfile ? `${thinkingProfile.family}: ${thinkingProfile.note}` : undefined}
               >
                 <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Reasoning</span>
@@ -761,7 +761,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     setThinkingEnabled(next.enabled);
                     setThinkingEffort(next.effort);
                   }}
-                  className="min-w-0 flex-1 bg-transparent outline-none"
+                  // The padding is the select's, so a touchscreen's min-height on selects doesn't stack on the wrapper's.
+                  className="min-w-0 flex-1 bg-transparent py-2 outline-none"
                 >
                   {reasoningOptions.map((o) => (
                     <option key={o} value={o}>{LEVEL_LABELS[o] ?? o}</option>
@@ -860,7 +861,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
         <Group label="Tools">
           {/* A preset replaces the built-in tools; anything else reads as Custom (or None). */}
-          <div role="radiogroup" aria-label="Tool preset" className="flex overflow-hidden rounded border border-[var(--color-border)]">
+          {/* On a phone the labels don't fit five across: three columns, the last segment taking two.
+              shortcut: assumes four presets (five segments); revisit the narrow grid if that changes. */}
+          <div role="radiogroup" aria-label="Tool preset" className="grid grid-cols-3 gap-px overflow-hidden rounded border border-[var(--color-border)] bg-[var(--color-border)] sm:flex sm:gap-0">
             {[...presets.map((p) => ({ id: p.id, label: p.label, title: p.description, pick: () => applyPreset(p) })),
               { id: "", label: tools.length ? "Custom" : "None", title: "Pick the tools one by one", pick: () => setToolsOpen(true) },
             ].map((o) => {
@@ -873,9 +876,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   aria-checked={on}
                   onClick={o.pick}
                   title={o.title}
-                  className={`min-w-0 flex-1 truncate border-r border-[var(--color-border)] px-2 py-2 text-xs transition last:border-r-0 ${
+                  className={`min-w-0 flex-1 truncate bg-[var(--color-panel)] px-2 py-2 text-xs transition last:col-span-2 sm:border-r sm:border-[var(--color-border)] sm:last:border-r-0 ${
                     on
-                      ? "bg-[var(--color-accent)]/15 font-medium text-[var(--color-accent)]"
+                      ? "!bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-panel))] font-medium text-[var(--color-accent)]"
                       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                   }`}
                 >
@@ -1236,16 +1239,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               </div>
 
               {/* Per-model settings (`visionOverrides` / `audioOverrides` / `videoOverrides`), not the zone's. */}
-              <div>
-                <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
-                  What {effModel || "the model"} can take in <span className="opacity-70">· applies to every zone on this model</span>
-                </div>
-                <div className="grid grid-cols-3 gap-3">
-                  <MediaInputToggle model={effModel} kind="image" />
-                  <MediaInputToggle model={effModel} kind="audio" />
-                  <MediaInputToggle model={effModel} kind="video" />
-                </div>
-              </div>
+              <MediaInputs model={effModel} />
 
               {/* Request size: the first request's size dry run, and Lean. */}
               <PromptSections tools={tools} toolConfig={toolConfig} setToolConfig={setToolConfig} draft={buildPayload()} />
