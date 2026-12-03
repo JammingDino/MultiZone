@@ -1165,7 +1165,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Keep usage history",
       "Plan use over time and tokens per day, for this page and the API.",
-      "days kept"
+      "days kept",
+      "Say when the plan is going unused",
+      "On this page and atop Schedules only, with a one-click night run. Never a notification.",
+      "% of the weekly plan projected unused before it says so"
     ]
   },
   {
@@ -1220,6 +1223,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Token usage, all time",
     "description": "",
     "keywords": [
+      "See Usage",
       "Input",
       "Output",
       "Total",

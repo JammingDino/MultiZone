@@ -663,6 +663,7 @@ export const planUsage = () => invoke<PlanUsage>("plan_usage");
 export const usageHistory = (days = 30) => invoke<UsageHistory>("usage_history", { days });
 /** Plan trends per CLI, with plain-English sentences (0.23.3). */
 export const usageTrends = () => invoke<UsageTrends>("usage_trends");
+export const usageNudgeDismiss = (cli: string) => invoke<unknown>("usage_nudge_dismiss", { cli });
 /** The chat's snapshot of its zone, or null (0.23.3). */
 export const getZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot | null>("get_zone_snapshot", { chatId });
 /** Re-take the chat's zone snapshot from the live zone. */

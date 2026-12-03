@@ -30,6 +30,7 @@ export function DataTab() {
   const refreshChats = useApp((s) => s.refreshChats);
   const setActiveChat = useApp((s) => s.setActiveChat);
   const closeSettings = useApp((s) => s.closeSettings);
+  const setSettingsTab = useApp((s) => s.setSettingsTab);
 
   const mirrorOn = appSettings.markdownMirrorEnabled;
   const mirrorDir = appSettings.markdownMirrorDir?.trim() ?? "";
@@ -207,7 +208,12 @@ export function DataTab() {
           which is what the provider's bill is actually a total of. */}
       {tokens && tokens.spent.requests > 0 && (
         <section>
-          <h3 className="mb-3 text-sm font-medium">Token usage, all time</h3>
+          <div className="mb-3 flex items-baseline justify-between">
+            <h3 className="text-sm font-medium">Token usage, all time</h3>
+            <button onClick={() => setSettingsTab("usage")} className="text-xs text-[var(--color-accent)] hover:underline">
+              See Usage
+            </button>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {([
               ["Input", formatTokens(tokens.spent.inputTokens)],
