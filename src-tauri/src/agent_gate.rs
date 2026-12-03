@@ -6,9 +6,9 @@
 //! user asked for agents in this message. Smaller plans then pay for agents
 //! only when someone wants them, and every other request is shorter.
 //!
-//! Held back: `spawn_subagent` and `send_subchat_message`; `collect_subagents`,
+//! Held back: `spawn_subagent`; `send_subchat_message`, `collect_subagents`,
 //! `list_subchats` and `read_subchat` while the chat has no sub-agents (so work
-//! already running is never stranded); `ask_zone`; the `teamwork` group unless
+//! already running is never stranded, and any message may talk to it: 4 Dec); `ask_zone`; the `teamwork` group unless
 //! the chat is itself a sub-agent's or already has sub-agents; and the Leader
 //! prompt section. Exempt: leader zones (they exist to delegate) and a chat
 //! with a Multizone roster (the user picked its agents). Perspective zones are
@@ -27,9 +27,9 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 /// Gone whenever agents are held back.
-const START: &[&str] = &["spawn_subagent", "send_subchat_message", "ask_zone"];
+const START: &[&str] = &["spawn_subagent", "ask_zone"];
 /// Gone while held back and the chat has no sub-agents yet.
-const FOLLOW_UP: &[&str] = &["collect_subagents", "list_subchats", "read_subchat"];
+const FOLLOW_UP: &[&str] = &["send_subchat_message", "collect_subagents", "list_subchats", "read_subchat"];
 
 /// Chats whose running turn the user asked agents for.
 static ASKED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -345,6 +345,24 @@ mod tests {
         let sub = names(&pool, "sub", &z).await;
         assert!(sub.contains(&"team_status".into()), "{sub:?}");
         assert!(!sub.contains(&"spawn_subagent".into()) && !sub.contains(&"collect_subagents".into()), "{sub:?}");
+    }
+
+    /// 4 Dec: once the chat has sub-agents, a message that never mentions
+    /// agents can still message and read them; starting new ones still needs the ask.
+    #[tokio::test]
+    async fn a_chat_with_sub_agents_can_message_them_unasked() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        assert!(!names(&pool, "c1", &z).await.contains(&"send_subchat_message".into()), "no sub-agents yet");
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub','s','c1','z1',0,0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let kept = names(&pool, "c1", &z).await;
+        for t in ["send_subchat_message", "read_subchat", "list_subchats", "collect_subagents"] {
+            assert!(kept.contains(&t.into()), "{t} kept: {kept:?}");
+        }
+        assert!(!kept.contains(&"spawn_subagent".into()), "{kept:?}");
     }
 
     #[tokio::test]
