@@ -741,3 +741,128 @@ CLI giving up on a call in the app, now that the timeout prevents it: the
 guard is covered by the unit test only. One mz-t2 cell counted a
 concurrent test chat's processes; its row is corrected to the zone's own
 ($0.16, 5 calls).
+
+## SWE-bench subset, second run (2026-12-03)
+
+The 3 Dec review asked for the subset again "tonight", with a fix in
+between. Same 12 instances, prompt and grading as on 2 Dec. The checkouts
+had been deleted, so `swe.py setup` rebuilt them. The model was the same on
+both nights (`claude-sonnet-5-5` through Claude Code 2.1.332). MultiZone was
+a debug build of `feat/0.21` at 8ea49d5 on profile w2, run through `mzh` as
+on 2 Dec. It has everything since that run: the 24 h tool timeout, the
+hang fixes, the regression rule in Code Companion, the cut-off call fix,
+and `bash` commands of up to an hour. Up to three cells ran at once: mz
+cells on one app instance, cli cells beside them. `run.mjs` now counts a CLI
+process for a cell by its working directory, so parallel cells don't count
+each other. Wall times include some CPU contention.
+
+Rows are in `results.jsonl` with `"round": "1203"` (feat/0.21 as it was) and
+`"round": "1203fix"` (with the three fixes below). `node cmp.mjs` prints both
+tables.
+
+| Instance | cli 2 Dec | mz 2 Dec | mz 3 Dec | mz 3 Dec, fixed | cli 3 Dec |
+|---|---|---|---|---|---|
+| sympy-18199 | 0/2 · $0.05 · 12s | 0/2 · $0.07 · 20s | 1/2 · $0.13 · 83s | 0/2 · $0.12 · 41s | 0/2 · $0.07 · 38s |
+| django-11885 | 2/2 · $0.11 · 31s | 1/2 · $0.14 · 31s | 2/2 · $0.20 · 92s | – | 2/2 · $0.17 · 87s |
+| django-13128 | 2/2 · $0.06 · 15s | 2/2 · $0.10 · 30s | 2/2 · $0.15 · 44s | 1/1 · $0.14 · 42s | 2/2 · $0.11 · 35s |
+| django-11400 | 1/2 · $0.07 · 20s | 1/2 · $0.08 · 19s | 2/2 · $0.09 · 26s | 1/1 · $0.10 · 38s | 2/2 · $0.08 · 28s |
+| django-15128 | 1/2 · $0.10 · 34s | 1/2 · $0.12 · 38s | 2/2 · $0.26 · 89s | 1/1 · $0.25 · 69s | 2/2 · $0.15 · 357s |
+| django-15629 | 0/2 · $0.10 · 31s | 0/2 · $0.12 · 33s | 2/2 · $0.40 · 113s | – | 2/2 · $0.21 · 66s |
+| django-16263 | 0/2 · $0.16 · 72s | 0/2 · $0.12 · 40s | 0/2 · $0.23 · 106s | 0/2 · $0.38 · 123s | 0/2 · $0.22 · 269s |
+| django-16560 | 2/2 · $0.10 · 24s | 0/2 · $0.19 · 42s | 2/2 · $0.22 · 51s | 1/1 · $0.23 · 49s | 2/2 · $0.17 · 42s |
+| sympy-13878 | 2/2 · $0.18 · 76s | 1/2 · $0.26 · 102s | 2/2 · $0.30 · 329s | – | 2/2 · $0.29 · 290s |
+| sympy-16597 | 0/2 · $0.31 · 558s | 0/2 · $0.20 · 480s | 1/2 · $0.17 · 1459s | 1/2 · $0.00 · 2703s | 0/2 · $0.26 · 1416s |
+| pytest-5787 | 0/2 · $0.12 · 34s | 1/1 · $0.12 · 28s | 2/2 · $0.20 · 59s | – | 2/2 · $0.18 · 65s |
+| pytest-10356 | 1/2 · $0.07 · 17s | 1/1 · $0.11 · 30s | 2/2 · $0.13 · 44s | 1/1 · $0.16 · 50s | 2/2 · $0.11 · 47s |
+
+| Column | Cells | Resolved | Rate | Instances solved ≥1 | Cost (USD) | $/resolved | Mean wall (s) | Tool calls | CLI starts/cell |
+|---|---|---|---|---|---|---|---|---|---|
+| cli 2 Dec | 24 | 11 | 46% | 7 of 12 | 2.86 | 0.26 | 77 | 7.5 | 1 |
+| mz 2 Dec | 22 | 8 | 36% | 7 of 12 | 2.99 | 0.37 | 79 | 9.1 | 1.1 |
+| mz 3 Dec | 24 | 20 | 83% | 11 of 12 | 4.99 | 0.25 | 208 | 14.9 | 1.5 |
+| mz 3 Dec, fixed | 11 | 6 | 55% | 6 of 8 | 1.88 | 0.31 | 544 | 12.4 | 1.0 |
+| cli 3 Dec | 24 | 18 | 75% | 9 of 12 | 4.04 | 0.22 | 228 | 10.3 | 1 |
+
+Cells are resolved/runs · mean list-price cost · mean wall. The fixed build
+re-ran the three instances that failed on 3 Dec twice each, plus one run of
+five others. Its two sympy-16597 cells hit the bench's 40-minute cap
+mid-turn. Their CLI processes were ended there, so their cost reads $0.00
+and their wall time is the cap.
+
+**Both harnesses did far better than on 2 Dec, on the same model.** The
+CLI went from 46% to 75% and mz from 36% to 83%. Both now made 40–60%
+more tool calls a cell and ran them for about 3× as long, and both
+resolved django-15629 4 of 4, which nothing solved on 2 Dec. Neither the
+model name nor the CLI version changed. So most of the jump is something
+outside MultiZone, the model behaving differently on a different day, and
+it can't be credited to the app. The two-night comparison that holds is
+the gap between the two columns on the same night. mz lost to the CLI by 10
+points on 2 Dec and beat it by 8 on 3 Dec. At 24 cells a side that
+reverses one cell's worth of noise, not a proven lead. On cost, mz spent
+$0.25 per resolved issue and the CLI $0.22.
+
+**Unresolved cells, by cause.**
+
+| Cells | Instance | Cause | Kind |
+|---|---|---|---|
+| mz 3/3 (+fixed), cli 2/2 | django-16263 | Pruned unused `annotate()`s but not an unused `alias()` aggregate: the hidden test counts subqueries. Every run made the same partial fix | model |
+| mz 1/2, cli 2/2 | sympy-18199 | Returned 0 for `a % p == 0` and stopped. The hidden test needs `solveset` changes the issue never names. One mz run did that work and passed | model |
+| cli 1 | sympy-16597 | Broke `test_Mul_is_infinite` | model |
+| cli 1 | sympy-16597 | Patch didn't make the three F2P tests pass | model |
+| mz 1 | sympy-16597 | Ran `bin/test sympy/core` with a 1800 s timeout. The change makes a test in it spin, so the call ran all 30 minutes. Then the app dropped the CLI run (bug 3) and the bench's 40-minute cap graded the cell mid-turn | wall clock; app bug 3 |
+
+**Bugs found and fixed (one commit each, with a test):**
+
+1. **A bare tool name shifted every later result by one** (7da4e78). Claude
+   Code models often call `bash` instead of `mcp__multizone__bash`. The CLI
+   answers "No such tool available" itself and never asks the bridge. But
+   the app read the call from the stream and ran it anyway. That result then
+   sat on the bridge, and the next `bash` call took it, because a call whose
+   arguments don't match yet is matched by name. From there every `bash`
+   result was a step behind. Models said so: "the bash tool keeps returning
+   output from an earlier call", "the first script ran twice". It also
+   restarted the run: the app saw the CLI "move on" without its result and
+   started a fresh CLI on the whole conversation, up to 6 times in one cell.
+   It hit 5 of the 22 mz cells on 2 Dec, all unresolved (django-16560 both
+   runs, -16263, sympy-13878, -16597), and 9 of 24 on 3 Dec. The bridge now
+   leaves a bare name to the CLI. The fixed build had 4 bare-name cells and
+   one CLI process each.
+2. **`grep` with a file as its path searched nothing** (98ed967). It
+   answered "0 files searched, 0 matches" for a file that had them. It
+   happened in 15 MultiZone cells on 2 Dec and in 13 of 24 on 3 Dec. Models
+   usually fell back to `bash grep`, after a wasted step. Now a file path
+   searches that file.
+3. **A run waiting on a long tool was dropped after 30 minutes** (1e1d9ab).
+   A parked Claude Code run's idle timer didn't check whether the run was
+   waiting on the app's tool. Since commands may now run up to an hour, a
+   1800 s test run lost its CLI process. The result found nothing parked and
+   the turn restarted from the whole conversation. Now only an idle run goes
+   at 30 minutes. On the fixed build, sympy-16597's 1500 s test call kept its
+   one CLI process.
+
+**Bench fixes (outside the repo).** `run.mjs` ends anything still running
+in a cell's checkout when the cell ends. The CLI's own `Bash` gives up at
+10 minutes but leaves the test process behind: two sympy test processes
+from one cli-n1 cell were still spinning after their calls ended. This is
+where the 4 h runaway came from. `batch.sh` also stops at a weekly-usage
+limit, and `run.mjs` tags rows with `ROUND`.
+
+**Not a bug, but costly: long commands.** The model gives a broad test run
+a timeout of 1500–1800 s. When its change makes a test spin, mz waits the
+whole time, where the CLI's `Bash` gives up at 10 minutes. sympy-16597 mz
+took 214 s once, and 25–45 minutes in the other runs. Worth trying: tell
+the model about a command that has printed nothing for minutes, or suggest
+in the `bash` description that it runs the narrow test files before a
+whole suite.
+
+**Cost and time.** mz 3 Dec: 24 cells, $4.99 list price, 83 min of cell
+time. cli 3 Dec: 24 cells, $4.04, 91 min. The fixed build: 11 cells, $1.88 (the two capped cells uncounted). The whole
+evening took about 4% of the weekly plan (83% → 87%).
+
+**Not run:** the team and teamforce harnesses (the review asked about the
+harness, and the 2 Dec run had already settled the team's deficit).
+The fixed build on django-11885, -15629, sympy-13878 and pytest-5787, cut
+for the session's usage window. A third run anywhere. The fixed build
+resolved nothing new: what still fails is the model's work (table above).
+On the cells it did run, it had one CLI process per cell, against 1.5 for
+feat/0.21.

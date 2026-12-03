@@ -325,8 +325,13 @@ impl Translator {
                     match ev["type"].as_str() {
                         Some("content_block_start") if ev["content_block"]["type"] == "tool_use" => {
                             let b = &ev["content_block"];
-                            let name = b["name"].as_str().unwrap_or("");
-                            let name = name.strip_prefix(CLAUDE_PREFIX).unwrap_or(name);
+                            // A bare name (`bash`) is not a tool the CLI has: it answers
+                            // "No such tool available" itself and never asks the bridge.
+                            // Run by the app, its result went to the next call of that
+                            // name, and every later one was a step behind (2 Dec bench).
+                            let Some(name) = b["name"].as_str().unwrap_or("").strip_prefix(CLAUDE_PREFIX) else {
+                                return Ok(vec![]);
+                            };
                             let index = self.blocks.len();
                             self.blocks.insert(block, index);
                             let id = b["id"].as_str().unwrap_or("");
@@ -641,7 +646,7 @@ fn runs() -> &'static std::sync::Mutex<std::collections::HashMap<String, Run>> {
     RUNS.get_or_init(Default::default)
 }
 const MAX_PARKED: usize = 8;
-const IDLE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+const IDLE: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 30 * 60 });
 
 fn hash<T: std::hash::Hash>(v: T) -> u64 {
     use std::hash::Hasher;
@@ -929,7 +934,9 @@ fn evictee<'a>(runs: impl Iterator<Item = (&'a String, bool, u64)>) -> Option<St
 }
 
 /// Keep a run for the request that continues it. One goes when too many are
-/// parked (see `evictee`); an idle one goes after half an hour.
+/// parked (see `evictee`); an idle one goes after half an hour. A run waiting
+/// on the app's tool is not idle: a 30-minute test run used to cost the CLI
+/// process, and the result started the turn afresh at full price (3 Dec bench).
 fn park(key: String, mut run: Run, req: &ChatRequest) {
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     run.users = user_hashes(&req.messages);
@@ -944,11 +951,15 @@ fn park(key: String, mut run: Run, req: &ChatRequest) {
     }
     drop(map);
     tokio::spawn(async move {
-        tokio::time::sleep(IDLE).await;
-        if let Ok(mut map) = runs().lock() {
-            if map.get(&key).is_some_and(|r| r.gen == gen) {
-                map.remove(&key);
+        loop {
+            tokio::time::sleep(IDLE).await;
+            let Ok(mut map) = runs().lock() else { return };
+            match map.get(&key) {
+                Some(r) if r.gen == gen && !r.pending().is_empty() => continue,
+                Some(r) if r.gen == gen => drop(map.remove(&key)),
+                _ => {}
             }
+            return;
         }
     });
 }
@@ -1445,6 +1456,15 @@ mod tests {
         assert_eq!(c.choices[0].finish_reason.as_deref(), Some("length"));
         assert!(short.cut && short.cut_short);
 
+        // A bare tool name is refused by the CLI itself: not the app's to run,
+        // and the message goes on to the CLI's next step uncut.
+        let mut bare = Translator::default();
+        let start_bare = ev(json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"bash","input":{}}}));
+        assert!(bare.line(Cli::Claude, &start_bare).unwrap().is_empty());
+        assert!(bare.line(Cli::Claude, &ev(json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}))).unwrap().is_empty());
+        assert!(bare.line(Cli::Claude, &ev(json!({"type":"message_stop"}))).unwrap().is_empty());
+        assert!(!bare.cut && bare.calls.is_empty());
+
         // A message with no tool calls is not cut; it ends on `result`.
         let mut plain = Translator::default();
         assert!(plain.line(Cli::Claude, &ev(json!({"type":"message_stop"}))).unwrap().is_empty());
@@ -1730,6 +1750,10 @@ sleep 60"#,
         let (key, next, _) = parked("cli-test-waiting", "echo '{\"type\":\"tool_progress\",\"heartbeat\":true}'; sleep 60").await;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(resume(&key, Cli::Claude, &next).await.is_some());
+        // A run waiting on a tool longer than the idle limit is still there for its result.
+        let (key, next, pid3) = parked("cli-test-long-tool", "sleep 60").await;
+        tokio::time::sleep(IDLE * 2 + std::time::Duration::from_millis(300)).await;
+        assert!(alive(pid3) && resume(&key, Cli::Claude, &next).await.is_some(), "kept past the idle limit");
         // Stop ends a parked run's process.
         let (_, _, pid2) = parked("cli-test-stop", "sleep 60").await;
         drop_runs("cli-test-stop");
