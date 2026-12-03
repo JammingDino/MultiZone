@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { edgeSegments, segmentPath } from "../src/lib/edgeSegments.ts";
+import { edgeSegments, itemBoxes, segmentPath } from "../src/lib/edgeSegments.ts";
 
 const view = { left: 100, top: 50, right: 500, bottom: 350 }; // 400 × 300
 const box = (left, top, right, bottom) => ({ left, top, right, bottom });
@@ -16,8 +16,33 @@ test("everything on screen lights nothing", () => {
 });
 
 test("content to the right lights the right edge over its height only", () => {
-  const s = edgeSegments(view, [box(450, 150, 700, 200), box(600, 220, 650, 260)]);
+  // Two nodes in the next column, starting a little apart, are one front.
+  const s = edgeSegments(view, [box(600, 150, 700, 200), box(620, 220, 650, 260)]);
   assert.deepEqual(s, { ...none, right: [[100, 150], [170, 210]] });
+});
+
+test("only the item just out of view lights, not everything further beyond (3 Dec review)", () => {
+  // The edge cuts a node at 150-200; far to the right there are things high and low that would light the whole side.
+  const cut = box(450, 150, 700, 200);
+  const far = [box(900, -40, 1100, 20), box(1000, 320, 1200, 420)];
+  assert.deepEqual(edgeSegments(view, [cut, ...far]), { ...none, top: [[388, 400]], right: [[100, 150]], bottom: [[388, 400]] });
+  // With nothing cut by the edge, the nearest thing past it is the front; the far ones still wait their turn.
+  assert.deepEqual(edgeSegments(view, [box(560, 150, 700, 200), ...far]).right, [[100, 150]]);
+});
+
+test("a frame round other boxes gives way to what it holds", () => {
+  const label = box(610, 160, 680, 180);
+  const node = box(600, 150, 700, 200);
+  const node2 = box(800, 250, 900, 300);
+  const subgraph = box(580, 0, 1200, 400);
+  const line = box(560, 100, 600, 100); // a connector's box holds nothing
+  // The subgraph holds three boxes and goes; the node holds only its label and stays.
+  assert.deepEqual(itemBoxes([subgraph, node, label, node2, line]), [node, label, node2, line]);
+  // So a subgraph past the right edge lights its nearest node, not its whole height.
+  assert.deepEqual(edgeSegments(view, itemBoxes([subgraph, node, label, node2])).right, [[100, 150]]);
+  // The same box twice is kept, and so is a lone frame.
+  assert.deepEqual(itemBoxes([node, { ...node }]).length, 2);
+  assert.deepEqual(itemBoxes([subgraph]), [subgraph]);
 });
 
 test("nearby spans merge and long ones clip to the edge", () => {

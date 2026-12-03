@@ -12,7 +12,7 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
-import { edgeSegments, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
+import { edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
@@ -564,13 +564,17 @@ function MermaidViewport({ svg }: { svg: string }) {
       if (!v || !d || !svgEl || d.width <= 0 || d.height <= 0) return;
       if (boxesRef.current?.svg !== svg) {
         const boxes: Box[] = [];
+        const lines: Box[] = [];
         svgEl.querySelectorAll(DRAWN).forEach((el) => {
           if (el.closest("defs, marker")) return;
           const b = el.getBoundingClientRect();
           if (b.width <= 0 && b.height <= 0) return;
-          boxes.push({ left: (b.left - d.left) / d.width, right: (b.right - d.left) / d.width, top: (b.top - d.top) / d.height, bottom: (b.bottom - d.top) / d.height });
+          const f = { left: (b.left - d.left) / d.width, right: (b.right - d.left) / d.width, top: (b.top - d.top) / d.height, bottom: (b.bottom - d.top) / d.height };
+          // Connectors (edges, lifelines, frames drawn as strokes) aren't items: the line faces the boxes they join.
+          const stroked = el.matches("line, polyline") || (el.matches("path, rect, polygon") && getComputedStyle(el).fill === "none");
+          (stroked ? lines : boxes).push(f);
         });
-        boxesRef.current = { svg, boxes };
+        boxesRef.current = { svg, boxes: boxes.length > 0 ? itemBoxes(boxes) : lines };
       }
       const at = (f: Box): Box => ({ left: d.left + f.left * d.width, right: d.left + f.right * d.width, top: d.top + f.top * d.height, bottom: d.top + f.bottom * d.height });
       const next = {
@@ -898,7 +902,7 @@ function EdgeSegments({ segs, w, h, r, onPan }: { segs: Segments; w: number; h: 
               <path
                 d={d}
                 fill="none"
-                strokeWidth={1.25}
+                strokeWidth={1}
                 strokeLinecap="round"
                 className="stroke-[color-mix(in_srgb,var(--color-border),var(--color-text-muted)_45%)] transition-[stroke] group-hover:stroke-[var(--color-text-muted)] group-focus-visible:stroke-[var(--color-accent)]"
               />
