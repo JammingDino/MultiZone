@@ -116,6 +116,13 @@ pub fn take_stopped(chat_id: &str) -> Option<Value> {
     stopped().lock().unwrap_or_else(|e| e.into_inner()).remove(chat_id)
 }
 
+/// [`take_stopped`] for the call Stop ended, `tool`: its output only when it
+/// is a shell call. Always drains, so output parked by a shell dropped some
+/// other way never rides on a later stopped call of another tool.
+pub fn take_stopped_for(chat_id: &str, tool: &str) -> Option<Value> {
+    take_stopped(chat_id).filter(|_| tool == "bash")
+}
+
 /// Parks the output so far when the call is dropped before it returns.
 struct Unfinished {
     chat: Option<String>,
@@ -473,5 +480,17 @@ mod tests {
         // A call that finishes leaves nothing behind.
         run(&json!({ "command": "echo done" }), &Value::Null, None, Some("shell-done-test")).await.unwrap();
         assert!(take_stopped("shell-done-test").is_none());
+    }
+
+    /// Output a shell left parked is not given to another tool's stopped call,
+    /// and does not wait for the next one (bug sweep 5).
+    #[test]
+    fn stale_output_never_rides_on_another_tool() {
+        let park = || stopped().lock().unwrap().insert("shell-stale-test".into(), json!({ "stdout": "old" }));
+        park();
+        assert!(take_stopped_for("shell-stale-test", "web_fetch").is_none());
+        assert!(take_stopped("shell-stale-test").is_none(), "drained");
+        park();
+        assert_eq!(take_stopped_for("shell-stale-test", "bash").unwrap()["stdout"], "old");
     }
 }

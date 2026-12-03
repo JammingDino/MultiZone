@@ -3854,7 +3854,7 @@ async fn run_participant_turn_inner(
                     }
                 };
                 // After the select: the dropped call has parked its output by now.
-                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped(chat_id)))) } else { out };
+                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped_for(chat_id, &tc.function.name)))) } else { out };
                 let out = out
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
