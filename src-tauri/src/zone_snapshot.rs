@@ -136,6 +136,20 @@ pub async fn get(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> App
     }))
 }
 
+/// A branch carries on the same conversation, so it keeps the source's
+/// snapshots; without them its first turn would snapshot the edited zone.
+pub async fn copy(db: &SqlitePool, from_chat: &str, to_chat: &str) -> AppResult<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO chat_zone_snapshots (chat_id, zone_id, zone_json, zone_updated_at, taken_at)
+         SELECT ?2, zone_id, zone_json, zone_updated_at, taken_at FROM chat_zone_snapshots WHERE chat_id = ?1",
+    )
+    .bind(from_chat)
+    .bind(to_chat)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Re-take the chat's snapshot from the live zone: "Use the zone's current setup".
 pub async fn refresh(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) -> AppResult<Value> {
     let zone_id = zone_of(db, chat_id, zone_id).await?;
@@ -296,6 +310,17 @@ mod tests {
         let body = serde_json::to_string(&fr).unwrap();
         assert!(!body.contains("deadbeef"), "the removed tool is not offered");
         assert!(body.contains("\"tools\""), "the rest of the toolset is");
+    }
+
+    #[tokio::test]
+    async fn a_branch_keeps_the_zone_its_source_had() {
+        let db = db().await;
+        keep(&db, true).await;
+        turn(&db, "c1").await;
+        edit(&db).await;
+        // c2 stands in for the branch: a new chat row, given c1's snapshots.
+        copy(&db, "c1", "c2").await.unwrap();
+        assert_eq!(turn(&db, "c2").await.system_prompt.as_deref(), Some("old prompt"));
     }
 
     #[tokio::test]
