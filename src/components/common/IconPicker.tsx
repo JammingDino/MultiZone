@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 import { getZoneIcon, GENERATED_PREFIX, ZONE_ICONS, ZONE_ICON_GROUPS, type ZoneIconDef } from "@/lib/zoneIcons";
 import { useApp } from "@/store/app";
 import { Popover } from "@/components/common/Popover";
@@ -23,6 +23,8 @@ export function IconPicker({
   onChange,
   activeColor,
   label = "Icon",
+  tile,
+  children,
 }: {
   /** Stored icon id, or null for the default. */
   value: string | null;
@@ -30,6 +32,10 @@ export function IconPicker({
   /** Colour the selected icon is drawn on — the owner's accent. */
   activeColor: string;
   label?: string;
+  /** A bare 42 px tile instead of the labelled field (the zone editor's title row). */
+  tile?: boolean;
+  /** More choices under the grid, e.g. the colour (the zone editor). */
+  children?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -83,19 +89,41 @@ export function IconPicker({
     </div>
   );
 
+  const clear = value && (
+    <button
+      type="button"
+      onClick={() => onChange(null)}
+      className="flex items-center gap-1 hover:text-[var(--color-text)]"
+    >
+      <X size={10} /> {tile ? "Default icon" : "Clear"}
+    </button>
+  );
+
   return (
     <div className="relative">
+      {tile ? (
+        // The 4 Dec review: the tile must look editable. Hover lifts it with a
+        // ring, and the pencil badge says so before anyone hovers.
+        <button
+          ref={buttonRef}
+          type="button"
+          data-zone-icon-tile=""
+          onClick={() => setOpen((v) => !v)}
+          title="Change icon and colour"
+          aria-label="Change icon and colour"
+          className="group relative flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-lg ring-offset-2 ring-offset-[var(--color-panel)] transition hover:ring-2 hover:ring-[var(--color-text-muted)] hover:brightness-110 focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+          style={{ background: activeColor }}
+        >
+          <SelectedIcon size={20} color="white" />
+          <span className="absolute -bottom-1.5 -right-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)] shadow-sm transition group-hover:scale-110 group-hover:text-[var(--color-text)]">
+            <Pencil size={9} />
+          </span>
+        </button>
+      ) : (
+      <>
       <div className="mb-1 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
         <span>{label}</span>
-        {value && (
-          <button
-            type="button"
-            onClick={() => onChange(null)}
-            className="flex items-center gap-1 hover:text-[var(--color-text)]"
-          >
-            <X size={10} /> Clear
-          </button>
-        )}
+        {clear}
       </div>
       <button
         ref={buttonRef}
@@ -116,16 +144,24 @@ export function IconPicker({
         </span>
         <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">Change</span>
       </button>
+      </>
+      )}
 
       <Popover
         open={open}
         onClose={() => { setOpen(false); setSearch(""); }}
         anchorRef={buttonRef}
-        matchAnchorWidth
+        matchAnchorWidth={!tile}
         zIndex={90}
         className="w-[320px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-xl"
       >
           <div>
+            {tile && (
+              <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
+                <span>{label}</span>
+                {clear}
+              </div>
+            )}
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -155,6 +191,7 @@ export function IconPicker({
                 </div>
               )}
             </div>
+            {children && <div className="mt-3">{children}</div>}
           </div>
       </Popover>
     </div>
