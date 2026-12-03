@@ -192,6 +192,8 @@ struct Translator {
     calls: Vec<(String, String, String)>,
     /// Claude's running usage, for a turn cut before its `result` line.
     usage: Option<Value>,
+    /// Codex's thread id, which names its rollout file (plan limits).
+    thread: Option<String>,
 }
 
 /// The latest `rate_limit_info` each CLI reported, with `seenAt` (ms) added.
@@ -230,6 +232,56 @@ pub fn plan_usage_of(cli: Cli) -> Option<Value> {
 /// Every CLI's latest plan usage report, keyed by program (`claude`).
 pub fn plan_usage() -> Value {
     plan_usage_map().lock().map(|m| json!(*m)).unwrap_or_else(|_| json!({}))
+}
+
+/// Codex's plan limits (0.23.3, BL3 phase C), best-effort: `codex exec --json`
+/// doesn't carry them, but the rollout file it writes for the thread
+/// (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`) does, in its
+/// `token_count` events. Read after each turn and noted in Claude's shape, so
+/// the meter, the limit wait and the history pick it up. A missing file or a
+/// changed format is skipped quietly. Unverified against a real Codex here.
+fn note_codex_limits(thread: &str) {
+    let home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).or_else(|| {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| std::path::PathBuf::from(h).join(".codex"))
+    });
+    let Some(sessions) = home.map(|h| h.join("sessions")) else { return };
+    let now = chrono::Local::now();
+    // A turn past midnight writes on into the file its thread started in yesterday.
+    let file = [now, now - chrono::Duration::days(1)].into_iter().find_map(|d| {
+        let dir = sessions.join(d.format("%Y/%m/%d").to_string());
+        std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.contains(thread))
+        })
+    });
+    // shortcut: reads the whole rollout on the stream task; tail it if files grow large.
+    if let Some(info) = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| codex_limits_in(&t, now.timestamp())) {
+        note_plan_usage(Cli::Codex, &info);
+    }
+}
+
+/// The last `token_count` event's `rate_limits` in a rollout, as a
+/// `rate_limit_info`: `primary`/`secondary` go to `five_hour`/`seven_day` by
+/// `window_minutes`. Older Codex wrote `resets_in_seconds` instead of `resets_at`.
+fn codex_limits_in(rollout: &str, now_s: i64) -> Option<Value> {
+    rollout.lines().rev().find_map(|line| {
+        let v: Value = serde_json::from_str(line).ok()?;
+        let p = &v["payload"];
+        let limits = p["rate_limits"].as_object().filter(|_| p["type"] == "token_count")?;
+        let mut windows = serde_json::Map::new();
+        for (key, w) in limits {
+            let Some(used) = w["used_percent"].as_f64() else { continue };
+            let name = match (w["window_minutes"].as_i64(), key.as_str()) {
+                (Some(m), _) if m < 24 * 60 => "five_hour",
+                (Some(_), _) | (None, "secondary") => "seven_day",
+                (None, _) => "five_hour",
+            };
+            let Some(resets_at) = w["resets_at"].as_i64().or_else(|| w["resets_in_seconds"].as_i64().map(|s| now_s + s)) else { continue };
+            let status = if used >= 100.0 { "rejected" } else { "allowed" };
+            windows.insert(name.into(), json!({"utilization": used / 100.0, "resetsAt": resets_at, "status": status}));
+        }
+        let rejected = windows.values().any(|w| w["status"] == "rejected");
+        (!windows.is_empty()).then(|| json!({"status": if rejected { "rejected" } else { "allowed" }, "unifiedWindows": windows}))
+    })
 }
 
 /// What Claude Code calls a tool served by the bridge.
@@ -379,13 +431,25 @@ impl Translator {
                         _ => vec![],
                     })
                 }
+                "thread.started" => {
+                    self.thread = v["thread_id"].as_str().map(str::to_string);
+                    Ok(vec![])
+                }
                 "turn.completed" => {
                     self.done = true;
+                    if let Some(t) = &self.thread {
+                        note_codex_limits(t);
+                    }
                     let u = &v["usage"];
                     let cached = n(u, "cached_input_tokens");
                     Ok(vec![finish(), usage(n(u, "input_tokens"), cached, n(u, "output_tokens"))])
                 }
-                "turn.failed" => Err(v["error"]["message"].as_str().unwrap_or("Codex turn failed").to_string()),
+                "turn.failed" => {
+                    if let Some(t) = &self.thread {
+                        note_codex_limits(t);
+                    }
+                    Err(v["error"]["message"].as_str().unwrap_or("Codex turn failed").to_string())
+                }
                 "error" => Err(v["message"].as_str().unwrap_or("Codex reported an error").to_string()),
                 _ => Ok(vec![]),
             },
@@ -1732,5 +1796,33 @@ sleep 60"#,
         assert!(agg.content.contains("Paris"), "{}", agg.content);
         assert!(agg.usage.is_some());
         assert!(complete(Cli::Claude, &req, "live-test", None).await.unwrap().choices[0].message.content.is_some());
+    }
+
+    #[test]
+    fn codex_rollout_limits_map_to_the_five_hour_and_weekly_windows() {
+        let rollout = [
+            r#"{"type":"session_meta","payload":{"id":"t1"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":5.0,"window_minutes":300,"resets_in_seconds":600},"secondary":{"used_percent":20.0,"window_minutes":10080,"resets_in_seconds":86400}}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{}},"rate_limits":{"primary":{"used_percent":100.0,"window_minutes":300,"resets_at":1796200000},"secondary":{"used_percent":42.5,"window_minutes":10080,"resets_at":1796500000}}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"done"}}"#,
+            "{not json",
+        ]
+        .join("\n");
+        let info = codex_limits_in(&rollout, 1_796_000_000).unwrap();
+        assert_eq!(info["status"], "rejected");
+        assert_eq!(info["unifiedWindows"]["five_hour"], json!({"utilization": 1.0, "resetsAt": 1796200000, "status": "rejected"}));
+        assert_eq!(info["unifiedWindows"]["seven_day"]["utilization"], 0.425);
+        assert_eq!(info["unifiedWindows"]["seven_day"]["resetsAt"], 1796500000);
+
+        // An older Codex: resets counted from now.
+        let old = rollout.lines().take(2).collect::<Vec<_>>().join("\n");
+        let info = codex_limits_in(&old, 1_796_000_000).unwrap();
+        assert_eq!(info["status"], "allowed");
+        assert_eq!(info["unifiedWindows"]["five_hour"]["resetsAt"], 1_796_000_600);
+        assert_eq!(info["unifiedWindows"]["seven_day"]["utilization"], 0.2);
+
+        // Malformed or limit-free files give nothing.
+        assert_eq!(codex_limits_in("{not json\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}", 0), None);
+        assert_eq!(codex_limits_in("", 0), None);
     }
 }
