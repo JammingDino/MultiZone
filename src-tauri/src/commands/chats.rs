@@ -819,6 +819,7 @@ async fn copy_child_chats(
         // A child is copied whole: its own history is all "before" its point,
         // so there is nothing in it the parent's cut should trim.
         let child_map = copy_messages_and_attachments(db, &child.id, &child_new_id, i64::MAX).await?;
+        crate::zone_snapshot::copy(db, &child.id, &child_new_id).await?;
 
         sqlx::query(
             "INSERT INTO chat_zones (chat_id, zone_id)
@@ -1977,4 +1978,37 @@ pub async fn delete_context_pin(
 ) -> AppResult<()> {
     crate::tools::rolling::delete(&state.db, &chat_id, &pin_id).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    /// A branch that carries its sub-agent chats carries their zone snapshots
+    /// too, as the branch itself does (bug sweep 5).
+    #[tokio::test]
+    async fn copied_sub_agent_chats_keep_their_zone_snapshots() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, parent) in [("p", None), ("d", None), ("sub", Some("p"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 't', ?2, ?3, 0, 0)")
+                .bind(id)
+                .bind(parent)
+                .bind(parent.map(|_| "z"))
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        sqlx::query("INSERT INTO chat_zone_snapshots (chat_id, zone_id, zone_json, zone_updated_at, taken_at) VALUES ('sub', 'z', '{}', 0, 0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        super::copy_child_chats(&db, "p", "d", &Default::default(), i64::MAX).await.unwrap();
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM chat_zone_snapshots s JOIN chats c ON c.id = s.chat_id WHERE c.parent_chat_id = 'd'",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+    }
 }

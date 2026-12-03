@@ -116,9 +116,8 @@ pub async fn sample(db: &SqlitePool) {
 }
 
 async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> {
-    if !enabled(db).await {
-        return Ok(());
-    }
+    // Off stops recording, not pruning: what was kept still ages out.
+    let usage = if enabled(db).await { usage } else { &Value::Null };
     for s in samples_of(usage) {
         let last: Option<(f64, i64, String)> = sqlx::query_as(
             "SELECT utilization, resets_at, status FROM plan_usage_samples
@@ -648,6 +647,23 @@ mod tests {
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(daily, 0);
+    }
+
+    /// Turning recording off still lets old rows age out (bug sweep 5).
+    #[tokio::test]
+    async fn history_off_still_prunes() {
+        let db = db().await;
+        sqlx::query("INSERT INTO plan_usage_samples VALUES ('claude', 'seven_day', 0.1, 1, 'allowed', ?1)")
+            .bind(NOW - 100 * 24 * HOUR_MS)
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"usageHistory\":false}')")
+            .execute(&db)
+            .await
+            .unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 0);
     }
 
     #[tokio::test]

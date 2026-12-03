@@ -11,6 +11,8 @@ test("setup opens with no provider, and Connect's provider does not close it", (
   assert.equal(setupOpen(true, true, saved, false), true, "mid-setup, before the model step");
   assert.equal(setupOpen(true, true, done, false), false, "Start chatting closes it");
   assert.equal(setupOpen(true, true, [], true), false, "skip closes it");
+  // After a reload the latch is gone; onboardingStarted, saved at Connect, stands in for it.
+  assert.equal(setupOpen(true, true, saved, false), true, "reloaded mid-setup");
 });
 
 test("an install that already has providers never sees it", () => {

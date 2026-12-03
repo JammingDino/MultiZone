@@ -3214,6 +3214,8 @@ async fn run_participant_turn_inner(
             && agg.tool_calls.is_empty()
             && !agg.cancelled
             && agg.error.is_none()
+            // A reply the guard cut off is no answer: the run stays open for the next step.
+            && agg.runaway.is_none()
             && !agg.content.trim().is_empty();
         let research_more = if research_answer {
             crate::research::requirement(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await
@@ -3860,7 +3862,7 @@ async fn run_participant_turn_inner(
                     }
                 };
                 // After the select: the dropped call has parked its output by now.
-                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped(chat_id)))) } else { out };
+                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped_for(chat_id, &tc.function.name)))) } else { out };
                 let out = out
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {

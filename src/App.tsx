@@ -90,6 +90,7 @@ export default function App() {
   const seededSkillsVersion = useApp((s) => s.appSettings.seededSkillsVersion);
   const defaultDirectory = useApp((s) => s.appSettings.defaultDirectory);
   const onboardingSkipped = useApp((s) => s.appSettings.onboardingSkipped);
+  const onboardingStarted = useApp((s) => s.appSettings.onboardingStarted);
   const accent = useApp((s) => s.theme.accent);
   const refreshZones = useApp((s) => s.refreshZones);
   const refreshSkills = useApp((s) => s.refreshSkills);
@@ -229,7 +230,7 @@ export default function App() {
   const ready = providersLoaded && appSettingsLoaded;
   const noProvider = ready && providers.length === 0;
   const setupStarted = useRef(false);
-  const showOnboarding = setupOpen(setupStarted.current, ready, providers, !!onboardingSkipped);
+  const showOnboarding = setupOpen(setupStarted.current || !!onboardingStarted, ready, providers, !!onboardingSkipped);
   if (showOnboarding) setupStarted.current = true;
   const showNoProviderBanner = noProvider && onboardingSkipped;
 

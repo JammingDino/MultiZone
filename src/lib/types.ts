@@ -1779,6 +1779,12 @@ export interface AppSettings {
    */
   onboardingSkipped: boolean;
   /**
+   * First-run setup got as far as Connect (4 Dec): a reload before Start
+   * chatting reopens it on that provider instead of leaving no setup and no
+   * banner. Cleared on Start chatting. Machine-local, like the skip.
+   */
+  onboardingStarted: boolean;
+  /**
    * Whether the app checks for a new version shortly after launch (1.0).
    *
    * This is the one network request MultiZone makes that the user did not
@@ -1899,6 +1905,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   videoOverrides: {},
   thinkingOverrides: {},
   onboardingSkipped: false,
+  onboardingStarted: false,
   updateCheckOnLaunch: true,
   sttProviderId: null,
   sttModel: "",
