@@ -9,6 +9,8 @@ export interface ThinkingStep {
   text: string;
   /** True while reasoning content is actively streaming. */
   streaming: boolean;
+  /** Set for a research draft that was sent back: the rail's label in place of "Thinking". */
+  label?: string;
 }
 
 export interface ToolStep {
@@ -80,6 +82,24 @@ function extractText(json: string): string {
       .join("\n\n");
   } catch {
     return json;
+  }
+}
+
+/** The line a sent-back research draft is stored under (`draft_marker` in research.rs). */
+const DRAFT_MARKER = /^\[(Draft answer sent back at [^\]\n]*)\]\n\n/;
+
+/**
+ * A research draft the run sent back for more research (4 Dec review), read off
+ * its stored hidden text: the label and the draft, or null for any other message.
+ */
+export function researchDraft(json: string): { label: string; text: string } | null {
+  try {
+    const arr = JSON.parse(json) as ContentPart[];
+    const part = Array.isArray(arr) ? arr.find((p) => p.type === "hidden_text") : undefined;
+    const m = part && part.type === "hidden_text" ? DRAFT_MARKER.exec(part.text) : null;
+    return m && part?.type === "hidden_text" ? { label: m[1], text: part.text.slice(m[0].length) } : null;
+  } catch {
+    return null;
   }
 }
 
@@ -155,6 +175,14 @@ function buildBlocks(msgs: Message[]): { blocks: TurnBlock[]; messageIds: string
       // two activity rails around an empty gap — so only real prose counts.
       const text = extractText(m.content);
       if (text.trim()) blocks.push({ kind: "text", text });
+      // A draft the research run sent back is a step, folded with the others, not a second answer.
+      const draft = researchDraft(m.content);
+      if (draft) {
+        blocks.push({
+          kind: "step",
+          step: { kind: "thinking", key: `${m.id}:draft`, text: draft.text, streaming: false, label: draft.label },
+        });
+      }
       for (const tc of parseToolCalls(m.toolCalls)) {
         blocks.push({
           kind: "step",
