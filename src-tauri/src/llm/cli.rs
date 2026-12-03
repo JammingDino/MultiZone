@@ -192,6 +192,9 @@ struct Translator {
     calls: Vec<(String, String, String)>,
     /// Claude's running usage, for a turn cut before its `result` line.
     usage: Option<Value>,
+    /// The message hit the output-token limit while writing a tool call: the
+    /// call is cut off, and the CLI will never make it (it retries on its own).
+    cut_short: bool,
 }
 
 /// The latest `rate_limit_info` each CLI reported, with `seenAt` (ms) added.
@@ -304,14 +307,21 @@ impl Translator {
                                     u[k] = x.clone();
                                 }
                             }
+                            self.cut_short = ev["delta"]["stop_reason"] == "max_tokens";
                             Ok(vec![])
                         }
                         // The end of a message that called tools: the app runs
                         // them, and the CLI waits for the results.
+                        // Cut off at the output limit mid-call, it ends as
+                        // `length`, so the app tells the model why it did not run.
                         Some("message_stop") if !self.blocks.is_empty() => {
                             self.done = true;
                             self.cut = true;
-                            let mut out = vec![tool_finish()];
+                            let mut out = vec![if self.cut_short {
+                                json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "length" }] })
+                            } else {
+                                tool_finish()
+                            }];
                             if let Some(u) = &self.usage {
                                 let cached = n(u, "cache_read_input_tokens");
                                 let prompt = n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + cached;
@@ -1057,6 +1067,11 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
                             if st.t.cut || st.t.done {
                                 sse.push_str("data: [DONE]\n\n");
                                 let run = st.run.take()?;
+                                // A call cut off at the output limit is never made: the
+                                // CLI goes on without the app (0.23.3), so the run goes.
+                                if st.t.cut_short {
+                                    return Some((Ok(sse), st));
+                                }
                                 // The calls wait on the bridge for the app's results.
                                 if let Ok(mut list) = run.calls.lock() {
                                     for (id, name, args) in st.t.calls.drain(..) {
@@ -1342,6 +1357,15 @@ mod tests {
         let c: StreamChunk = serde_json::from_value(out[0].clone()).unwrap();
         assert_eq!(c.choices[0].finish_reason.as_deref(), Some("tool_calls"));
         assert!(t.cut && out.len() == 2, "cut, with usage");
+
+        // Cut off at the output limit mid-call: `length`, not a call to make.
+        let mut short = Translator::default();
+        short.line(Cli::Claude, &start).unwrap();
+        short.line(Cli::Claude, &ev(json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":4}}))).unwrap();
+        let out = short.line(Cli::Claude, &ev(json!({"type":"message_stop"}))).unwrap();
+        let c: StreamChunk = serde_json::from_value(out[0].clone()).unwrap();
+        assert_eq!(c.choices[0].finish_reason.as_deref(), Some("length"));
+        assert!(short.cut && short.cut_short);
 
         // A message with no tool calls is not cut; it ends on `result`.
         let mut plain = Translator::default();

@@ -2049,6 +2049,19 @@ fn annotate_repair(result: String, fixes: &[String]) -> String {
 
 /// The note sent after a step whose tool calls failed (0.22.0): each failure,
 /// short, with what the tool takes. `None` when there is nothing new to say.
+/// Why a call did not run, when the reply ran out of output tokens while
+/// writing it (0.23.3): "not valid JSON" alone made the model send the same
+/// over-long call again, to the same cut, until the loop guard stopped it.
+fn cut_off_note(finish_reason: Option<&str>, why: String) -> String {
+    if finish_reason != Some("length") {
+        return why;
+    }
+    "Your reply reached the output-token limit while writing this call's arguments, so it was cut off \
+     and not run. Sending it again the same way will be cut off again: send less per call — write a \
+     long file in parts (the first part with `write`, the rest appended with `edit`), or shorten it."
+        .to_string()
+}
+
 fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<String> {
     if failures.is_empty() {
         return None;
@@ -2991,7 +3004,7 @@ async fn run_participant_turn_inner(
                         if serde_json::from_str::<Value>(&tc.function.arguments).is_err() {
                             tc.function.arguments = "{}".into();
                         }
-                        invalid_calls.insert(tc.id.clone(), why);
+                        invalid_calls.insert(tc.id.clone(), cut_off_note(agg.finish_reason.as_deref(), why));
                     }
                 }
             }
@@ -4445,6 +4458,17 @@ mod inherit_tests {
         assert_eq!(runs_on(&pool, "z").await, ("p2".into(), "second-default".into()));
         zone(&pool, "pinned", Some("p2"), "exact").await;
         assert_eq!(runs_on(&pool, "pinned").await, ("p2".into(), "exact".into()));
+    }
+}
+
+#[cfg(test)]
+mod cut_off_tests {
+    #[test]
+    fn a_call_cut_off_at_the_output_limit_says_so() {
+        let why = || "not valid JSON".to_string();
+        assert_eq!(super::cut_off_note(Some("tool_calls"), why()), "not valid JSON");
+        assert_eq!(super::cut_off_note(None, why()), "not valid JSON");
+        assert!(super::cut_off_note(Some("length"), why()).contains("output-token limit"));
     }
 }
 
