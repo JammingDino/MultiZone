@@ -2591,7 +2591,7 @@ async fn run_participant_turn_inner(
         push_system_note(&mut api_messages, note);
     }
     if let Some(run) = &research_run {
-        push_system_note(&mut api_messages, crate::research::brief(run));
+        push_system_note(&mut api_messages, crate::research::brief(run, crate::research::required(&ctx.db).await));
     }
 
     // "Plan this out first" should reach the tool without the user having to
@@ -2643,7 +2643,13 @@ async fn run_participant_turn_inner(
     // exception below, which leaves `exit_plan_mode` reachable.
     let max_steps = {
         let base = max_tool_steps(&ctx.db).await;
-        if planning { continuity::plan_mode_steps(base) } else { base }
+        match &research_run {
+            // Room for every search and page the run may be required to make,
+            // with a note after each (4 Dec review); reading only, like planning.
+            Some(r) => continuity::clamp_steps(base + 2 * (r.max_searches + r.max_fetches) as usize),
+            None if planning => continuity::plan_mode_steps(base),
+            None => base,
+        }
     };
     // 0 = no ceiling, which is the default (see `max_session_tokens`).
     let spend_cap = max_session_tokens(&ctx.db, chat_id).await;
@@ -2665,6 +2671,8 @@ async fn run_participant_turn_inner(
     // Stall recovery state, tracked across the whole turn.
     let mut used_tools_this_turn = false;
     let mut nudges_used = 0usize;
+    // A research run's early answers sent back, and its searches + pages at the last.
+    let (mut research_nudges, mut research_spent_then) = (0usize, None::<i64>);
     // Did any step of this turn yield something the user can see? Drives the
     // empty-response check after the loop.
     let mut produced_output = false;
@@ -3192,14 +3200,20 @@ async fn run_participant_turn_inner(
 
         // A research run's answer gets the pages it read listed under it, as
         // they were numbered (0.22.x): the list matches the run, whatever the
-        // model would have written.
-        if researching
+        // model would have written. Unless it came before the searches and
+        // pages the run requires: then it is sent back (4 Dec review).
+        let research_answer = researching
             && stall == Stall::None
             && agg.tool_calls.is_empty()
             && !agg.cancelled
             && agg.error.is_none()
-            && !agg.content.trim().is_empty()
-        {
+            && !agg.content.trim().is_empty();
+        let research_more = if research_answer {
+            crate::research::requirement(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await
+        } else {
+            None
+        };
+        if research_answer && research_more.is_none() {
             if let Some((list, run)) = crate::research::answer(&ctx.db, chat_id, &assistant_msg_id).await {
                 // The brief says the list is added; a model that writes one anyway loses it.
                 agg.content.truncate(crate::research::without_own_sources(&agg.content).len());
@@ -3441,6 +3455,22 @@ async fn run_participant_turn_inner(
                     push_system_note(&mut api_messages, note);
                     continue;
                 }
+            }
+            if let Some((note, spent)) = research_more {
+                research_nudges += 1;
+                research_spent_then = Some(spent);
+                crate::events::record(
+                    &ctx.db,
+                    chat_id,
+                    Some(&turn_id),
+                    persp,
+                    "nudge",
+                    "The research run answered before its searches and pages were done; asked it to keep going".to_string(),
+                    Some(serde_json::json!({ "research": true, "note": note })),
+                )
+                .await;
+                push_system_note(&mut api_messages, note);
+                continue;
             }
             if stall == Stall::None {
                 break;

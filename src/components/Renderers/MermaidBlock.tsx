@@ -12,7 +12,7 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
-import { edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
+import { EDGE_STROKE, edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
@@ -902,7 +902,7 @@ function EdgeSegments({ segs, w, h, r, onPan }: { segs: Segments; w: number; h: 
               <path
                 d={d}
                 fill="none"
-                strokeWidth={1}
+                strokeWidth={EDGE_STROKE}
                 strokeLinecap="round"
                 className="stroke-[color-mix(in_srgb,var(--color-border),var(--color-text-muted)_45%)] transition-[stroke] group-hover:stroke-[var(--color-text-muted)] group-focus-visible:stroke-[var(--color-accent)]"
               />

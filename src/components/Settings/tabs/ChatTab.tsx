@@ -52,7 +52,7 @@ export function ChatTab() {
         <h3 className="mb-1 text-sm font-medium">Deep research</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes
-          until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A
+          through its budget, then answers with numbered sources. A page is never read twice. A
           zone can research every message (zone editor, Behaviour).
         </p>
         <div className="mb-3">
@@ -89,6 +89,12 @@ export function ChatTab() {
             description="Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once."
             checked={Boolean(appSettings.researchTeam)}
             onChange={(researchTeam) => setAppSettings({ researchTeam })}
+          />
+          <ToggleRow
+            label="Use the whole budget"
+            description="A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it makes no progress, and says so. Off: the budget is a ceiling."
+            checked={appSettings.researchRequirement !== false}
+            onChange={(researchRequirement) => setAppSettings({ researchRequirement })}
           />
         </div>
       </section>
