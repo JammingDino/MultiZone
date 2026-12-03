@@ -42,6 +42,8 @@ export function step(
   if (end < len && (unit === "word" || (unit === "adaptive" && rate > WORD_RATE))) {
     while (end > shown && !/\s/.test(src[end - 1])) end--;
   }
+  // Never inside a character: half an emoji draws as a broken glyph or as its parts.
+  if (end < len && end > shown) end = Math.max(shown, graphemes.segment(src).containing(end)?.index ?? end);
   return { pos: next, end: Math.max(end, shown) };
 }
 
