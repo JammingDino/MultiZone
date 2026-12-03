@@ -7,6 +7,7 @@ import { ALL_TOOLS, type McpServer, type OverheadPart } from "@/lib/types";
 import { humanizeTool, mcpServerName, parseMcpName } from "@/lib/useToolName";
 import { CompactControls } from "./CompactControls";
 import { FirstRequestButton } from "@/components/Zones/FirstRequest";
+import { resetAt, usePlanUse } from "@/components/Chat/planUse";
 
 /**
  * The context readout as bars (0.17.9).
@@ -32,6 +33,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
       <div className="flex flex-col items-start gap-1">
         <p className="text-[11px] text-[var(--color-text-muted)]">Nothing sent yet.</p>
         <FirstRequestButton chatId={chatId} />
+        <PlanUseSection chatId={chatId} />
       </div>
     );
   }
@@ -95,6 +97,8 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           </p>
         )}
       </div>
+
+      <PlanUseSection chatId={chatId} />
 
       {/* ── Compact ───────────────────────────────────────────────────── */}
       <div>
@@ -321,6 +325,35 @@ function PartRow({ part, max, color, depth = 0 }: { part: OverheadPart; max: num
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The plan's 5-hour and weekly use (3 Dec review: moved here from its own header chip), as two plain bars. */
+function PlanUseSection({ chatId }: { chatId: string }) {
+  const plan = usePlanUse(chatId);
+  if (!plan) return null;
+  return (
+    <div className="w-full" data-testid="plan-use-section">
+      <Heading title="Plan use" sub={plan.name} />
+      <div className="flex flex-col gap-1.5">
+        {plan.windows.map((w) => {
+          const tone = w.pct >= 90 ? "#f59e0b" : "var(--color-accent)";
+          return (
+            <div key={w.label}>
+              <div className="flex items-baseline justify-between text-[10px] text-[var(--color-text-muted)]">
+                <span>{w.label}</span>
+                <span className="font-mono" style={w.pct >= 90 ? { color: tone } : undefined}>
+                  {w.pct}% · resets {resetAt(w.resetsAt)}
+                </span>
+              </div>
+              <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-[4px] bg-[var(--color-border)]" role="img" aria-label={`${w.label} plan use: ${w.pct}%`}>
+                <div className="h-full rounded-[4px]" style={{ width: `${Math.min(100, w.pct)}%`, background: tone }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

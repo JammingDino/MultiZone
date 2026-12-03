@@ -2,6 +2,7 @@ import { useApp } from "@/store/app";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import { formatTokens } from "@/lib/format";
 import { useContextUsage } from "@/lib/useContextUsage";
+import { planUseLines, usePlanUse } from "./planUse";
 
 /**
  * The header's context gauge (0.17.9): a ring filled to how much of the
@@ -14,12 +15,18 @@ import { useContextUsage } from "@/lib/useContextUsage";
  * rest is drawn properly in the workspace panel's Context section, which this
  * opens. Without a known window the ring is a dashed outline and only the
  * load is shown; the panel says why.
+ *
+ * The plan's 5-hour and weekly use live here too (3 Dec review): in the
+ * tooltip, and beside the numbers in amber only once one reaches 90%.
  */
 export function ContextMeter({ chatId }: { chatId: string }) {
   const workspaceOpen = useApp((s) => s.workspaceOpen);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   const u = useContextUsage(chatId, false);
-  if (u.empty) return null;
+  const plan = usePlanUse(chatId);
+  if (u.empty && !plan?.warn) return null;
+  // The fuller of the two windows, the one to name when it is close.
+  const planTop = plan?.warn ? plan.windows.reduce((a, b) => (b.pct > a.pct ? b : a)) : null;
 
   const window = u.contextWindow?.tokens ?? null;
   const fraction = window ? Math.min(1, u.chatTotal / window) : null;
@@ -37,21 +44,35 @@ export function ContextMeter({ chatId }: { chatId: string }) {
       <button
         onClick={() => focusWorkspace("context")}
         className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${workspaceOpen ? CHROME_ACTIVE : CHROME_QUIET}`}
+        data-testid="context-meter"
         title={[
-          window
+          u.empty
+            ? "Nothing sent yet. Opens the context breakdown."
+            : window
             ? `Context: ${formatTokens(u.chatTotal)} of the model's ${formatTokens(window)} window (${Math.round((fraction ?? 0) * 100)}%, estimated). Opens the breakdown.`
             : `Context: ${formatTokens(u.chatTotal)} — this model's window is not known. Opens the breakdown.`,
           u.buttonSpend &&
             `Spent: ${formatTokens(u.buttonSpend.totalTokens)} over ${u.buttonSpend.requests} request(s).`,
+          plan && ["", ...planUseLines(plan)].join("\n"),
         ]
           .filter(Boolean)
           .join("\n")}
       >
-        <Ring fraction={fraction} color={tone} />
-        <span className="font-mono tabular-nums">
-          <span style={fraction !== null && fraction >= 0.8 ? { color: tone } : undefined}>{formatTokens(u.chatTotal)}</span>
-          {window && <span className="text-[var(--color-text-muted)]"> / {formatTokens(window)}</span>}
-        </span>
+        {!u.empty && (
+          <>
+            <Ring fraction={fraction} color={tone} />
+            <span className="font-mono tabular-nums">
+              <span style={fraction !== null && fraction >= 0.8 ? { color: tone } : undefined}>{formatTokens(u.chatTotal)}</span>
+              {window && <span className="text-[var(--color-text-muted)]"> / {formatTokens(window)}</span>}
+            </span>
+          </>
+        )}
+        {planTop && (
+          <span data-testid="plan-usage" className="font-mono tabular-nums">
+            {!u.empty && <span className="text-[var(--color-text-muted)]">· </span>}
+            <span style={{ color: "#f59e0b" }}>{planTop.short} {planTop.pct}%</span>
+          </span>
+        )}
       </button>
     </div>
   );

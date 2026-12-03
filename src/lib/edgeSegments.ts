@@ -4,6 +4,10 @@
  * lies past it: the off-screen boxes, projected onto that edge and clipped to it.
  * Something hidden diagonally projects past the end of both edges it is beyond,
  * so it shows as a short piece of each meeting round that corner.
+ *
+ * Only the nearest hidden content counts (3 Dec review): what the edge cuts
+ * through, or failing that the next thing past it, so the line faces the item
+ * just out of view rather than everything anywhere beyond that side.
  */
 
 export interface Box { left: number; top: number; right: number; bottom: number }
@@ -17,26 +21,49 @@ const SLACK = 4;
 const MIN_SPAN = 12;
 /** Spans closer than this merge into one. */
 const GAP = 6;
+/** Px past the nearest hidden thing that still counts as the same front (a column of nodes of different widths). */
+const FRONT = 40;
+
+/**
+ * The boxes that are items rather than frames round them: a box that holds two
+ * or more smaller ones (a subgraph round its nodes) gives way to what it holds,
+ * while a node round its one label stays. Run once per drawing.
+ */
+export function itemBoxes(boxes: Box[]): Box[] {
+  const area = (b: Box) => (b.right - b.left) * (b.bottom - b.top);
+  const holds = (a: Box, b: Box) =>
+    a !== b && a.left <= b.left && a.right >= b.right && a.top <= b.top && a.bottom >= b.bottom && area(b) < area(a);
+  const items = boxes.filter((a) => boxes.filter((b) => holds(a, b)).length < 2);
+  return items.length > 0 ? items : boxes;
+}
 
 /** `view` and `boxes` share a coordinate space (client px); spans come back relative to `view`. */
 export function edgeSegments(view: Box, boxes: Box[]): Segments {
   const w = view.right - view.left;
   const h = view.bottom - view.top;
-  const raw: Segments = { left: [], right: [], top: [], bottom: [] };
-  for (const b of boxes) {
-    const ys: [number, number] = [b.top - view.top, b.bottom - view.top];
-    const xs: [number, number] = [b.left - view.left, b.right - view.left];
-    if (b.left < view.left - SLACK) raw.left.push(ys);
-    if (b.right > view.right + SLACK) raw.right.push(ys);
-    if (b.top < view.top - SLACK) raw.top.push(xs);
-    if (b.bottom > view.bottom + SLACK) raw.bottom.push(xs);
-  }
-  return {
-    left: spans(raw.left, h),
-    right: spans(raw.right, h),
-    top: spans(raw.top, w),
-    bottom: spans(raw.bottom, w),
+  // Per side: is the box past it, and how far past the edge its near side starts (0 when the edge cuts it).
+  const sides: Record<Side, (b: Box) => number | null> = {
+    left: (b) => (b.left < view.left - SLACK ? Math.max(0, view.left - b.right) : null),
+    right: (b) => (b.right > view.right + SLACK ? Math.max(0, b.left - view.right) : null),
+    top: (b) => (b.top < view.top - SLACK ? Math.max(0, view.top - b.bottom) : null),
+    bottom: (b) => (b.bottom > view.bottom + SLACK ? Math.max(0, b.top - view.bottom) : null),
   };
+  const out = {} as Segments;
+  for (const side of Object.keys(sides) as Side[]) {
+    const past = boxes.flatMap((b) => {
+      const depth = sides[side](b);
+      return depth === null ? [] : [{ b, depth }];
+    });
+    const front = Math.min(...past.map((p) => p.depth)) + FRONT;
+    const along = side === "left" || side === "right";
+    out[side] = spans(
+      past.filter((p) => p.depth <= front).map(({ b }): [number, number] =>
+        along ? [b.top - view.top, b.bottom - view.top] : [b.left - view.left, b.right - view.left],
+      ),
+      along ? h : w,
+    );
+  }
+  return out;
 }
 
 /** Clip each span to [0, len], give it a minimum length, then merge neighbours. */
