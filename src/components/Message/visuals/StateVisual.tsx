@@ -29,7 +29,8 @@ export function MemoryVisual({
   result: Record<string, unknown>;
 }) {
   if (name === "read_memory") {
-    const memories = arr(result.memories);
+    // A fact opened by id comes back alone, as `memory` (3 Dec).
+    const memories = result.memory ? [result.memory] : arr(result.memories);
     const topics = arr(result.topics);
     if (memories.length === 0 && topics.length === 0) {
       return <Line icon={Brain}>Nothing remembered for this scope yet.</Line>;
@@ -39,7 +40,7 @@ export function MemoryVisual({
         {topics.map((t: any, i) => (
           <div key={`t${i}`} className="border-b border-[var(--color-border)]/40 px-2 py-1.5 text-[11px] last:border-0">
             <span className="font-medium text-[var(--color-text)]">{str(t.title)}</span>
-            <span className="text-[var(--color-text-muted)]"> ({String(t.facts ?? 0)}){str(t.summary) && ` · ${str(t.summary)}`}</span>
+            <span className="text-[var(--color-text-muted)]"> ({String(t.memories ?? t.facts ?? 0)}){str(t.summary) && ` · ${str(t.summary)}`}</span>
           </div>
         ))}
         {memories.map((m: any, i) => (
@@ -47,7 +48,8 @@ export function MemoryVisual({
             <Scope scope={str(m.scope)} />
             {str(m.topic) && <span className="ml-1 text-[10px] text-[var(--color-text-muted)]">{str(m.topic)}</span>}
             <div className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[var(--color-text)]">
-              {str(m.content)}
+              {/* The top level lists facts by their short title only. */}
+              {str(m.content) || str(m.label)}
             </div>
           </div>
         ))}
