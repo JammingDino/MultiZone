@@ -7,11 +7,17 @@ import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 
-/** "searches 3/8 · pages 2/6", the same line the run's tool results carry. */
-export const budgetLine = (r: ResearchRun) =>
-  `searches ${r.searches}/${r.maxSearches} · pages ${r.fetches}/${r.maxFetches}`;
-
 const live = (r: ResearchRun) => r.status === "queued" || r.status === "running";
+const many = (n: number, one: string, other: string) => `${n} ${n === 1 ? one : other}`;
+
+/**
+ * Live: "searches 3/8 · pages 2/6", the same line the run's tool results carry. Finished: what it used,
+ * "used 2 searches · 5 pages" (3 Dec review): the budget is a cap, so 2/20 on a done run read as unfinished.
+ */
+export const budgetLine = (r: ResearchRun) =>
+  live(r)
+    ? `searches ${r.searches}/${r.maxSearches} · pages ${r.fetches}/${r.maxFetches}`
+    : `used ${many(r.searches, "search", "searches")} · ${many(r.fetches, "page", "pages")}`;
 
 /**
  * A chat's research runs, newest first, kept current from the `research`
@@ -116,8 +122,9 @@ function RunDetail({ run, compact = false }: { run: ResearchRun; compact?: boole
         />
       ) : (
         <>
-          <Bar label="Searches" used={run.searches} max={run.maxSearches} />
-          <Bar label="Pages" used={run.fetches} max={run.maxFetches} />
+          {/* Bars against the cap only while it runs: a finished run's header line says what it used. */}
+          {live(run) && <Bar label="Searches" used={run.searches} max={run.maxSearches} />}
+          {live(run) && <Bar label="Pages" used={run.fetches} max={run.maxFetches} />}
           {team && <Parts parts={team} />}
         </>
       )}
