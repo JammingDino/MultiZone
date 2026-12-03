@@ -68,6 +68,8 @@ mod limit_resume;
 #[cfg(desktop)]
 mod usage_history;
 #[cfg(desktop)]
+mod usage_review;
+#[cfg(desktop)]
 mod zone_snapshot;
 #[cfg(desktop)]
 mod search;
@@ -607,6 +609,7 @@ pub fn run() {
             usage_history::usage_history,
             usage_history::usage_trends,
             usage_history::usage_nudge_dismiss,
+            usage_review::usage_review,
             zone_snapshot::get_zone_snapshot,
             zone_snapshot::refresh_zone_snapshot,
             commands::messages::regenerate_participant,

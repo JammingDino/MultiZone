@@ -297,6 +297,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/zone-snapshot", "The chat's snapshot of its zone (?zoneId= for another zone it ran on), or null: {zoneId, takenAt, stale, changed: [field], promptDiff (a FileDiff, when the prompt changed), snapshot, current}. A chat's first turn on a zone snapshots its role (systemPrompt, toolsEnabled, toolConfig, approvals, temperature, maxTokens, topP, thinking fields, isLeader, fallbackZoneId); with app_settings zoneSnapshots \"keep\" (default \"live\") later turns use the snapshot, so editing the zone leaves old chats as they were. Provider and model stay live. stale: the zone was edited since and a role field differs"),
     r("POST", "/api/chats/:id/zone-snapshot/refresh", "Re-take the chat's zone snapshot from the live zone ({zoneId?}); returns the new snapshot"),
     r("GET", "/api/usage/trends", "Plan trends per CLI from the usage history: {claude: {fiveHour: {opened, avgPeak, hitLimit} this week, weekly: {used, projected, unused, resetsAt, msLeft} | null, byWeekday[7] (Mon first) and byHour[24]: rises in weekly use seen between turns under an hour apart, elsewhere: rises the app didn't see happen, sentences: [plain-English summary], nudge: {cli, unusedPct, resetsAt, timeOfDay, sentence, templates: [{name, prompt}], suggestedRun} | null}}. The nudge appears when at least usageNudgeUnusedPct (30) of the weekly plan is projected unused with 12 h or more left, no enabled run on a zone of that CLI fires before the reset, and it was not dismissed this week; POST its suggestedRun (prompt swapped for a template if wanted) to /api/schedules to set it up. app_settings usageNudge (true) turns it off"),
+    r("GET", "/api/usage/review", "The prompt a usage review starts with, as text: the trends and limits per CLI (weekly use, projection, unused, resets; 5-hour windows; use by weekday and hour), tokens by model over 30 days, and each project with its recent chats, then the ask for an optimised plan"),
+    r("POST", "/api/usage/review", "Start a usage review: a new chat titled \"Usage review\" (in {zoneId} if given, else the Quick-chat zone) whose first message is GET /api/usage/review's prompt; the turn streams as usual → {chatId}. The Usage page's Review my usage button"),
     r("POST", "/api/usage/nudge/dismiss", "Hide a CLI's unused-plan nudge until its weekly reset: {cli} → {cli, snoozedUntil (s)}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
@@ -595,6 +597,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("usage_history::usage_history", Route("GET /api/usage/history")),
     ("usage_history::usage_trends", Route("GET /api/usage/trends")),
     ("usage_history::usage_nudge_dismiss", Route("POST /api/usage/nudge/dismiss")),
+    ("usage_review::usage_review", Route("POST /api/usage/review -> chatId")),
     ("zone_snapshot::get_zone_snapshot", Route("GET /api/chats/:id/zone-snapshot")),
     ("zone_snapshot::refresh_zone_snapshot", Route("POST /api/chats/:id/zone-snapshot/refresh")),
     ("usage::session_context_usage", Route("GET /api/chats/:id/usage")),
@@ -2484,6 +2487,18 @@ pub async fn refresh_zone_snapshot(
 
 pub async fn usage_trends(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::usage_history::trends(&st.db).await?).into_response())
+}
+
+/// `POST /api/usage/review {zoneId?}`: start a "Usage review" chat and answer `{chatId}`.
+pub async fn usage_review(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let zone_id = body.and_then(|Json(b)| b["zoneId"].as_str().map(str::to_string));
+    let chat_id = crate::usage_review::start(&st.app, zone_id).await?;
+    Ok(Json(json!({ "chatId": chat_id })).into_response())
+}
+
+/// `GET /api/usage/review`: the prompt that chat would start with, as text.
+pub async fn usage_review_prompt(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(crate::usage_review::prompt(&st.db).await?.into_response())
 }
 
 pub async fn usage_nudge_dismiss(State(st): State<ApiState>, Json(b): Json<Value>) -> ApiResult<Response> {
