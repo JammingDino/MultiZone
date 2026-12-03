@@ -17,6 +17,9 @@ export type Segments = Record<Side, [number, number][]>;
 
 /** The lit edge's stroke (4 Dec review: a little thicker than 1 px). */
 export const EDGE_STROKE = 1.5;
+
+/** EDGE_STROKE snapped to whole device pixels, so it stays crisp: 2 px on a 1× screen, 1.5 on a 2× one. */
+export const edgeStroke = (dpr: number) => Math.max(1, Math.round(EDGE_STROKE * dpr)) / dpr;
 /** Px a box must reach past an edge to count — rounding and stroke widths. */
 const SLACK = 4;
 /** A span is never shorter than this, so a small thing past a corner still shows the corner. */
@@ -100,8 +103,8 @@ function spans(list: [number, number][], len: number): [number, number][] {
  * reaches a corner carries on round it, so it meets the neighbouring edge's.
  * Drawn half a pixel in, so a 1px stroke isn't clipped by the frame.
  */
-export function segmentPath(side: Side, [a, b]: [number, number], w: number, h: number, r: number): string {
-  const i = EDGE_STROKE / 2;
+export function segmentPath(side: Side, [a, b]: [number, number], w: number, h: number, r: number, stroke = EDGE_STROKE): string {
+  const i = stroke / 2;
   const rr = Math.max(0, r - i);
   const len = side === "left" || side === "right" ? h : w;
   const atStart = a <= r;

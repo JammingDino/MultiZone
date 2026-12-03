@@ -12,7 +12,7 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
-import { EDGE_STROKE, edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
+import { edgeStroke, edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
@@ -874,11 +874,13 @@ function MermaidViewport({ svg }: { svg: string }) {
  * piece pans toward what it marks, like the chips it replaced.
  */
 function EdgeSegments({ segs, w, h, r, onPan }: { segs: Segments; w: number; h: number; r: number; onPan: (side: Side) => void }) {
+  // Read each render: the segments re-render as the diagram pans, and a window moved to another screen changes it.
+  const stroke = edgeStroke(window.devicePixelRatio || 1);
   return (
     <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={w} height={h}>
       {(Object.keys(segs) as Side[]).flatMap((side) =>
         segs[side].map((span) => {
-          const d = segmentPath(side, span, w, h, r);
+          const d = segmentPath(side, span, w, h, r, stroke);
           const label = `Show more to the ${side}`;
           return (
             <g
@@ -902,7 +904,7 @@ function EdgeSegments({ segs, w, h, r, onPan }: { segs: Segments; w: number; h: 
               <path
                 d={d}
                 fill="none"
-                strokeWidth={EDGE_STROKE}
+                strokeWidth={stroke}
                 strokeLinecap="round"
                 className="stroke-[color-mix(in_srgb,var(--color-border),var(--color-text-muted)_45%)] transition-[stroke] group-hover:stroke-[var(--color-text-muted)] group-focus-visible:stroke-[var(--color-accent)]"
               />
