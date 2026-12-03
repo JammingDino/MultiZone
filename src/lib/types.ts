@@ -1335,6 +1335,13 @@ export interface AppSettings {
    */
   planUsagePauseAt: number | null;
   /**
+   * Keep the plan's use over time and tokens per day for Settings → Usage
+   * (0.23.3). Passive: read off reports the CLIs already send.
+   */
+  usageHistory: boolean;
+  /** Days of usage history kept (0.23.3). */
+  usageRetentionDays: number;
+  /**
    * After a step whose tool calls failed, tell the model once what failed and
    * what the tool takes (0.22.0). Each note is listed in Replay.
    */
@@ -1792,6 +1799,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
+  usageHistory: true,
+  usageRetentionDays: 90,
   correctiveNudge: true,
   maxSessionTokens: 0,
   rollingContextTokens: 0,
@@ -2610,6 +2619,30 @@ export interface PlanWindow {
   resetsAt?: number;
   status?: string;
 }
+
+/** One day's tokens for a provider, zone and model (`GET /api/usage/history`). */
+export interface UsageDay {
+  day: string;
+  providerId: string;
+  providerName: string | null;
+  zoneId: string;
+  zoneName: string | null;
+  model: string;
+  requests: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+}
+
+/** `GET /api/usage/history` (0.23.3). Plans' samples are passed through untyped for now. */
+export interface UsageHistory {
+  since: string | null;
+  plans: Record<string, unknown>;
+  daily: UsageDay[];
+}
+
+/** One CLI's trends (`GET /api/usage/trends`); the page shows the sentences. */
+export type UsageTrends = Record<string, { sentences: string[] }>;
 
 /** The latest plan usage a CLI reported (`GET /api/plan-usage`), keyed by program. */
 export type PlanUsage = Record<string, {

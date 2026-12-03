@@ -78,9 +78,9 @@ fn is_overlay(tab: &str) -> bool {
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
-const SETTINGS_PAGES: [&str; 18] = [
+const SETTINGS_PAGES: [&str; 19] = [
     "providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns",
-    "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "data",
+    "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data",
 ];
 
 /// What is wrong with an overlay id that needs an argument: `@replay` without

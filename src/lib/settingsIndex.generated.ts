@@ -1122,6 +1122,43 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": []
   },
   {
+    "tab": "usage",
+    "tabLabel": "Usage",
+    "heading": "Plans",
+    "description": "The 5-hour and weekly use Claude Code reports on each turn, kept over time.",
+    "keywords": [
+      "No plan use seen yet: it appears after a turn on a Claude Code zone."
+    ]
+  },
+  {
+    "tab": "usage",
+    "tabLabel": "Usage",
+    "heading": "Tokens by day",
+    "description": "The last 30 days, per provider, zone and model.",
+    "keywords": [
+      "Nothing recorded yet.",
+      "Day",
+      "Provider",
+      "Zone",
+      "Model",
+      "Requests",
+      "Input",
+      "Cached",
+      "Output"
+    ]
+  },
+  {
+    "tab": "usage",
+    "tabLabel": "Usage",
+    "heading": "Usage history",
+    "description": "Read off the reports the app already gets; the plan is never probed. Kept on this computer only.",
+    "keywords": [
+      "Keep usage history",
+      "Plan use over time and tokens per day, for this page and the API.",
+      "days kept"
+    ]
+  },
+  {
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Privacy",
