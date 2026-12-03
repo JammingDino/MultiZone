@@ -20,8 +20,11 @@ const MAX_RETURN_CHARS: usize = 30_000;
 /// out, lost the output printed before it, and cost the model a re-run plus a
 /// background-and-poll workaround the plain CLI never needed.
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
-/// The most a call may ask for with `timeout` (a zone set higher keeps its own).
-const MAX_TIMEOUT_SECS: u64 = 600;
+/// The most a call may ask for with `timeout` unless the app's
+/// `bashMaxTimeoutSecs` says otherwise (0 there is no limit); a zone set higher
+/// keeps its own. It was 600 s; a rare benchmark task needs longer, and Stop
+/// ends a running command whatever its timeout (0.23.3).
+const MAX_TIMEOUT_SECS: u64 = 3600;
 
 pub fn definition() -> Tool {
     Tool {
@@ -58,7 +61,7 @@ pub fn definition() -> Tool {
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}, at most {MAX_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark. Output printed before a timeout is still returned.")
+                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark. Output printed before a timeout is still returned.")
                     }
                 },
                 "required": ["command"]
@@ -101,7 +104,36 @@ struct Candidate {
     stdin: Option<String>,
 }
 
-pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -> AppResult<String> {
+/// What a command printed before Stop ended it, by chat, for that call's
+/// result (0.23.3): Continue then picks up with the output in view.
+fn stopped() -> &'static Mutex<std::collections::HashMap<String, Value>> {
+    static STOPPED: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Value>>> = std::sync::OnceLock::new();
+    STOPPED.get_or_init(Default::default)
+}
+
+/// The output of the chat's command that Stop ended, once.
+pub fn take_stopped(chat_id: &str) -> Option<Value> {
+    stopped().lock().unwrap_or_else(|e| e.into_inner()).remove(chat_id)
+}
+
+/// Parks the output so far when the call is dropped before it returns.
+struct Unfinished {
+    chat: Option<String>,
+    out: Arc<Mutex<Vec<u8>>>,
+    err: Arc<Mutex<Vec<u8>>>,
+}
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let Some(chat) = self.chat.take() else { return };
+        let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+        let mut v = json!({});
+        put_output(&mut v, &text(&self.out), &text(&self.err));
+        stopped().lock().unwrap_or_else(|e| e.into_inner()).insert(chat, v);
+    }
+}
+
+/// `chat_id` names the chat whose Stop may end the call (see [`take_stopped`]).
+pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, chat_id: Option<&str>) -> AppResult<String> {
     let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("").trim();
     if command.is_empty() {
         return Ok(json!({ "error": "command is required", "error_kind": "invalid_args" }).to_string());
@@ -110,7 +142,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     let shell = args.get("shell").and_then(|v| v.as_str()).unwrap_or("auto");
     let cfg = zone_config.get("shell_exec").cloned().unwrap_or(Value::Null);
     let zone_secs = cfg.get("timeout_secs").and_then(|v| v.as_u64());
-    let timeout_secs = resolve_timeout(args.get("timeout").and_then(|v| v.as_u64()), zone_secs);
+    let cap = zone_config.get("bash_max_timeout_secs").and_then(Value::as_u64).unwrap_or(MAX_TIMEOUT_SECS);
+    let timeout_secs = resolve_timeout(args.get("timeout").and_then(|v| v.as_u64()), zone_secs, cap);
 
     let candidates = build_candidates(command, shell);
 
@@ -198,8 +231,9 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         let _ = err_reader.await;
     };
     let taken = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    let mut unfinished = Unfinished { chat: chat_id.map(str::to_string), out: out_buf.clone(), err: err_buf.clone() };
 
-    match timeout_at(deadline, child.wait()).await {
+    let result = match timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => {
             // Finished: a job it left running in the background is its to keep.
             group.0 = None;
@@ -217,12 +251,17 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             let mut v = json!({
                 "error": format!("Command timed out after {timeout_secs}s"),
                 "error_kind": "timeout",
-                "hint": format!("It was stopped; what it printed so far is below. If it needs longer, run it again with `timeout` (up to {MAX_TIMEOUT_SECS}s)."),
+                "hint": match cap {
+                    0 => "It was stopped; what it printed so far is below. If it needs longer, run it again with a larger `timeout`.".to_string(),
+                    _ => format!("It was stopped; what it printed so far is below. If it needs longer, run it again with `timeout` (up to {}s: the app setting bashMaxTimeoutSecs, in Settings → Runs, where 0 is no limit).", cap.max(zone_secs.unwrap_or(0))),
+                },
             });
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
             Ok(v.to_string())
         }
-    }
+    };
+    unfinished.chat = None;
+    result
 }
 
 /// Kills a command's process group unless disarmed: on a timeout, and when
@@ -243,11 +282,13 @@ impl Drop for Group {
 }
 
 /// The call's `timeout`, else the zone's, else the default. A call may go up to
-/// [`MAX_TIMEOUT_SECS`], or to the zone's own limit when that is higher.
-fn resolve_timeout(call: Option<u64>, zone: Option<u64>) -> u64 {
+/// `cap` (0: no limit), or to the zone's own limit when that is higher.
+fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
     let base = zone.unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let cap = if cap == 0 { u64::MAX } else { cap.max(base) };
     match call {
-        Some(secs) => secs.clamp(1, MAX_TIMEOUT_SECS.max(base)),
+        // A tokio deadline overflows near u64::MAX; ten years is no limit.
+        Some(secs) => secs.clamp(1, cap.min(315_360_000)),
         None => base,
     }
 }
@@ -370,19 +411,24 @@ mod tests {
 
     #[test]
     fn timeout_comes_from_the_call_then_the_zone_then_the_default() {
-        assert_eq!(resolve_timeout(None, None), DEFAULT_TIMEOUT_SECS);
-        assert_eq!(resolve_timeout(None, Some(30)), 30);
-        assert_eq!(resolve_timeout(Some(300), Some(30)), 300);
-        assert_eq!(resolve_timeout(Some(5000), None), MAX_TIMEOUT_SECS);
-        assert_eq!(resolve_timeout(Some(5000), Some(900)), 900, "a zone set higher keeps its own ceiling");
-        assert_eq!(resolve_timeout(Some(0), None), 1);
+        let cap = MAX_TIMEOUT_SECS;
+        assert_eq!(resolve_timeout(None, None, cap), DEFAULT_TIMEOUT_SECS);
+        assert_eq!(resolve_timeout(None, Some(30), cap), 30);
+        assert_eq!(resolve_timeout(Some(300), Some(30), cap), 300);
+        assert_eq!(resolve_timeout(Some(5000), None, cap), MAX_TIMEOUT_SECS);
+        assert_eq!(resolve_timeout(Some(5000), Some(900), 600), 900, "a zone set higher keeps its own ceiling");
+        assert_eq!(resolve_timeout(Some(0), None, cap), 1);
+        // The app setting moves the ceiling; 0 lifts it.
+        assert_eq!(resolve_timeout(Some(5000), None, 600), 600);
+        assert_eq!(resolve_timeout(Some(30_000), None, 0), 30_000);
+        assert_eq!(resolve_timeout(Some(u64::MAX), None, 0), 315_360_000);
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn a_timeout_still_returns_what_was_printed() {
         let args = json!({ "command": "echo before; sleep 5; echo after", "timeout": 1 });
-        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None).await.unwrap()).unwrap();
+        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None, None).await.unwrap()).unwrap();
         assert_eq!(v["error_kind"], "timeout");
         assert_eq!(v["stdout"], "before\n");
     }
@@ -396,14 +442,29 @@ mod tests {
         // A killed process can take a moment to leave the table.
         let alive = |tag: &str| (0..20).all(|_| up(tag) && { std::thread::sleep(Duration::from_millis(50)); true });
         let args = json!({ "command": "sleep 41.5 & sleep 41.5", "timeout": 1 });
-        run(&args, &Value::Null, None).await.unwrap();
+        run(&args, &Value::Null, None, None).await.unwrap();
         assert!(!alive("sleep 41.5"), "timed out");
         let args = json!({ "command": "sleep 42.5 & sleep 42.5" });
-        let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None)).await;
+        let _ = tokio::time::timeout(Duration::from_millis(500), run(&args, &Value::Null, None, None)).await;
         assert!(!alive("sleep 42.5"), "dropped, as Stop does");
         let args = json!({ "command": "nohup sleep 43.5 >/dev/null 2>&1 &" });
-        run(&args, &Value::Null, None).await.unwrap();
+        run(&args, &Value::Null, None, None).await.unwrap();
         assert!(alive("sleep 43.5"), "finished: its job keeps running");
         let _ = std::process::Command::new("pkill").args(["-f", "sleep 43.5"]).status();
+    }
+
+    /// Stop drops the call; what it printed is kept for its result (0.23.3),
+    /// and only for the chat it ran in, once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_call_keeps_its_output() {
+        let args = json!({ "command": "echo early; sleep 44.5" });
+        let _ = tokio::time::timeout(Duration::from_millis(1500), run(&args, &Value::Null, None, Some("shell-stop-test"))).await;
+        let v = take_stopped("shell-stop-test").expect("parked");
+        assert_eq!(v["stdout"], "early\n");
+        assert!(take_stopped("shell-stop-test").is_none());
+        // A call that finishes leaves nothing behind.
+        run(&json!({ "command": "echo done" }), &Value::Null, None, Some("shell-done-test")).await.unwrap();
+        assert!(take_stopped("shell-done-test").is_none());
     }
 }

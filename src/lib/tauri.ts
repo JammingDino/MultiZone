@@ -1036,9 +1036,9 @@ export function onChatZoneUpdated(
 export function onStudyChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("study-changed", () => handler());
 }
-/** A chat started or stopped waiting for a usage limit to reset (0.23.0). */
+/** A chat's turn state changed: a usage-limit wait started or ended (0.23.0), or a stopped turn finished unwinding (0.23.3). */
 export function onLimitResumeChanged(handler: (e: { chatId: string }) => void): Promise<UnlistenFn> {
-  return listen<{ chatId: string }>("limit-resume-changed", (e) => handler(e.payload));
+  return listen<{ chatId: string }>("turn-state-changed", (e) => handler(e.payload));
 }
 /** A scheduled run was added, changed, or fired (0.18). */
 export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {

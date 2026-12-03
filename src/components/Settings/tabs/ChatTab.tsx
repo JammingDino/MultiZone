@@ -397,6 +397,26 @@ export function AgentsTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Longest command</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          The most a single shell command may ask to run for. A command runs 2 minutes unless the model asks for longer; Stop ends one at any time.
+        </p>
+        <div className="flex items-center gap-3">
+          <input
+            type="number"
+            min={0}
+            aria-label="Longest command, in minutes"
+            value={Math.round(appSettings.bashMaxTimeoutSecs / 60)}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) setAppSettings({ bashMaxTimeoutSecs: Math.max(0, Math.round(n)) * 60 });
+            }}
+            className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
+          />
+          <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
+        </div>
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>
         <ToggleRow
           label="Repair malformed tool calls"

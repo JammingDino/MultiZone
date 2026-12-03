@@ -5,6 +5,7 @@ import { CHROME_QUIET } from "@/lib/chrome";
 import { friendlyError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
+import type { InterruptedRun } from "@/lib/types";
 
 /** A provider error nothing recognised: say what failed rather than "something". */
 const TURN_FAILED = {
@@ -115,7 +116,7 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
  * the provider stopped answering. Every step that completed is in the
  * transcript above; Resume carries on from there.
  */
-function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: "crash" | "outage"; error: string | null }) {
+function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: InterruptedRun["reason"]; error: string | null }) {
   const resume = useApp((s) => s.resumeRun);
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
@@ -125,10 +126,14 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: "c
         <PauseCircle size={16} className="mt-px shrink-0 text-amber-400" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-amber-400">
-            {reason === "outage" ? "The run stopped when the provider went away" : "This run was interrupted when MultiZone closed"}
+            {reason === "stopped"
+              ? "You stopped this run"
+              : reason === "outage" ? "The run stopped when the provider went away" : "This run was interrupted when MultiZone closed"}
           </div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            Every step that finished is above. Resume carries on from the last one{reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.
+            {reason === "stopped"
+              ? "Continue picks it up from what is above, including what a stopped command had printed."
+              : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
           </div>
           <div className="mt-2">
             <button
@@ -140,7 +145,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: "c
               className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
             >
               <Play size={12} />
-              Resume
+              {reason === "stopped" ? "Continue" : "Resume"}
             </button>
           </div>
         </div>

@@ -194,6 +194,9 @@ struct Translator {
     usage: Option<Value>,
     /// Codex's thread id, which names its rollout file (plan limits).
     thread: Option<String>,
+    /// The message hit the output-token limit while writing a tool call: the
+    /// call is cut off, and the CLI will never make it (it retries on its own).
+    cut_short: bool,
 }
 
 /// The latest `rate_limit_info` each CLI reported, with `seenAt` (ms) added.
@@ -364,14 +367,21 @@ impl Translator {
                                     u[k] = x.clone();
                                 }
                             }
+                            self.cut_short = ev["delta"]["stop_reason"] == "max_tokens";
                             Ok(vec![])
                         }
                         // The end of a message that called tools: the app runs
                         // them, and the CLI waits for the results.
+                        // Cut off at the output limit mid-call, it ends as
+                        // `length`, so the app tells the model why it did not run.
                         Some("message_stop") if !self.blocks.is_empty() => {
                             self.done = true;
                             self.cut = true;
-                            let mut out = vec![tool_finish()];
+                            let mut out = vec![if self.cut_short {
+                                json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "length" }] })
+                            } else {
+                                tool_finish()
+                            }];
                             if let Some(u) = &self.usage {
                                 let cached = n(u, "cache_read_input_tokens");
                                 let prompt = n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + cached;
@@ -943,6 +953,12 @@ fn park(key: String, mut run: Run, req: &ChatRequest) {
     });
 }
 
+/// How long the CLI waits on the bridge for one tool: no limit in practice
+/// (0.23.3; it was 24 h). The app's own tool decides how long it runs, and
+/// Stop ends it. The largest delay a Node timer takes: past it Claude Code's
+/// timer would fire at once.
+const BRIDGE_TIMEOUT_MS: u64 = 2_147_483_647;
+
 /// Start a CLI on this request's whole conversation.
 async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<Run> {
     let model = safe_model(&req.model)?;
@@ -991,7 +1007,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
                 // `timeout`: without it Claude Code gives up on a call after 300 s
                 // with no progress (MCP_TOOL_TIMEOUT does not lift that), while
                 // the app's own tool still runs (0.23.2: a 600 s `bash`).
-                let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url, "timeout": 86_400_000 } } });
+                let config = json!({ "mcpServers": { "multizone": { "type": "http", "url": url, "timeout": BRIDGE_TIMEOUT_MS } } });
                 std::fs::write(&path, config.to_string())?;
                 cmd.arg("--mcp-config").arg(&path);
                 // The app asks for approval itself; Claude Code's own check
@@ -1006,7 +1022,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             cmd.arg("--system-prompt-file").arg(&path);
             prompt_file = Some(TempFile(path));
             // A tool call waits on the bridge for as long as an approval takes.
-            cmd.env("MCP_TOOL_TIMEOUT", "86400000");
+            cmd.env("MCP_TOOL_TIMEOUT", BRIDGE_TIMEOUT_MS.to_string());
         }
         Cli::Codex => {
             cmd.args(["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only"]);
@@ -1018,7 +1034,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             }
             if let Some((url, _)) = &server {
                 cmd.args(["-c", &format!("mcp_servers.multizone.url={}", json!(url))]);
-                cmd.args(["-c", "mcp_servers.multizone.tool_timeout_sec=86400"]);
+                cmd.args(["-c", &format!("mcp_servers.multizone.tool_timeout_sec={}", BRIDGE_TIMEOUT_MS / 1000)]);
             }
             cmd.arg("-");
         }
@@ -1129,6 +1145,11 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
                             if st.t.cut || st.t.done {
                                 sse.push_str("data: [DONE]\n\n");
                                 let run = st.run.take()?;
+                                // A call cut off at the output limit is never made: the
+                                // CLI goes on without the app (0.23.3), so the run goes.
+                                if st.t.cut_short {
+                                    return Some((Ok(sse), st));
+                                }
                                 // The calls wait on the bridge for the app's results.
                                 if let Ok(mut list) = run.calls.lock() {
                                     for (id, name, args) in st.t.calls.drain(..) {
@@ -1414,6 +1435,15 @@ mod tests {
         let c: StreamChunk = serde_json::from_value(out[0].clone()).unwrap();
         assert_eq!(c.choices[0].finish_reason.as_deref(), Some("tool_calls"));
         assert!(t.cut && out.len() == 2, "cut, with usage");
+
+        // Cut off at the output limit mid-call: `length`, not a call to make.
+        let mut short = Translator::default();
+        short.line(Cli::Claude, &start).unwrap();
+        short.line(Cli::Claude, &ev(json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":4}}))).unwrap();
+        let out = short.line(Cli::Claude, &ev(json!({"type":"message_stop"}))).unwrap();
+        let c: StreamChunk = serde_json::from_value(out[0].clone()).unwrap();
+        assert_eq!(c.choices[0].finish_reason.as_deref(), Some("length"));
+        assert!(short.cut && short.cut_short);
 
         // A message with no tool calls is not cut; it ends on `result`.
         let mut plain = Translator::default();

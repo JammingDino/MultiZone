@@ -16,6 +16,8 @@
 //!   a turn whose answer was saved and only the ending line was lost is done.
 //! - **Outage**: the turn ended in `turn_error` that [`is_transient`] judged a
 //!   provider being down or busy, not a bad key or an unknown model.
+//! - **Stopped** (0.23.3): the user pressed Stop. Offered in its own chat only
+//!   (Continue), never in the launch list: a stop is on purpose.
 //!
 //! Resume runs the primary again with a note saying what happened. A tool call
 //! that never got its result is answered by the history builder with a
@@ -46,7 +48,7 @@ pub struct Interrupted {
     pub chat_id: String,
     pub chat_title: String,
     pub turn_id: String,
-    /// `"crash"` or `"outage"`.
+    /// `"crash"`, `"outage"` or `"stopped"`.
     pub reason: &'static str,
     /// The provider's error, for an outage.
     pub error: Option<String>,
@@ -136,6 +138,7 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
             }
             Some(("outage", d.get("error").and_then(|e| e.as_str()).map(str::to_string)))
         }
+        Some((k, _)) if k == "cancelled" => Some(("stopped", None)),
         Some(_) => None,
     }
 }
@@ -195,7 +198,7 @@ pub async fn list_interrupted(ctx: &EngineCtx) -> Vec<Interrupted> {
         if crate::limit_resume::get(&ctx.db, &id).await.ok().flatten().is_some() {
             continue;
         }
-        if let Some(i) = interrupted_turn(&ctx.db, &id).await {
+        if let Some(i) = interrupted_turn(&ctx.db, &id).await.filter(|i| i.reason != "stopped") {
             out.push(i);
         }
     }
@@ -258,6 +261,13 @@ fn stop_reason_of(rows: &[(String, String)]) -> Option<String> {
 
 /// What the resumed run is told. Not stored: it lives in this turn's request.
 fn resume_note(i: &Interrupted) -> String {
+    if i.reason == "stopped" {
+        return "The user stopped this run before it finished and has now asked you to continue it. \
+                The messages above are every step that completed, and a tool call that was running \
+                when they stopped says so in its result, with any output it had printed. Carry on with \
+                the task from where it stopped and do not redo steps that already succeeded."
+            .to_string();
+    }
     let why = match (i.reason, &i.error) {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
@@ -295,6 +305,8 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
         "resumed",
         if i.reason == "outage" {
             "Resumed the run the provider outage stopped"
+        } else if i.reason == "stopped" {
+            "Continued the run you stopped"
         } else {
             "Resumed the run that was interrupted when MultiZone closed"
         },
@@ -334,10 +346,21 @@ mod tests {
 
     #[test]
     fn an_ended_turn_is_not_offered() {
-        for k in ["turn_end", "cancelled", "spend_limit", "resumed"] {
+        for k in ["turn_end", "spend_limit", "resumed"] {
             let e = ev(&[("turn_start", None), (k, None)]);
             assert_eq!(classify(&e, Some(("tool", false))), None, "{k}");
         }
+    }
+
+    #[test]
+    fn a_stopped_turn_can_be_continued() {
+        let e = ev(&[("turn_start", None), ("tool_call", None), ("cancelled", None)]);
+        assert_eq!(classify(&e, Some(("tool", false))), Some(("stopped", None)));
+        // Stopped mid-answer, too: the partial answer is the last message.
+        assert_eq!(classify(&e, Some(("assistant", false))), Some(("stopped", None)));
+        // Continued once, it is not offered again.
+        let e = ev(&[("turn_start", None), ("cancelled", None), ("resumed", None)]);
+        assert_eq!(classify(&e, Some(("assistant", false))), None);
     }
 
     #[test]

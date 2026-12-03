@@ -57,6 +57,8 @@ pub const FORWARDED: &[&str] = &[
     "knowledge-updated",
     // A study deck or quiz was made or answered (study mode).
     "study-changed",
+    // A usage-limit wait began or ended, or a stopped turn can be continued.
+    "turn-state-changed",
     // A folder or file was handed to a chat, or taken back (0.19.3).
     "chat-paths-changed",
     // Preferences changed by another window, a script, or a model.

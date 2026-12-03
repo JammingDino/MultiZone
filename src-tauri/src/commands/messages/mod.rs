@@ -57,6 +57,17 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
         .unwrap_or(true)
 }
 
+/// A whole number from `app_settings`, if set.
+async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_u64()
+}
+
 /// A boolean from `app_settings`, `default` when unset — the agent loop's
 /// switches (0.22.0: `repairToolCalls`, `correctiveNudge`).
 async fn app_flag(db: &SqlitePool, key: &str, default: bool) -> bool {
@@ -574,6 +585,19 @@ pub async fn cancel_chat(
     // Stop also ends a wait for the usage limit to reset (0.23.0).
     let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
+    // Once the turn has unwound and written its ending, the window offers
+    // Continue (0.23.3).
+    let app2 = app.clone();
+    let id = chat_id.to_string();
+    tokio::spawn(async move {
+        for _ in 0..600 {
+            if !tauri::Manager::state::<AppState>(&app2).active_streams.read().await.contains_key(&id) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        crate::limit_resume::changed(&app2, &id);
+    });
     let mut approvals = tool_approvals.lock().await;
     let keys: Vec<String> = approvals
         .keys()
@@ -780,8 +804,13 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // instead — the same call attachments make, and for the same reason:
     // extracting a PDF's own text beats OCR'ing a picture of the page.
     let vision_capable = model_vision_capable(db, model).await;
+    let bash_cap = app_settings_u64(db, "bashMaxTimeoutSecs").await;
     let Some(obj) = zone_config.as_object_mut() else { return };
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
+    // The longest `timeout` a bash call may ask for (0.23.3).
+    if let Some(secs) = bash_cap {
+        obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
+    }
     // The language an image read falls back to OCR in, for the same zones.
     if !vision_capable {
         obj.insert("ocr_language".to_string(), Value::String(ocr_language(db).await));
@@ -2061,6 +2090,33 @@ fn annotate_repair(result: String, fixes: &[String]) -> String {
 
 /// The note sent after a step whose tool calls failed (0.22.0): each failure,
 /// short, with what the tool takes. `None` when there is nothing new to say.
+/// The result of a call Stop ended while it ran, with what a shell had
+/// printed by then.
+fn stopped_result(output: Option<Value>) -> String {
+    let mut v = serde_json::json!({
+        "error": "The user pressed Stop while this call was running, so it was ended before it finished. \
+                  It may have taken partial effect.",
+        "error_kind": "stopped",
+    });
+    for (k, x) in output.as_ref().and_then(Value::as_object).into_iter().flatten() {
+        v[k] = x.clone();
+    }
+    v.to_string()
+}
+
+/// Why a call did not run, when the reply ran out of output tokens while
+/// writing it (0.23.3): "not valid JSON" alone made the model send the same
+/// over-long call again, to the same cut, until the loop guard stopped it.
+fn cut_off_note(finish_reason: Option<&str>, why: String) -> String {
+    if finish_reason != Some("length") {
+        return why;
+    }
+    "Your reply reached the output-token limit while writing this call's arguments, so it was cut off \
+     and not run. Sending it again the same way will be cut off again: send less per call — write a \
+     long file in parts (the first part with `write`, the rest appended with `edit`), or shorten it."
+        .to_string()
+}
+
 fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<String> {
     if failures.is_empty() {
         return None;
@@ -3003,7 +3059,7 @@ async fn run_participant_turn_inner(
                         if serde_json::from_str::<Value>(&tc.function.arguments).is_err() {
                             tc.function.arguments = "{}".into();
                         }
-                        invalid_calls.insert(tc.id.clone(), why);
+                        invalid_calls.insert(tc.id.clone(), cut_off_note(agg.finish_reason.as_deref(), why));
                     }
                 }
             }
@@ -3359,6 +3415,7 @@ async fn run_participant_turn_inner(
         // What failed this step, for the corrective note after it (0.22.0).
         // A declined approval is not in here: the user said no, nothing broke.
         let mut step_failures: Vec<(String, String)> = Vec::new();
+        let mut stopped_mid_call = false;
         for tc in &agg.tool_calls {
             if cancel.load(Ordering::Relaxed) {
                 sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
@@ -3649,17 +3706,18 @@ async fn run_participant_turn_inner(
                     Some(zone.id.as_str()),
                 )));
                 // Stop ends a running tool too (0.23.2): dropping it kills a
-                // shell's process rather than waiting out its timeout.
+                // shell's process rather than waiting out its timeout. The call
+                // is answered as stopped, with what a shell had printed (0.23.3),
+                // so Continue picks up with it in view; the turn ends below.
                 let out = tokio::select! {
                     r = run => r,
                     _ = crate::llm::streaming::until_cancelled(&cancel) => {
-                        if may_write {
-                            crate::turn_changes::after_tool(&turn_id, &tc.id).await;
-                        }
-                        sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
-                        return Ok(());
+                        stopped_mid_call = true;
+                        Ok(Ok(String::new()))
                     }
                 };
+                // After the select: the dropped call has parked its output by now.
+                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped(chat_id)))) } else { out };
                 let out = out
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
@@ -3840,6 +3898,10 @@ async fn run_participant_turn_inner(
             .fetch_one(&ctx.db)
             .await?;
             sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved_tool });
+            if stopped_mid_call {
+                sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
+                return Ok(());
+            }
 
             api_messages.push(ChatMessage {
                 role: "tool".into(),
@@ -4459,6 +4521,25 @@ mod inherit_tests {
         assert_eq!(runs_on(&pool, "z").await, ("p2".into(), "second-default".into()));
         zone(&pool, "pinned", Some("p2"), "exact").await;
         assert_eq!(runs_on(&pool, "pinned").await, ("p2".into(), "exact".into()));
+    }
+}
+
+#[cfg(test)]
+mod cut_off_tests {
+    #[test]
+    fn a_call_cut_off_at_the_output_limit_says_so() {
+        let why = || "not valid JSON".to_string();
+        assert_eq!(super::cut_off_note(Some("tool_calls"), why()), "not valid JSON");
+        assert_eq!(super::cut_off_note(None, why()), "not valid JSON");
+        assert!(super::cut_off_note(Some("length"), why()).contains("output-token limit"));
+    }
+
+    #[test]
+    fn a_stopped_call_keeps_what_it_printed() {
+        let v: serde_json::Value = serde_json::from_str(&super::stopped_result(Some(serde_json::json!({ "stdout": "3 of 9 tests passed" })))).unwrap();
+        assert_eq!((v["error_kind"].as_str(), v["stdout"].as_str()), (Some("stopped"), Some("3 of 9 tests passed")));
+        let v: serde_json::Value = serde_json::from_str(&super::stopped_result(None)).unwrap();
+        assert!(v["stdout"].is_null() && v["error"].as_str().unwrap().contains("Stop"));
     }
 }
 
