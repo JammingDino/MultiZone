@@ -938,13 +938,28 @@ fn requirement_note(run: &ResearchRun) -> String {
          - new angles: sub-questions and viewpoints your notes don't cover yet;\n\
          - follow-ups: what your notes left open, and where sources disagree;\n\
          - primary sources: the official documents, data and original papers behind the pages you've read.\n\
-         Searches made so far, not to repeat: {}.",
+         {}Searches made so far, not to repeat: {}.",
         b.max_searches,
         b.max_fetches,
         left.join(" and "),
         b.line(),
+        one_left(&b),
         if made.is_empty() { "none".to_string() } else { made.join(", ") },
     )
+}
+
+/// When only one of the two is left, what it is good for (4 Dec, real runs: a
+/// model with its pages read thought more searches pointless).
+fn one_left(b: &Budget) -> &'static str {
+    if b.fetches >= b.max_fetches {
+        "Every page is read, so use the searches to check your notes: newer figures, other sources that \
+         confirm or contradict them, anything the pages missed. Cite only pages read, and say in the answer \
+         where a search result disagrees with them.\n"
+    } else if b.searches >= b.max_searches {
+        "Every search is made, so read the most useful pages among the hits you haven't read.\n"
+    } else {
+        ""
+    }
 }
 
 /// Under `researchRequirement`, an answer the running run wrote before making
@@ -1201,6 +1216,10 @@ mod tests {
         // Only what is left is named.
         let Gate::Nudge(note) = gate(&run_at(20, 20, 9, 10), 0, 0, None, false) else { panic!() };
         assert!(note.contains("and 1 page read remain"), "{note}");
+        assert!(note.contains("Every search is made, so read"), "{note}");
+        let Gate::Nudge(note) = gate(&run_at(4, 10, 8, 8), 0, 0, None, false) else { panic!() };
+        assert!(note.contains("Every page is read, so use the searches to check your notes"), "{note}");
+        assert!(!requirement_note(&run).contains("Every"), "both left: no such line");
         // Met, or a stop already decided: the answer stands.
         assert_eq!(gate(&run_at(20, 20, 10, 10), 0, 0, None, false), Gate::Accept);
         let stopped = ResearchRun { stop_reason: Some("budget".into()), ..run_at(2, 20, 5, 10) };
