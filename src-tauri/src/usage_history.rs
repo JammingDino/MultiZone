@@ -32,12 +32,13 @@ fn local_day(ms: i64) -> String {
     Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now).format("%Y-%m-%d").to_string()
 }
 
-/// Add one request to today's row for its provider, the chat's zone and the
-/// model. Best-effort, like the `chat_usage` write beside it.
+/// Add one request to today's row for its provider, its zone (`zone_id`, else
+/// the chat's) and the model. Best-effort, like the `chat_usage` write beside it.
 #[allow(clippy::too_many_arguments)]
 pub async fn record_daily(
     db: &SqlitePool,
     chat_id: &str,
+    zone_id: Option<&str>,
     provider_id: &str,
     model: &str,
     input: i64,
@@ -51,7 +52,7 @@ pub async fn record_daily(
     // `WHERE true`: SQLite needs it to read ON CONFLICT after INSERT … SELECT.
     let res = sqlx::query(
         "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros)
-         SELECT ?1, ?2, COALESCE((SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8 WHERE true
+         SELECT ?1, ?2, COALESCE(?9, (SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8 WHERE true
          ON CONFLICT(day, provider_id, zone_id, model) DO UPDATE SET
            requests = requests + 1,
            input_tokens = input_tokens + excluded.input_tokens,
@@ -68,6 +69,7 @@ pub async fn record_daily(
     .bind(cached)
     .bind(output)
     .bind(cost.map(|c| (c * 1e6).round() as i64))
+    .bind(zone_id)
     .execute(db)
     .await;
     if let Err(e) = res {
@@ -642,7 +644,7 @@ mod tests {
             .await
             .unwrap();
         sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
-        record_daily(&db, "c1", "p1", "m", 100, 10, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 100, 10, 5, None).await;
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(daily, 0);
@@ -667,9 +669,9 @@ mod tests {
     async fn daily_rows_add_up_per_day_zone_and_model() {
         let db = db().await;
         sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'Mock', 'http://x', 0)").execute(&db).await.unwrap();
-        record_daily(&db, "c1", "p1", "m", 100, 10, 5, None).await;
-        record_daily(&db, "c1", "p1", "m", 50, 0, 5, None).await;
-        record_daily(&db, "c1", "p1", "other", 1, 0, 1, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 100, 10, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 50, 0, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "other", 1, 0, 1, None).await;
         let h = history(&db, 30).await.unwrap();
         let daily = h["daily"].as_array().unwrap();
         assert_eq!(daily.len(), 2);
@@ -681,6 +683,19 @@ mod tests {
         assert_eq!(daily[0]["providerName"], "Mock");
         assert_eq!(daily[0]["zoneId"], "");
         assert_eq!(h["since"], local_day(now_ts()));
+    }
+
+    /// A perspective or ask_zone turn runs in the chat but on another zone:
+    /// its tokens are that zone's, not the chat's primary's (bug sweep 5).
+    #[tokio::test]
+    async fn a_turn_on_another_zone_is_booked_to_that_zone() {
+        let db = db().await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('primary', 'P', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c1', 't', 'primary', 0, 0)").execute(&db).await.unwrap();
+        record_daily(&db, "c1", None, "p1", "m", 1, 0, 1, None).await;
+        record_daily(&db, "c1", Some("persp"), "p1", "m", 1, 0, 1, None).await;
+        let zones: Vec<String> = sqlx::query_scalar("SELECT zone_id FROM usage_daily ORDER BY zone_id").fetch_all(&db).await.unwrap();
+        assert_eq!(zones, vec!["persp", "primary"]);
     }
 
     #[tokio::test]
@@ -862,11 +877,11 @@ mod tests {
             .await
             .unwrap();
         // Two reported costs add up; a request that reports none leaves the sum alone.
-        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0012)).await;
-        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0003)).await;
-        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, None).await;
-        record_daily(&db, "c", "ds", "deepseek-chat", 2_000_000, 1_000_000, 1_000_000, None).await;
-        record_daily(&db, "c", "ds", "unknown-model", 10, 0, 10, None).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0012)).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0003)).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, None).await;
+        record_daily(&db, "c", None, "ds", "deepseek-chat", 2_000_000, 1_000_000, 1_000_000, None).await;
+        record_daily(&db, "c", None, "ds", "unknown-model", 10, 0, 10, None).await;
         let h = history(&db, 30).await.unwrap();
         let row = |m: &str| h["daily"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap().clone();
         assert_eq!(row("deepseek/deepseek-chat")["costSource"], "reported");

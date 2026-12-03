@@ -236,6 +236,20 @@ pub async fn record_request(
     measure: &RequestMeasure,
     usage: Option<&Usage>,
 ) {
+    record_request_on(db, chat_id, None, provider_id, model, measure, usage).await
+}
+
+/// [`record_request`] for a turn on `zone_id` rather than the chat's own zone
+/// (a perspective, an asked zone, a fallback), for the usage history's by-zone rows.
+pub async fn record_request_on(
+    db: &SqlitePool,
+    chat_id: &str,
+    zone_id: Option<&str>,
+    provider_id: &str,
+    model: &str,
+    measure: &RequestMeasure,
+    usage: Option<&Usage>,
+) {
     let reported = usage.filter(|u| !u.is_empty());
     let (input, output, cached) = match reported {
         Some(u) => (u.prompt_tokens, u.completion_tokens, u.cached_prompt_tokens()),
@@ -293,7 +307,7 @@ pub async fn record_request(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    crate::usage_history::record_daily(db, chat_id, provider_id, model, input, cached, output, cost).await;
+    crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, output, cost).await;
 }
 
 /// Everything recorded for one chat. Absent rows read as zero — a chat that has

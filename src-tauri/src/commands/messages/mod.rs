@@ -2090,6 +2090,12 @@ fn annotate_repair(result: String, fixes: &[String]) -> String {
 
 /// The note sent after a step whose tool calls failed (0.22.0): each failure,
 /// short, with what the tool takes. `None` when there is nothing new to say.
+/// Whether the turn's message is the user's own request for a plan. A message a
+/// leader or a parent agent wrote is not the user asking, as with `/agents`.
+fn user_asked_for_plan(agent_driven: bool, latest_user_text: Option<&str>) -> bool {
+    !agent_driven && latest_user_text.is_some_and(crate::plans::reads_as_plan_request)
+}
+
 /// The result of a call Stop ended while it ran, with what a shell had
 /// printed by then.
 fn stopped_result(output: Option<Value>) -> String {
@@ -2554,8 +2560,8 @@ async fn run_participant_turn_inner(
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
     // The user's own message asked for a plan (4 Dec): `enter_plan_mode` then
     // needs no approval card. Read before any note is appended as a user message.
-    let asked_for_plan = api_messages.last().is_some_and(|m| m.role == "user")
-        && last_user_text(&api_messages).is_some_and(|t| crate::plans::reads_as_plan_request(&t))
+    let latest = api_messages.last().filter(|m| m.role == "user").and_then(|_| last_user_text(&api_messages));
+    let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
         && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
@@ -3152,9 +3158,10 @@ async fn run_participant_turn_inner(
         // early. Every step of the turn re-sends the whole context, so this is
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
-        crate::llm::tokens::record_request(
+        crate::llm::tokens::record_request_on(
             &ctx.db,
             chat_id,
+            Some(zone.id.as_str()).filter(|z| *z != SIMPLE_ZONE_ID),
             &provider.id,
             &zone.model,
             &measure,
@@ -4616,6 +4623,14 @@ mod cut_off_tests {
         assert_eq!(super::cut_off_note(Some("tool_calls"), why()), "not valid JSON");
         assert_eq!(super::cut_off_note(None, why()), "not valid JSON");
         assert!(super::cut_off_note(Some("length"), why()).contains("output-token limit"));
+    }
+
+    #[test]
+    fn only_the_users_own_words_skip_the_plan_approval() {
+        assert!(super::user_asked_for_plan(false, Some("make a plan for the move")));
+        assert!(!super::user_asked_for_plan(true, Some("make a plan for the move")), "a leader's brief");
+        assert!(!super::user_asked_for_plan(false, Some("fix the test")));
+        assert!(!super::user_asked_for_plan(false, None));
     }
 
     #[test]

@@ -436,6 +436,12 @@ export function AgentsTab() {
           checked={appSettings.correctiveNudge}
           onChange={(v) => setAppSettings({ correctiveNudge: v })}
         />
+        <ToggleRow
+          label="Stop a looping reply"
+          description="Cut off a reply that writes tool calls as text instead of making them, or keeps repeating itself, and say why."
+          checked={appSettings.replyGuard}
+          onChange={(v) => setAppSettings({ replyGuard: v })}
+        />
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Rolling context</h3>

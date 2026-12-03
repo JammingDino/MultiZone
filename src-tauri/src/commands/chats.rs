@@ -625,6 +625,9 @@ pub async fn branch_chat(
     .execute(&state.db)
     .await?;
 
+    // The zones as the source ran them (zone snapshots, 0.23.3).
+    crate::zone_snapshot::copy(&state.db, &chat_id, &new_id).await?;
+
     // Inherit perspective zones — unless this branch is following one
     // participant, in which case an empty roster is the whole point: the copied
     // history still shows every zone's answers, but only the chosen one speaks
