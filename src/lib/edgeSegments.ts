@@ -54,8 +54,11 @@ export function edgeSegments(view: Box, boxes: Box[]): Segments {
       const depth = sides[side](b);
       return depth === null ? [] : [{ b, depth }];
     });
-    const front = Math.min(...past.map((p) => p.depth)) + FRONT;
     const along = side === "left" || side === "right";
+    // The front is set by what lies straight past the edge, when anything does: a nearer
+    // thing off to the side (past a corner) mustn't hide it.
+    const facing = past.filter(({ b }) => (along ? b.bottom > view.top && b.top < view.bottom : b.right > view.left && b.left < view.right));
+    const front = Math.min(...(facing.length ? facing : past).map((p) => p.depth)) + FRONT;
     out[side] = spans(
       past.filter((p) => p.depth <= front).map(({ b }): [number, number] =>
         along ? [b.top - view.top, b.bottom - view.top] : [b.left - view.left, b.right - view.left],
