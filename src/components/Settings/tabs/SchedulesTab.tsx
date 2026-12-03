@@ -6,6 +6,7 @@ import { reportError } from "@/lib/reportError";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
 import { Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
+import { SchedulesNudge, useNudgeRun } from "../UsageNudge";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
@@ -56,6 +57,7 @@ export function SchedulesTab() {
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
   const closeToTray = useApp((s) => s.appSettings.closeToTray);
+  const nudgeRunId = useNudgeRun((s) => s.run?.id);
 
   useEffect(() => {
     const load = () => api.listScheduledRuns().then(setRuns).catch(reportError("Couldn't load scheduled runs"));
@@ -98,6 +100,7 @@ export function SchedulesTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      <SchedulesNudge />
       <section>
         <h3 className="mb-1 text-sm font-medium">Scheduled runs</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Prompts sent on a clock. They run only while MultiZone is running{closeToTray ? " (the tray counts)" : ""}.</p>
@@ -232,7 +235,11 @@ export function SchedulesTab() {
         <section>
           <ul className="flex flex-col gap-2">
             {runs.map((r) => (
-              <li key={r.id} className="rounded border border-[var(--color-border)] p-2.5">
+              <li
+                key={r.id}
+                ref={r.id === nudgeRunId ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                className={`rounded border p-2.5 ${r.id === nudgeRunId ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
+              >
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">

@@ -292,7 +292,8 @@ pub async fn record_request(
     if let Err(e) = res {
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
-    crate::usage_history::record_daily(db, chat_id, provider_id, model, input, cached, output).await;
+    let cost = reported.and_then(|u| u.cost);
+    crate::usage_history::record_daily(db, chat_id, provider_id, model, input, cached, output, cost).await;
 }
 
 /// Everything recorded for one chat. Absent rows read as zero — a chat that has

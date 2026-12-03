@@ -475,6 +475,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/usage", get(h::lifetime_usage))
         .route("/api/usage/history", get(h::usage_history))
         .route("/api/usage/trends", get(h::usage_trends))
+        .route("/api/usage/nudge/dismiss", post(h::usage_nudge_dismiss))
         .route("/api/chats/:id/zone-snapshot", get(h::get_zone_snapshot))
         .route("/api/chats/:id/zone-snapshot/refresh", post(h::refresh_zone_snapshot))
         .route("/api/stats", get(h::db_stats))

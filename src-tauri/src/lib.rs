@@ -606,6 +606,7 @@ pub fn run() {
             limit_resume::plan_usage,
             usage_history::usage_history,
             usage_history::usage_trends,
+            usage_history::usage_nudge_dismiss,
             zone_snapshot::get_zone_snapshot,
             zone_snapshot::refresh_zone_snapshot,
             commands::messages::regenerate_participant,

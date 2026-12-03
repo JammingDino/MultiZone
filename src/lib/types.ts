@@ -1346,6 +1346,18 @@ export interface AppSettings {
   /** Days of usage history kept (0.23.3). */
   usageRetentionDays: number;
   /**
+   * Show "your plan is going unused" on Settings → Usage and atop Schedules
+   * (0.23.3), with a one-click night run. Never a notification.
+   */
+  usageNudge: boolean;
+  /** The share of the weekly plan, in percent, projected unused before the nudge shows (0.23.3). */
+  usageNudgeUnusedPct: number;
+  /**
+   * Prices per model in dollars per million tokens (0.23.3), entered on
+   * Settings → Usage. A cost the provider reports (OpenRouter) wins.
+   */
+  modelPrices: Record<string, ModelPrice>;
+  /**
    * "keep": each chat keeps its zone's role (prompt, tools, approvals,
    * sampling, thinking) as at its first turn there; "live": edits reach old
    * chats (0.23.3).
@@ -1811,6 +1823,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   planUsagePauseAt: null,
   usageHistory: true,
   usageRetentionDays: 90,
+  usageNudge: true,
+  usageNudgeUnusedPct: 30,
+  modelPrices: {},
   zoneSnapshots: "live",
   correctiveNudge: true,
   maxSessionTokens: 0,
@@ -2656,17 +2671,60 @@ export interface UsageDay {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  /** Dollars: what the provider reported, else priced from `modelPrices`; null when neither. */
+  cost: number | null;
+  costSource: "reported" | "price" | null;
 }
 
-/** `GET /api/usage/history` (0.23.3). Plans' samples are passed through untyped for now. */
+/** Dollars per million tokens; cached input falls back to the input price. */
+export interface ModelPrice {
+  input: number;
+  cachedInput?: number;
+  output: number;
+}
+
+export interface PlanSample {
+  window: "five_hour" | "seven_day";
+  utilization: number;
+  /** Unix seconds. */
+  resetsAt: number;
+  status: string;
+  /** Unix ms. */
+  seenAt: number;
+}
+
+/** `GET /api/usage/history` (0.23.3). */
 export interface UsageHistory {
   since: string | null;
-  plans: Record<string, unknown>;
+  plans: Record<string, {
+    samples: PlanSample[];
+    windows: { window: string; resetsAt: number; peak: number; hitLimit: boolean }[];
+  }>;
   daily: UsageDay[];
 }
 
-/** One CLI's trends (`GET /api/usage/trends`); the page shows the sentences. */
-export type UsageTrends = Record<string, { sentences: string[] }>;
+/** "Your plan is going unused", with a run ready for `POST /api/schedules`. */
+export interface UsageNudge {
+  cli: string;
+  unusedPct: number;
+  resetsAt: number;
+  timeOfDay: string;
+  sentence: string;
+  templates: { name: string; prompt: string }[];
+  suggestedRun: ScheduleInput;
+}
+
+/** One CLI's trends (`GET /api/usage/trends`). */
+export type UsageTrends = Record<string, {
+  fiveHour: { opened: number; avgPeak: number; hitLimit: number };
+  weekly: { used: number; projected: number; unused: number; resetsAt: number; msLeft: number } | null;
+  /** Rises in weekly use, Mon first. */
+  byWeekday: number[];
+  byHour: number[];
+  elsewhere: number;
+  sentences: string[];
+  nudge: UsageNudge | null;
+}>;
 
 /** The latest plan usage a CLI reported (`GET /api/plan-usage`), keyed by program. */
 export type PlanUsage = Record<string, {

@@ -1144,17 +1144,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "usage",
     "tabLabel": "Usage",
     "heading": "Tokens by day",
-    "description": "The last 30 days, per provider, zone and model.",
+    "description": "The last 30 days, per provider, zone and model. Cost is what the provider reported (OpenRouter), else your price for the model; no price list ships with the app.",
     "keywords": [
       "Nothing recorded yet.",
-      "Day",
-      "Provider",
-      "Zone",
-      "Model",
-      "Requests",
-      "Input",
-      "Cached",
-      "Output"
+      "By zone",
+      "By model"
     ]
   },
   {
@@ -1165,7 +1159,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Keep usage history",
       "Plan use over time and tokens per day, for this page and the API.",
-      "days kept"
+      "days kept",
+      "Say when the plan is going unused",
+      "On this page and atop Schedules only, with a one-click night run. Never a notification.",
+      "% of the weekly plan projected unused before it says so"
     ]
   },
   {
@@ -1220,6 +1217,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Token usage, all time",
     "description": "",
     "keywords": [
+      "See Usage",
       "Input",
       "Output",
       "Total",

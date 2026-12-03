@@ -165,6 +165,9 @@ pub struct Usage {
     pub prompt_cache_hit_tokens: Option<i64>,
     #[serde(default)]
     pub prompt_tokens_details: Option<PromptTokensDetails>,
+    /// What the request cost in dollars, when the provider says (OpenRouter's `usage.cost`).
+    #[serde(default)]
+    pub cost: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
