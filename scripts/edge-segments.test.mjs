@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { edgeSegments, itemBoxes, segmentPath } from "../src/lib/edgeSegments.ts";
+import { edgeSegments, edgeStroke, itemBoxes, segmentPath } from "../src/lib/edgeSegments.ts";
 
 const view = { left: 100, top: 50, right: 500, bottom: 350 }; // 400 × 300
 const box = (left, top, right, bottom) => ({ left, top, right, bottom });
@@ -79,4 +79,12 @@ test("something off to the side doesn't hide what is straight past an edge", () 
   const side = box(600, 0, 700, 40);
   // The top edge faces the node above (and still shows the corner towards the other).
   assert.deepEqual(edgeSegments(view, [above, side]).top, [[150, 250], [388, 400]]);
+});
+
+test("the edge's stroke is whole device pixels: 2 px at 1x, 1.5 at 2x", () => {
+  assert.equal(edgeStroke(1), 2);
+  assert.equal(edgeStroke(2), 1.5);
+  assert.equal(edgeStroke(1.25), 1.6);
+  assert.equal(edgeStroke(0.5), 2, "never under one device pixel");
+  assert.equal(segmentPath("right", [100, 150], 400, 300, 8, 2), "M 399 100 L 399 150");
 });
