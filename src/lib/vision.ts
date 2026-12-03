@@ -36,7 +36,9 @@ const FAMILY_MIN_VERSION: [string, number][] = [
   ["grok", 3],
 ];
 
-const EXACT_VISION_IDS = ["o1", "o1-mini", "o1-preview", "o3", "o3-mini"];
+// The Claude Code provider's model aliases, as whole names only (as in ocr.rs):
+// "sonnet" is a Claude, "magnum-opus-7b" is not.
+const EXACT_VISION_IDS = ["o1", "o1-mini", "o1-preview", "o3", "o3-mini", "haiku", "sonnet", "opus", "fable"];
 
 /** "vl" as its own token — delimited ("qwen3-vl-8b") or directly after a digit
  * ("qwen2.5vl") — without firing on words that merely contain it ("vllm"). */
