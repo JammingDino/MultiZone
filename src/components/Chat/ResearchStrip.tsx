@@ -110,9 +110,9 @@ function RunDetail({ run, compact = false }: { run: ResearchRun; compact?: boole
       {merged ? (
         <Bar
           label="Research"
-          used={live(run) ? Math.round(teamProgress(team) * 100) : 100}
+          used={run.status === "done" ? 100 : Math.round(teamProgress(team) * 100)}
           max={100}
-          text={`${team.filter((p) => !live(p)).length}/${team.length} parts`}
+          text={`${team.filter((p) => p.status === "done").length}/${team.length} parts`}
         />
       ) : (
         <>
