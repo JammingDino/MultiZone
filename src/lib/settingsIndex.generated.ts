@@ -217,7 +217,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Deep research",
-    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Basics).",
+    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Behaviour).",
     "keywords": [
       "Agent decides",
       "It sets a budget to fit the question, up to 20 searches and 15 pages",
@@ -446,7 +446,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "System prompt sections",
-    "description": "What every zone's system prompt may include. A zone can override each one in its editor (Tools → First request), where sizes are shown.",
+    "description": "What every zone's system prompt may include. A zone can override each one in its editor (More options → Request size), where sizes are shown.",
     "keywords": []
   },
   {

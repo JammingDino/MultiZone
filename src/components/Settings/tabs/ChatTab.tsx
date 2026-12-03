@@ -53,7 +53,7 @@ export function ChatTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes
           until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A
-          zone can research every message (zone editor, Basics).
+          zone can research every message (zone editor, Behaviour).
         </p>
         <div className="mb-3">
           <OptionCards

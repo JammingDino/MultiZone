@@ -184,7 +184,7 @@ export function PromptSections({
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => setListOpen((v) => !v)} className="flex items-center gap-1 font-medium">
           <ChevronRight size={12} className={`transition-transform ${listOpen ? "rotate-90" : ""}`} />
-          First request
+          Request size
         </button>
         <span className="font-mono text-[var(--color-text-muted)]">
           {now ? `${formatTokens(now.totalTokens)} tokens · ${formatTokens(now.systemTokens)} prompt + ${formatTokens(now.toolsTokens)} tools` : "…"}
@@ -276,7 +276,7 @@ export function PromptSectionDefaults() {
     <section>
       <h3 className="mb-1 text-sm font-medium">System prompt sections</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        What every zone's system prompt may include. A zone can override each one in its editor (Tools → First request), where sizes are shown.
+        What every zone's system prompt may include. A zone can override each one in its editor (More options → Request size), where sizes are shown.
       </p>
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         {SECTION_SWITCHES.map((s) => (
