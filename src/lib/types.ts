@@ -1628,6 +1628,12 @@ export interface AppSettings {
    */
   planApproveByMessage: boolean;
   /**
+   * Under planEntry "ask": when the user's own message asks for a plan ("make a
+   * plan", "what's your plan for…"), `enter_plan_mode` skips the approval card
+   * (4 Dec). The plan itself still waits for approval.
+   */
+  planAskedSkipsApproval: boolean;
+  /**
    * Tokens of repository map injected at session start (0.14.5), or 0 for none.
    *
    * The map is every source file's definitions, ranked by a PageRank over which
@@ -1878,6 +1884,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   promptSections: {},
   planEntry: "ask",
   planApproveByMessage: true,
+  planAskedSkipsApproval: true,
   repoMapTokens: 1000,
   checkpointMaxMb: 512,
   visionOverrides: {},

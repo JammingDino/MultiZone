@@ -2552,6 +2552,11 @@ async fn run_participant_turn_inner(
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
+    // The user's own message asked for a plan (4 Dec): `enter_plan_mode` then
+    // needs no approval card. Read before any note is appended as a user message.
+    let asked_for_plan = api_messages.last().is_some_and(|m| m.role == "user")
+        && last_user_text(&api_messages).is_some_and(|t| crate::plans::reads_as_plan_request(&t))
+        && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
@@ -3498,6 +3503,9 @@ async fn run_participant_turn_inner(
         // The chat's own planEntry (0.22.1) beats the zone's and the project's; one reader
         // for it, so the tool's offer and its approval cannot disagree.
         policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id, zone.approvals.as_deref()).await;
+        if asked_for_plan && policy.plan_entry == crate::plans::PlanEntry::Ask {
+            policy.plan_entry = crate::plans::PlanEntry::Auto;
+        }
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the

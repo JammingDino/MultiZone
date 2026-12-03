@@ -1156,6 +1156,8 @@ const PLAN_REQUEST_PHRASES: &[&str] = &[
     "how would you approach",
     "how you would approach",
     "how would you go about",
+    "what's your plan for",
+    "what is your plan for",
     "what's your approach",
     "what is your approach",
     "your approach to",
@@ -1166,10 +1168,10 @@ const PLAN_REQUEST_PHRASES: &[&str] = &[
 
 /// Does this message read as a request for a plan?
 ///
-/// Used only to *remind* the model that `enter_plan_mode` exists, never to enter
-/// the mode on the user's behalf — so a false positive costs a sentence in one
-/// request and a false negative costs nothing that the prompt does not already
-/// cover.
+/// Used to *remind* the model that `enter_plan_mode` exists, and (setting
+/// `planAskedSkipsApproval`) to let its call skip the approval card. Never to
+/// enter the mode on the user's behalf — so a false positive costs a sentence
+/// and, at worst, a plan the user still approves before anything runs.
 pub fn reads_as_plan_request(text: &str) -> bool {
     // Normalise the apostrophes a phone or a word processor produces, so
     // "what’s your approach" matches the same phrase as "what's your approach".
@@ -1531,6 +1533,10 @@ mod tests {
             "let's do this in plan mode",
             "before you start, tell me what you're going to do",
             "draw up a plan  for   the   rewrite", // odd whitespace
+            // The 4 Dec wording: these skip the plan-mode approval card.
+            "make a plan",
+            "plan this out",
+            "What's your plan for the database move?",
         ] {
             assert!(reads_as_plan_request(s), "should have matched: {s}");
         }
@@ -1548,6 +1554,9 @@ mod tests {
             "our floor plan is in the attached PDF",
             "what does the release plan say about 0.13?",
             "thanks, that plan worked",
+            "did your plan for the migration work?",
+            "what's the plan status",
+            "I planned this out yesterday",
             "approve",
             "",
             "   ",

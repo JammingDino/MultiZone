@@ -560,6 +560,16 @@ export function AgentsTab() {
             onChange={(v) => setAppSettings({ planApproveByMessage: v })}
           />
         </div>
+        {appSettings.planEntry === "ask" && (
+          <div className="mt-3">
+            <ToggleRow
+              label="No approval for a plan you asked for"
+              description="When your message asks for a plan (“make a plan”, “plan this out”), the model goes straight to planning."
+              checked={appSettings.planAskedSkipsApproval}
+              onChange={(v) => setAppSettings({ planAskedSkipsApproval: v })}
+            />
+          </div>
+        )}
         {appSettings.planEntry !== "manual" && (
           <div className="mt-3">
             <ToggleRow
