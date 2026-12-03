@@ -419,6 +419,12 @@ export interface ChartRenderOptions {
   valueLabels?: boolean;
   /** Prefix for the SVG's internal ids, so two charts on a page cannot collide. */
   idPrefix?: string;
+  /**
+   * Add a hover layer: one `<g data-i>` per category (a crosshair and dots on
+   * lines, a wash on bars) that the host reads to place its tooltip. Off for
+   * export, which has nobody to hover.
+   */
+  hover?: boolean;
 }
 
 const TITLE_SIZE = 13;
@@ -631,6 +637,7 @@ function renderCartesian(
   } else {
     out.push(renderLines(data, theme, plot, band, vAt, scale, prefix));
   }
+  if (opts.hover && !isScatter) out.push(renderHits(data, theme, plot, band, vAt, horizontal));
 
   // Baseline last, so the marks do not paint over it.
   const zero = scale.min <= 0 && scale.max >= 0 ? vAt(0) : null;
@@ -713,7 +720,8 @@ function renderBars(
 ): string {
   const out: string[] = [];
   const groups = data.stacked ? 1 : data.series.length;
-  const thickness = Math.max(1.5, (band * 0.76) / groups);
+  // Capped, so a few bars in a wide card stay bars rather than slabs.
+  const thickness = Math.min(24, Math.max(1.5, (band * 0.76) / groups));
   const zero = vAt(Math.max(scale.min, Math.min(0, scale.max)));
   const withValues = barValues(data, opts);
 
@@ -721,6 +729,14 @@ function renderBars(
     const center = (horizontal ? plot.y : plot.x) + band * (i + 0.5);
     let posTop = 0;
     let negTop = 0;
+    // In a stack only the outermost segment each way gets the rounded end.
+    let lastPos = -1;
+    let lastNeg = -1;
+    data.series.forEach((s, k) => {
+      const v = s.values[i];
+      if (v != null && v > 0) lastPos = k;
+      if (v != null && v < 0) lastNeg = k;
+    });
 
     for (let sIdx = 0; sIdx < data.series.length; sIdx += 1) {
       const v = data.series[sIdx].values[i];
@@ -747,10 +763,13 @@ function renderBars(
       const box = horizontal
         ? { x: near, y: center + offset - thickness / 2, w: size, h: thickness }
         : { x: center + offset - thickness / 2, y: near, w: thickness, h: size };
-      const geom = `x="${r(box.x)}" y="${r(box.y)}" width="${r(box.w)}" height="${r(box.h)}" rx="1.5"`;
+      const rounded = !data.stacked || sIdx === (v >= 0 ? lastPos : lastNeg);
+      const d = barPath(box, rounded ? (horizontal ? (v >= 0 ? "right" : "left") : v >= 0 ? "top" : "bottom") : null);
+      // A stack's segments are parted by a hairline of the surface, not an outline.
+      const gap = data.stacked ? ` stroke="${theme.panel}" stroke-width="1"` : "";
 
-      out.push(`<rect ${geom} fill="${color}"/>`);
-      if (sIdx > 0) out.push(`<rect ${geom} fill="url(#${prefix}-tex-${sIdx})" opacity="0.55"/>`);
+      out.push(`<path d="${d}" fill="${color}"${gap}/>`);
+      if (sIdx > 0) out.push(`<path d="${d}" fill="url(#${prefix}-tex-${sIdx})" opacity="0.2"/>`);
 
       if (withValues) {
         const label = formatValue(v, data.unit);
@@ -819,15 +838,24 @@ function renderLines(
     if (run.length > 0) runs.push(run);
 
     for (const seg of runs) {
-      const line = seg.map((p, k) => `${k === 0 ? "M" : "L"}${r(p.x)} ${r(p.y)}`).join(" ");
+      const line = `M${r(seg[0].x)} ${r(seg[0].y)}${smoothTail(seg)}`;
       if (data.type === "area") {
-        const back = [...seg]
-          .reverse()
-          .map((p) => `L${r(p.x)} ${r(p.base)}`)
-          .join(" ");
-        out.push(`<path d="${line} ${back} Z" fill="${color}" opacity="${theme.mode === "dark" ? 0.3 : 0.22}"/>`);
+        const back = [...seg].reverse().map((p) => ({ x: p.x, y: p.base }));
+        const area = `${line} L${r(back[0].x)} ${r(back[0].y)}${smoothTail(back)} Z`;
+        if (stackedArea) {
+          out.push(`<path d="${area}" fill="${color}" opacity="${theme.mode === "dark" ? 0.3 : 0.22}"/>`);
+        } else {
+          // A wash that fades toward the baseline: the line carries the value, the fill only its weight.
+          const grad = `${prefix}-grad-${sIdx}`;
+          out.push(
+            `<defs><linearGradient id="${grad}" x1="0" y1="0" x2="0" y2="1">`,
+            `<stop offset="0" stop-color="${color}" stop-opacity="${theme.mode === "dark" ? 0.34 : 0.26}"/>`,
+            `<stop offset="1" stop-color="${color}" stop-opacity="0.02"/></linearGradient></defs>`,
+            `<path d="${area}" fill="url(#${grad})"/>`,
+          );
+        }
         if (sIdx > 0) {
-          out.push(`<path d="${line} ${back} Z" fill="url(#${prefix}-tex-${sIdx})" opacity="0.4"/>`);
+          out.push(`<path d="${area}" fill="url(#${prefix}-tex-${sIdx})" opacity="0.4"/>`);
         }
       }
       out.push(
@@ -837,22 +865,127 @@ function renderLines(
       );
     }
 
-    // Markers, thinned so a dense series does not become a solid band. A run of
-    // one has no line to be seen as, so it always keeps its marker.
+    // Markers. With several series they are the identity channel after hue and
+    // dash, thinned so a dense series does not become a solid band; a lone
+    // series only marks where it ends. A run of one has no line to be seen as,
+    // so it always keeps its marker.
     const marks: string[] = [];
     for (const seg of runs) {
       if (seg.length === 1) marks.push(markerPath(markerFor(sIdx), seg[0].x, seg[0].y, 3.2));
     }
     const pts = runs.flat();
-    const stride = Math.max(1, Math.ceil(pts.length / 24));
-    pts.forEach((p, k) => {
-      if (k % stride === 0) marks.push(markerPath(markerFor(sIdx), p.x, p.y, 3.2));
-    });
+    if (data.series.length > 1) {
+      const stride = Math.max(1, Math.ceil(pts.length / 24));
+      pts.forEach((p, k) => {
+        if (k % stride === 0) marks.push(markerPath(markerFor(sIdx), p.x, p.y, 3.2));
+      });
+    } else if (pts.length > 1) {
+      marks.push(markerPath("circle", pts[pts.length - 1].x, pts[pts.length - 1].y, 4));
+    }
     if (marks.length > 0) {
-      out.push(`<g fill="${color}" stroke="${theme.panel}" stroke-width="1">${marks.join("")}</g>`);
+      out.push(`<g fill="${color}" stroke="${theme.panel}" stroke-width="2" paint-order="stroke">${marks.join("")}</g>`);
     }
   });
 
+  return out.join("");
+}
+
+/**
+ * The rest of a path through `pts` after its first point, as a monotone cubic
+ * (Fritsch–Carlson, d3's curveMonotoneX): smooth, through every point, and
+ * never overshooting one, so a curve cannot show a peak or a dip the data lacks.
+ */
+function smoothTail(pts: { x: number; y: number }[]): string {
+  const n = pts.length;
+  if (n < 3) return pts.slice(1).map((p) => ` L${r(p.x)} ${r(p.y)}`).join("");
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) d.push((pts[i + 1].y - pts[i].y) / (pts[i + 1].x - pts[i].x || 1));
+  const m = pts.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2));
+  for (let i = 0; i < n - 1; i += 1) {
+    if (d[i] === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+      continue;
+    }
+    const a = m[i] / d[i];
+    const b = m[i + 1] / d[i];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const t = 3 / Math.sqrt(s);
+      m[i] = t * a * d[i];
+      m[i + 1] = t * b * d[i];
+    }
+  }
+  let out = "";
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = (pts[i + 1].x - pts[i].x) / 3;
+    out += ` C${r(pts[i].x + dx)} ${r(pts[i].y + m[i] * dx)} ${r(pts[i + 1].x - dx)} ${r(pts[i + 1].y - m[i + 1] * dx)} ${r(pts[i + 1].x)} ${r(pts[i + 1].y)}`;
+  }
+  return out;
+}
+
+/** A bar whose data end is rounded (4px, less on a small bar) and whose baseline end is square. */
+function barPath(b: { x: number; y: number; w: number; h: number }, end: "top" | "bottom" | "left" | "right" | null): string {
+  const k = end ? Math.min(4, b.w / 2, b.h / 2) : 0;
+  const [tl, tr, br, bl] = {
+    top: [k, k, 0, 0],
+    bottom: [0, 0, k, k],
+    left: [k, 0, 0, k],
+    right: [0, k, k, 0],
+    none: [0, 0, 0, 0],
+  }[end ?? "none"];
+  const arc = (q: number, x: number, y: number) => (q ? ` A${r(q)} ${r(q)} 0 0 1 ${r(x)} ${r(y)}` : "");
+  const { x, y, w, h } = b;
+  return [
+    `M${r(x + tl)} ${r(y)} H${r(x + w - tr)}${arc(tr, x + w, y + tr)}`,
+    ` V${r(y + h - br)}${arc(br, x + w - br, y + h)}`,
+    ` H${r(x + bl)}${arc(bl, x, y + h - bl)}`,
+    ` V${r(y + tl)}${arc(tl, x + tl, y)} Z`,
+  ].join("");
+}
+
+/**
+ * The hover layer (`opts.hover`): one group per category, a transparent hit
+ * band over the whole slot with a highlight that shows while it is hovered —
+ * a crosshair and a dot per series on lines, a wash on bars. The host finds
+ * the category from `data-i` and draws the tooltip itself.
+ */
+function renderHits(
+  data: ChartData,
+  theme: ChartTheme,
+  plot: Plot,
+  band: number,
+  vAt: (v: number) => number,
+  horizontal: boolean,
+): string {
+  const out = ["<style>.mzc-hit:hover .mzc-hl{opacity:1}</style>"];
+  const isLine = data.type === "line" || data.type === "area";
+  const stackedArea = data.stacked === true && data.type === "area";
+  for (let i = 0; i < data.labels.length; i += 1) {
+    const slot = horizontal
+      ? { x: plot.x, y: plot.y + band * i, w: plot.w, h: band }
+      : { x: plot.x + band * i, y: plot.y, w: band, h: plot.h };
+    const geom = `x="${r(slot.x)}" y="${r(slot.y)}" width="${r(slot.w)}" height="${r(slot.h)}"`;
+    const hl: string[] = [];
+    if (isLine) {
+      const cx = plot.x + band * (i + 0.5);
+      hl.push(`<line x1="${r(cx)}" y1="${r(plot.y)}" x2="${r(cx)}" y2="${r(plot.y + plot.h)}" stroke="${theme.muted}" stroke-width="1" opacity="0.6"/>`);
+      let running = 0;
+      data.series.forEach((s, sIdx) => {
+        const v = s.values[i];
+        if (v === null || v === undefined) return;
+        running += v;
+        const cy = vAt(stackedArea ? running : v);
+        hl.push(`<circle cx="${r(cx)}" cy="${r(cy)}" r="4" fill="${seriesColor(theme, sIdx, s.color)}" stroke="${theme.panel}" stroke-width="2"/>`);
+      });
+    } else {
+      hl.push(`<rect ${geom} rx="3" fill="${theme.muted}" opacity="0.12"/>`);
+    }
+    out.push(
+      `<g class="mzc-hit" data-i="${i}"><g class="mzc-hl" opacity="0" pointer-events="none">${hl.join("")}</g>`,
+      `<rect ${geom} fill="transparent"/></g>`,
+    );
+  }
   return out.join("");
 }
 
@@ -1015,7 +1148,7 @@ function renderLegend(data: ChartData, theme: ChartTheme, width: number, y: numb
       const geom = `x="${r(x)}" y="${r(cy - 5.5)}" width="18" height="11" rx="2"`;
       out.push(`<rect ${geom} fill="${item.color}"/>`);
       if (item.index > 0) {
-        out.push(`<rect ${geom} fill="url(#${prefix}-tex-${item.index})" opacity="0.55"/>`);
+        out.push(`<rect ${geom} fill="url(#${prefix}-tex-${item.index})" opacity="0.2"/>`);
       }
     }
     out.push(text(x + 24, cy + 4, item.name, { size: LEGEND_SIZE, fill: theme.muted }));

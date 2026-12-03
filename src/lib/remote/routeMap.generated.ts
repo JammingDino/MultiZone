@@ -240,6 +240,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   upsert_zone: { method: "POST", path: "/api/zones" },
   usage_history: { method: "GET", path: "/api/usage/history" },
   usage_nudge_dismiss: { method: "POST", path: "/api/usage/nudge/dismiss" },
+  usage_review: { method: "POST", path: "/api/usage/review", unwrap: "chatId" },
   usage_trends: { method: "GET", path: "/api/usage/trends" },
   vacuum_database: { method: "POST", path: "/api/data/vacuum" },
   write_study_scratchpad: { method: "PUT", path: "/api/projects/:id/scratchpad" },

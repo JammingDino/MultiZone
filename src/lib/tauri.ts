@@ -664,6 +664,8 @@ export const usageHistory = (days = 30) => invoke<UsageHistory>("usage_history",
 /** Plan trends per CLI, with plain-English sentences (0.23.3). */
 export const usageTrends = () => invoke<UsageTrends>("usage_trends");
 export const usageNudgeDismiss = (cli: string) => invoke<unknown>("usage_nudge_dismiss", { cli });
+/** Start a "Usage review" chat that plans how to use the subscription; answers with its id (`POST /api/usage/review`). */
+export const usageReview = (zoneId?: string) => invoke<string>("usage_review", { zoneId: zoneId ?? null });
 /** The chat's snapshot of its zone, or null (0.23.3). */
 export const getZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot | null>("get_zone_snapshot", { chatId });
 /** Re-take the chat's zone snapshot from the live zone. */
