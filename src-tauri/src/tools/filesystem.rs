@@ -667,7 +667,7 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
                         "literal": { "type": "boolean", "description": "Match `query` as plain text.", "default": false },
                         "case_sensitive": { "type": "boolean", "default": false },
                         "glob": { "type": "string", "description": "Only search paths matching this glob, e.g. \"**/*.rs\"." },
-                        "path": { "type": "string", "description": "Directory to search under. Defaults to the working directory." },
+                        "path": { "type": "string", "description": "Directory to search under, or one file to search. Defaults to the working directory." },
                         "max_results": { "type": "integer", "description": "Cap on matching lines returned.", "default": 50 }
                     },
                     "required": ["query"]
@@ -1725,6 +1725,11 @@ const MAX_SEARCHABLE_BYTES: u64 = 2 * 1024 * 1024;
 /// noise directories and stopping at `MAX_WALK_ENTRIES` so a search over a huge
 /// tree terminates. Returns paths only.
 fn walk_files(root: &Path) -> Vec<PathBuf> {
+    // A file as the root is searched itself: read_dir failed on it, and grep
+    // reported "0 files searched, no matches" for a file that had them.
+    if root.is_file() {
+        return vec![root.to_path_buf()];
+    }
     let mut out: Vec<PathBuf> = Vec::new();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -1907,6 +1912,7 @@ pub async fn search_file_text(
                 break;
             }
             let rel = f.strip_prefix(&root_for_scan).unwrap_or(&f);
+            let rel = if rel.as_os_str().is_empty() { f.file_name().map(Path::new).unwrap_or(&f) } else { rel };
             let rel_str = rel.to_string_lossy().replace('\\', "/");
             if let Some(g) = &file_glob {
                 let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -3191,6 +3197,18 @@ mod tests {
         assert_eq!(m["file"], "src/a.rs");
         assert_eq!(m["line"], 2);
         assert_eq!(m["text"], "let needle = 2;");
+    }
+
+    #[tokio::test]
+    async fn search_file_text_searches_one_file_given_as_the_path() {
+        let sb = Sandbox::new("grepfile");
+        sb.write("src/a.py", "x = 1\nneedle = 2\n");
+        let out = search_file_text(&json!({ "query": "needle", "path": "src/a.py" }), &sb.zone_config(), sb.dir())
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((v["count"].as_u64(), v["files_searched"].as_u64()), (Some(1), Some(1)));
+        assert_eq!((v["matches"][0]["file"].as_str(), v["matches"][0]["line"].as_u64()), (Some("a.py"), Some(2)));
     }
 
     #[tokio::test]
