@@ -1342,6 +1342,12 @@ export interface AppSettings {
   /** Days of usage history kept (0.23.3). */
   usageRetentionDays: number;
   /**
+   * "keep": each chat keeps its zone's role (prompt, tools, approvals,
+   * sampling, thinking) as at its first turn there; "live": edits reach old
+   * chats (0.23.3).
+   */
+  zoneSnapshots: "live" | "keep";
+  /**
    * After a step whose tool calls failed, tell the model once what failed and
    * what the tool takes (0.22.0). Each note is listed in Replay.
    */
@@ -1801,6 +1807,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   planUsagePauseAt: null,
   usageHistory: true,
   usageRetentionDays: 90,
+  zoneSnapshots: "live",
   correctiveNudge: true,
   maxSessionTokens: 0,
   rollingContextTokens: 0,
@@ -2618,6 +2625,19 @@ export interface PlanWindow {
   utilization?: number;
   resetsAt?: number;
   status?: string;
+}
+
+/** A chat's snapshot of its zone (`GET /api/chats/:id/zone-snapshot`, 0.23.3). */
+export interface ZoneSnapshot {
+  zoneId: string;
+  takenAt: number;
+  /** The zone was edited since and a role field differs. */
+  stale: boolean;
+  changed: string[];
+  promptDiff: FileDiff | null;
+  /** The zone as the chat keeps it, and as it is now (null once deleted). */
+  snapshot: Zone;
+  current: Zone | null;
 }
 
 /** One day's tokens for a provider, zone and model (`GET /api/usage/history`). */

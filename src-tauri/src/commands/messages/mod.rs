@@ -1534,6 +1534,8 @@ pub async fn effective_zone_and_provider(
             }
         },
     };
+    // An existing snapshot applies; only a turn takes one.
+    crate::zone_snapshot::apply(db, chat_id, &mut zone, false).await;
     let provider = spec_provider(db, crate::tools::subchat::apply_agent_spec(db, chat_id, &mut zone).await, provider).await?;
     Ok((zone, provider))
 }
@@ -1646,7 +1648,9 @@ async fn zone_for_mode(
             }
         },
     };
-    // A one-off sub-agent's spec (0.20.0) rides on its chat, not its zone.
+    // The chat's snapshot of the zone (0.23.3), then a one-off sub-agent's
+    // spec (0.20.0), which rides on its chat, not its zone, and lays over last.
+    crate::zone_snapshot::apply(db, chat_id, &mut zone, true).await;
     let provider = spec_provider(db, crate::tools::subchat::apply_agent_spec(db, chat_id, &mut zone).await, provider).await?;
     if let Some(m) = model_override {
         zone.model = m.to_string();
@@ -4037,7 +4041,8 @@ async fn run_participant_turn_inner(
                 // If reloading fails (e.g. the new zone lacks a provider), keep
                 // going on the current zone rather than aborting the turn.
                 match load_zone_and_provider(&ctx.db, &new_zone_id).await {
-                    Ok((new_zone, new_provider)) => {
+                    Ok((mut new_zone, new_provider)) => {
+                        crate::zone_snapshot::apply(&ctx.db, chat_id, &mut new_zone, true).await;
                         current_zone_id = Some(new_zone_id.clone());
                         zone = new_zone;
                         provider = new_provider;

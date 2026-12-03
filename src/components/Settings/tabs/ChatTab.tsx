@@ -156,6 +156,18 @@ export function ChatTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Zone edits and old chats</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Covers the zone's prompt, tools, approvals and sampling settings. Its model still follows the chat, and memories, skills and project context still change.
+        </p>
+        <ToggleRow
+          label="Keep each chat's zone as it was when the chat started"
+          description="Editing a zone then changes new chats only. An old chat shows when its zone has been edited, with a button to use the new setup."
+          checked={appSettings.zoneSnapshots === "keep"}
+          onChange={(v) => setAppSettings({ zoneSnapshots: v ? "keep" : "live" })}
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Usage limits</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Claude Code reports the plan's 5-hour and weekly use on every turn; it shows beside the zone picker.

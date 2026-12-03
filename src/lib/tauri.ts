@@ -11,6 +11,7 @@ import type {
   PlanUsage,
   UsageHistory,
   UsageTrends,
+  ZoneSnapshot,
   DirEntry,
   ChatPath,
   ChatPathSource,
@@ -662,6 +663,10 @@ export const planUsage = () => invoke<PlanUsage>("plan_usage");
 export const usageHistory = (days = 30) => invoke<UsageHistory>("usage_history", { days });
 /** Plan trends per CLI, with plain-English sentences (0.23.3). */
 export const usageTrends = () => invoke<UsageTrends>("usage_trends");
+/** The chat's snapshot of its zone, or null (0.23.3). */
+export const getZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot | null>("get_zone_snapshot", { chatId });
+/** Re-take the chat's zone snapshot from the live zone. */
+export const refreshZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot>("refresh_zone_snapshot", { chatId });
 /** Pick the chat's interrupted run up from its last completed step; streams like a send. */
 export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId });
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */

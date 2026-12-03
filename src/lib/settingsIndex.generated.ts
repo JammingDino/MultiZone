@@ -278,6 +278,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "chat",
     "tabLabel": "Chat",
+    "heading": "Zone edits and old chats",
+    "description": "Covers the zone's prompt, tools, approvals and sampling settings. Its model still follows the chat, and memories, skills and project context still change.",
+    "keywords": [
+      "Keep each chat's zone as it was when the chat started",
+      "Editing a zone then changes new chats only. An old chat shows when its zone has been edited, with a button to use the new setup."
+    ]
+  },
+  {
+    "tab": "chat",
+    "tabLabel": "Chat",
     "heading": "Usage limits",
     "description": "Claude Code reports the plan's 5-hour and weekly use on every turn; it shows beside the zone picker.",
     "keywords": [
