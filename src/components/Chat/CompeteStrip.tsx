@@ -1,0 +1,251 @@
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Square, Swords, X } from "lucide-react";
+import type { CompeteCandidate, CompeteRun } from "@/lib/types";
+import { reportError } from "@/lib/reportError";
+import { CHROME_QUIET } from "@/lib/chrome";
+import * as api from "@/lib/tauri";
+import { useApp } from "@/store/app";
+
+const open = (r: CompeteRun) => r.status === "armed" || r.status === "running" || r.status === "ranked";
+
+const STATUS: Record<CompeteRun["status"], string> = {
+  armed: "Starts with your message",
+  running: "Candidates working",
+  ranked: "Waiting for the pick",
+  applied: "Applied",
+  stopped: "Stopped",
+  failed: "Failed",
+};
+
+/** "16.4k tokens · $0.12": what the run (or a candidate) cost so far. */
+export const costLine = (tokens: number, usd: number | null) =>
+  `${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens${usd != null ? ` · $${usd.toFixed(2)}` : ""}`;
+
+/** A chat's compete runs, newest first, kept current from the `compete` stream event. */
+function useCompeteRuns(chatId: string) {
+  const [runs, setRuns] = useState<CompeteRun[]>([]);
+  const [heard, setHeard] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let on = true;
+    setRuns([]);
+    setHeard(new Set());
+    api.listCompete(chatId).then((rs) => on && setRuns(rs), () => {});
+    const off = api.onStream((env) => {
+      if (env.chatId !== chatId || env.event.type !== "compete") return;
+      const run = env.event.run;
+      setRuns((cur) => (cur.some((r) => r.id === run.id) ? cur.map((r) => (r.id === run.id ? run : r)) : [run, ...cur]));
+      setHeard((h) => new Set(h).add(run.id));
+    });
+    return () => {
+      on = false;
+      void off.then((u) => u());
+    };
+  }, [chatId]);
+  return { runs, heard };
+}
+
+/** The test result a row shows: regressions in red, else whether the command passes. */
+function Tests({ c }: { c: CompeteCandidate }) {
+  if (!c.tests) return <span className="text-[var(--color-text-muted)]">{c.status === "testing" ? "testing…" : "—"}</span>;
+  const r = c.tests.regressions.length;
+  if (r > 0) {
+    return (
+      <span className="text-[var(--color-danger)]" title={`Newly failing: ${c.tests.regressions.join(", ")}`}>
+        {r} {r === 1 ? "regression" : "regressions"}
+      </span>
+    );
+  }
+  return c.tests.passed ? (
+    <span className="text-green-500" title={c.tests.fixed.length ? `Fixed: ${c.tests.fixed.join(", ")}` : "The test command passes"}>passes</span>
+  ) : (
+    <span className="text-[var(--color-text-muted)]" title={c.testTail}>fails, as before</span>
+  );
+}
+
+/** A unified diff, its added and removed lines coloured. */
+function DiffView({ runId, k }: { runId: string; k: number }) {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    api.competeDiff(runId, k).then(setText, (e) => setText(`Couldn't load the diff: ${String(e)}`));
+  }, [runId, k]);
+  if (text === null) return <div className="text-[var(--color-text-muted)]">Loading the diff…</div>;
+  if (!text.trim()) return <div className="text-[var(--color-text-muted)]">This candidate changed nothing.</div>;
+  return (
+    <pre className="max-h-72 overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 text-[10px] leading-snug" data-testid="compete-diff">
+      {text.split("\n").map((l, i) => (
+        <div
+          key={i}
+          className={
+            l.startsWith("+") && !l.startsWith("+++")
+              ? "text-green-500"
+              : l.startsWith("-") && !l.startsWith("---")
+                ? "text-[var(--color-danger)]"
+                : l.startsWith("@@") || l.startsWith("diff ")
+                  ? "text-[var(--color-accent)]"
+                  : "text-[var(--color-text-muted)]"
+          }
+        >
+          {l || " "}
+        </div>
+      ))}
+    </pre>
+  );
+}
+
+function Row({ run, c, rank, lead }: { run: CompeteRun; c: CompeteCandidate; rank: number | null; lead: boolean }) {
+  const setActiveChat = useApp((s) => s.setActiveChat);
+  const [diff, setDiff] = useState(false);
+  const winner = run.winner === c.k;
+  // The lead picks while its turn runs; afterwards (or after an apply) the user may.
+  const canPick = !winner && !lead && (run.status === "ranked" || run.status === "applied");
+  const title = c.diagnosis?.title || "Another cause";
+  return (
+    <li
+      className={`rounded border px-1.5 py-1 ${winner ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
+      data-testid="compete-candidate"
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]" title={rank ? `Ranked ${rank}` : undefined}>
+          {c.k}.
+        </span>
+        <span className="min-w-0 flex-1 truncate" title={c.diagnosis ? `${c.diagnosis.title}: ${c.diagnosis.hypothesis}` : "Told to find a cause no other candidate had"}>
+          {title}
+        </span>
+        {winner && <span className="shrink-0 rounded bg-[var(--color-accent)]/15 px-1.5 text-[10px] text-[var(--color-accent)]">Picked</span>}
+        {!winner && rank === 1 && run.status === "ranked" && (
+          <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 text-[10px] text-[var(--color-text-muted)]">Best ranked</span>
+        )}
+        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" ? "" : c.status}</span>
+      </div>
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[10px]">
+        <Tests c={c} />
+        {c.tests && (
+          <span className="text-[var(--color-text-muted)]" title="Its own repro test, and the other candidates' repro tests its code passes">
+            repro {c.ownRepro ? "✓" : "✗"} · others {c.crossPassed}
+          </span>
+        )}
+        <span className="tabular-nums" title={c.diffStat.files.join("\n")}>
+          <span className="text-green-500">+{c.diffStat.added}</span> <span className="text-[var(--color-danger)]">−{c.diffStat.removed}</span>
+        </span>
+        <span className="hidden tabular-nums text-[var(--color-text-muted)] sm:inline">{costLine(c.tokens, c.costUsd)}</span>
+        <span className="ml-auto" />
+        <button onClick={() => void setActiveChat(c.subchatId, "right")} className={`shrink-0 rounded px-1 ${CHROME_QUIET}`} title="Open this candidate's sub-chat beside">
+          Open
+        </button>
+        <button onClick={() => setDiff((d) => !d)} aria-expanded={diff} className={`shrink-0 rounded px-1 ${CHROME_QUIET}`} title="This candidate's change">
+          {diff ? "Hide diff" : "View diff"}
+        </button>
+        {canPick && (
+          <button
+            onClick={() => void api.pickCompete(run.id, c.k).catch(reportError("Couldn't apply that candidate"))}
+            className={`shrink-0 rounded px-1 ${CHROME_QUIET}`}
+            title={run.status === "applied" ? "Take the applied change off and put this one on. Restore undoes it" : "Apply this candidate's change to the project. Restore undoes it"}
+          >
+            {run.status === "applied" ? "Use this one instead" : "Use this one"}
+          </button>
+        )}
+      </div>
+      {winner && run.reason && <div className="mt-0.5 pl-4 text-[10px] text-[var(--color-text-muted)]">Why: {run.reason}</div>}
+      {diff && <div className="mt-1"><DiffView runId={run.id} k={c.k} /></div>}
+    </li>
+  );
+}
+
+// Cards hidden this session. shortcut: not stored, so a reload shows an open run's card again; keep it per run if that grates.
+const hidden = new Set<string>();
+
+/**
+ * The chat's compete run above the composer (0.23.3): the task, where it is,
+ * and a row per candidate (diagnosis, tests, repro tests, diff size, cost),
+ * best ranked first, with its sub-chat and its diff a click away. Stop ends
+ * the run and gives the lead its file tools back.
+ */
+export function CompeteStrip({ chatId }: { chatId: string }) {
+  const { runs, heard } = useCompeteRuns(chatId);
+  const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const [, rerender] = useState(0);
+  const run = runs[0];
+  // An applied run stays (folded, unless it finished in view) so its pick can still be swapped.
+  const [fold, setFold] = useState<{ id: string; open: boolean } | null>(null);
+  if (!run || hidden.has(run.id) || (!open(run) && run.status !== "applied" && !heard.has(run.id))) return null;
+  const expanded = fold?.id === run.id ? fold.open : open(run) || heard.has(run.id);
+  const setExpanded = () => setFold({ id: run.id, open: !expanded });
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const order = run.ranking.length ? run.ranking : run.candidates.map((c) => c.k);
+  const rows = order.map((k) => run.candidates.find((c) => c.k === k)).filter((c): c is CompeteCandidate => Boolean(c));
+  const reviewed = run.review?.findings;
+  return (
+    <div
+      data-testid="compete-strip"
+      className="mx-auto mb-2 max-w-3xl rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] px-2.5 py-1.5 text-xs"
+    >
+      <div className="flex items-center gap-2">
+        <button
+          onClick={setExpanded}
+          aria-expanded={expanded}
+          aria-label={expanded ? "Hide the candidates" : "Show the candidates"}
+          className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}
+        >
+          <Chevron size={12} />
+        </button>
+        <Swords size={13} className="shrink-0 text-[var(--color-accent)]" />
+        <span className="min-w-0 truncate font-medium" title={run.task}>
+          {run.task || "Compete"}
+        </span>
+        <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]" data-testid="compete-status">
+          {STATUS[run.status]}
+        </span>
+        {run.n != null && (
+          <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline">
+            {run.n} candidates · {costLine(run.tokens, run.costUsd)}
+          </span>
+        )}
+        <span className="ml-auto" />
+        {open(run) && (
+          <button
+            onClick={() => void api.stopCompete(run.id).catch(reportError("Couldn't stop the compete run"))}
+            className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
+            title={run.status === "armed" ? "Don't compete on the next message" : "End the run: the copies go, and the lead can edit files again"}
+          >
+            <Square size={10} /> {run.status === "armed" ? "Cancel" : "Stop"}
+          </button>
+        )}
+        <button
+          onClick={() => { hidden.add(run.id); rerender((n) => n + 1); }}
+          aria-label="Hide the compete card"
+          title="Hide this card. The run carries on"
+          className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}
+        >
+          <X size={12} />
+        </button>
+      </div>
+      {expanded && (
+        <div className="mt-1.5 space-y-1.5 text-[11px]">
+          {run.status === "armed" && (
+            <p className="text-[var(--color-text-muted)]">
+              The agent reads the issue, then hands the fix to candidates that each work in their own copy of the project.
+            </p>
+          )}
+          {run.error && <p className="text-[var(--color-danger)]">{run.error}</p>}
+          {rows.length > 0 && (
+            <ol className="space-y-1" data-testid="compete-candidates">
+              {rows.map((c) => (
+                <Row key={c.k} run={run} c={c} rank={run.ranking.length ? run.ranking.indexOf(c.k) + 1 : null} lead={streaming} />
+              ))}
+            </ol>
+          )}
+          {run.testCommand && (
+            <div className="truncate text-[10px] text-[var(--color-text-muted)]" title={run.testCommand}>
+              Tests: <code>{run.testCommand}</code>
+            </div>
+          )}
+          {reviewed && (
+            <div className="text-[10px] text-[var(--color-text-muted)]">
+              Review: {reviewed.length === 0 ? "nothing found" : `${reviewed.length} ${reviewed.length === 1 ? "finding" : "findings"}${run.review?.fixed ? ", sent to the winner to fix" : ""}`}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

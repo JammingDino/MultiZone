@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 21;
+pub const ROUTE_SET_VERSION: u32 = 22;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -287,6 +287,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/research", "A chat's research runs, newest first: {id, question, status: queued|running|done|stopped, searches, maxSearches, fetches, maxFetches, queries, sources: [{n, url, title}], subQuestions, notes: [{text, sources}], stopReason, answerMessageId, team, parentRunId, subchatId, parts?: [run]}; a team lead carries its parts, and stopping it stops them"),
     r("GET", "/api/research/:id", "One research run, as listed by GET /api/chats/:id/research: its progress, notes and sources"),
     r("POST", "/api/research/:id/stop", "Stop a research run: a queued one never starts; a running one has its budget closed, so its next step writes the answer from what it has"),
+    r("POST", "/api/chats/:id/compete", "Compete mode (0.23.3): arm a compete run ({task, send?}) and, unless send is false, start the lead's turn with the task as the message (the same as typing `/agents compete <task>`; it counts as asking for sub-agents). The lead reads the issue, then calls `compete` with its diagnoses and a test command: each candidate fixes the issue alone in its own copy of the project (an APFS clone, else a git worktree with the uncommitted work), writing a failing repro test first; the test command runs in every copy and in an untouched one (the baseline), every candidate's repro test runs against every copy, and the candidates are ranked: changed something, no new failures, the most other candidates' repro tests passed, its own repro passing, the smaller diff. The lead picks with `compete_pick` (an optional fix round with another candidate's idea, then one review round while a quarter of the session's spend limit is left), and the winner is applied as a checkpointed change of its turn, so Restore undoes it. While a run is open the lead's write/edit/move/copy/delete tools are held. The lead chooses how many candidates; the session's spend limit counts them all. 201 with the run"),
+    r("GET", "/api/chats/:id/compete", "A chat's compete runs, newest first: {id, chatId, status: armed|running|ranked|applied|stopped|failed, task, testCommand, testTimeoutSecs, n (candidates the lead chose), projectDir, baseline: {exitCode, failing, tail}, candidates: [{k, diagnosis: {title, hypothesis, where}|null, subchatId, copy: {dir, method: clone|worktree|copy}, status: working|testing|done|failed, tokens, costUsd, tests: {regressions, fixed, passed}, testTail, reproCommand, reproFiles, crossPassed, ownRepro, diffStat: {files, added, removed}, summary, error}], ranking: [k, best first], winner, reason, review: {findings, fixed}|null, tokens, costUsd (where the provider reports it), error}. A candidate's diff text is its own route"),
+    r("GET", "/api/compete/:id", "One compete run, as listed by GET /api/chats/:id/compete"),
+    r("GET", "/api/compete/:id/candidates/:k/diff", "Candidate k's change, as a patch `git apply` takes (text/x-diff); kept after the copies are gone"),
+    r("POST", "/api/compete/:id/stop", "Stop a compete run at any stage: its copies are removed and the lead's file tools come back; the candidates' diffs stay"),
+    r("POST", "/api/compete/:id/pick", "Pick a candidate ({candidate, reason?}): a ranked run's is applied as it stands (no fix round or review; refused while the lead's turn is still choosing), or an applied run's winner is swapped (its change taken off, the new one put on; if that fails the earlier pick goes back). Each change is a checkpoint, so Restore undoes it"),
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -512,6 +518,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("research::start_research", Route("POST /api/chats/:id/research")),
     ("research::list_research", Route("GET /api/chats/:id/research")),
     ("research::stop_research", Route("POST /api/research/:id/stop")),
+    ("compete::start_compete", Route("POST /api/chats/:id/compete")),
+    ("compete::list_compete", Route("GET /api/chats/:id/compete")),
+    ("compete::get_compete", Route("GET /api/compete/:id")),
+    ("compete::compete_diff", Route("GET /api/compete/:id/candidates/:k/diff")),
+    ("compete::stop_compete", Route("POST /api/compete/:id/stop")),
+    ("compete::pick_compete", Route("POST /api/compete/:id/pick")),
     ("reviews::list_reviews", Route("GET /api/chats/:id/reviews")),
     ("reviews::get_review", Route("GET /api/reviews/:id")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
@@ -2394,6 +2406,36 @@ pub async fn list_research(State(st): State<ApiState>, Path(chat_id): Path<Strin
 
 pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(crate::research::get_open(&st.db, &id).await?).into_response())
+}
+
+pub async fn list_compete(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {
+    let runs: Vec<Value> = crate::compete::run::list(&st.db, &chat_id).await?.iter().map(crate::compete::run::view).collect();
+    Ok(Json(runs).into_response())
+}
+
+pub async fn get_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::compete::run::view(&crate::compete::run::get(&st.db, &id).await?)).into_response())
+}
+
+pub async fn compete_diff(State(st): State<ApiState>, Path((id, k)): Path<(String, usize)>) -> ApiResult<Response> {
+    let run = crate::compete::run::get(&st.db, &id).await?;
+    let diff = run.candidates.into_iter().find(|c| c.k == k).map(|c| c.diff).ok_or_else(|| crate::error::AppError::NotFound(format!("candidate {k}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/x-diff; charset=utf-8")], diff).into_response())
+}
+
+pub async fn stop_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let run = crate::compete::run::stop(&st.db, &id).await?;
+    crate::compete::run::announce(&st.app, &run);
+    Ok(Json(crate::compete::run::view(&run)).into_response())
+}
+
+pub async fn pick_compete(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let k = body.get("candidate").and_then(Value::as_u64).ok_or_else(|| crate::error::AppError::Invalid("give `candidate`, a candidate's number".into()))?;
+    let chat_id = crate::compete::run::get(&st.db, &id).await?.chat_id;
+    let live = st.active_streams.read().await.contains_key(&chat_id);
+    let run = crate::compete::run::repick(&st.db, &id, k as usize, body.get("reason").and_then(Value::as_str), live).await?;
+    crate::compete::run::announce(&st.app, &run);
+    Ok(Json(crate::compete::run::view(&run)).into_response())
 }
 
 pub async fn list_reviews(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {

@@ -296,6 +296,11 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/research", get(h::list_research).post(start_research))
         .route("/api/research/:id", get(h::get_research))
         .route("/api/research/:id/stop", post(h::stop_research))
+        .route("/api/chats/:id/compete", get(h::list_compete).post(start_compete))
+        .route("/api/compete/:id", get(h::get_compete))
+        .route("/api/compete/:id/candidates/:k/diff", get(h::compete_diff))
+        .route("/api/compete/:id/stop", post(h::stop_compete))
+        .route("/api/compete/:id/pick", post(h::pick_compete))
         .route("/api/chats/:id/reviews", get(h::list_reviews))
         .route("/api/reviews/:id", get(h::get_review))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
@@ -1124,6 +1129,31 @@ async fn start_research(
         }));
     }
     Ok((StatusCode::CREATED, Json(run)).into_response())
+}
+
+/// `POST /api/chats/:id/compete` (0.23.3): arm a compete run and, unless
+/// `send` is false, start the lead's turn with the task as the message.
+async fn start_compete(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let task = body.get("task").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let send = body.get("send").and_then(Value::as_bool).unwrap_or(true);
+    if send && task.is_empty() {
+        return Err(AppError::Invalid("give the `task`, or send: false and send it yourself".into()).into());
+    }
+    let run = crate::compete::run::arm(&st.db, &chat_id, &task).await?;
+    crate::compete::run::announce(&st.app, &run);
+    if send {
+        let ctx = st.engine();
+        let sink = StreamSink::tauri(st.app.clone());
+        let parts = vec![InputPart::Text { text: task }];
+        tokio::spawn(crate::chat_lock::carry(async move {
+            let _ = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await;
+        }));
+    }
+    Ok((StatusCode::CREATED, Json(crate::compete::run::view(&run))).into_response())
 }
 
 /// `POST /api/chats/:id/study-tools`: a study tool's turn, as the Study panel

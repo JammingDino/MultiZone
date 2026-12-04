@@ -588,7 +588,9 @@ pub async fn cancel_chat(
     let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
     // Stop ends the chat's compete run too, and with it the hold on its edits (0.23.3).
-    crate::compete::run::stop_open(&db, chat_id).await;
+    if let Some(run) = crate::compete::run::stop_open(&db, chat_id).await {
+        crate::compete::run::announce(app, &run);
+    }
     // Once the turn has unwound and written its ending, the window offers
     // Continue (0.23.3).
     let app2 = app.clone();
@@ -1269,7 +1271,8 @@ async fn run_send(
             InputPart::Text { text } => {
                 // `/agents compete <task>` (0.23.3) arms a run: asking for agents, and more.
                 if crate::compete::run::take_command(text) {
-                    crate::compete::run::arm(&ctx.db, chat_id, text).await?;
+                    let run = crate::compete::run::arm(&ctx.db, chat_id, text).await?;
+                    crate::compete::run::announce(sink.app(), &run);
                     agents_asked = true;
                 }
                 agents_asked |= crate::agent_gate::take_command(text)
@@ -1285,6 +1288,8 @@ async fn run_send(
     }
     // Team research (0.23.3) starts sub-agents, so choosing it is asking.
     agents_asked |= crate::research::armed_team(&ctx.db, chat_id).await;
+    // So is a compete run armed from the window or the API (0.23.3).
+    agents_asked |= crate::compete::run::open(&ctx.db, chat_id).await.is_some_and(|r| r.status == "armed");
     // Kept on the message, so a regenerate or resume asks again (the loop
     // reads it: `agent_gate::ask_from_message`).
 
@@ -2399,7 +2404,9 @@ async fn run_participant_turn(
     if let Some(run) = crate::research::end_turn(&ctx.db, &turn_id).await {
         sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
     }
-    crate::compete::run::end_turn(&ctx.db, &turn_id).await;
+    for run in crate::compete::run::end_turn(&ctx.db, &turn_id).await {
+        crate::compete::run::announce(sink.app(), &run);
+    }
     let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
     if !changed.is_empty() {
         sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });

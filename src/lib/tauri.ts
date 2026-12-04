@@ -37,6 +37,7 @@ import type {
   Checkpoint,
   QuickStatus,
   ResearchRun,
+  CompeteRun,
   Review,
   TurnChangeSet,
   FileDiff,
@@ -1004,6 +1005,16 @@ export const getAttachmentImages = (attachmentId: string) =>
 export const startResearch = (chatId: string, question: string, budget: { searches?: number; fetches?: number; team?: boolean } = {}) =>
   invoke<ResearchRun>("start_research", { chatId, question, ...budget, send: false });
 export const listResearch = (chatId: string) => invoke<ResearchRun[]>("list_research", { chatId });
+/**
+ * Compete mode (0.23.3). `startCompete` arms a run for the next message, which
+ * the window then sends (the API's default starts the turn itself).
+ */
+export const startCompete = (chatId: string, task: string) => invoke<CompeteRun>("start_compete", { chatId, task, send: false });
+export const listCompete = (chatId: string) => invoke<CompeteRun[]>("list_compete", { chatId });
+export const competeDiff = (id: string, k: number) => invoke<string>("compete_diff", { id, k });
+export const stopCompete = (id: string) => invoke<CompeteRun>("stop_compete", { id });
+/** Apply a ranked run's candidate, or swap an applied run's winner for it. */
+export const pickCompete = (id: string, candidate: number, reason?: string) => invoke<CompeteRun>("pick_compete", { id, candidate, reason });
 /** The reviewer's reviews of a chat's responses (0.24). */
 export const listReviews = (chatId: string) => invoke<Review[]>("list_reviews", { chatId });
 export const dismissReview = (id: string) => invoke<Review>("dismiss_review", { id });
