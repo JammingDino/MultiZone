@@ -353,8 +353,9 @@ pub fn preamble(status: &str) -> Option<&'static str> {
             "A compete run is armed for this task (the user asked for `/agents compete`). You do not write the fix. \
              Read the issue and the code, reproduce the bug if you can, then call `compete` with one diagnosis per \
              candidate and the test command. The candidates each fix it in their own copy of the project, and you \
-             then pick one with `compete_pick`. Until then the file tools are held, and changing the project's files \
-             any other way (a shell command, a script) spoils the comparison, so don't.",
+             then pick one with `compete_pick`. Until then the file tools are held. Use the shell to reproduce the bug, \
+             but don't change the project's files before calling `compete`: the copies are made from them, so a \
+             change now (a shell command, a script) spoils the comparison.",
         ),
         "ranked" => Some(
             "The compete run is ranked and waits for your pick. Read the comparison, look at a candidate's copy if \
@@ -853,6 +854,9 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         fix_round(ctx, sink, &run.id, k, &text, limit).await?;
         rounds.push("fix_round");
     }
+    if get(db, &run.id).await?.candidates.iter().any(|c| c.k == k && c.diff.trim().is_empty()) {
+        return refuse(&format!("Candidate {k} changed nothing, so there is nothing to apply. The run is still open: pick another, or stop."));
+    }
     let mut review = None;
     if args.get("review").and_then(Value::as_bool) != Some(false) && budget_left(db, chat_id).await {
         let now = get(db, &run.id).await?;
@@ -909,6 +913,9 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
 pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, turn_live: bool) -> AppResult<Run> {
     let run = get(db, id).await?;
     let pick = run.candidates.iter().find(|c| c.k == k).ok_or_else(|| AppError::Invalid(format!("the run has no candidate {k}")))?;
+    if pick.diff.trim().is_empty() && matches!(run.status.as_str(), "ranked" | "applied") {
+        return Err(AppError::Invalid(format!("candidate {k} changed nothing, so there is nothing to apply; the run is still open for another pick")));
+    }
     let project = run.project_dir.clone().ok_or_else(|| AppError::Invalid("the run never started".into()))?;
     let turn = format!("compete-pick-{}", new_id());
     match run.status.as_str() {
@@ -1201,6 +1208,7 @@ mod tests {
             let diff = super::super::diff(&copy).await.unwrap();
             cands.push(Candidate { k, diff, status: "done".into(), copy: Some(copy), ..Default::default() });
         }
+        cands.push(Candidate { k: 3, status: "done".into(), ..Default::default() }); // changed nothing
         let run = arm(&db, "lead", "fix add").await.unwrap();
         sqlx::query("UPDATE compete_runs SET status = 'ranked', project_dir = ?2, candidates = ?3 WHERE id = ?1")
             .bind(&run.id).bind(project.path().to_string_lossy().as_ref()).bind(serde_json::to_string(&cands).unwrap())
@@ -1209,6 +1217,9 @@ mod tests {
 
         assert!(repick(&db, &run.id, 1, None, true).await.is_err(), "not while the lead is choosing");
         assert!(repick(&db, &run.id, 9, None, false).await.is_err());
+        let empty = repick(&db, &run.id, 3, None, false).await.unwrap_err().to_string();
+        assert!(empty.contains("nothing to apply"), "{empty}");
+        assert_eq!((get(&db, &run.id).await.unwrap().status.as_str(), read().as_str()), ("ranked", "a - b\n"), "still open for another pick");
         let r = repick(&db, &run.id, 1, None, false).await.unwrap();
         assert_eq!((r.status.as_str(), r.winner, r.reason.as_deref(), read().as_str()), ("applied", Some(1), Some("picked by the user"), "a + b\n"));
         assert!(!root.path().join("1").exists(), "the copies go with the pick");
