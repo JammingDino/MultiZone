@@ -1266,13 +1266,30 @@ pub fn reads_as_approval(text: &str) -> bool {
 /// Pushed into a turn when a plan is waiting and the user's message was not
 /// read as approving it: say what to do with a reply rather than leave the
 /// model to guess whether it may start.
-pub fn plan_feedback_note() -> String {
-    "# Note\n\
-     The plan you filed is still waiting for the user's approval, and their message above did \
-     not approve it. If it asks for changes, revise the plan and file it again with \
-     `exit_plan_mode`. If it is a question, answer it and leave the plan waiting. Do not start \
-     the work."
-        .to_string()
+pub fn plan_feedback_note(plan: &Plan) -> String {
+    let mut note = String::from(
+        "# Note\n\
+         The plan you filed is still waiting for the user's approval, and their message above did \
+         not approve it. If it asks for changes, revise the plan and file it again with \
+         `exit_plan_mode`. If it is a question, answer it and leave the plan waiting. Do not start \
+         the work.",
+    );
+    // Without this the revision starts from the model's own proposal and the
+    // user's rewording of a step is silently lost (4 Dec plan-mode run).
+    if plan.edited_by_user {
+        note.push_str(
+            "\n\nThe user edited the plan after you filed it. Revise from their version below, \
+             keeping their wording unless their message says otherwise:\n\n",
+        );
+        for (i, s) in plan.parsed_steps().iter().enumerate() {
+            note.push_str(&format!("{}. {}", i + 1, s.step));
+            if let Some(d) = s.detail.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                note.push_str(&format!(" — {d}"));
+            }
+            note.push('\n');
+        }
+    }
+    note
 }
 
 /// The reminder pushed into a turn whose opening message asks for a plan.
@@ -1426,6 +1443,23 @@ mod tests {
             updated_at: 0,
             approved_at: Some(1),
         }
+    }
+
+    /// Feedback on an edited plan carries the user's version, so a revision
+    /// does not start from the model's original and drop their wording.
+    #[test]
+    fn feedback_note_carries_the_users_edits() {
+        let mut plan = fixture(&[
+            json!({ "step": "Store a due date" }),
+            json!({ "step": "Parse --due and reject bad dates", "detail": "exit 1 on 2026-02-30" }),
+        ]);
+        let note = plan_feedback_note(&plan);
+        assert!(note.contains("edited the plan"));
+        assert!(note.contains("2. Parse --due and reject bad dates — exit 1 on 2026-02-30"));
+        plan.edited_by_user = false;
+        let note = plan_feedback_note(&plan);
+        assert!(!note.contains("edited the plan") && !note.contains("Parse --due"));
+        assert!(note.contains("revise the plan"));
     }
 
     #[test]
