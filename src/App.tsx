@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { downloadDir } from "@tauri-apps/api/path";
 import { Sidebar } from "./components/Sidebar/Sidebar";
 import { ChatPanel } from "./components/Chat/ChatPanel";
@@ -80,6 +80,12 @@ export default function App() {
   // has not been paired can do exactly one thing, so it is checked before
   // anything else mounts — every hook below assumes a backend to talk to.
   const remote = useRemote();
+  // Pairing ends on its own screen (naming the device, then a reload): the
+  // session lands a step earlier, and without this the app took over there.
+  const [pairingOpen, setPairingOpen] = useState(false);
+  useEffect(() => {
+    if (remote.needsPairing) setPairingOpen(true);
+  }, [remote.needsPairing]);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const providers = useApp((s) => s.providers);
   const setAppSettings = useApp((s) => s.setAppSettings);
@@ -250,7 +256,7 @@ export default function App() {
     );
   }
 
-  if (remote.needsPairing) {
+  if (remote.needsPairing || pairingOpen) {
     return (
       <div className="h-full w-full overflow-hidden text-[var(--color-text)]">
         <BackgroundEffect />
