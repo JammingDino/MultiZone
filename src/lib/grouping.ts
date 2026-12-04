@@ -380,3 +380,27 @@ export function groupMessages(
 
   return units;
 }
+
+/** Tool results attached so far: a result arrives as a tool message, which is not in `messageIds`. */
+const resultCount = (blocks: TurnBlock[]) =>
+  blocks.reduce((n, b) => n + (b.kind === "step" && b.step.kind === "tool" && b.step.toolResult ? 1 : 0), 0);
+
+/**
+ * Whether a turn can skip re-rendering (BotTurnView's memo). `groupMessages`
+ * rebuilds every `BotTurn` on each call, so reference equality never holds;
+ * compare what changes instead: the assistant message ids, the `streaming`
+ * reference (new every token, only on the turn generating), and the tool results
+ * attached. Without the last, a window that joined mid-turn — no stream state of
+ * its own, e.g. reloaded while a turn resumed after an approval ran on — kept a
+ * step spinning on "Proposing a plan" after its result arrived (4 Dec).
+ */
+export function sameBotTurn(a: BotTurn, b: BotTurn): boolean {
+  if (a.streaming !== b.streaming || a.zoneId !== b.zoneId) return false;
+  if (a.messageIds.length !== b.messageIds.length || a.messageIds.some((id, i) => id !== b.messageIds[i])) return false;
+  if (resultCount(a.blocks) !== resultCount(b.blocks)) return false;
+  if (a.perspectives.length !== b.perspectives.length) return false;
+  return a.perspectives.every((pa, i) => {
+    const pb = b.perspectives[i];
+    return pa.lane === pb.lane && pa.messageId === pb.messageId && pa.streaming === pb.streaming && resultCount(pa.blocks) === resultCount(pb.blocks);
+  });
+}

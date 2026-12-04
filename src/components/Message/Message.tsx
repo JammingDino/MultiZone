@@ -14,7 +14,7 @@ import { StackTrace, spawnedSubchatIdsFromBlocks } from "./StackTrace";
 import { TurnChanges } from "./TurnChanges";
 import { ReviewCard } from "./ReviewCard";
 import type { BotTurn, PerspectiveTurn, Step, TurnBlock } from "@/lib/grouping";
-import { chronological } from "@/lib/grouping";
+import { chronological, sameBotTurn } from "@/lib/grouping";
 import {
   citationKey,
   collectCarriedCitations,
@@ -886,37 +886,8 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
   );
 }
 
-// `groupMessages` rebuilds a fresh `BotTurn` object on every call (including
-// for turns whose underlying messages haven't changed), so a default
-// reference-equality memo would never bail out. Compare the pieces that
-// actually change instead: message ids (grows only via new persisted
-// messages) and the `streaming` reference (a new object every token, but only
-// present on the turn currently generating).
-function botTurnPropsEqual(
-  prev: { turn: BotTurn; isLatest?: boolean },
-  next: { turn: BotTurn; isLatest?: boolean },
-): boolean {
-  if (prev.isLatest !== next.isLatest) return false;
-  const a = prev.turn;
-  const b = next.turn;
-  if (a.streaming !== b.streaming || a.zoneId !== b.zoneId) return false;
-  if (a.messageIds.length !== b.messageIds.length) return false;
-  for (let i = 0; i < a.messageIds.length; i++) {
-    if (a.messageIds[i] !== b.messageIds[i]) return false;
-  }
-  if (a.perspectives.length !== b.perspectives.length) return false;
-  for (let i = 0; i < a.perspectives.length; i++) {
-    const pa = a.perspectives[i];
-    const pb = b.perspectives[i];
-    if (pa.lane !== pb.lane || pa.messageId !== pb.messageId || pa.streaming !== pb.streaming) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /** Memoized — an in-progress turn re-renders on every streamed token; earlier turns in the same chat shouldn't. */
-export const BotTurnView = memo(BotTurnViewImpl, botTurnPropsEqual);
+export const BotTurnView = memo(BotTurnViewImpl, (prev, next) => prev.isLatest === next.isLatest && sameBotTurn(prev.turn, next.turn));
 
 /**
  * One participant's response in a multi-zone turn — the primary or a
