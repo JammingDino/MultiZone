@@ -686,7 +686,7 @@ function LibraryView(props: {
       <div className="flex h-12 short:h-9 flex-shrink-0 items-center justify-between border-t border-[var(--color-border)] px-6">
         <div className="text-[11.5px] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
         <div className="flex items-center gap-1.5">
-          <PageBtn disabled={p.page === 0} onClick={p.onPrev}><ChevronLeft size={15} /></PageBtn>
+          <PageBtn label="Previous page" disabled={p.page === 0} onClick={p.onPrev}><ChevronLeft size={15} /></PageBtn>
           {Array.from({ length: p.totalPages }, (_, i) => (
             <button
               key={i}
@@ -698,16 +698,17 @@ function LibraryView(props: {
               {i + 1}
             </button>
           ))}
-          <PageBtn disabled={p.page >= p.totalPages - 1} onClick={p.onNext}><ChevronRight size={15} /></PageBtn>
+          <PageBtn label="Next page" disabled={p.page >= p.totalPages - 1} onClick={p.onNext}><ChevronRight size={15} /></PageBtn>
         </div>
       </div>
     </>
   );
 }
 
-function PageBtn({ disabled, onClick, children }: { disabled: boolean; onClick: () => void; children: React.ReactNode }) {
+function PageBtn({ disabled, onClick, children, label }: { disabled: boolean; onClick: () => void; children: React.ReactNode; label: string }) {
   return (
     <button
+      aria-label={label}
       onClick={onClick}
       disabled={disabled}
       className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:opacity-40"
