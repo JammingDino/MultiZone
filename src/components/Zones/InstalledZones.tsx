@@ -169,10 +169,12 @@ export function InstalledZones({
     return <div className="px-2 py-3 text-xs text-[var(--color-text-muted)]">{emptyText}</div>;
   }
 
+  // In the Settings rail's phone strip (compact) the zones run along the strip,
+  // not down it: a column there made the strip as tall as the whole list.
   return (
-    <div className="flex flex-col">
+    <div className={`flex flex-col ${compact ? "narrow:flex-row" : ""}`}>
       {groups.map((group) => (
-        <div key={group.team ?? "__loose__"}>
+        <div key={group.team ?? "__loose__"} className={compact ? "narrow:flex narrow:flex-row" : undefined}>
           {/* Only worth a heading when there is something to tell apart: a
               install with no teams is just a list. */}
           {groups.length > 1 &&
