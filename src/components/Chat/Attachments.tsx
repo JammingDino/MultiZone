@@ -14,10 +14,11 @@
 
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AudioLines, FileText, Film, Image as ImageIcon, FileType, Loader2, Music, X, ZoomIn } from "lucide-react";
+import { AudioLines, FileText, Film, AlertTriangle, Image as ImageIcon, FileType, Loader2, Music, X, ZoomIn } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { renderPdfToJpegs, extractPdfText } from "@/lib/pdf";
+import { largeTextWarning } from "@/lib/largeDrop";
 import {
   attachmentKind,
   fileExtension,
@@ -445,16 +446,20 @@ export function AttachmentChip({
 
   const canPreview = Boolean(onPreview);
   const failed = audio?.status === "failed";
+  // Sent whole, however big: say so before it goes, so it can be removed.
+  const large = attachment.fileType === "text" && typeof attachment.payload === "string" ? largeTextWarning(attachment.payload.length) : null;
 
   return (
     <div
       className={`group flex items-center gap-1.5 rounded border bg-[var(--color-panel)] px-2 py-1 text-xs ${
-        failed ? "border-red-500/50" : "border-[var(--color-border)]"
+        failed ? "border-red-500/50" : large ? "border-amber-500/60" : "border-[var(--color-border)]"
       } ${canPreview ? "cursor-pointer hover:border-[var(--color-accent)]" : ""}`}
       onClick={onPreview}
       title={
         failed
           ? `Transcription failed: ${audio?.error ?? "unknown error"}`
+          : large
+            ? `${attachment.fileName} is ${large}. It goes to the model whole; remove it if that's more than you meant.`
           : audio?.status === "transcribing"
             ? "Transcribing…"
             : canPreview
@@ -464,6 +469,12 @@ export function AttachmentChip({
     >
       {icon}
       <span className="max-w-[160px] truncate">{attachment.fileName}</span>
+      {large && (
+        <span className="flex shrink-0 items-center gap-1 text-amber-500">
+          <AlertTriangle size={11} />
+          {large}
+        </span>
+      )}
       {audio && (
         <span className={`shrink-0 ${failed ? "text-red-500" : "text-[var(--color-text-muted)]"}`}>
           {failed
