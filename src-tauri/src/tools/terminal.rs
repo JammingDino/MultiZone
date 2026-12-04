@@ -1327,6 +1327,10 @@ fn ui_err(v: Value) -> crate::error::AppError {
         .and_then(|e| e.as_str())
         .unwrap_or("terminal error")
         .to_string();
+    // A terminal that isn't there (or is another chat's) is a 404, not a 500.
+    if v.get("error_kind").and_then(|k| k.as_str()) == Some("not_found") {
+        return crate::error::AppError::NotFound(msg);
+    }
     crate::error::AppError::Other(msg)
 }
 
@@ -1452,6 +1456,13 @@ pub async fn ui_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_terminal_is_a_404_for_the_window_and_api() {
+        let gone = json!({ "error": "no terminal t1", "error_kind": "not_found" });
+        assert!(matches!(ui_err(gone), crate::error::AppError::NotFound(_)));
+        assert!(matches!(ui_err(json!({ "error": "boom" })), crate::error::AppError::Other(_)));
+    }
 
     #[test]
     fn buffer_window_slides_and_reports_the_gap() {

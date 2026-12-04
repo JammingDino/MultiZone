@@ -518,12 +518,16 @@ pub async fn restore(
         .into_iter()
         .filter(|(path, ..)| only.is_none_or(|list| list.iter().any(|p| p == path)))
         .collect();
+    // Naming only paths it doesn't hold would still stamp it restored (and use up a rewind mark).
+    if chosen.is_empty() {
+        return Err(AppError::Invalid(format!("none of those paths are in checkpoint {checkpoint_id}")));
+    }
 
     // Snapshot the current state first, under a checkpoint of its own, so the
     // restore can itself be undone. Its turn id is the restore's own id, which
     // no agent turn can collide with.
     let undo_turn = new_id();
-    let undo_id = open_checkpoint(db, &chat_of(db, checkpoint_id).await?, &undo_turn, None, "revert")
+    let undo_id = open_checkpoint(db, &chat_of(db, checkpoint_id).await?, &undo_turn, None, REVERT)
         .await?;
     for (path, display, ..) in &chosen {
         let (existed, hash, size, unstorable) = match snapshot(Path::new(path)) {
@@ -551,6 +555,14 @@ pub async fn restore(
     for (path, display_path, existed, before_hash, after_hash, unstorable) in chosen {
         let p = Path::new(&path);
         let now = current_hash(p);
+
+        // Already as the turn found it (that turn was reverted, or undone by
+        // hand): nothing to put back and no edit to lose, so not a conflict.
+        let at_before = if existed == 0 { now.is_none() } else { before_hash.is_some() && now == before_hash };
+        if at_before {
+            files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
+            continue;
+        }
 
         // Changed since the agent left it? Only meaningful when we know what it
         // left — a checkpoint whose turn was cancelled has no after_hash, and
@@ -687,7 +699,9 @@ pub async fn since_message(
         // A rewind mark records where the tree stood, it never moved it — so it
         // is not one of the changes a rewind has to undo. Leaving it in would
         // also consume the forward step of a rewind the user hasn't taken yet.
-        if cp.label.as_deref() == Some(REWIND_MARK) {
+        // A restore's own undo is bookkeeping too: it knows no after-state, so
+        // replaying it would overwrite a later hand edit without a conflict.
+        if matches!(cp.label.as_deref(), Some(REWIND_MARK | REVERT)) {
             continue;
         }
         let anchor_ts = match &cp.message_id {
@@ -749,6 +763,9 @@ pub async fn restore_to_message(
 /// distinguishable from a turn's checkpoint (labelled with the tool that opened
 /// it) and from `restore`'s own per-restore undo (`revert`).
 const REWIND_MARK: &str = "rewind";
+
+/// Label on the checkpoint [`restore`] takes of the state it is about to replace.
+const REVERT: &str = "revert";
 
 /// The result of a rewind: what moved, and the mark it can be walked back from.
 #[derive(Debug, Clone, Serialize)]
@@ -1531,6 +1548,86 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "the state at the branch point",
         );
+    }
+
+    /// A second rewind after walking forward must not replay the first one's
+    /// bookkeeping: those undo checkpoints know no after-state, so they wrote
+    /// over a hand edit made in between instead of reporting a conflict.
+    #[tokio::test]
+    async fn a_rewind_after_a_forward_keeps_a_hand_edit() {
+        let dir = workspace("a_rewind_after_a_forward_keeps_a_hand_edit");
+        let db = pool().await;
+        let file = dir.join("notes.md");
+        std::fs::write(&file, "base").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "c", "pivot", 100).await;
+        capture(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "agent").unwrap();
+        record_after(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        message(&db, "c", "m0", 200).await;
+        link_message(&db, "c", "t0", None, "m0").await.unwrap();
+
+        rewind_to_message(&db, "c", "pivot", false).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "base");
+        rewind_forward(&db, "c", false).await.unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent");
+        assert_eq!(since_message(&db, "c", "pivot").await.unwrap().len(), 1, "only the turn");
+
+        std::fs::write(&file, "mine").unwrap();
+        let r = rewind_to_message(&db, "c", "pivot", false).await.unwrap();
+        assert_eq!(r.reports.len(), 1);
+        assert_eq!(r.reports[0].files[0].outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+    }
+
+    /// A turn already reverted on its own is "unchanged" when a rewind passes
+    /// it, not a conflict: the file is as that turn found it.
+    #[tokio::test]
+    async fn a_reverted_turn_is_unchanged_not_a_conflict() {
+        let dir = workspace("a_reverted_turn_is_unchanged_not_a_conflict");
+        let db = pool().await;
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        let created = dir.join("b.txt");
+        let new_args = json!({ "path": created.to_string_lossy() });
+        message(&db, "c", "pivot", 100).await;
+        capture(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        capture(&db, "c", "t0", None, "write", &new_args, None).await.unwrap();
+        std::fs::write(&file, "two").unwrap();
+        std::fs::write(&created, "new").unwrap();
+        record_after(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        record_after(&db, "c", "t0", None, "write", &new_args, None).await.unwrap();
+        message(&db, "c", "m0", 200).await;
+        link_message(&db, "c", "t0", None, "m0").await.unwrap();
+        let t0 = since_message(&db, "c", "pivot").await.unwrap().remove(0).id;
+
+        restore(&db, &t0, None, false).await.unwrap();
+        let r = rewind_to_message(&db, "c", "pivot", false).await.unwrap();
+        assert!(r.reports[0].files.iter().all(|f| f.outcome == "unchanged"), "{:?}", r.reports);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one");
+        assert!(!created.exists());
+    }
+
+    /// Paths the checkpoint doesn't hold are refused, and leave it unrestored.
+    #[tokio::test]
+    async fn a_restore_naming_no_path_it_holds_is_refused() {
+        let dir = workspace("a_restore_naming_no_path_it_holds_is_refused");
+        let db = pool().await;
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "c", "m0", 200).await;
+        capture(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "two").unwrap();
+        record_after(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        let id = list_for_chat(&db, "c").await.unwrap().remove(0).id;
+        let err = restore(&db, &id, Some(&["/nope".to_string()]), false).await.unwrap_err();
+        assert!(matches!(err, AppError::Invalid(_)));
+        let cps = list_for_chat(&db, "c").await.unwrap();
+        assert_eq!(cps.len(), 1, "no empty undo checkpoint");
+        assert!(cps[0].restored_at.is_none());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
     }
 
     /// A rewind to the newest message is a no-op — there is nothing after it —

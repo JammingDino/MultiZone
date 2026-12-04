@@ -955,11 +955,20 @@ pub async fn regenerate_response(
 
 /// Shared entry point for "regenerate" used by both the Tauri command and the
 /// HTTP API: registers a cancel flag, runs the loop + perspectives, cleans up.
+/// A 404 for a chat that isn't there: a regenerate answered 200 with nothing,
+/// and a participant's failed on the messages table's foreign key (a 500).
+async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    let found: Option<String> =
+        sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?;
+    found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))
+}
+
 pub async fn run_regenerate_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
     chat_id: &str,
 ) -> AppResult<()> {
+    require_chat(&ctx.db, chat_id).await?;
     // Every turn reads the transcript into a model, so a locked chat runs none
     // until the user opens it — whoever asks (window, API, scheduler).
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
@@ -1014,6 +1023,7 @@ pub async fn run_regenerate_participant_entry(
     chat_id: &str,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    require_chat(&ctx.db, chat_id).await?;
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let cancel = Arc::new(AtomicBool::new(false));
     ctx.active_streams
@@ -4767,6 +4777,16 @@ mod approval_queue_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_regenerate_in_a_chat_that_is_gone_is_not_found() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        assert!(matches!(require_chat(&db, "gone").await, Err(AppError::NotFound(_))));
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 't', 0, 0)")
+            .execute(&db).await.unwrap();
+        assert!(require_chat(&db, "c1").await.is_ok());
+    }
 
     fn msg(id: &str, role: &str, tool_calls: Option<&str>, tool_call_id: Option<&str>) -> Message {
         Message {
