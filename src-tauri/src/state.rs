@@ -72,6 +72,12 @@ impl AppState {
 
         let db = db::init(&app_data_dir).await?;
 
+        // The documents of plans migration 079 swept (their chat was deleted).
+        {
+            let (db, root) = (db.clone(), app_data_dir.join("plans"));
+            tauri::async_runtime::spawn(async move { crate::plans::sweep_orphan_docs(&db, &root).await });
+        }
+
         // The settings backup lives a level up from the bundle-identifier app
         // data dir, in a stable `MultiZone/` folder the Windows installer doesn't
         // own, so it persists across updates that wipe the per-app dir. Falls
