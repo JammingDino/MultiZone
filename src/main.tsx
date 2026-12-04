@@ -6,6 +6,10 @@ import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
+import { imeEnter } from "./lib/keyboard";
+
+// Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
+window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
 
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");

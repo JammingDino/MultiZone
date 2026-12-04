@@ -151,6 +151,18 @@ pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> 
 
     match guard.as_ref() {
         Some(State::Armed { expires_at }) if now < *expires_at => {}
+        // The same device asking again (its wizard went Back and on, or reloaded): the code it is being
+        // shown still stands, so say so. Refused, its code field stayed shut until the code ran out.
+        Some(State::Offered { code, expires_at, failures, requester: Some(r) })
+            if now < *expires_at && r.address == requester.address && r.name == requester.name =>
+        {
+            return Ok(PairingOffer {
+                code: Some(code.clone()),
+                expires_at: *expires_at,
+                attempts_remaining: MAX_FAILURES.saturating_sub(*failures),
+                requester: Some(r.clone()),
+            });
+        }
         // A code is already out for somebody else. Answering with a fresh one
         // would let a second device on the network cancel the first device's
         // pairing simply by asking.
@@ -515,9 +527,23 @@ mod tests {
         let _g = guard();
         arm();
         let first = request_code(requester()).unwrap().code.unwrap();
-        let err = request_code(requester()).unwrap_err();
+        let other = Requester { address: "192.168.1.77".into(), ..requester() };
+        let err = request_code(other).unwrap_err();
         assert!(err.contains("already showing a code"), "{err}");
         assert_eq!(status().unwrap().code.as_deref(), Some(first.as_str()));
+    }
+
+    /// The asking device's wizard went Back and on, or reloaded: it is told its code still stands (the
+    /// same one, not a new one), so it can type what the desktop shows (sweep 9).
+    #[test]
+    fn the_same_device_asking_again_keeps_its_code() {
+        let _g = guard();
+        arm();
+        let first = request_code(requester()).unwrap().code.unwrap();
+        let again = request_code(requester()).unwrap();
+        assert_eq!(again.code.as_deref(), Some(first.as_str()));
+        assert_eq!(status().unwrap().code.as_deref(), Some(first.as_str()));
+        assert!(take_window(&first).is_ok());
     }
 
     #[test]
