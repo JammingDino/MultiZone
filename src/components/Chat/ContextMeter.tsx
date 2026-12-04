@@ -40,7 +40,7 @@ export function ContextMeter({ chatId }: { chatId: string }) {
           : "var(--color-accent)";
 
   return (
-    <div className="shrink-0">
+    <div className="mz-meter shrink-0">
       <button
         onClick={() => focusWorkspace("context")}
         className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${workspaceOpen ? CHROME_ACTIVE : CHROME_QUIET}`}
@@ -61,14 +61,14 @@ export function ContextMeter({ chatId }: { chatId: string }) {
         {!u.empty && (
           <>
             <Ring fraction={fraction} color={tone} />
-            <span className="font-mono tabular-nums">
+            <span className="mz-meter-num font-mono tabular-nums">
               <span style={fraction !== null && fraction >= 0.8 ? { color: tone } : undefined}>{formatTokens(u.chatTotal)}</span>
               {window && <span className="text-[var(--color-text-muted)]"> / {formatTokens(window)}</span>}
             </span>
           </>
         )}
         {planTop && (
-          <span data-testid="plan-usage" className="font-mono tabular-nums">
+          <span data-testid="plan-usage" className="mz-meter-num font-mono tabular-nums">
             {!u.empty && <span className="text-[var(--color-text-muted)]">· </span>}
             <span style={{ color: "#f59e0b" }}>{planTop.short} {planTop.pct}%</span>
           </span>

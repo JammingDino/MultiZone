@@ -1482,6 +1482,32 @@ body,
     max-width: 320px;
   }
 }
+/* A narrow pane (BT 9 suggestion 5): the chat header keeps the meter's ring
+   and the zone's icon, so the tab keeps its room. The number and the zone's
+   name stay on the tooltips (the name also in the button's accessible name).
+   Below 220 px the meter goes too; Context in the sections pane has it. */
+@container mz-tabbar (max-width: 360px) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+    flex-shrink: 0;
+  }
+  .mz-meter-num,
+  .mz-zone-note,
+  .mz-zone-chev {
+    display: none;
+  }
+  .mz-zone-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container mz-tabbar (max-width: 220px) {
+  .mz-meter {
+    display: none;
+  }
+}
 
 /* ── Your messages, commands and skill runs (0.21.0, owner: prompt style) ──
    Two looks, picked by ThemePrefs.messageStyle: "bubble", the default (a deep
