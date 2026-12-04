@@ -267,7 +267,7 @@ export function AppearanceTab() {
               </div>
               <p className="text-[11px] text-[var(--color-text-muted)]">
                 {IS_MAC
-                  ? `Blurred and Tinted are drawn by macOS. With None, opacity stays at ${Math.round(MAC_NO_BLUR_MIN_OPACITY * 100)}% or more, so muted text stays readable over what is behind.`
+                  ? `Blurred and Tinted are drawn by macOS. With Clear, opacity stays at ${Math.round(MAC_NO_BLUR_MIN_OPACITY * 100)}% or more, so muted text stays readable over what is behind.`
                   : "Blurred and Tinted are drawn by Windows; Tinted needs Windows 11 and shows your wallpaper's colour rather than the windows behind."}
               </p>
             </div>
