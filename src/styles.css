@@ -1433,6 +1433,10 @@ body,
 .trellis [data-trellis-part="tab"][aria-selected="true"] {
   flex-shrink: 0;
 }
+/* Alone in a pane too narrow for its title, it ends in "…" rather than being cut. */
+.trellis [data-trellis-part="tab"][aria-selected="true"]:only-child {
+  flex-shrink: 1;
+}
 .trellis [data-trellis-part="tab"][aria-selected="false"] {
   padding-right: 10px;
 }
@@ -1446,6 +1450,17 @@ body,
   opacity: 1;
   color: var(--trellis-text-muted);
   background: var(--trellis-tab-hover);
+}
+/* A narrow pane (4 Dec evening review): what follows the tabs (a chat's meter
+   and zone) gives way before the tabs do, which keep half the bar, up to
+   160 px. Trellis never shrinks that end, so a narrow chat pane lost its tab. */
+.trellis [data-trellis-part="tabs"] {
+  min-width: min(50%, 160px);
+}
+.trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* ── Your messages, commands and skill runs (0.21.0, owner: prompt style) ──
