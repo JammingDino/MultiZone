@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Toggle } from "@/components/common/Toggle";
 import { RefreshCw, Loader2, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -190,22 +191,12 @@ export function KnowledgeTab() {
         )}
 
         <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs">
-          <button
-            onClick={() => setAppSettings({ autoReindex: !appSettings.autoReindex })}
-            className={`relative h-5 w-9 rounded-full transition-colors ${appSettings.autoReindex ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-          >
-            <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${appSettings.autoReindex ? "translate-x-4" : ""}`} />
-          </button>
+          <Toggle checked={!!appSettings.autoReindex} onChange={() => setAppSettings({ autoReindex: !appSettings.autoReindex })} />
           <span>Auto re-index — watch indexed directories and re-embed changed files automatically</span>
         </label>
 
         <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs">
-          <button
-            onClick={() => setAppSettings({ knowledgeDefaultEnabled: !appSettings.knowledgeDefaultEnabled })}
-            className={`relative h-5 w-9 rounded-full transition-colors ${appSettings.knowledgeDefaultEnabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-          >
-            <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${appSettings.knowledgeDefaultEnabled ? "translate-x-4" : ""}`} />
-          </button>
+          <Toggle checked={!!appSettings.knowledgeDefaultEnabled} onChange={() => setAppSettings({ knowledgeDefaultEnabled: !appSettings.knowledgeDefaultEnabled })} />
           <span>Enable knowledge in new chats by default — the <code className="rounded bg-[var(--color-bg)] px-1">search_local_files</code> tool is available from the first message (projects can override this)</span>
         </label>
 

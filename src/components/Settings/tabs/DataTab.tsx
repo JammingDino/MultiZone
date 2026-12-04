@@ -587,11 +587,11 @@ function SettingsTransferSection() {
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">Providers, zones, skills, MCP servers, memories and preferences as one file. Chats are not included.</p>
 
       <ToggleRow
-        label="Include provider API keys"
+        label="Include API keys and tokens"
         description={
           sel.includeSecrets
-            ? "The exported file will contain your API keys in plain text — keep it somewhere safe."
-            : "Keys are left out; you'll re-enter them on the other machine."
+            ? "The exported file will contain your provider keys and MCP tokens in plain text — keep it somewhere safe."
+            : "Provider keys and MCP server values are left out; you'll re-enter them on the other machine."
         }
         checked={sel.includeSecrets}
         onChange={(v) => setSel((s) => ({ ...s, includeSecrets: v }))}

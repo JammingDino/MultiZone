@@ -138,7 +138,18 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
     let weekdays: Vec<u32> = input.weekdays.clone().unwrap_or_default().into_iter().filter(|d| *d < 7).collect();
     let now = Local::now();
     let next = match repeat.as_str() {
-        "once" => Some(input.run_at.ok_or_else(|| bad("A one-time run needs a time."))?),
+        "once" => {
+            let at = input.run_at.ok_or_else(|| bad("A one-time run needs a time."))?;
+            // A time already gone fired at the next tick, unannounced: most often a time a model worked out wrong.
+            if input.enabled != Some(false) && at < now.timestamp_millis() - 60_000 {
+                let when = Local.timestamp_millis_opt(at).single().map(|t| t.format("%Y-%m-%d %H:%M").to_string());
+                return Err(bad(&format!(
+                    "That time ({}) has already passed. Pick a later one, or use Run now.",
+                    when.unwrap_or_default()
+                )));
+            }
+            Some(at)
+        }
         "interval" => {
             let m = input.interval_minutes.filter(|m| *m > 0).ok_or_else(|| bad("Repeat every how many minutes?"))?;
             let first = next_after("interval", Some(m), None, &[], now).ok_or_else(|| bad("That interval is too long."))?;
@@ -508,6 +519,18 @@ mod tests {
         note_skip(&db, "r", "22:00").await;
         note_skip(&db, "r", "").await;
         assert!(notice(db).await.notice.unwrap().starts_with("Its zone"));
+    }
+
+    #[tokio::test]
+    async fn a_one_time_run_in_the_past_is_refused_not_fired() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let at = |ms: i64| ScheduleInput { prompt: "p".into(), repeat: Some("once".into()), run_at: Some(Local::now().timestamp_millis() + ms), ..Default::default() };
+        let e = upsert(&db, at(-3_600_000)).await.unwrap_err().to_string();
+        assert!(e.contains("already passed"), "{e}");
+        upsert(&db, at(600_000)).await.unwrap();
+        upsert(&db, at(-10_000)).await.expect("a minute's slack for 'now'");
+        upsert(&db, ScheduleInput { enabled: Some(false), ..at(-3_600_000) }).await.expect("a switched-off one keeps its time");
     }
 
     #[test]
