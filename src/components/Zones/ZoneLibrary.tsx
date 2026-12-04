@@ -683,7 +683,7 @@ function LibraryView(props: {
       </div>
 
       {/* pagination */}
-      <div className="flex h-12 flex-shrink-0 items-center justify-between border-t border-[var(--color-border)] px-6">
+      <div className="flex h-12 short:h-9 flex-shrink-0 items-center justify-between border-t border-[var(--color-border)] px-6">
         <div className="text-[11.5px] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
         <div className="flex items-center gap-1.5">
           <PageBtn disabled={p.page === 0} onClick={p.onPrev}><ChevronLeft size={15} /></PageBtn>
