@@ -1118,6 +1118,8 @@ export const startDictation = (deviceName: string | null) =>
   invoke<string>("start_dictation", { deviceName });
 export const stopDictation = (sessionId: string) =>
   invoke<string>("stop_dictation", { sessionId });
+/** Transcribes again the last recording that failed to transcribe. */
+export const retryDictation = () => invoke<string>("retry_dictation");
 export const cancelDictation = (sessionId: string) =>
   invoke<void>("cancel_dictation", { sessionId });
 /** Live input peak (0–1) for a recording session, polled to drive the meter. */

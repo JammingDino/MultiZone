@@ -714,6 +714,7 @@ pub fn run() {
             commands::voice::list_voice_input_devices,
             commands::voice::start_dictation,
             commands::voice::stop_dictation,
+            commands::voice::retry_dictation,
             commands::voice::cancel_dictation,
             commands::voice::dictation_level,
             commands::voice::dictation_partial,

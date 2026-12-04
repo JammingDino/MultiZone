@@ -693,14 +693,6 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
           </div>
         )}
         <DictationMeter dictation={dictation} />
-        {dictation.voiceError && (
-          <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs text-red-600 dark:text-red-400">
-            <span>{dictation.voiceError}</span>
-            <button onClick={dictation.dismissVoiceError} className="hover:text-[var(--color-text)]" title="Dismiss">
-              <X size={11} />
-            </button>
-          </div>
-        )}
         {/* Two rows (0.18.1): the prompt the full width of the box, so a long one
             reads as a page rather than a strip beside four buttons, and the
             controls in a quiet row underneath it. Its fill, edge and focus ring

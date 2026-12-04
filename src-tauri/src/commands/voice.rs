@@ -101,6 +101,13 @@ pub async fn start_dictation(
     state: State<'_, AppState>,
     device_name: Option<String>,
 ) -> AppResult<String> {
+    // Said before recording, not after: a clip with nowhere to go is lost words.
+    let settings = read_stt_settings(&state).await;
+    if settings.stt_provider_id.is_none() || settings.stt_model.is_empty() {
+        return Err(AppError::Invalid(
+            "set up speech to text first — Settings → Dictation".to_string(),
+        ));
+    }
     let mut sessions = state.voice_sessions.lock().await;
     if !sessions.is_empty() {
         return Err(AppError::Other(
@@ -112,6 +119,7 @@ pub async fn start_dictation(
         .map_err(|e| AppError::Other(format!("capture startup task failed: {e}")))??;
     let session_id = crate::commands::new_id();
     sessions.insert(session_id.clone(), handle);
+    *state.voice_kept.lock().await = None;
     Ok(session_id)
 }
 
@@ -153,7 +161,23 @@ pub async fn stop_dictation(
         return Ok(String::new());
     }
 
-    transcribe_samples(&state, &samples).await
+    let result = transcribe_samples(&state, &samples).await;
+    if result.is_err() {
+        *state.voice_kept.lock().await = Some(samples);
+    }
+    result
+}
+
+/// Transcribes again the recording `stop_dictation` couldn't, kept until the
+/// next recording starts.
+#[tauri::command]
+pub async fn retry_dictation(state: State<'_, AppState>) -> AppResult<String> {
+    let samples = state.voice_kept.lock().await.clone().ok_or_else(|| {
+        AppError::NotFound("no recording kept to retry".to_string())
+    })?;
+    let text = transcribe_samples(&state, &samples).await?;
+    *state.voice_kept.lock().await = None;
+    Ok(text)
 }
 
 /// Transcribes captured mic samples through the configured STT provider.

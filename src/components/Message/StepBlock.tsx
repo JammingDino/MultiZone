@@ -9,7 +9,6 @@ import {
   Loader2,
   HelpCircle,
   Send,
-  X,
   Redo2,
 } from "lucide-react";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
@@ -702,18 +701,6 @@ export function AskUserCard({
       {allowFreeText && (
         <>
           <DictationMeter dictation={dictation} />
-          {dictation.voiceError && (
-            <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs text-red-600 dark:text-red-400">
-              <span>{dictation.voiceError}</span>
-              <button
-                onClick={dictation.dismissVoiceError}
-                className="hover:text-[var(--color-text)]"
-                title="Dismiss"
-              >
-                <X size={11} />
-              </button>
-            </div>
-          )}
           <div className="mb-3 flex items-center gap-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] pr-1 focus-within:border-[var(--color-accent)]">
             <input
               ref={answerRef}
