@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex } from "../src/lib/keyboard.ts";
+import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -79,4 +79,11 @@ test("a recorded quick-assistant shortcut is an accelerator the backend parses",
   // A bare modifier is still being pressed; a bare key would take that key from every app.
   assert.equal(acceleratorOf(k("Alt", "AltLeft", { altKey: true }), true), null);
   assert.equal(acceleratorOf(k("k", "KeyK"), true), null);
+});
+
+test("the Enter that ends an IME composition is the input method's, not the app's (sweep 9)", () => {
+  assert.ok(imeEnter({ key: "Enter", isComposing: true, keyCode: 13 }));
+  assert.ok(imeEnter({ key: "Enter", isComposing: false, keyCode: 229 }), "Safari, just after the composition ends");
+  assert.ok(!imeEnter({ key: "Enter", isComposing: false, keyCode: 13 }), "a plain Enter still sends");
+  assert.ok(!imeEnter({ key: "a", isComposing: true }), "typing during a composition is not touched");
 });

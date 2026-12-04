@@ -127,3 +127,10 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
   if (mods.length === 0) return null;
   return [...mods, key].join("+");
 }
+
+/**
+ * The Enter that confirms an IME composition (Japanese, Chinese, Korean input) belongs to the input method:
+ * it is never a send, a pick or a submit. Safari reports it after the composition ends, as keyCode 229.
+ */
+export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
+  e.key === "Enter" && (e.isComposing === true || e.keyCode === 229);
