@@ -314,6 +314,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/plans/pending", get(h::pending_plan))
         .route("/api/plans/:id/approve", post(h::approve_plan))
         .route("/api/plans/:id/reject", post(h::reject_plan))
+        .route("/api/plans/:id/discard", post(h::discard_plan))
         .route("/api/plans/:id/steps", post(h::update_plan_steps))
         .route("/api/plans/:id/steps/:stepId/skip", post(h::skip_plan_step))
         .route("/api/plans/:id/stop", post(h::request_plan_stop))

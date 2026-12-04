@@ -149,7 +149,7 @@ Needs two builds: install version N, then publish N+1.
 - [ ] A model asked to do something large calls `enter_plan_mode` itself, and says why
 - [ ] `exit_plan_mode` ends the turn and shows the plan card — the model does not also ask "is this plan ok?" in prose
 - [ ] The plan card reorders, edits, strikes and adds steps; "Approve my version" runs the edited steps and the model does not reinstate what was removed
-- [ ] "Keep planning" leaves the chat in plan mode and the next message revises the plan
+- [ ] "Comment" leaves the plan waiting and focuses the composer; the next message revises the plan. "Discard plan" asks in place, then declines the plan and leaves plan mode
 - [ ] The approved plan renders as a live checklist and ticks off as the turn works
 - [ ] A step that fails is marked with its reason and the run continues or stops deliberately — not silently
 - [ ] Striking a step mid-run is honoured at the model's next step

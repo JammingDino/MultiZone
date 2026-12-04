@@ -131,6 +131,25 @@ pub async fn reject_plan(state: State<'_, AppState>, plan_id: String) -> AppResu
     Ok(())
 }
 
+/// "Discard plan" (BU 4): decline the waiting plan and leave plan mode.
+#[tauri::command]
+pub async fn discard_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<Plan> {
+    let plan = plans::get(&state.db, &plan_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
+    let plan = plans::discard(&state.db, &plan_id).await?;
+    crate::events::record(
+        &state.db,
+        &plan.chat_id,
+        None,
+        plan.zone_id.as_deref(),
+        "plan_rejected",
+        format!("You discarded “{}”", plan.title),
+        None,
+    )
+    .await;
+    Ok(plan)
+}
+
 /// Rewrite a plan's steps without changing its status — the user striking or
 /// adding a step mid-run (0.12.1).
 #[tauri::command]

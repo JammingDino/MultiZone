@@ -896,6 +896,19 @@ pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, ski
     get(db, plan_id).await
 }
 
+/// "Discard plan" (BU 4): the user's "never mind". The waiting plan is
+/// declined and the chat leaves plan mode, unlike a rejection, which keeps
+/// planning. Only a plan still waiting can be discarded.
+pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<Plan> {
+    let plan = get(db, id).await?;
+    if plan.status != "draft" {
+        return Err(crate::error::AppError::Invalid(format!("that plan is {}, so there is nothing to discard", plan.status)));
+    }
+    set_status(db, id, "rejected").await?;
+    set_plan_mode(db, &plan.chat_id, false).await?;
+    get(db, id).await
+}
+
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
 /// immediately: the turn is mid-tool-call, and interrupting there is the
 /// cancellation this exists to avoid.
@@ -1902,6 +1915,19 @@ mod tests {
         write_steps(&db, &plan.id, &steps).await.unwrap();
         let first = steps[0].id.clone();
         assert!(set_step_skipped(&db, &plan.id, &first, true).await.is_err());
+    }
+
+    /// Discarding declines the waiting plan and leaves plan mode; there is no
+    /// waiting plan after it, and a plan that is not waiting can't be discarded.
+    #[tokio::test]
+    async fn discarding_declines_the_plan_and_leaves_plan_mode() {
+        let db = pool().await;
+        set_plan_mode(&db, "c1", true).await.unwrap();
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        assert_eq!(discard(&db, &plan.id).await.unwrap().status, "rejected");
+        assert!(!in_plan_mode(&db, "c1").await);
+        assert!(pending_draft(&db, "c1").await.is_none());
+        assert!(discard(&db, &plan.id).await.is_err());
     }
 
     /// Approving writes back what the *user* agreed to and leaves plan mode.

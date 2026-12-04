@@ -195,6 +195,8 @@ export const approvePlan = (planId: string, steps: PlanStep[] | null, edited: bo
   invoke<Plan>("approve_plan", { planId, steps, edited });
 export const rejectPlan = (planId: string) =>
   invoke<void>("reject_plan", { planId });
+/** "Discard plan": decline the waiting plan and leave plan mode (`POST /api/plans/:id/discard`). */
+export const discardPlan = (planId: string) => invoke<Plan>("discard_plan", { planId });
 export const updatePlanSteps = (planId: string, steps: PlanStep[]) =>
   invoke<Plan>("update_plan_steps", { planId, steps });
 /** Skip a step of a plan, or bring it back (`POST /api/plans/:id/steps/:stepId/skip`). */

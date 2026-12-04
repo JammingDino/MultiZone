@@ -24,7 +24,7 @@ import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
-import { RiskChip, SkipToggle } from "./PlanReview";
+import { DiscardPlan, RiskChip, SkipToggle } from "./PlanReview";
 import { CodeSpans } from "@/components/common/CodeSpans";
 import { chatTab, openTab } from "@/lib/tabLayout";
 import { approveLabel } from "@/lib/planReview";
@@ -37,7 +37,7 @@ export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[
   await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
 }
 
-/** "Keep planning": the plan stays waiting and the cursor goes to the chat's
+/** "Comment" (was "Keep planning", BU 4): the plan stays waiting and the cursor goes to the chat's
  *  composer, since a reply is what the model revises from. It used to decline
  *  the plan, after which nothing happened (4 Dec plan-mode run). */
 export function keepPlanning(chatId: string) {
@@ -333,9 +333,10 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 title="Say what to change in the composer; the plan waits until you send"
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
               >
-                <MessageSquare size={11} /> Keep planning
+                <MessageSquare size={11} /> Comment
               </button>
             )}
+            {draft && <DiscardPlan plan={plan} />}
             <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">
               {draft
                 ? byMessage

@@ -61,6 +61,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   delete_zone: { method: "DELETE", path: "/api/zones/:id" },
   diagnose_mcp_server: { method: "GET", path: "/api/mcp/servers/:id/diagnose" },
   discard_all_staged_edits: { method: "DELETE", path: "/api/chats/:id/staged-edits" },
+  discard_plan: { method: "POST", path: "/api/plans/:id/discard" },
   discard_staged_edit: { method: "DELETE", path: "/api/staged-edits/:id" },
   disconnect_mcp_server: { method: "POST", path: "/api/mcp/servers/:id/disconnect" },
   dismiss_review: { method: "POST", path: "/api/reviews/:id/dismiss" },

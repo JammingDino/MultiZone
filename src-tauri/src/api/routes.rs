@@ -143,6 +143,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
     r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn a plan down; the chat stays in plan mode"),
+    r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is declined and the chat leaves plan mode"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps})"),
     r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
@@ -461,6 +462,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("plans::pending_plan", Route("GET /api/chats/:id/plans/pending")),
     ("plans::approve_plan", Route("POST /api/plans/:id/approve")),
     ("plans::reject_plan", Route("POST /api/plans/:id/reject")),
+    ("plans::discard_plan", Route("POST /api/plans/:id/discard")),
     ("plans::update_plan_steps", Route("POST /api/plans/:id/steps")),
     ("plans::skip_plan_step", Route("POST /api/plans/:id/steps/:stepId/skip")),
     ("plans::request_plan_stop", Route("POST /api/plans/:id/stop")),
@@ -1281,6 +1283,13 @@ pub async fn reject_plan(
 ) -> ApiResult<StatusCode> {
     commands::plans::reject_plan(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn discard_plan(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::plans::discard_plan(app_state(&st), id).await?).into_response())
 }
 
 pub async fn skip_plan_step(

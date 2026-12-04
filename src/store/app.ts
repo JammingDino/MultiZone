@@ -736,6 +736,8 @@ interface AppStore {
   requestPlanStop: (chatId: string, planId: string) => Promise<void>;
   approvePlan: (chatId: string, planId: string, steps: PlanStep[] | null, edited: boolean) => Promise<void>;
   rejectPlan: (chatId: string, planId: string) => Promise<void>;
+  /** "Discard plan" (BU 4): declined, and the chat leaves plan mode. */
+  discardPlan: (chatId: string, planId: string) => Promise<void>;
   /** Re-title a chat. `wholeConversation` (a user-forced regenerate) titles the
    *  chat as it now stands rather than from its opening message alone. */
   regenerateTitle: (chatId: string, wholeConversation?: boolean) => Promise<void>;
@@ -2312,6 +2314,14 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set((s) => ({
       pendingPlanByChat: { ...s.pendingPlanByChat, [chatId]: null },
       chats: s.chats.map((c) => (c.id === chatId ? { ...c, planMode: true } : c)),
+    }));
+  },
+  async discardPlan(chatId, planId) {
+    const updated = await api.discardPlan(planId);
+    set((s) => ({
+      ...withPlan(s, chatId, updated),
+      pendingPlanByChat: { ...s.pendingPlanByChat, [chatId]: null },
+      chats: s.chats.map((c) => (c.id === chatId ? { ...c, planMode: false } : c)),
     }));
   },
   async setChatSmart(chatId, smart) {

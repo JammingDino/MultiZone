@@ -51,7 +51,7 @@ import { CodeSpans } from "@/components/common/CodeSpans";
  *
  * **It is bounded.** The card used to grow to whatever the plan needed and
  * shove the transcript off the top of the window, taking the composer with it —
- * so the only way to object was the "Keep planning" button, and the wheel did
+ * so the only way to object was the "Keep planning" button (now "Comment"), and the wheel did
  * nothing anywhere near it because the region was not a scroll container at
  * all. It now has a ceiling and scrolls inside it, the detail pane scrolls
  * inside *that*, and the composer stays where it was: typing an objection is a
@@ -287,7 +287,7 @@ export function PlanReview({
             ))}
             {steps.length === 0 && (
               <li className="py-4 text-center text-xs italic text-[var(--color-text-muted)]">
-                Every step was removed — add one, or keep planning.
+                Every step was removed — add one, or comment on the plan.
               </li>
             )}
           </ol>
@@ -319,7 +319,7 @@ export function PlanReview({
           )
         ) : (
           <div className="py-4 text-center text-xs italic text-[var(--color-text-muted)]">
-            Every step was removed — add one, or keep planning.
+            Every step was removed — add one, or comment on the plan.
           </div>
         )}
       </div>
@@ -363,14 +363,15 @@ export function PlanReview({
               <RotateCcw size={11} /> Reset to the proposal
             </button>
           )}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <DiscardPlan plan={plan} className="text-xs" />
             <button
               onClick={onKeepPlanning}
               title="Say what to change in the composer; the plan waits until you send"
               disabled={busy}
               className={`rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
             >
-              Keep planning
+              Comment
             </button>
             <button
               onClick={() => onApprove(steps, edited)}
@@ -387,7 +388,7 @@ export function PlanReview({
           {edited
             ? "Approving runs your edited steps — the model is held to these, not to what it proposed."
             : thin > 0 && thin * 2 > steps.length
-              ? "Most of these steps carry no detail. “Keep planning” — or just tell the agent in the chat what is missing — and the model fills them in."
+              ? "Most of these steps carry no detail. Comment — tell the agent in the chat what is missing — and the model fills them in."
               : "Approving runs these steps in order. Tell the agent in the chat what is wrong, and the model revises."}
         </p>
       </div>
@@ -689,6 +690,42 @@ function StepEditor({
 
 /** Risk is the column the user reads first, so it is a chip and not a word. */
 /** A step's Skip toggle (BU 1), in the strip and the panel: a skipped step is shown as skipped and not run. */
+/** "Discard plan" (BU 4): the user's "never mind", confirmed in place rather
+ *  than in a dialog. The plan is declined and the chat leaves plan mode. */
+export function DiscardPlan({ plan, className = "" }: { plan: Plan; className?: string }) {
+  const [asking, setAsking] = useState(false);
+  const discard = useApp((s) => s.discardPlan);
+  if (!asking)
+    return (
+      <button
+        onClick={() => setAsking(true)}
+        title="Throw this plan away and leave plan mode"
+        className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} ${className}`}
+      >
+        <Trash2 size={11} /> Discard plan
+      </button>
+    );
+  return (
+    <span
+      role="group"
+      aria-label="Discard the plan?"
+      onKeyDown={(e) => e.key === "Escape" && setAsking(false)}
+      className={`flex items-center gap-1 ${className}`}
+    >
+      <span className="text-[var(--color-text-muted)]">Discard the plan?</span>
+      <button
+        onClick={() => discard(plan.chatId, plan.id).catch(reportError("Couldn't discard the plan"))}
+        className="rounded px-1.5 py-0.5 font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+      >
+        Discard
+      </button>
+      <button autoFocus onClick={() => setAsking(false)} className={`rounded px-1.5 py-0.5 ${CHROME_QUIET}`}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
 export function SkipToggle({ skipped, index, onToggle, className = "" }: { skipped: boolean; index: number; onToggle: (on: boolean) => void; className?: string }) {
   return (
     <button
