@@ -137,3 +137,12 @@ export function evenPanels(root: LayoutNode | null): LayoutNode | null {
   };
   return root && even(root);
 }
+
+/**
+ * Which tabs a crowded strip has cut off (BT 9 suggestion 3): the indexes of
+ * those not wholly inside it, scrolled past at either end. Half a pixel of
+ * slack, so subpixel layout does not list a tab that is in view.
+ */
+export function clippedTabs(strip: { left: number; right: number }, tabs: { left: number; right: number }[]): number[] {
+  return tabs.flatMap((t, i) => (t.left < strip.left - 0.5 || t.right > strip.right + 0.5 ? [i] : []));
+}
