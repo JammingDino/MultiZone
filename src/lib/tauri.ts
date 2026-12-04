@@ -5,6 +5,7 @@
 import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
+import { goneIsDone } from "@/lib/goneIsDone";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
   InterruptedRun,
@@ -104,7 +105,7 @@ import type {
 export const listProviders = () => invoke<Provider[]>("list_providers");
 export const upsertProvider = (provider: Partial<Provider> & { name: string; baseUrl: string }) =>
   invoke<Provider>("upsert_provider", { provider });
-export const deleteProvider = (id: string) => invoke<void>("delete_provider", { id });
+export const deleteProvider = (id: string) => goneIsDone(invoke<void>("delete_provider", { id }));
 export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
 
@@ -112,7 +113,7 @@ export const fetchModels = (providerId: string) =>
 export const listZones = () => invoke<Zone[]>("list_zones");
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
   invoke<Zone>("upsert_zone", { zone });
-export const deleteZone = (id: string) => invoke<void>("delete_zone", { id });
+export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
 /** Zones standing down behind their fallback, and their probes (0.22). */
 export const listZoneFallbacks = () => invoke<ZoneFallback[]>("list_zone_fallbacks");
 export const probeZone = (zoneId: string) => invoke<boolean>("probe_zone", { zoneId });
@@ -143,7 +144,7 @@ export const listScheduledRuns = () =>
   invoke<import("./types").ScheduledRun[]>("list_scheduled_runs");
 export const upsertScheduledRun = (run: import("./types").ScheduleInput) =>
   invoke<import("./types").ScheduledRun>("upsert_scheduled_run", { run });
-export const deleteScheduledRun = (id: string) => invoke<void>("delete_scheduled_run", { id });
+export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delete_scheduled_run", { id }));
 export const runScheduledNow = (id: string) => invoke<void>("run_scheduled_now", { id });
 export const upsertSavedRun = (run: {
   id?: string;
@@ -153,7 +154,7 @@ export const upsertSavedRun = (run: {
   params?: RunParam[];
   zoneId?: string | null;
 }) => invoke<SavedRun>("upsert_saved_run", { run });
-export const deleteSavedRun = (id: string) => invoke<void>("delete_saved_run", { id });
+export const deleteSavedRun = (id: string) => goneIsDone(invoke<void>("delete_saved_run", { id }));
 export const renderSavedRun = (id: string, values: Record<string, string> = {}) =>
   invoke<RenderedRun>("render_saved_run", { id, values });
 
@@ -183,7 +184,7 @@ export const setChatRollingContext = (chatId: string, tokens: number | null) =>
 export const listContextPins = (chatId: string) =>
   invoke<import("./types").ContextPin[]>("list_context_pins", { chatId });
 export const deleteContextPin = (chatId: string, pinId: string) =>
-  invoke<void>("delete_context_pin", { chatId, pinId });
+  goneIsDone(invoke<void>("delete_context_pin", { chatId, pinId }));
 // Plan mode & plans (0.12.0)
 export const setChatPlanMode = (chatId: string, on: boolean) =>
   invoke<void>("set_chat_plan_mode", { chatId, on });
@@ -222,7 +223,7 @@ export const getAllChatTags = () =>
 export const addChatTag = (chatId: string, tagId: string) =>
   invoke<void>("add_chat_tag", { chatId, tagId });
 export const removeChatTag = (chatId: string, tagId: string) =>
-  invoke<void>("remove_chat_tag", { chatId, tagId });
+  goneIsDone(invoke<void>("remove_chat_tag", { chatId, tagId }));
 export const setChatTagContext = (chatId: string, tagId: string, enabled: boolean) =>
   invoke<void>("set_chat_tag_context", { chatId, tagId, enabled });
 export const getChatZones = (chatId: string) =>
@@ -244,7 +245,7 @@ export const setChatSubagents = (chatId: string, zoneIds: string[]) =>
 export const getSubchatTree = (chatId: string) =>
   invoke<SubchatNode[]>("get_subchat_tree", { chatId });
 /** A chat under a closed lock needs its password (or the app password) to be deleted. */
-export const deleteChat = (id: string, password?: string) => invoke<void>("delete_chat", { id, password });
+export const deleteChat = (id: string, password?: string) => goneIsDone(invoke<void>("delete_chat", { id, password }));
 /**
  * Fork a chat at `messageId` into a new chat copying history up to that point.
  * `solo` follows a single participant out of a multi-responder chat: the branch
@@ -266,7 +267,7 @@ export const upsertProject = (project: Partial<Project> & { name: string }) =>
   invoke<Project>("upsert_project", { project });
 /** Delete a project. `deleteChats` false (default) moves its chats to Ungrouped; true deletes them too. */
 export const deleteProject = (id: string, deleteChats = false) =>
-  invoke<void>("delete_project", { id, deleteChats });
+  goneIsDone(invoke<void>("delete_project", { id, deleteChats }));
 
 // Projects set up by the model (name, icon, colour, folder) from a first message.
 export const setupNewProject = (
@@ -281,7 +282,7 @@ export const setupNewProject = (
 export const drawProjectIcon = (projectId: string, chatId?: string | null) =>
   invoke<Project>("draw_project_icon", { projectId, chatId: chatId ?? null });
 export const listGeneratedIcons = () => invoke<GeneratedIcon[]>("list_generated_icons");
-export const deleteGeneratedIcon = (iconId: string) => invoke<void>("delete_generated_icon", { iconId });
+export const deleteGeneratedIcon = (iconId: string) => goneIsDone(invoke<void>("delete_generated_icon", { iconId }));
 /** Copy files into a project's directory and index them. */
 export const addProjectSources = (projectId: string, paths: string[]) =>
   invoke<number>("add_project_sources", { projectId, paths });
@@ -301,7 +302,7 @@ export const reviewStudyCard = (cardId: string, grade: StudyGrade) =>
   invoke<StudyCard>("review_study_card", { cardId, grade });
 export const answerStudyQuestion = (questionId: string, chosenIndex: number) =>
   invoke<StudyAnswerResult>("answer_study_question", { questionId, chosenIndex });
-export const deleteStudySet = (setId: string) => invoke<void>("delete_study_set", { setId });
+export const deleteStudySet = (setId: string) => goneIsDone(invoke<void>("delete_study_set", { setId }));
 /** `base`: the body the edit started from; what was added since is kept, any other change refuses the save. */
 export const updateStudyCheatsheet = (setId: string, body: string, title?: string, base?: string) =>
   invoke<StudySetDetail>("update_study_cheatsheet", { setId, body, title, base });
@@ -326,9 +327,9 @@ export const getKnowledgeStatus = (projectId: string) =>
 export const listKnowledgeDocuments = (projectId: string) =>
   invoke<KbDocument[]>("list_knowledge_documents", { projectId });
 export const removeKnowledgeDocument = (documentId: string) =>
-  invoke<void>("remove_knowledge_document", { documentId });
+  goneIsDone(invoke<void>("remove_knowledge_document", { documentId }));
 export const clearProjectKnowledge = (projectId: string) =>
-  invoke<void>("clear_project_knowledge", { projectId });
+  goneIsDone(invoke<void>("clear_project_knowledge", { projectId }));
 export const setChatKnowledge = (chatId: string, enabled: boolean) =>
   invoke<void>("set_chat_knowledge", { chatId, enabled });
 /** Per-project default for knowledge in new chats. null = inherit global. */
@@ -351,7 +352,7 @@ export const clearGlobalKnowledge = () => invoke<void>("clear_global_knowledge")
 export const listTags = () => invoke<Tag[]>("list_tags");
 export const upsertTag = (tag: Partial<Tag> & { name: string }) =>
   invoke<Tag>("upsert_tag", { tag });
-export const deleteTag = (id: string) => invoke<void>("delete_tag", { id });
+export const deleteTag = (id: string) => goneIsDone(invoke<void>("delete_tag", { id }));
 
 /**
  * Every callable tool function, flattened out of the tool groups (0.9.3). A group
@@ -471,7 +472,7 @@ export const upsertSkill = (skill: Partial<Skill> & { name: string }) =>
   invoke<Skill>("upsert_skill", { skill });
 export const setSkillEnabled = (id: string, enabled: boolean) =>
   invoke<void>("set_skill_enabled", { id, enabled });
-export const deleteSkill = (id: string) => invoke<void>("delete_skill", { id });
+export const deleteSkill = (id: string) => goneIsDone(invoke<void>("delete_skill", { id }));
 
 // Folder-backed skills installed on disk. Read-only here — an installer owns
 // the tree; the app only discovers it and remembers which ones are switched on.
@@ -497,7 +498,7 @@ export const upsertMcpServer = (server: {
   catalogId?: string | null;
   enabled?: boolean;
 }) => invoke<McpServer>("upsert_mcp_server", { server });
-export const deleteMcpServer = (id: string) => invoke<void>("delete_mcp_server", { id });
+export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
 export const disconnectMcpServer = (id: string) =>
@@ -530,7 +531,7 @@ export const installConnector = (input: {
 export const importConnectors = (input: { url?: string; json?: string }) =>
   invoke<ConnectorEntry[]>("import_connectors", { input });
 export const deleteConnector = (entryId: string) =>
-  invoke<void>("delete_connector", { entryId });
+  goneIsDone(invoke<void>("delete_connector", { entryId }));
 export const diagnoseMcpServer = (id: string) =>
   invoke<McpDiagnosis>("diagnose_mcp_server", { id });
 
@@ -539,7 +540,7 @@ export const listMemories = (query?: string) => invoke<Memory[]>("list_memories"
 export const upsertMemory = (
   memory: Partial<Memory> & { scope: Memory["scope"]; content: string },
 ) => invoke<Memory>("upsert_memory", { memory });
-export const deleteMemory = (id: string) => invoke<void>("delete_memory", { id });
+export const deleteMemory = (id: string) => goneIsDone(invoke<void>("delete_memory", { id }));
 export const pinMemory = (id: string, pinned: boolean) =>
   invoke<Memory>("pin_memory", { id, pinned });
 /** `parentId`: a topic in the target scope, or null/omitted for its top level. */
@@ -553,7 +554,7 @@ export const listLibraryEntries = () => invoke<LibraryEntry[]>("list_library_ent
 export const upsertLibraryEntry = (entry: LibraryEntry) =>
   invoke<LibraryEntry>("upsert_library_entry", { entry });
 export const deleteLibraryEntry = (id: string) =>
-  invoke<void>("delete_library_entry", { id });
+  goneIsDone(invoke<void>("delete_library_entry", { id }));
 
 // File presentation (0.5.2)
 /** Read a saved output file as text for the inline HTML report preview. */
@@ -663,7 +664,7 @@ export const chatTurnState = (chatId: string) =>
 /** Runs a crash, forced quit or provider outage interrupted in the last week (0.22.0). */
 export const listInterruptedRuns = () => invoke<InterruptedRun[]>("list_interrupted_runs");
 /** Cancel the chat's wait for the usage limit to reset (0.23.0). */
-export const cancelLimitResume = (chatId: string) => invoke<void>("cancel_limit_resume", { chatId });
+export const cancelLimitResume = (chatId: string) => goneIsDone(invoke<void>("cancel_limit_resume", { chatId }));
 /** Send the chat's continue message now instead of at the reset. */
 export const runLimitResumeNow = (chatId: string) => invoke<void>("run_limit_resume_now", { chatId });
 /** The latest plan usage each CLI reported (0.23.0). */
@@ -771,7 +772,7 @@ export const readTerminal = (chatId: string, terminalId: string, cursor: number 
 export const writeTerminal = (chatId: string, terminalId: string, input: string, submit = true) =>
   invoke<void>("write_terminal", { chatId, terminalId, input, submit });
 export const stopTerminal = (chatId: string, terminalId: string) =>
-  invoke<void>("stop_terminal", { chatId, terminalId });
+  goneIsDone(invoke<void>("stop_terminal", { chatId, terminalId }));
 export const startTerminal = (
   chatId: string,
   opts: { command?: string | null; shell?: string | null; cwd?: string | null; name?: string | null } = {},
@@ -805,14 +806,14 @@ export const applyStagedEdit = (id: string, hunks?: number[], force?: boolean) =
   invoke<ApplyOutcome>("apply_staged_edit", { id, hunks: hunks ?? null, force: force ?? false });
 
 export const discardStagedEdit = (id: string) =>
-  invoke<void>("discard_staged_edit", { id });
+  goneIsDone(invoke<void>("discard_staged_edit", { id }));
 
 /** Apply the whole batch, in the order the changes were proposed. */
 export const applyAllStagedEdits = (chatId: string, force?: boolean) =>
   invoke<ApplyOutcome[]>("apply_all_staged_edits", { chatId, force: force ?? false });
 
 export const discardAllStagedEdits = (chatId: string) =>
-  invoke<void>("discard_all_staged_edits", { chatId });
+  goneIsDone(invoke<void>("discard_all_staged_edits", { chatId }));
 
 // PDF reads for the `read` tool (1.0). Rasterizing is PDF.js's job, so the
 // backend asks the window to do it and waits for `resolve_pdf_read`.
@@ -946,7 +947,7 @@ export const revokePairedDevice = (id: string) =>
   invoke<PairedDevice>("revoke_paired_device", { id });
 /** Drop a revoked device from the list. Refuses one that is still live. */
 export const forgetPairedDevice = (id: string) =>
-  invoke<void>("forget_paired_device", { id });
+  goneIsDone(invoke<void>("forget_paired_device", { id }));
 export const renamePairedDevice = (id: string, name: string) =>
   invoke<PairedDevice>("rename_paired_device", { id, name });
 /** The code on screen, its QR link, and recent attempts. */
