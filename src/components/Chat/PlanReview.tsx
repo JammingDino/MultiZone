@@ -101,7 +101,9 @@ export function PlanReview({
   useEffect(() => {
     setEditingId(null);
     setCursorId(original[0]?.id ?? null);
-    setOnContext(!!plan.context?.trim());
+    // The steps first, not Context (BU 5): the steps are what is being
+    // decided; Context stays a click away in the rail.
+    setOnContext(false);
   }, [plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setSteps(original), [original]);
 
