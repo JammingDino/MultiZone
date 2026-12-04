@@ -1184,7 +1184,7 @@ django-13344 an unasked-for release note. Neither changed the grade.
 - A second Sonnet run of the 10 tasks 1204c ran only once on the fixed
   build (19 others ran twice, sympy-16597 and -13878 three times).
 - The team harnesses on the new tasks.
-- Haiku's `edits` JSON fault in mz (fix 3): still open.
+- Haiku's `edits` JSON fault in mz (fix 3): not recoverable (no `new_text` is ever sent), so since f8a5296 the refusal says where it broke and asks for the flat form. Round 1205e (HS=mz, w2): 13 refused calls in 3 of 8 cells, each cell changed course after the first refusal; see RELEASE_PLAN, 5 Dec.
 - Bench files: `~/.claude/skills/multizone-harness/bench-cc/swe/` is not a
   git repository. Changed there: `pair.sh` (new: paired rounds, `HS` for any
   two harnesses, `SEQ` to run a pair's cells one after the other, the
