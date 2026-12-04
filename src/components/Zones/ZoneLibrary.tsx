@@ -662,7 +662,7 @@ function LibraryView(props: {
             No curated zones.
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-3 gap-3.5 narrow:grid-cols-1">
             {p.pageAvailable.map((e) => (
               <ZoneCard key={e.id} entry={e} installed={p.isInstalled(e)} updateAvailable={p.hasUpdate(e)} canInstall={p.canInstall} busy={p.busy}
                 onOpen={() => p.onOpen(e)} onInstall={() => p.onInstall(e)} onConfigure={() => p.onConfigure(e)} />
@@ -676,7 +676,7 @@ function LibraryView(props: {
             Nothing saved yet.
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-3 gap-3.5 narrow:grid-cols-1">
             {p.yours.map((e) => (
               <ZoneCard key={e.id} entry={e} installed={p.isInstalled(e)} updateAvailable={p.hasUpdate(e)} canInstall={p.canInstall} busy={p.busy} compact
                 onOpen={() => p.onOpen(e)} onInstall={() => p.onInstall(e)} onConfigure={() => p.onConfigure(e)}
