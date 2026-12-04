@@ -1820,6 +1820,9 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, zone: &Zone, ctx: &Too
     if crate::tools::presets::is_read_only(&zone.tool_config) {
         tools.retain(|t| crate::tools::presets::read_only_allows(&t.function.name));
     }
+    if crate::tools::filesystem::edit_is_flat(&zone.tool_config, &zone.model) {
+        tools.iter_mut().filter(|t| t.function.name == "edit").for_each(crate::tools::filesystem::flatten_edit);
+    }
     // Short descriptions (0.21.0) before the overrides, so wording the user
     // wrote for this zone is sent whole.
     if sections_off(db, &zone.tool_config).await.contains(TOOL_DESCRIPTIONS) {

@@ -499,6 +499,31 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
     ]
 }
 
+/// Whether a zone is offered `edit` in its flat form only: the zone's
+/// `edit_form` in its tool config, `flat`, `multi` (the default) or `auto`.
+/// Haiku breaks the `edits` array's JSON and never the flat form (5 Dec bench).
+pub fn edit_is_flat(tool_config: &str, model: &str) -> bool {
+    let form = serde_json::from_str::<Value>(tool_config).ok().and_then(|c| c["edit_form"].as_str().map(String::from));
+    match form.as_deref() {
+        Some("flat") => true,
+        // shortcut: auto knows small models by name, Haiku only; add others when their numbers are in.
+        Some("auto") => model.to_ascii_lowercase().contains("haiku"),
+        _ => false,
+    }
+}
+
+/// `edit` with the `edits` array taken out: one `path`/`old_text`/`new_text` change per call.
+pub fn flatten_edit(tool: &mut Tool) {
+    let f = &mut tool.function;
+    if let Some(p) = f.parameters["properties"].as_object_mut() {
+        p.remove("edits");
+    }
+    f.parameters["required"] = json!(["path", "old_text", "new_text"]);
+    if let (Some(i), Some(j)) = (f.description.find("To change several places"), f.description.find("The result is")) {
+        f.description.replace_range(i..j, "One change per call: for several places, call it once for each. ");
+    }
+}
+
 /// Definition for the standalone `present_file` tool. Kept separate from the
 /// read/write/edit `file_system` group so a presentation-focused zone (e.g. the
 /// HTML report writer) can offer file presentation without full filesystem
@@ -2651,6 +2676,28 @@ pub async fn edit_file(
         );
     }
     Ok(out.to_string())
+}
+
+#[cfg(test)]
+mod edit_form_tests {
+    use super::*;
+
+    #[test]
+    fn the_flat_form_has_no_edits_array_and_auto_means_haiku() {
+        let mut edit = definitions(None, false).into_iter().find(|t| t.function.name == "edit").unwrap();
+        flatten_edit(&mut edit);
+        let f = &edit.function;
+        assert!(f.parameters["properties"].get("edits").is_none());
+        assert_eq!(f.parameters["required"], json!(["path", "old_text", "new_text"]));
+        assert!(!f.description.contains("`edits`") && f.description.contains("One change per call"), "{}", f.description);
+        assert!(f.description.ends_with("The result is the diff that landed."));
+
+        assert!(!edit_is_flat("{}", "haiku"), "multi stays the default");
+        assert!(!edit_is_flat(r#"{"edit_form": "multi"}"#, "haiku"));
+        assert!(edit_is_flat(r#"{"edit_form": "flat"}"#, "sonnet"));
+        assert!(edit_is_flat(r#"{"edit_form": "auto"}"#, "claude-haiku-4-5"));
+        assert!(!edit_is_flat(r#"{"edit_form": "auto"}"#, "sonnet"));
+    }
 }
 
 #[cfg(test)]
