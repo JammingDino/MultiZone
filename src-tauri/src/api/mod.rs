@@ -397,6 +397,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/fs/list", get(h::list_dir))
         .route("/api/fs/recent-folders", get(h::recent_folders))
         .route("/api/fs/file", get(h::read_workspace_file).put(h::write_workspace_file))
+        .route("/api/fs/reveal", post(h::reveal_path))
+        .route("/api/claude-code/scan", get(h::claude_code_scan))
+        .route("/api/claude-code/import", post(h::claude_code_import))
         .route("/api/chats/:id/fix-diagram", post(h::fix_diagram))
         .route("/api/chats/:id/usage", get(h::chat_usage))
         // Reversible work

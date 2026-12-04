@@ -7,7 +7,7 @@ import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { getZoneIcon } from "@/lib/zoneIcons";
-import { usePersistentSet } from "@/lib/uiState";
+import { loadUiRow, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
 import type { Project } from "@/lib/types";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
@@ -126,6 +126,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     loadThemeFromBackend();
     loadDefaultZone();
     loadAppSettings();
+    void loadUiRow(api);
   }, [refreshProviders, refreshZones, refreshChats, refreshProjects, refreshTags,
       refreshSkills, loadThemeFromBackend, loadDefaultZone, loadAppSettings]);
 
@@ -139,6 +140,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       if (key === "theme") loadThemeFromBackend();
       else if (key === "app_settings") loadAppSettings();
       else if (key === "default_zone_id") loadDefaultZone();
+      else if (key === "ui") void loadUiRow(api);
     });
     return () => { unlisten.then((fn) => fn()); };
   }, [loadThemeFromBackend, loadAppSettings, loadDefaultZone]);
@@ -190,7 +192,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   // The expanded width is the user's (0.17.10). On a phone the sidebar is a
   // drawer capped by the viewport, so the handle is left out there.
   const narrow = useIsNarrow();
-  const size = usePanelWidth("ui.sidebarWidth", 288, 200);
+  const size = usePanelWidth("sidebarWidth", 288, 200);
 
   // One footer for both states, so the collapsed rail and the open sidebar put
   // Zones and Settings in exactly the same place (0.18.1): collapsing hides

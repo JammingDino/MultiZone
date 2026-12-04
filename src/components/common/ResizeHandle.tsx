@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { setUi, usePersistentNumber } from "@/lib/uiState";
 
 /**
  * A draggable edge for a side panel (0.17.10).
@@ -24,27 +25,31 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const CHAT_FLOOR = 240;
 const maxWidth = () => Math.max(window.innerWidth - CHAT_FLOOR, 0);
 
+/**
+ * `key` is a `ui` row key (0.21): the width is stored when a drag ends or on a
+ * reset, never because a narrow window clamped it, and a width set over the
+ * API is followed when no drag is under way.
+ */
 export function usePanelWidth(key: string, fallback: number, min: number) {
-  const [width, setWidth] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem(key);
-      const n = raw === null ? NaN : Number(raw);
-      return Number.isFinite(n) ? clamp(n, min, maxWidth()) : fallback;
-    } catch {
-      return fallback;
-    }
-  });
+  const stored = usePersistentNumber(key);
+  const [width, setWidth] = useState<number>(() => (stored === undefined ? fallback : clamp(stored, min, maxWidth())));
   const [dragging, setDragging] = useState(false);
+  const latest = useRef(width);
+  latest.current = width;
 
   useEffect(() => {
-    if (dragging) return;
-    try { localStorage.setItem(key, String(Math.round(width))); } catch { /* ignore */ }
-  }, [key, width, dragging]);
+    if (!dragging) setWidth(stored === undefined ? fallback : clamp(stored, min, maxWidth()));
+    // Only a new stored value moves the panel; a drag's end writes one.
+  }, [stored]);
 
   const set = useCallback((w: number) => setWidth(clamp(w, min, maxWidth())), [min]);
-  const reset = useCallback(() => setWidth(fallback), [fallback]);
+  const reset = useCallback(() => { setWidth(fallback); setUi(key, fallback); }, [fallback, key]);
+  const drag = useCallback((d: boolean) => {
+    setDragging(d);
+    if (!d) setUi(key, Math.round(latest.current));
+  }, [key]);
 
-  return { width, set, reset, dragging, setDragging };
+  return { width, set, reset, dragging, setDragging: drag };
 }
 
 function clamp(n: number, min: number, max: number) {

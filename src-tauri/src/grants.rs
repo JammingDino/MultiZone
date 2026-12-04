@@ -248,6 +248,26 @@ pub async fn grant(db: &SqlitePool, chat_id: &str, raw: &str, source: &str) -> A
         .ok_or_else(|| AppError::NotFound(path))
 }
 
+/// Whether `p` (normalized) lies in a folder a chat was granted, is a file a
+/// chat was granted, or lies in a project's directory: the places an agent may
+/// have the file manager show (`POST /api/fs/reveal`, 5 Dec). A locked chat's
+/// grants count only once it is opened, as in `recent_folders`.
+pub async fn within_known_roots(db: &SqlitePool, p: &Path) -> AppResult<bool> {
+    let hidden = crate::chat_lock::hidden_chats_json(db).await?;
+    let grants: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT path, is_dir FROM chat_paths WHERE chat_id NOT IN (SELECT value FROM json_each(?1))",
+    )
+    .bind(hidden)
+    .fetch_all(db)
+    .await?;
+    let projects: Vec<(String,)> =
+        sqlx::query_as("SELECT directory FROM projects WHERE directory IS NOT NULL AND TRIM(directory) <> ''")
+            .fetch_all(db)
+            .await?;
+    let inside = |root: &str, dir: bool| if dir { path_contains(Path::new(root), p) } else { path_contains(Path::new(root), p) && path_contains(p, Path::new(root)) };
+    Ok(grants.iter().any(|(root, dir)| inside(root, *dir)) || projects.iter().any(|(d,)| inside(d, true)))
+}
+
 /// Revoke on this chat only. An inherited grant is revoked where it was made.
 pub async fn revoke(db: &SqlitePool, chat_id: &str, path: &str) -> AppResult<bool> {
     let n = sqlx::query("DELETE FROM chat_paths WHERE chat_id = ?1 AND path = ?2")
@@ -360,6 +380,36 @@ pub async fn path_context(db: &SqlitePool, raw: &str) -> AppResult<PathContext> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_path_is_known_inside_a_granted_folder_a_granted_file_or_a_project() {
+        let db = pool().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = strip_verbatim(&tmp.path().canonicalize().unwrap());
+        for d in ["granted/deep", "granted2", "proj/src", "other"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("other/note.txt"), "x").unwrap();
+        std::fs::write(root.join("other/secret.txt"), "x").unwrap();
+        grant(&db, "top", &root.join("granted").to_string_lossy(), "picker").await.unwrap();
+        grant(&db, "sub", &root.join("other/note.txt").to_string_lossy(), "drop").await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'p', ?1, 0, 0)")
+            .bind(root.join("proj").to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        let known = |rel: &str| {
+            let db = db.clone();
+            let p = root.join(rel);
+            async move { within_known_roots(&db, &p).await.unwrap() }
+        };
+        assert!(known("granted").await && known("granted/deep").await, "the folder and below");
+        assert!(known("other/note.txt").await, "a granted file");
+        assert!(known("proj/src").await, "a project's directory");
+        assert!(!known("granted2").await, "a sibling that shares the name's start");
+        assert!(!known("other").await && !known("other/secret.txt").await, "a granted file opens nothing beside it");
+        assert!(!known("").await, "the folder above");
+    }
 
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
