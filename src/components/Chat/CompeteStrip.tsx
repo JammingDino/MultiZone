@@ -115,7 +115,7 @@ function Row({ run, c, rank, lead }: { run: CompeteRun; c: CompeteCandidate; ran
         {!winner && rank === 1 && run.status === "ranked" && (
           <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 text-[10px] text-[var(--color-text-muted)]">Best ranked</span>
         )}
-        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" ? "" : c.status}</span>
+        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" || run.status !== "running" ? "" : c.status}</span>
       </div>
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[10px]">
         <Tests c={c} />
