@@ -101,6 +101,26 @@ pub async fn list(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> AppResu
     Ok(rows)
 }
 
+/// Why the chat's own turn failed at or after `since`, if it did. A failed turn
+/// is reported as a stream event, not returned, so a caller that waited for the
+/// turn reads it back from here (perspective zones' failures are left out).
+pub async fn turn_error_since(db: &SqlitePool, chat_id: &str, since: i64) -> AppResult<Option<String>> {
+    let detail: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT detail FROM session_events
+         WHERE chat_id = ?1 AND kind = 'turn_error' AND zone_id IS NULL AND created_at >= ?2
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .bind(since)
+    .fetch_optional(db)
+    .await?;
+    Ok(detail.map(|d| {
+        d.and_then(|d| serde_json::from_str::<Value>(&d).ok())
+            .and_then(|v| v["error"].as_str().map(str::to_string))
+            .unwrap_or_else(|| "the turn failed".into())
+    }))
+}
+
 /// Delete a chat's log — used when the chat itself goes.
 pub async fn clear(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     sqlx::query("DELETE FROM session_events WHERE chat_id = ?1")
@@ -152,6 +172,20 @@ pub fn summarize_args(args: &str) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_waiting_caller_reads_back_why_the_turn_failed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 1, 1)").execute(&db).await.unwrap();
+        let since = now_ts();
+        assert_eq!(turn_error_since(&db, "c", since).await.unwrap(), None);
+        record(&db, "c", Some("t1"), Some("persp"), "turn_error", "x", Some(json!({ "error": "perspective failed" }))).await;
+        assert_eq!(turn_error_since(&db, "c", since).await.unwrap(), None, "a perspective's failure isn't the turn's");
+        record(&db, "c", Some("t1"), None, "turn_error", "x", Some(json!({ "error": "provider error: 401" }))).await;
+        assert_eq!(turn_error_since(&db, "c", since).await.unwrap().as_deref(), Some("provider error: 401"));
+        assert_eq!(turn_error_since(&db, "c", now_ts() + 1000).await.unwrap(), None, "an older failure isn't this turn's");
+    }
 
     #[test]
     fn long_arguments_are_truncated_not_copied() {

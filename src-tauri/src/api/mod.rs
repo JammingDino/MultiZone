@@ -1100,20 +1100,8 @@ async fn send_message(
         }))
         .await
         .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
-        let rows = sqlx::query_as::<_, Message>(&format!(
-            "SELECT {MSG_COLS} FROM messages
-             WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2
-             ORDER BY created_at ASC"
-        ))
-        .bind(&chat_id)
-        .bind(start)
-        .fetch_all(&st.db)
-        .await
-        .map_err(AppError::from)?;
-        if large.is_empty() {
-            return Ok(Json(json!({ "messages": rows })).into_response());
-        }
-        return Ok(Json(json!({ "messages": rows, "largeParts": large })).into_response());
+        let extra = (!large.is_empty()).then(|| json!(large));
+        return waited(&st, &chat_id, start, extra).await;
     }
 
     // Streaming: feed the same event envelopes the GUI gets over SSE.
@@ -1233,6 +1221,35 @@ async fn run_teach_next(
     Ok((StatusCode::CREATED, Json(step)).into_response())
 }
 
+/// What a `?wait=true` turn answers: the chat's new primary messages, and
+/// `largeParts` when given. A turn that failed is reported as a stream event,
+/// not returned, so it is read back from the event log: 502 when the provider
+/// failed, 500 otherwise, with the error and the messages saved before it.
+/// Without this the caller got a 200 with only its own message (sweep 15).
+async fn waited(st: &ApiState, chat_id: &str, start: i64, large: Option<Value>) -> ApiResult<Response> {
+    let rows = sqlx::query_as::<_, Message>(&format!(
+        "SELECT {MSG_COLS} FROM messages
+         WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2
+         ORDER BY created_at ASC"
+    ))
+    .bind(chat_id)
+    .bind(start)
+    .fetch_all(&st.db)
+    .await
+    .map_err(AppError::from)?;
+    let mut body = json!({ "messages": rows });
+    if let Some(large) = large {
+        body["largeParts"] = large;
+    }
+    let Some(error) = crate::events::turn_error_since(&st.db, chat_id, start).await? else {
+        return Ok(Json(body).into_response());
+    };
+    let upstream = error.starts_with("provider error") || error.starts_with("http error");
+    body["error"] = json!(error);
+    let code = if upstream { StatusCode::BAD_GATEWAY } else { StatusCode::INTERNAL_SERVER_ERROR };
+    Ok((code, Json(body)).into_response())
+}
+
 async fn regenerate(
     State(st): State<ApiState>,
     Path(chat_id): Path<String>,
@@ -1250,17 +1267,7 @@ async fn regenerate(
         }))
         .await
         .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
-        let rows = sqlx::query_as::<_, Message>(&format!(
-            "SELECT {MSG_COLS} FROM messages
-             WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2
-             ORDER BY created_at ASC"
-        ))
-        .bind(&chat_id)
-        .bind(start)
-        .fetch_all(&st.db)
-        .await
-        .map_err(AppError::from)?;
-        return Ok(Json(json!({ "messages": rows })).into_response());
+        return waited(&st, &chat_id, start, None).await;
     }
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -1297,17 +1304,7 @@ async fn resume(
         }))
         .await
         .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
-        let rows = sqlx::query_as::<_, Message>(&format!(
-            "SELECT {MSG_COLS} FROM messages
-             WHERE chat_id = ?1 AND zone_id IS NULL AND created_at >= ?2
-             ORDER BY created_at ASC"
-        ))
-        .bind(&chat_id)
-        .bind(start)
-        .fetch_all(&st.db)
-        .await
-        .map_err(AppError::from)?;
-        return Ok(Json(json!({ "messages": rows })).into_response());
+        return waited(&st, &chat_id, start, None).await;
     }
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();

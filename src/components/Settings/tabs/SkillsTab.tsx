@@ -10,6 +10,7 @@ import type { Skill, SkillPack } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
+import { useAutosave } from "@/lib/useAutosave";
 
 export function SkillsTab() {
   const skills = useApp((s) => s.skills);
@@ -399,21 +400,17 @@ function SkillEditor({
 
   // An existing skill saves itself: this is a page of prose you scroll, and a
   // Save button at the bottom of one is a Save button you leave without pressing.
-  useEffect(() => {
-    if (!skill?.id || !name.trim()) return;
-    const timer = setTimeout(async () => {
-      setSaving(true);
-      try {
-        await api.upsertSkill({ id: skill.id, name: name.trim(), description: description.trim() || null, content, enabled });
-        await refreshSkills();
-        setSaveError(null);
-      } catch (e) {
-        console.error("skill autosave failed", e);
-        setSaveError(e);
-      } finally { setSaving(false); }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [skill?.id, name, description, content, enabled]);
+  useAutosave(skill?.id, skill?.id && name.trim() ? async () => {
+    setSaving(true);
+    try {
+      await api.upsertSkill({ id: skill.id, name: name.trim(), description: description.trim() || null, content, enabled });
+      await refreshSkills();
+      setSaveError(null);
+    } catch (e) {
+      console.error("skill autosave failed", e);
+      setSaveError(e);
+    } finally { setSaving(false); }
+  } : null, [name, description, content, enabled]);
 
   async function onExport() {
     const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "skill";
