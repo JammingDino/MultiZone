@@ -9,6 +9,7 @@ import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import type { ChartData } from "@/lib/chart";
 import type { ModelPrice, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
 import { UsageNudgeCard } from "../UsageNudge";
+import { projection } from "@/lib/usagePace";
 import { reportError } from "@/lib/reportError";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
@@ -28,9 +29,10 @@ const lastDays = (n: number) => Array.from({ length: n }, (_, i) => dayKey(Date.
 /** "7 Nov": a day the axis and the table can both print. */
 const short = (day: string) => new Date(`${day}T00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
 
-/** The four plan charts for one CLI: weekly use over 4 weeks, this week's 5-hour windows, by weekday, by hour. */
+/** The plan charts for one CLI: weekly use over 4 weeks with the week projected, use per day with its average, this week's 5-hour windows, by weekday, by hour. */
 function planCharts(plan: UsageHistory["plans"][string] | undefined, t: UsageTrends[string]): ChartData[] {
-  const days = lastDays(28);
+  const ahead = projection(t);
+  const days = [...lastDays(28), ...ahead.slice(1).map((p) => p.day)];
   // The day's last weekly reading, carried over days with no turns while its week runs.
   const lastOfDay = new Map<string, { u: number; resetsAt: number }>();
   for (const s of plan?.samples ?? []) {
@@ -45,10 +47,22 @@ function planCharts(plan: UsageHistory["plans"][string] | undefined, t: UsageTre
   const windows = (plan?.windows ?? []).filter((w) => w.window === "five_hour" && w.resetsAt * 1000 > weekStart);
   const opened = (w: { resetsAt: number }) =>
     new Date(w.resetsAt * 1000 - 5 * 3_600_000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const projected = new Map(ahead.map((p) => [p.day, p.pct]));
+  const perDay = t.daily ?? [];
   return [
     {
-      type: "area", title: "Weekly use, last 4 weeks", unit: "%", labels: days.map(short),
-      series: [{ name: "Weekly use at the end of the day", values: weekly }],
+      type: "line", title: "Weekly use, last 4 weeks", unit: "%", labels: days.map(short),
+      series: [
+        { name: "Weekly use at the end of the day", values: weekly.map((v, i) => (i < 28 ? v : null)) },
+        ...(ahead.length ? [{ name: "Projected at the daily average", values: days.map((d) => projected.get(d) ?? null) }] : []),
+      ],
+    },
+    {
+      type: "line", title: "Weekly use per day", unit: "%", labels: perDay.map((d) => short(d.day)),
+      series: [
+        { name: "Rise that day", values: perDay.map((d) => d.pct) },
+        { name: "Daily average", values: perDay.map((d) => d.avgPct) },
+      ],
     },
     {
       type: "bar", title: "This week's 5-hour windows", unit: "%",
@@ -79,6 +93,16 @@ function tokensChart(daily: UsageDay[]): ChartData {
 }
 
 const money = (n: number) => (n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+
+function Headline({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[11px] text-[var(--color-text-muted)]">{label}</div>
+      <div className="text-lg font-semibold tabular-nums">{value}</div>
+      <div className="text-[11px] text-[var(--color-text-muted)]">{hint}</div>
+    </div>
+  );
+}
 
 /** A chart with nothing in it yet (no windows this week, a CLI that reports no limits) isn't drawn. */
 const hasData = (c: ChartData) => c.series.some((s) => s.values.some((v) => v !== null && v > 0));
@@ -325,8 +349,11 @@ function HowItWorks({ trends }: { trends: UsageTrends | null }) {
         <p>
           Plan use is the share of each limit that Claude Code (and Codex) report with every turn the app runs; the app never probes
           the plan, and use in a terminal shows up at its next turn. Tokens and cost are counted per request the app makes.{" "}
-          <span className="text-[var(--color-text)]">Unused</span> is a projection: at this week's pace, what is left of 100% at the
-          reset, which doesn't carry over. A 5-hour window opens with the first message and resets 5 hours later; the week resets at
+          The <span className="text-[var(--color-text)]">daily average</span> is how much of the weekly limit a day uses,
+          weighted to recent days so it follows a change of habit; the{" "}
+          <span className="text-[var(--color-text)]">projected week</span> assumes every day to the reset is average, and{" "}
+          <span className="text-[var(--color-text)]">headroom</span> is what that leaves of 100% at the reset, which doesn't
+          carry over. A 5-hour window opens with the first message and resets 5 hours later; the week resets at
           a fixed time. {resets.join(" ")}
         </p>
       </div>
@@ -403,6 +430,13 @@ export function UsageTab() {
           clis.map(([cli, t]) => (
             <div key={cli} className="mb-3">
               <div className="mb-1 text-xs font-medium">{CLI_LABELS[cli] ?? cli}</div>
+              {t.dailyAvgPct !== null && t.projectedWeekPct !== null && (
+                <div className="mb-2 grid max-w-xl grid-cols-3 gap-3">
+                  <Headline label="Daily average" value={`${t.dailyAvgPct}%`} hint="of the weekly limit a day; recent days count most" />
+                  <Headline label="Projected week" value={`${Math.round(t.projectedWeekPct)}%`} hint="if every day to the reset is average" />
+                  <Headline label="Headroom" value={`${Math.round(t.headroomPct ?? 0)}%`} hint="left for background and scheduled runs" />
+                </div>
+              )}
               <ul className="flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">
                 {t.sentences.length === 0 ? <li>Not enough seen yet for a trend.</li> : t.sentences.map((s) => <li key={s}>{s}</li>)}
               </ul>

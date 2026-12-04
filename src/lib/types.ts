@@ -2752,6 +2752,14 @@ export interface UsageNudge {
 export type UsageTrends = Record<string, {
   fiveHour: { opened: number; avgPeak: number; hitLimit: number };
   weekly: { used: number; projected: number; unused: number; resetsAt: number; msLeft: number } | null;
+  /** Each day's rise in weekly use and the adaptive daily average after it, in % of the weekly plan (last 28 days). */
+  daily: { day: string; pct: number; avgPct: number | null }[];
+  /** % of the weekly plan a day, recent days weighted most. */
+  dailyAvgPct: number | null;
+  /** Where the week ends if every day to the reset is average, in %. */
+  projectedWeekPct: number | null;
+  /** The allowance left after that projection, in %. */
+  headroomPct: number | null;
   /** Rises in weekly use, Mon first. */
   byWeekday: number[];
   byHour: number[];
