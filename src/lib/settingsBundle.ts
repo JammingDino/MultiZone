@@ -35,6 +35,7 @@ import * as api from "./tauri";
 import { errorText } from "@/lib/errors";
 
 export { BUNDLE_KIND, BUNDLE_VERSION, parseSettingsBundle } from "./settingsBundleFile";
+import { blankValues, keepLocalValues } from "./settingsBundleFile";
 import { BUNDLE_KIND, BUNDLE_VERSION, withoutLocalSettings } from "./settingsBundleFile";
 
 /** A provider as exported. `apiKey` is null when keys were excluded. */
@@ -195,7 +196,7 @@ export async function buildSettingsBundle(
     version: BUNDLE_VERSION,
     exportedAt: new Date().toISOString(),
     appVersion,
-    includesSecrets: selection.includeSecrets && providers.length > 0,
+    includesSecrets: selection.includeSecrets && (providers.length > 0 || mcpServers.length > 0),
     appSettings,
     theme: selection.theme ? theme : {},
     providers: providers.map((p) => ({
@@ -219,8 +220,9 @@ export async function buildSettingsBundle(
       transport: s.transport,
       command: s.command,
       url: s.url,
-      env: s.env,
-      headers: s.headers,
+      // An MCP token lives in these, so they follow the same choice as provider keys.
+      env: selection.includeSecrets ? s.env : blankValues(s.env),
+      headers: selection.includeSecrets ? s.headers : blankValues(s.headers),
       catalogId: s.catalogId,
       enabled: s.enabled,
     })),
@@ -483,6 +485,11 @@ export async function applySettingsBundle(
     unresolvedProviders: [...plan.unresolvedProviderZones],
   };
 
+  // A file without secrets must not wipe the keys of rows it updates here.
+  const [localProviders, localMcp] = bundle.includesSecrets
+    ? [[], []]
+    : await Promise.all([api.listProviders(), api.listMcpServers()]);
+
   /** Providers that exist here after the provider pass — the set zones may point at. */
   const liveProviderIds = new Set<string>();
 
@@ -497,7 +504,7 @@ export async function applySettingsBundle(
         id: p.id,
         name: p.name,
         baseUrl: p.baseUrl,
-        apiKey: p.apiKey,
+        apiKey: p.apiKey ?? localProviders.find((l) => l.id === p.id)?.apiKey ?? null,
         defaultModel: p.defaultModel,
       });
       liveProviderIds.add(p.id);
@@ -544,7 +551,12 @@ export async function applySettingsBundle(
   for (const row of plan.mcpServers) {
     if (row.disposition === "skip") continue;
     try {
-      await api.upsertMcpServer(row.item);
+      const local = localMcp.find((l) => l.id === row.item.id);
+      await api.upsertMcpServer(
+        local
+          ? { ...row.item, env: keepLocalValues(row.item.env, local.env), headers: keepLocalValues(row.item.headers, local.headers) }
+          : row.item,
+      );
       result.mcpServers++;
     } catch (e) {
       result.failures.push(`MCP server "${row.item.name}": ${errorText(e)}`);

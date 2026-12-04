@@ -67,3 +67,18 @@ test("an import that loosens approvals lists what it loosens, and tightening is 
   const tight = riskyImportChanges({ autoApproveLevel: "none", protectGit: true, approvals: { ...current.approvals, shellDeny: ["git push", "curl"] } }, current);
   assert.deepEqual(tight.approvals, []);
 });
+
+import { blankValues, keepLocalValues } from "../src/lib/settingsBundleFile.ts";
+
+test("a file without secrets keeps MCP env and header names but no values, and importing it keeps this install's", () => {
+  const headers = JSON.stringify({ Authorization: "Bearer sk-live", "X-Team": "core" });
+  const blank = blankValues(headers);
+  assert.deepEqual(JSON.parse(blank), { Authorization: "", "X-Team": "" });
+  assert.equal(blankValues(null), null);
+  assert.equal(blankValues("not json"), null);
+  // Over a row this install has: blanks take the local value, a value the file does carry wins.
+  const merged = JSON.parse(keepLocalValues(JSON.stringify({ Authorization: "", "X-Team": "ops", New: "" }), headers));
+  assert.deepEqual(merged, { Authorization: "Bearer sk-live", "X-Team": "ops", New: "" });
+  assert.equal(keepLocalValues(null, headers), null);
+  assert.equal(keepLocalValues(blank, null), blank);
+});

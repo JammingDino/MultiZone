@@ -1283,9 +1283,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Settings backup & transfer",
     "description": "Providers, zones, skills, MCP servers, memories and preferences as one file. Chats are not included.",
     "keywords": [
-      "Include provider API keys",
-      "The exported file will contain your API keys in plain text — keep it somewhere safe.",
-      "Keys are left out; you'll re-enter them on the other machine.",
+      "Include API keys and tokens",
+      "The exported file will contain your provider keys and MCP tokens in plain text — keep it somewhere safe.",
+      "Provider keys and MCP server values are left out; you'll re-enter them on the other machine.",
       "Choose what to include",
       "Preferences",
       "send key, tool approval, layout, voice, and your API token: share the file only with people you'd let use your API",
