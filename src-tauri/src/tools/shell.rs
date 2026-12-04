@@ -61,7 +61,7 @@ pub fn definition() -> Tool {
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark. Output printed before a timeout is still returned.")
+                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark, to about what the command should take: one that hangs (a test that loops) runs until its timeout. Run the tests for the code you changed before a whole suite. Output printed before a timeout is still returned.")
                     }
                 },
                 "required": ["command"]
@@ -414,6 +414,14 @@ mod tests {
         let path = file.expect("the whole output is parked on disk");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), long);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// The model asked for the whole hour on a broad sympy run whose change
+    /// made a test loop, and waited 45 minutes (SWE-bench 16597, 0.23.3).
+    #[test]
+    fn the_timeout_is_described_as_a_ceiling_a_hang_uses_up() {
+        let d = definition().function.parameters["properties"]["timeout"]["description"].to_string();
+        assert!(d.contains("hangs") && d.contains("before a whole suite"), "{d}");
     }
 
     #[test]

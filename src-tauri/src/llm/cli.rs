@@ -78,6 +78,20 @@ fn claude_system(system: String) -> String {
     if system.trim().is_empty() { "You are a helpful assistant.".into() } else { system }
 }
 
+/// Splits the system prompt before its per-project tail: the `<env>` block and
+/// the repository map after it, which `build_system_snippets` puts last. Claude
+/// Code caches its system prompt only whole, so with a working directory in it
+/// every new chat wrote the ~20k-token prompt and tool list to cache afresh;
+/// with the tail sent at the head of the prompt instead, the rest is read from
+/// cache (0.23.3).
+fn split_volatile(system: String) -> (String, Option<String>) {
+    let at = if system.starts_with("<env>\n") { Some(0) } else { system.rfind("\n\n<env>\n") };
+    match at {
+        Some(i) => (system[..i].to_string(), Some(system[i..].trim_start().to_string())),
+        None => (system, None),
+    }
+}
+
 /// The conversation as one prompt. A CLI in print mode takes a single message,
 /// so earlier turns are written out as a transcript ahead of the last one.
 /// Returns (system prompt, prompt).
@@ -973,7 +987,13 @@ const BRIDGE_TIMEOUT_MS: u64 = 2_147_483_647;
 /// Start a CLI on this request's whole conversation.
 async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<Run> {
     let model = safe_model(&req.model)?;
-    let (system, mut prompt) = flatten(&req.messages);
+    let (mut system, mut prompt) = flatten(&req.messages);
+    if matches!(cli, Cli::Claude) {
+        if let (head, Some(tail)) = split_volatile(system.clone()) {
+            system = head;
+            prompt = format!("{tail}\n\n{prompt}");
+        }
+    }
     let dir = std::env::temp_dir();
     let mut prompt_file = None;
     let mut mcp_file = None;
@@ -1347,6 +1367,17 @@ mod tests {
         assert!(p.contains("[User]\n\n[1 image from this message, attached at the end]"), "{p}");
         // Two image-only messages are two different messages to the resume check.
         assert_ne!(user_hashes(&[shot]), user_hashes(&[with_image("user", "", "data:image/png;base64,BB")]));
+    }
+
+    /// The per-project tail leaves the system prompt, so it is the same file in
+    /// every chat with the zone and Claude Code reads it from cache.
+    #[test]
+    fn the_per_project_tail_leaves_the_system_prompt() {
+        let env = "<env>\n  Working directory: /a\n</env>\n\n# Repository map\n\n  def f";
+        let (head, tail) = split_volatile(format!("Be terse.\n\n# Memory\n- x\n\n{env}"));
+        assert_eq!((head.as_str(), tail.as_deref()), ("Be terse.\n\n# Memory\n- x", Some(env)));
+        assert_eq!(split_volatile(env.into()), (String::new(), Some(env.into())));
+        assert_eq!(split_volatile("Be terse.".into()), ("Be terse.".into(), None));
     }
 
     #[test]
