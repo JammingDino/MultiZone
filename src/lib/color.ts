@@ -56,10 +56,46 @@ export function shade(hex: string, amount: number): string {
  * Anything that isn't hex (a CSS variable) keeps white, as before.
  */
 export function inkOn(background: string): string {
-  const c = normalizeHex(background);
-  if (!c) return "#ffffff";
+  if (!normalizeHex(background)) return "#ffffff";
+  return contrast(background, "#ffffff") >= 3 ? "#ffffff" : "#111111";
+}
+
+const lum = (hex: string) => {
+  const c = normalizeHex(hex) ?? "#000000";
   const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(c.slice(i, i + 2), 16) / 255));
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return 1.05 / (lum + 0.05) >= 3 ? "#ffffff" : "#111111";
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** The WCAG contrast ratio of two hex colours. */
+export function contrast(a: string, b: string): number {
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/**
+ * A zone colour as a filled button's background: the colour itself, unless its
+ * ink is white and white reads under 4.5:1 on it (violet, indigo), then darkened
+ * just enough that it does. The stored colour is never changed.
+ */
+export function fillFor(accent: string): string {
+  if (!normalizeHex(accent) || inkOn(accent) !== "#ffffff") return accent;
+  let fill = normalizeHex(accent)!;
+  for (let k = 0.04; contrast(fill, "#ffffff") < 4.5 && k <= 1; k += 0.04) fill = shade(accent, -k);
+  return fill;
+}
+
+/**
+ * How much of `accent` (as a percentage, at most `max`) can go into a
+ * `color-mix` with `text` and still read at 4.5:1 on `surface`; the rest is the
+ * text colour. Steps of 5, so a colour that already reads keeps `max`.
+ */
+export function inkMix(accent: string, surface: string, text: string, max: number): number {
+  const a = normalizeHex(accent), t = normalizeHex(text);
+  if (!a || !t) return max;
+  const ch = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16);
+  const mixed = (p: number) => `#${[1, 3, 5].map((i) => Math.round((ch(a, i) * p + ch(t, i) * (100 - p)) / 100).toString(16).padStart(2, "0")).join("")}`;
+  let p = max;
+  while (p > 0 && contrast(mixed(p), surface) < 4.5) p -= 5;
+  return p;
 }
