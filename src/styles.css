@@ -1466,6 +1466,22 @@ body,
   min-width: 0;
   overflow: hidden;
 }
+/* Each pane's tab bar is a container, so its tabs and chat header follow the
+   pane's width, not the window's. An overlay bar sizes to its tabs, so it is
+   left out. */
+.trellis [data-trellis-part="tabbar"]:not([data-overlay]) {
+  container: mz-tabbar / inline-size;
+}
+/* A very wide pane (BT 9 suggestion 6): tabs and the zone name use the room
+   rather than stopping at 220 px and 160 px. */
+@container mz-tabbar (min-width: 1000px) {
+  .trellis [data-trellis-part="tab"] {
+    max-width: clamp(220px, 25cqw, 360px);
+  }
+  .mz-zone-label {
+    max-width: 320px;
+  }
+}
 
 /* ── Your messages, commands and skill runs (0.21.0, owner: prompt style) ──
    Two looks, picked by ThemePrefs.messageStyle: "bubble", the default (a deep

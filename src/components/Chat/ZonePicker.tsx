@@ -118,7 +118,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
                     : "Quick chat";
           return (
             <span
-              className="max-w-[160px] truncate"
+              className="mz-zone-label max-w-[160px] truncate"
               title={current && !smartRouting ? `${current.name} · ${current.model}` : label}
             >
               {label}
