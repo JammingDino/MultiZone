@@ -916,7 +916,9 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     if plan.status != "draft" {
         return Err(crate::error::AppError::Invalid(format!("that plan is {}, so there is nothing to discard", plan.status)));
     }
-    set_status(db, id, "rejected").await?;
+    // Its own status, not "rejected": a discard ends the revision chain, so
+    // the next plan is not marked against it.
+    set_status(db, id, "discarded").await?;
     set_plan_mode(db, &plan.chat_id, false).await?;
     get(db, id).await
 }
@@ -2019,7 +2021,7 @@ mod tests {
         let db = pool().await;
         set_plan_mode(&db, "c1", true).await.unwrap();
         let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
-        assert_eq!(discard(&db, &plan.id).await.unwrap().status, "rejected");
+        assert_eq!(discard(&db, &plan.id).await.unwrap().status, "discarded");
         assert!(!in_plan_mode(&db, "c1").await);
         assert!(pending_draft(&db, "c1").await.is_none());
         assert!(discard(&db, &plan.id).await.is_err());

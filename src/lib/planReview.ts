@@ -23,13 +23,19 @@ interface PlanLike {
   createdAt: number;
 }
 
-/** The version a waiting plan revises: the chat's plan filed just before it,
- *  if that one was replaced or turned down (BU 3). */
+/** What the plan before can have been for this one to revise it: waiting
+ *  (then replaced, or turned down with a reply) or approved. Not discarded. */
+const IN_CHAIN = ["superseded", "rejected", "approved", "executing", "stopped", "done"];
+
+/** The version a waiting plan revises: the chat's plan filed just before it
+ *  (BU 3), if it was waiting or approved. A discarded plan ends the chain, so
+ *  the next plan is a fresh start with no marks, and nothing before the
+ *  discard counts either. A plan still being drafted was never shown. */
 export function previousVersion<P extends PlanLike>(tree: P[] | undefined, plan: P): P | null {
   const before = (tree ?? [])
-    .filter((p) => p.chatId === plan.chatId && !p.parentPlanId && p.id !== plan.id && p.createdAt < plan.createdAt)
+    .filter((p) => p.chatId === plan.chatId && !p.parentPlanId && p.id !== plan.id && p.createdAt < plan.createdAt && p.status !== "drafting")
     .sort((a, b) => b.createdAt - a.createdAt)[0];
-  return before && ["superseded", "rejected"].includes(before.status) ? before : null;
+  return before && IN_CHAIN.includes(before.status) ? before : null;
 }
 
 const norm = (t: string) => t.trim().toLowerCase().replace(/\s+/g, " ");
@@ -80,6 +86,8 @@ export function planCardStatus(status: string | undefined, done: number, total: 
       return { label: `Finished${left}`, live: false };
     case "superseded":
       return { label: "Replaced", live: false };
+    case "discarded":
+      return { label: "Discarded", live: false };
     case "rejected":
       return { label: "Declined", live: false };
     default:

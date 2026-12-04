@@ -39,9 +39,18 @@ test("the previous version is the chat's plan just before, if it was replaced or
   const p = (id, createdAt, status, extra = {}) => ({ id, chatId: "c", parentPlanId: null, status, createdAt, ...extra });
   const cur = p("cur", 30, "draft");
   assert.equal(previousVersion([p("old", 10, "superseded"), p("mid", 20, "superseded"), cur], cur)?.id, "mid");
-  assert.equal(previousVersion([p("done", 20, "done"), cur], cur), null);
   assert.equal(previousVersion([p("sub", 20, "superseded", { parentPlanId: "x" }), cur], cur), null);
   assert.equal(previousVersion(undefined, cur), null);
+});
+
+test("a discarded plan ends the chain; an approved one, or one turned down with a reply, is in it", () => {
+  const p = (id, createdAt, status) => ({ id, chatId: "c", parentPlanId: null, status, createdAt });
+  const cur = p("cur", 30, "draft");
+  // Discarded just before: a fresh start, and nothing before the discard counts.
+  assert.equal(previousVersion([p("old", 10, "superseded"), p("gone", 20, "discarded"), cur], cur), null);
+  assert.equal(previousVersion([p("ran", 20, "done"), cur], cur)?.id, "ran");
+  assert.equal(previousVersion([p("no", 20, "rejected"), cur], cur)?.id, "no");
+  assert.equal(previousVersion([p("old", 10, "superseded"), p("half", 20, "drafting"), cur], cur)?.id, "old");
 });
 
 test("a plan's status says how many steps were skipped", () => {
