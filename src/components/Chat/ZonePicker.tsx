@@ -52,6 +52,17 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
   const agentsNote =
     answering && !answering.isLeader ? agentsChipLabel(zoneAgentsMode(answering.toolConfig, agentsDefault), asked) : null;
 
+  const label =
+    smartRouting && routingState?.status === "routing"
+      ? "Routing…"
+      : routedZone
+        ? `Smart → ${routedZone.name}`
+        : smartRouting
+          ? "Smart chat"
+          : current
+            ? current.name
+            : "Quick chat";
+
   async function pick(zoneId: string | null) {
     setOpen(false);
     if (zoneId !== currentZoneId || smartRouting) {
@@ -76,7 +87,8 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         aria-haspopup="menu"
         aria-expanded={open}
         className={`flex min-w-0 max-w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${open ? CHROME_ACTIVE : CHROME_QUIET}`}
-        title="Change zone"
+        // Names the zone: a narrow pane shows its icon alone.
+        title={`Zone: ${label} — click to change`}
       >
         {smartRouting && routingState?.status === "routing" ? (
           <Loader2 size={HEADER_ICON} className="animate-spin text-[var(--color-accent)]" />
@@ -100,31 +112,17 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         ) : (
           <Zap size={HEADER_ICON} className="text-[var(--color-accent)]" />
         )}
-        {(() => {
-          // The zone's name, and only its name. The model id used to be appended,
-          // which made the widest control in the header the one carrying the least
-          // actionable text — a 30-character id you cannot do anything about from
-          // here. It is still on the button's tooltip, on every row of the menu
-          // below, and in the zone editor.
-          const label =
-            smartRouting && routingState?.status === "routing"
-              ? "Routing…"
-              : routedZone
-                ? `Smart → ${routedZone.name}`
-                : smartRouting
-                  ? "Smart chat"
-                  : current
-                    ? current.name
-                    : "Quick chat";
-          return (
-            <span
-              className="mz-zone-label max-w-[160px] truncate"
-              title={current && !smartRouting ? `${current.name} · ${current.model}` : label}
-            >
-              {label}
-            </span>
-          );
-        })()}
+        {/* The zone's name, and only its name. The model id used to be appended,
+            which made the widest control in the header the one carrying the least
+            actionable text — a 30-character id you cannot do anything about from
+            here. It is still on the name's tooltip, on every row of the menu
+            below, and in the zone editor. */}
+        <span
+          className="mz-zone-label max-w-[160px] truncate"
+          title={current && !smartRouting ? `${current.name} · ${current.model}` : label}
+        >
+          {label}
+        </span>
         {agentsNote && (
           <span
             className={`mz-zone-note min-w-0 truncate text-[10px] ${asked ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
