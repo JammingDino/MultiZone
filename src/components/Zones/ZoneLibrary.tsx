@@ -340,7 +340,10 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
     const url = urlValue.trim();
     if (!url) return;
     try {
-      const res = await fetch(url);
+      const res = await fetch(url).catch(() => null);
+      // A 404 page used to be read as the zone and fail as "Not valid JSON";
+      // a file that was fetched but isn't a zone said the link couldn't be fetched.
+      if (!res?.ok) return flash(`Couldn't fetch that link${res ? ` (HTTP ${res.status})` : ""}`);
       const text = await res.text();
       const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported Zone";
       const e = await importEntryFromJson(text, name);
@@ -349,7 +352,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       setUrlValue("");
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Couldn't fetch that link`);
+      flash(`Import failed: ${(err as Error).message}`);
     }
   }
 

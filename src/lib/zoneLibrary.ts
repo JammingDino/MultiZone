@@ -229,6 +229,8 @@ export async function importEntryFromJson(text: string, fallbackName: string): P
   } catch {
     throw new Error("Not valid JSON");
   }
+  // `null`, a list or a number parsed fine and then failed on a property, or imported as an empty zone.
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Not a zone file");
   const toolsEnabled =
     typeof raw.toolsEnabled === "string"
       ? raw.toolsEnabled
