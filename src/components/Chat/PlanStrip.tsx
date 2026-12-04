@@ -85,7 +85,14 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const setPlanSteps = useApp((s) => s.setPlanSteps);
   const requestPlanStop = useApp((s) => s.requestPlanStop);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenRaw] = useState(false);
+  // Opened through "Edit": the row buttons show without hovering, since after
+  // pressing Edit nothing looked editable (and touch has no hover).
+  const [editMode, setEditMode] = useState(false);
+  const setOpen = (v: boolean) => {
+    setOpenRaw(v);
+    if (!v) setEditMode(false);
+  };
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const steps = useMemo(() => (plan ? parsePlanSteps(plan) : []), [plan]);
@@ -202,7 +209,10 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           {draft ? (
             <>
               <button
-                onClick={() => setOpen(true)}
+                onClick={() => {
+                  setOpen(true);
+                  setEditMode(true);
+                }}
                 className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
                 title="Reorder, edit or remove steps"
                 aria-label="Edit the plan"
@@ -279,7 +289,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 )}
                 <RiskChip risk={s.risk} />
                 {editable(s) && editing !== s.id && (
-                  <span className="flex shrink-0 items-center opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
+                  <span className={`flex shrink-0 items-center transition group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${editMode ? "opacity-100" : "opacity-0"}`}>
                     <Icon label={`Move step ${i + 1} up`} onClick={() => move(i, -1)} disabled={i === 0 || !editable(steps[i - 1])}>
                       <ArrowUp size={11} />
                     </Icon>
