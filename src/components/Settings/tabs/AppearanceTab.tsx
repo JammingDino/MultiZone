@@ -4,7 +4,7 @@ import { useApp } from "@/store/app";
 import type { BackgroundEffect, GlassStyle, ThemeColorKey, TitleBarMode } from "@/store/app";
 import { MAX_CUSTOM_CSS, THEME_COLOR_KEYS } from "@/store/app";
 import {
-  BACKDROPS, BASE_PALETTE, CUSTOM_GRADIENT, GLASS_STRENGTH_MAX, PANE_GAP_DEFAULT, PANE_GAP_MAX, PANE_RADIUS_DEFAULT,
+  BACKDROPS, BASE_PALETTE, CUSTOM_GRADIENT, MAC_NO_BLUR_MIN_OPACITY, minWindowOpacity, GLASS_STRENGTH_MAX, PANE_GAP_DEFAULT, PANE_GAP_MAX, PANE_RADIUS_DEFAULT,
   PANE_RADIUS_MAX, THEME_PRESETS, activePreset, backdropImage, paneAlpha,
   paneBlur, presetPalette, presetPrefs,
   type BackdropId, type ThemePreset, type WindowBlur,
@@ -16,6 +16,7 @@ import { OptionCards, SettingSelect, SliderRow } from "../controls";
 import { StreamingMarkdown } from "@/components/Renderers/StreamingMarkdown";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
+import { IS_MAC } from "@/lib/shortcuts";
 import type { AppSettings } from "@/lib/types";
 
 const ACCENT_PRESETS = ["#4f9cf9", "#22c55e", "#a855f7", "#f97316", "#ec4899", "#facc15"];
@@ -123,7 +124,8 @@ export function AppearanceTab() {
 
   const active = activePreset(theme);
   const glassStrength = theme.glassStrength ?? 0.5;
-  const windowOpacity = theme.windowOpacity ?? 0.85;
+  const minOpacity = minWindowOpacity(theme);
+  const windowOpacity = Math.max(theme.windowOpacity ?? 0.85, minOpacity);
   const paneGap = theme.paneGap ?? PANE_GAP_DEFAULT;
   const paneRadius = theme.paneRadius ?? PANE_RADIUS_DEFAULT;
   const nothingBehind = (theme.backdrop ?? "solid") === "solid" && theme.backgroundEffect === "none";
@@ -251,7 +253,7 @@ export function AppearanceTab() {
               <SliderRow
                 label="Opacity"
                 value={windowOpacity}
-                min={0.3} max={1} step={0.05}
+                min={minOpacity} max={1} step={0.01}
                 display={`${Math.round(windowOpacity * 100)}%`}
                 onChange={(v) => setTheme({ windowOpacity: v })}
               />
@@ -264,7 +266,9 @@ export function AppearanceTab() {
                 />
               </div>
               <p className="text-[11px] text-[var(--color-text-muted)]">
-                Blurred and Tinted are drawn by Windows; Tinted needs Windows 11 and shows your wallpaper's colour rather than the windows behind.
+                {IS_MAC
+                  ? `Blurred and Tinted are drawn by macOS. With None, opacity stays at ${Math.round(MAC_NO_BLUR_MIN_OPACITY * 100)}% or more, so muted text stays readable over what is behind.`
+                  : "Blurred and Tinted are drawn by Windows; Tinted needs Windows 11 and shows your wallpaper's colour rather than the windows behind."}
               </p>
             </div>
           )}

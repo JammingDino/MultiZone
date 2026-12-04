@@ -4,6 +4,7 @@
 // write the result onto <html> and the settings page can draw previews with it.
 
 import type { ThemePrefs, ThemeColorKey } from "../store/app.ts";
+import { IS_MAC } from "./shortcuts.ts";
 
 export type BackdropId = "solid" | "glow" | "dusk" | "lagoon" | "meadow" | "ember" | "blush" | "custom";
 
@@ -65,8 +66,19 @@ export function isTranslucent(t: ThemePrefs): boolean {
   return !!t.glassEnabled || windowAlpha(t) < 1;
 }
 
-export function windowAlpha(t: ThemePrefs): number {
-  return t.windowTransparent ? clamp(t.windowOpacity ?? 0.85, 0.3, 1) : 1;
+/** With no blur on macOS the desktop shows crisp through the panes (a pane and
+ *  the page under it, both at the window's opacity). Below this, muted text over
+ *  a white desktop (black in light mode) falls under 4.5:1 with the default
+ *  palettes. theme.rs clamps the API to the same floor. */
+export const MAC_NO_BLUR_MIN_OPACITY = 0.72;
+
+/** The lowest window opacity this theme allows. */
+export function minWindowOpacity(t: ThemePrefs, mac = IS_MAC): number {
+  return mac && t.windowBlur === "none" ? MAC_NO_BLUR_MIN_OPACITY : 0.3;
+}
+
+export function windowAlpha(t: ThemePrefs, mac = IS_MAC): number {
+  return t.windowTransparent ? clamp(t.windowOpacity ?? 0.85, minWindowOpacity(t, mac), 1) : 1;
 }
 
 /** glassStrength's range. Up to 1 it is what it always was (panes down to

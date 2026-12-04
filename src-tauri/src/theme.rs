@@ -163,7 +163,7 @@ fn fields() -> Vec<Field> {
         Field { name: "windowTransparent", kind: Bool, default: json!(false),
             doc: "Let the desktop show through the window, at windowOpacity." },
         Field { name: "windowOpacity", kind: Number { min: 0.3, max: 1.0 }, default: json!(0.85),
-            doc: "How solid a see-through window is." },
+            doc: "How solid a see-through window is. On macOS with windowBlur none it is at least 0.72, so muted text stays at 4.5:1 over any desktop." },
         Field { name: "windowBlur", kind: Enum(WINDOW_BLURS), default: json!("blur"),
             doc: "What the OS does to the desktop behind a see-through window: none, blur (Acrylic on Windows, vibrancy on macOS) or mica (Windows 11 wallpaper tint; macOS window material)." },
         Field { name: "titleBar", kind: Enum(TITLE_BARS), default: json!("shown"),
@@ -243,6 +243,22 @@ pub fn resolve(stored: Option<&str>) -> Value {
         out.entry(k).or_insert(v);
     }
     Value::Object(out)
+}
+
+/// On macOS with no blur the desktop shows crisp through the window; below this,
+/// muted text on the default palettes falls under 4.5:1. themes.ts has the same.
+pub const MAC_NO_BLUR_MIN_OPACITY: f64 = 0.72;
+
+/// Raise `windowOpacity` in a validated patch to the no-blur floor when the
+/// theme it makes (`current` with `patch` on top) has no blur on macOS.
+pub fn floor_opacity(current: &Value, patch: &mut Map<String, Value>, mac: bool) {
+    let get = |k: &str| patch.get(k).or_else(|| current.get(k)).cloned();
+    if !mac || get("windowBlur").and_then(|v| v.as_str().map(str::to_owned)).as_deref() != Some("none") {
+        return;
+    }
+    if get("windowOpacity").and_then(|v| v.as_f64()).is_some_and(|o| o < MAC_NO_BLUR_MIN_OPACITY) {
+        patch.insert("windowOpacity".into(), json!(MAC_NO_BLUR_MIN_OPACITY));
+    }
 }
 
 /// Check a patch against the schema, returning the first thing wrong with it in
@@ -335,6 +351,29 @@ fn as_color(value: &Value, allow_accent: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_blur_on_macos_floors_the_opacity() {
+        let cur = resolve(Some(r#"{"windowOpacity":0.5,"windowBlur":"blur"}"#));
+        // Turning blur off raises the stored opacity too.
+        let mut p = patch(r#"{"windowBlur":"none"}"#);
+        floor_opacity(&cur, &mut p, true);
+        assert_eq!(p["windowOpacity"], json!(MAC_NO_BLUR_MIN_OPACITY));
+        // An opacity sent alongside none is raised; one above the floor is kept.
+        let mut p = patch(r#"{"windowBlur":"none","windowOpacity":0.4}"#);
+        floor_opacity(&cur, &mut p, true);
+        assert_eq!(p["windowOpacity"], json!(MAC_NO_BLUR_MIN_OPACITY));
+        let mut p = patch(r#"{"windowBlur":"none","windowOpacity":0.9}"#);
+        floor_opacity(&cur, &mut p, true);
+        assert_eq!(p["windowOpacity"], json!(0.9));
+        // With blur, or off macOS, nothing changes.
+        let mut p = patch(r#"{"windowOpacity":0.4}"#);
+        floor_opacity(&cur, &mut p, true);
+        assert_eq!(p["windowOpacity"], json!(0.4));
+        let mut p = patch(r#"{"windowBlur":"none"}"#);
+        floor_opacity(&cur, &mut p, false);
+        assert!(!p.contains_key("windowOpacity"));
+    }
 
     fn patch(raw: &str) -> Map<String, Value> {
         match serde_json::from_str(raw).unwrap() {

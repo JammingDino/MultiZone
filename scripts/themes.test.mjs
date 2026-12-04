@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   THEME_PRESETS, activePreset, presetPrefs, backdropImage, surfaceVars, isTranslucent, paneTokens,
+  windowAlpha, minWindowOpacity, MAC_NO_BLUR_MIN_OPACITY,
 } from "../src/lib/themes.ts";
 
 // The store's DEFAULT_THEME, as far as these functions read it.
@@ -83,4 +84,29 @@ test("backdrops: built-ins are glows, custom is a two-colour gradient", () => {
     "linear-gradient(90deg, #111111, #222222)",
   );
   assert.match(backdropImage({ backdrop: "custom" }), /^linear-gradient\(135deg, #/);
+});
+
+// WCAG contrast of fg over bg, both "#rrggbb" or [r,g,b] 0..255.
+const rgb = (h) => (Array.isArray(h) ? h : [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+const lum = (c) => {
+  const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const over = (top, a, under) => rgb(top).map((v, i) => v * a + rgb(under)[i] * (1 - a));
+
+test("macOS without blur: opacity has a floor where muted text keeps 4.5:1 over any desktop", () => {
+  const t = { ...DEFAULTS, windowTransparent: true, windowOpacity: 0.3, windowBlur: "none" };
+  assert.equal(minWindowOpacity(t, true), MAC_NO_BLUR_MIN_OPACITY);
+  assert.equal(windowAlpha(t, true), MAC_NO_BLUR_MIN_OPACITY);
+  // Blur on, or not macOS: the old 0.3 floor.
+  assert.equal(windowAlpha({ ...t, windowBlur: "blur" }, true), 0.3);
+  assert.equal(windowAlpha(t, false), 0.3);
+  assert.equal(windowAlpha({ ...t, windowOpacity: 0.9 }, true), 0.9);
+  // The page and the pane are both drawn at the window's alpha, over the worst desktop for each mode.
+  const w = MAC_NO_BLUR_MIN_OPACITY;
+  for (const [bg, panel, muted, desk] of [["#0b0d10", "#14171c", "#8b929e", "#ffffff"], ["#fafafa", "#ffffff", "#5b6573", "#000000"]]) {
+    const pane = over(panel, w, over(bg, w, desk));
+    assert.ok(contrast(muted, pane) >= 4.5, `${muted} on ${pane.map(Math.round)}: ${contrast(muted, pane).toFixed(2)}`);
+  }
 });
