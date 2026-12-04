@@ -982,6 +982,18 @@ pub async fn requirement(db: &SqlitePool, chat_id: &str, nudges: usize, spent_th
     }
 }
 
+/// Whether an answer written in the step about to start would be sent back, so
+/// the window can stream it as a draft rather than as the answer. Read-only: the
+/// same rule as [`requirement`] on the same inputs, which a step that ends in an
+/// answer leaves unchanged (only tool calls move them).
+pub async fn would_send_back(db: &SqlitePool, chat_id: &str, nudges: usize, spent_then: Option<i64>, final_step: bool) -> bool {
+    if !required(db).await {
+        return false;
+    }
+    let Some(run) = running(db, chat_id).await else { return false };
+    matches!(gate(&run, dry(&run.id), nudges, spent_then, final_step), Gate::Nudge(_))
+}
+
 /// The first line of a sent-back draft, which is stored as hidden text under
 /// it: the window shows it as one folded step, not a second answer, and the
 /// model reads it back knowing it was a draft. The window's `DRAFT_MARKER`
@@ -1377,6 +1389,22 @@ mod tests {
         assert!(list.contains("No pages were read"));
         assert_eq!((done.status.as_str(), done.stop_reason.as_deref(), done.answer_message_id.as_deref()), ("done", Some("budget"), Some("m1")));
         assert!(end_turn(&db, "t1").await.is_none(), "an answered run is not stopped again");
+    }
+
+    #[tokio::test]
+    async fn a_step_knows_up_front_whether_its_answer_would_go_back() {
+        let db = pool().await;
+        assert!(!would_send_back(&db, "c1", 0, None, false).await, "no run");
+        let run = start(&db, "c1", "q", Some(3), Some(2), None, false).await.unwrap();
+        begin(&db, "c1", "t1").await.unwrap();
+        // Under budget (the requirement is on by default): an answer now is a draft, and nothing is written.
+        assert!(would_send_back(&db, "c1", 0, None, false).await);
+        assert_eq!(get(&db, &run.id).await.unwrap().stop_reason, None);
+        // The turn's last step, or no progress since the last send-back: it would stand.
+        assert!(!would_send_back(&db, "c1", 0, None, true).await);
+        assert!(!would_send_back(&db, "c1", 1, Some(0), false).await);
+        // The same answer as the rule applied at the end of the step.
+        assert!(requirement(&db, "c1", 0, None, false).await.is_some());
     }
 
     #[tokio::test]

@@ -115,10 +115,12 @@ export function PlanReview({
     void setPlanSteps(plan.chatId, plan.id, steps).catch(reportError("Couldn't save the plan"));
   }, [steps, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const edited = useMemo(
+  const changedHere = useMemo(
     () => JSON.stringify(steps) !== JSON.stringify(proposal.current.steps),
     [steps, plan.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  // Edited before this panel opened (the strip, a reload): the saved plan says so.
+  const edited = changedHere || plan.editedByUser;
 
   const index = Math.max(0, steps.findIndex((s) => s.id === cursorId));
   const current = steps[index] ?? null;
@@ -347,7 +349,7 @@ export function PlanReview({
           >
             <Plus size={11} /> Add step
           </button>
-          {edited && (
+          {changedHere && (
             <button
               onClick={() => { setSteps(proposal.current.steps); setEditingId(null); }}
               className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}

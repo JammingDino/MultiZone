@@ -5,6 +5,7 @@
  * backtick leaves the text as it is rather than turning the rest into code.
  */
 export function codeSpans(text: string): string[] {
-  const parts = text.split("`");
+  // A run of backticks is one delimiter: "``x``" is code, not two empty spans around plain text.
+  const parts = text.split(/`+/);
   return parts.length % 2 === 1 ? parts : [text];
 }

@@ -180,6 +180,19 @@ select {
 html.light select {
   color-scheme: light;
 }
+/* The app's own window (WebKit) draws a <select> as a macOS popup button and
+   ignores its border, padding and background, so it stood out from every field
+   beside it; browser mode (Chromium) styled it. Draw it the same in both.
+   SelectField's selects (appearance-none) bring their own chevron. */
+select:not(.appearance-none):not([multiple]):not([size]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b919c' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 12px;
+  padding-right: 1.75rem;
+}
 select option,
 select optgroup {
   background: var(--color-panel);
