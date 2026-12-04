@@ -19,6 +19,10 @@
   }
 }
 
+/* `short:` — a window under 640 px tall (4 Dec evening review, BT 9): a
+   workspace dialog takes the whole height rather than keeping its margins. */
+@custom-variant short (@media (max-height: 640px));
+
 @theme {
   --color-bg: #0b0d10;
   --color-panel: #14171c;
@@ -1432,6 +1436,9 @@ body,
    its whole label (up to the tab's max width); the others shrink first. */
 .trellis [data-trellis-part="tab"][aria-selected="true"] {
   flex-shrink: 0;
+  /* Never wider than the strip, so a strip squeezed to its minimum still
+     shows the whole selected tab, ending in "…". */
+  max-width: min(var(--mz-tab-max, var(--trellis-tab-max-width)), 100%);
 }
 /* Alone in a pane too narrow for its title, it ends in "…" rather than being cut. */
 .trellis [data-trellis-part="tab"][aria-selected="true"]:only-child {
@@ -1456,11 +1463,76 @@ body,
    160 px. Trellis never shrinks that end, so a narrow chat pane lost its tab. */
 .trellis [data-trellis-part="tabs"] {
   min-width: min(50%, 160px);
+  /* Its width is all its tabs', so at an even factor a crowded strip squeezed
+     the header to a sliver; this way it scrolls down to its minimum first. */
+  flex-shrink: 1000;
 }
 .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
+}
+/* Each pane's tab bar is a container, so its tabs and chat header follow the
+   pane's width, not the window's. An overlay bar sizes to its tabs, so it is
+   left out. */
+.trellis [data-trellis-part="tabbar"]:not([data-overlay]) {
+  container: mz-tabbar / inline-size;
+}
+/* A very wide pane (BT 9 suggestion 6): tabs and the zone name use the room
+   rather than stopping at 220 px and 160 px. */
+@container mz-tabbar (min-width: 1000px) {
+  .trellis [data-trellis-part="tab"] {
+    --mz-tab-max: clamp(220px, 25cqw, 360px);
+    max-width: var(--mz-tab-max);
+  }
+  .mz-zone-label {
+    max-width: 320px;
+  }
+}
+/* A narrow pane (BT 9 suggestion 5): the chat header keeps the meter's ring
+   and the zone's icon, so the tab keeps its room. The number and the zone's
+   name stay on the tooltips (the name also in the button's accessible name).
+   Below 220 px the meter goes too; Context in the sections pane has it. */
+@container mz-tabbar (max-width: 360px) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+    flex-shrink: 0;
+  }
+  .mz-meter-num,
+  .mz-zone-note,
+  .mz-zone-chev {
+    display: none;
+  }
+  .mz-zone-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container mz-tabbar (max-width: 220px) {
+  .mz-meter {
+    display: none;
+  }
+}
+/* A narrow sections pane (BT 9 suggestion 4): the sections behind the selected
+   one show their icon alone, its name on the icon's tooltip, rather than
+   "Thi…" and "Ter…". The name stays in the accessibility tree. */
+@container mz-tabbar (max-width: 360px) {
+  .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"] {
+    min-width: 0;
+    padding: 0 8px;
+  }
+  .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"] [data-trellis-part="tab-title"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"]:hover [data-trellis-part="tab-close"] {
+    display: none;
+  }
 }
 
 /* ── Your messages, commands and skill runs (0.21.0, owner: prompt style) ──

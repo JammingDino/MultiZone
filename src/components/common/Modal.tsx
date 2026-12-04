@@ -12,7 +12,7 @@ import { CHROME_QUIET } from "@/lib/chrome";
  * the window's centre of gravity. It's the largest of the sizes they used to
  * be written at individually, so nothing reflows into less room than it had.
  */
-const WORKSPACE_SIZE = "h-[700px] w-[980px]";
+const WORKSPACE_SIZE = "h-[700px] w-[980px] short:h-full short:max-h-full short:rounded-none short:border-y-0";
 
 /**
  * On a phone the workspace size is not a size, it is the screen (0.17.3).
@@ -84,7 +84,7 @@ export function Modal({
         className={`flex max-h-[94vh] outline-none max-w-[96vw] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl ${MOBILE_SIZE} ${size === "workspace" ? WORKSPACE_SIZE : ""} ${className}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-5">
+        <div className="flex h-14 short:h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-5">
           <div className="flex min-w-0 items-center gap-2">{header}</div>
           {actions && <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
           <button
