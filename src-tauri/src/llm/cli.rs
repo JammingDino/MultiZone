@@ -950,6 +950,22 @@ pub fn drop_runs(session: &str) {
     }
 }
 
+/// Ends the chat's parked runs still waiting on calls this request has answered.
+/// The request goes to a fresh run instead, so their results never come, and a
+/// waiting run is never idle. A compete run changes the lead's tools and prompt
+/// as it moves on (armed, ranked, applied), and each change used to leave the
+/// last process waiting until the app quit (bench, 5 Dec).
+fn end_answered(session: &str, req: &ChatRequest) {
+    let prefix = format!("{session}\u{0}");
+    let answered = |id: &String| req.messages.iter().any(|m| m.role == "tool" && m.tool_call_id.as_ref() == Some(id));
+    if let Ok(mut map) = runs().lock() {
+        map.retain(|k, r| {
+            let pending = r.pending();
+            !(k.starts_with(&prefix) && !pending.is_empty() && pending.iter().all(answered))
+        });
+    }
+}
+
 /// Which parked run makes room: the oldest idle one, since evicting a run
 /// mid-turn (a call waiting on the bridge) restarts that turn from scratch;
 /// the oldest of all only when every one is mid-turn.
@@ -1154,7 +1170,10 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
     let key = run_key(session, cli, req, workdir);
     let run = match resume(&key, cli, req).await {
         Some(run) => run,
-        None => spawn(cli, req, workdir).await?,
+        None => {
+            end_answered(session, req);
+            spawn(cli, req, workdir).await?
+        }
     };
     // Only a chat's own turn streams (a zone with no tools too); a title, a
     // summary or the router's pick asked of the same chat is answered and let go.
@@ -1767,6 +1786,12 @@ mod tests {
         (key, next, pid)
     }
 
+    fn req_without_result(r: &ChatRequest) -> ChatRequest {
+        let mut r = r.clone();
+        r.messages.retain(|m| m.role != "tool");
+        r
+    }
+
     fn alive(pid: u32) -> bool {
         let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
         let stat = String::from_utf8_lossy(&out.stdout);
@@ -1817,6 +1842,16 @@ sleep 60"#,
         let (key, next, pid3) = parked("cli-test-long-tool", "sleep 60").await;
         tokio::time::sleep(IDLE * 2 + std::time::Duration::from_millis(300)).await;
         assert!(alive(pid3) && resume(&key, Cli::Claude, &next).await.is_some(), "kept past the idle limit");
+        // A request that answers a parked run's call under another key (a compete
+        // run moved on: new tools, new prompt) ends it; one that doesn't, doesn't.
+        let (_, mut moved, pid4) = parked("cli-test-moved-on", "sleep 60").await;
+        moved.messages[0] = msg("system", "s, and now the compete run is ranked");
+        end_answered("cli-test-moved-on", &req_without_result(&moved));
+        end_answered("cli-test-other-chat", &moved);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(alive(pid4), "kept while its call is unanswered, and by other chats");
+        end_answered("cli-test-moved-on", &moved);
+        until(|| !alive(pid4)).await;
         // Stop ends a parked run's process.
         let (_, _, pid2) = parked("cli-test-stop", "sleep 60").await;
         drop_runs("cli-test-stop");
