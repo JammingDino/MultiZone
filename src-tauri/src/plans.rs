@@ -926,6 +926,23 @@ pub fn skipped_note(plan: &Plan) -> String {
     }
 }
 
+/// A deleted chat's plans go with it (sweep 10): plans have no foreign key
+/// onto chats, so they outlived the chat, and its plan tab still showed them.
+/// Their documents go too, but only ones in the plans folder.
+pub async fn delete_for_chat(db: &SqlitePool, chat_id: &str) {
+    let docs: Vec<Option<String>> = sqlx::query_scalar("SELECT doc_path FROM plans WHERE chat_id = ?1")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    if let Some(root) = docs_root() {
+        for p in docs.into_iter().flatten().map(PathBuf::from).filter(|p| p.parent() == Some(root)) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let _ = sqlx::query("DELETE FROM plans WHERE chat_id = ?1").bind(chat_id).execute(db).await;
+}
+
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
 /// immediately: the turn is mid-tool-call, and interrupting there is the
 /// cancellation this exists to avoid.
@@ -1961,6 +1978,17 @@ mod tests {
         set_step_skipped(&db, &plan.id, &ids[0], true).await.unwrap();
         let three = set_step_skipped(&db, &plan.id, &ids[3], true).await.unwrap();
         assert_eq!(skipped_note(&three), "; steps 1, 3 and 4 skipped");
+    }
+
+    /// Deleting a chat deletes its plans, and only its plans.
+    #[tokio::test]
+    async fn a_deleted_chats_plans_go_with_it() {
+        let db = pool().await;
+        save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        let other = save_draft(&db, "c2", None, "Q", None, None, &[step("b", "bb")]).await.unwrap();
+        delete_for_chat(&db, "c1").await;
+        assert!(pending_draft(&db, "c1").await.is_none());
+        assert_eq!(get(&db, &other.id).await.unwrap().status, "draft");
     }
 
     /// Approving writes back what the *user* agreed to and leaves plan mode.
