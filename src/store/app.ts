@@ -534,6 +534,8 @@ interface AppStore {
   loadInterruptedRuns: () => Promise<void>;
   /** Re-read one chat's interrupted run and seed its loop-guard notices. */
   refreshTurnState: (chatId: string) => Promise<void>;
+  /** A remote's event stream is back: end the turns that ended while it was down, and re-read the chats. */
+  resyncAfterReconnect: () => Promise<void>;
   /** Pick the chat's interrupted run up from its last completed step. */
   resumeRun: (chatId: string) => Promise<void>;
   dismissInterrupted: (chatId: string) => void;
@@ -2361,6 +2363,25 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async loadInterruptedRuns() {
     const runs = await api.listInterruptedRuns().catch(() => []);
     set({ interruptedByChat: Object.fromEntries(runs.map((r) => [r.chatId, r])) });
+  },
+  async resyncAfterReconnect() {
+    void get().refreshChats().catch(() => {});
+    // Events missed in the gap are gone (the stream has no replay), so a turn
+    // whose "done" fell in it was drawn as running for good.
+    for (const chatId of Object.keys(get().streamingByChat)) {
+      const st = await api.chatTurnState(chatId).catch(() => null);
+      if (!st || st.running) continue;
+      turnEndedAt[chatId] = Date.now();
+      set((s) => {
+        const streamingByChat = { ...s.streamingByChat };
+        const turnByChat = { ...s.turnByChat };
+        delete streamingByChat[chatId];
+        delete turnByChat[chatId];
+        return { streamingByChat, turnByChat };
+      });
+      await get().loadMessages(chatId);
+      void get().refreshTurnState(chatId);
+    }
   },
   async refreshTurnState(chatId) {
     const asked = Date.now();

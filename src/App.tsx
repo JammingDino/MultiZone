@@ -86,6 +86,10 @@ export default function App() {
   useEffect(() => {
     if (remote.needsPairing) setPairingOpen(true);
   }, [remote.needsPairing]);
+  // Each time a remote's stream comes (back) up, catch up on what it missed.
+  useEffect(() => {
+    if (remote.session && remote.connection === "live") void useApp.getState().resyncAfterReconnect();
+  }, [remote.session, remote.connection]);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const providers = useApp((s) => s.providers);
   const setAppSettings = useApp((s) => s.setAppSettings);
