@@ -98,6 +98,25 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     }
   }
 
+  // A web page in, as a Markdown file in the folder: works from a phone too, no path needed.
+  const [link, setLink] = useState("");
+  async function addLink(e: React.FormEvent) {
+    e.preventDefault();
+    setAdding(true);
+    setAddNote(null);
+    try {
+      const name = await api.addProjectUrl(projectId, link.trim());
+      setAddNote(`Saved the page as ${name} and indexed the project.`);
+      setLink("");
+      await refreshProjects();
+      load();
+    } catch (err) {
+      setAddNote(String(err));
+    } finally {
+      setAdding(false);
+    }
+  }
+
   const load = useCallback(() => {
     api
       .studyOverview(projectId)
@@ -216,9 +235,25 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             {adding ? <Loader2 size={12} className="animate-spin" /> : <FilePlus size={12} />}
             {adding ? "Copying and indexing…" : "Add sources"}
           </button>
-          {addNote && <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">{addNote}</p>}
         </div>
       )}
+      <form onSubmit={addLink} className="-mt-2 flex gap-1.5">
+        <input
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+          placeholder="Or paste a link to a page"
+          aria-label="Add a web page as a source"
+          className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px] outline-none focus:border-[var(--color-accent)]"
+        />
+        <button
+          type="submit"
+          disabled={adding || !/^https?:\/\/\S+$/.test(link.trim())}
+          className="shrink-0 rounded border border-[var(--color-border)] px-2 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
+        >
+          Add
+        </button>
+      </form>
+      {addNote && <p className="-mt-2 text-[10px] text-[var(--color-text-muted)]">{addNote}</p>}
 
       <StudyTools />
 

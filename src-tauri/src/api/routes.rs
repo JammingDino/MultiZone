@@ -265,6 +265,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/knowledge", "Clear the global index"),
     r("DELETE", "/api/knowledge/documents/:documentId", "Remove one document from its index"),
     r("GET", "/api/projects/:id/knowledge", "A project's index status"),
+    r("POST", "/api/projects/:id/sources/url", "Add a web page as a source ({url}): its readable text is saved as a Markdown file in the project's folder, with the link and date at the top, and the folder is indexed. Answers {name}, the file's name"),
     r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model. A change discards its index and, with both set and a directory, starts rebuilding it in the background (GET /api/projects/:id/knowledge shows its progress: `indexing` stays true until it is done)"),
     r("POST", "/api/projects/:id/knowledge/index", "Index the project's directory"),
     r("POST", "/api/projects/:id/knowledge/default", "Set whether new chats here start with knowledge on"),
@@ -424,6 +425,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("projects::draw_project_icon", Route("POST /api/projects/:id/draw-icon")),
     ("projects::list_generated_icons", Route("GET /api/icons")),
     ("projects::delete_generated_icon", Route("DELETE /api/icons/:id")),
+    ("projects::add_project_url", Route("POST /api/projects/:id/sources/url -> name")),
     ("projects::add_project_sources", GuiOnly(
         "Takes paths on the desktop, chosen in its file dialog; a remote has no way to name one",
     )),
@@ -2303,6 +2305,16 @@ pub async fn set_project_kb_config(
         .await?,
     )
     .into_response())
+}
+
+pub async fn add_project_url(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let url = s(&body, "url").ok_or_else(|| ApiError(crate::error::AppError::Invalid("url is required".into())))?;
+    let name = commands::projects::add_project_url(st.app.clone(), app_state(&st), id, url).await?;
+    Ok(Json(serde_json::json!({ "name": name })).into_response())
 }
 
 pub async fn index_project_kb(

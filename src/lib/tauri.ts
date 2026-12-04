@@ -286,6 +286,8 @@ export const deleteGeneratedIcon = (iconId: string) => goneIsDone(invoke<void>("
 /** Copy files into a project's directory and index them. */
 export const addProjectSources = (projectId: string, paths: string[]) =>
   invoke<number>("add_project_sources", { projectId, paths });
+/** Save a web page into the project's folder as Markdown and index it; the file's name. */
+export const addProjectUrl = (projectId: string, url: string) => invoke<string>("add_project_url", { projectId, url });
 
 // Study mode — decks, quizzes and their review state, per project.
 export const studyOverview = (projectId: string) =>
