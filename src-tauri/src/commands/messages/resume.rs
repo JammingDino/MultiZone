@@ -112,7 +112,7 @@ pub fn transient_message(m: &str) -> bool {
         }
     }
     let m = m.to_lowercase();
-    ["dropped", "timed out", "timeout", "connection", "error sending request", "unreachable", "overloaded", "rate limit"]
+    ["dropped", "timed out", "timeout", "connection", "couldn't connect", "error sending request", "unreachable", "overloaded", "rate limit"]
         .iter()
         .any(|w| m.contains(w))
 }
@@ -396,6 +396,9 @@ mod tests {
         assert!(!transient_message("chat/completions 404 Not Found: model gpt-9 does not exist"));
         assert!(transient_message("The connection to Coder dropped part-way through its answer"));
         assert!(transient_message("error sending request for url (http://localhost:8801/v1)"));
+        // The wording `AppError::Http` gives an unreachable provider since round 12.
+        assert!(transient_message("http error: couldn't connect to http://localhost:8801/v1/chat/completions: dns error: failed to lookup address"));
+        assert!(transient_message("http error: timed out waiting for http://localhost:8801/v1/chat/completions"));
         assert!(!transient_message("The model returned an empty response — no text and no tool calls."));
     }
 }

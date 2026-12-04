@@ -1009,6 +1009,26 @@ struct SendBody {
     override_model: Option<String>,
 }
 
+/// The window's chip warns above this many estimated tokens (`LARGE_TEXT_TOKENS` in largeDrop.ts).
+const LARGE_TEXT_TOKENS: usize = 100_000;
+
+/// Text parts over ~100k tokens, by the chip's chars/4 estimate: reported back
+/// with a `?wait=true` send, never refused.
+fn large_parts(parts: &[InputPart]) -> Vec<Value> {
+    parts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, p)| match p {
+            InputPart::Text { text } | InputPart::HiddenText { text } => {
+                let chars = text.chars().count();
+                let est_tokens = chars.div_ceil(4);
+                (est_tokens > LARGE_TEXT_TOKENS).then(|| json!({ "index": index, "chars": chars, "estTokens": est_tokens }))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn resolve_parts(body: SendBody) -> Result<Vec<InputPart>, ApiError> {
     if let Some(parts) = body.parts {
         if !parts.is_empty() {
@@ -1040,6 +1060,7 @@ async fn send_message(
         ..TurnOverride::default()
     };
     let parts = resolve_parts(body)?;
+    let large = large_parts(&parts);
     let ctx = st.engine();
 
     // A message sent on behalf of a zone marks the chat as that zone's subchat
@@ -1089,7 +1110,10 @@ async fn send_message(
         .fetch_all(&st.db)
         .await
         .map_err(AppError::from)?;
-        return Ok(Json(json!({ "messages": rows })).into_response());
+        if large.is_empty() {
+            return Ok(Json(json!({ "messages": rows })).into_response());
+        }
+        return Ok(Json(json!({ "messages": rows, "largeParts": large })).into_response());
     }
 
     // Streaming: feed the same event envelopes the GUI gets over SSE.
@@ -1299,6 +1323,17 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_part_over_100k_estimated_tokens_is_reported() {
+        use super::{large_parts, InputPart};
+        let small = InputPart::Text { text: "x".repeat(400_000) };
+        let big = InputPart::Text { text: "é".repeat(400_001) };
+        let out = large_parts(&[small, big]);
+        assert_eq!(out.len(), 1, "exactly 100k is not over");
+        assert_eq!(out[0]["index"], 1);
+        assert_eq!(out[0]["chars"], 400_001, "characters, not bytes");
+        assert_eq!(out[0]["estTokens"], 100_001);
+    }
     use super::{chat_lock_mw, lock_checked_chat};
 
     /// An id that matches no row is a 404, not a 500.
