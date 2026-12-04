@@ -7,7 +7,7 @@ import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspaceP
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
 import { layerOpen } from "@/lib/useDismissOnEscape";
-import { useApp } from "@/store/app";
+import { inStudyProject, useApp } from "@/store/app";
 import { paneTokens } from "@/lib/themes";
 import { Popover } from "@/components/common/Popover";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
@@ -348,8 +348,9 @@ function fileMenu(view: { id: string }): MenuEntry[] {
 function sectionMenu(): MenuEntry[] {
   const s = useApp.getState();
   const open = new Set(allGroups(s.tabLayout).flatMap((g) => g.tabs));
-  // Study only belongs to study projects; it is listed once it is open. Research is opt-in, always listed.
-  const shown = [...DEFAULT_SECTIONS, ...(open.has(sectionTab("study")) ? ["study" as const] : []), "research" as const];
+  // Study only belongs to study projects: listed while the active chat is in one, or once it is open. Research is opt-in, always listed.
+  const study = open.has(sectionTab("study")) || inStudyProject(s);
+  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), "research" as const];
   return [
     ...shown.map((section): MenuEntry => {
       const tab = sectionTab(section);
