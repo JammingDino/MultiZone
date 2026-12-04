@@ -114,13 +114,13 @@ function Parts({ parts }: { parts: ResearchRun[] }) {
 
 /**
  * What a run has so far: its bars, sub-questions, pages read and the way to its answer.
- * `compact` (the chat's card, 3 Dec review): a team run is one merged "Research" bar
- * with no per-part rows and no page list: the answer carries the merged list.
+ * A team run is one merged "Research" bar with no per-part rows and no page list (BN 6):
+ * in the chat's card always (the answer carries the merged list), elsewhere while it runs.
  */
 function RunDetail({ run, compact = false }: { run: ResearchRun; compact?: boolean }) {
   const jumpToMessage = useApp((s) => s.jumpToMessage);
   const team = run.parts && run.parts.length > 0 ? run.parts : null;
-  const merged = compact && team;
+  const merged = team && (compact || live(run));
   return (
     <div className="mt-1.5 space-y-1.5 text-[11px]">
       {merged ? (
@@ -225,9 +225,12 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
         <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
           {statusOf(run, orphan)}
         </span>
-        <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline" data-testid="research-budget">
-          {budgetLine(run)}
-        </span>
+        {/* A running team's own counters aren't its progress: the merged bar below is (BN 6). */}
+        {!(live(run) && run.parts?.length) && (
+          <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline" data-testid="research-budget">
+            {budgetLine(run)}
+          </span>
+        )}
         <span className="ml-auto" />
         <StopButton run={run} orphan={orphan} />
         <button
@@ -281,9 +284,15 @@ export function ResearchSection({ chatId }: { chatId: string }) {
               </span>
             </button>
             <div className="mt-0.5 flex items-center gap-2 pl-[18px] text-[10px] text-[var(--color-text-muted)]">
-              <span className="tabular-nums">{budgetLine(r)}</span>
-              <span>· {r.sources.length} {r.sources.length === 1 ? "source" : "sources"}</span>
-              {r.parts && r.parts.length > 0 && <span>· team of {r.parts.length}</span>}
+              {live(r) && r.parts?.length ? (
+                <span>team of {r.parts.length}</span>
+              ) : (
+                <>
+                  <span className="tabular-nums">{budgetLine(r)}</span>
+                  <span>· {r.sources.length} {r.sources.length === 1 ? "source" : "sources"}</span>
+                  {r.parts && r.parts.length > 0 && <span>· team of {r.parts.length}</span>}
+                </>
+              )}
               <span className="ml-auto" />
               <StopButton run={r} orphan={orphan} />
             </div>
