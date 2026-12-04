@@ -6,7 +6,6 @@ import {
   applySettingsBundle,
   describeCounts,
   planSettingsImport,
-  readLocalSnapshot,
   summarizePlan,
   type ImportPlan,
   type ImportResult,
@@ -33,7 +32,6 @@ export function ImportSettingsDialog() {
   const pending = useApp((s) => s.pendingImport);
   const clearImport = useApp((s) => s.clearImport);
   const setAppSettings = useApp((s) => s.setAppSettings);
-  const setTheme = useApp((s) => s.setTheme);
   const refreshProviders = useApp((s) => s.refreshProviders);
   const refreshZones = useApp((s) => s.refreshZones);
   const refreshSkills = useApp((s) => s.refreshSkills);
@@ -59,9 +57,9 @@ export function ImportSettingsDialog() {
     let cancelled = false;
     setPlan(null);
     setPlanError(null);
-    readLocalSnapshot()
-      .then((local) => {
-        if (!cancelled) setPlan(planSettingsImport(pending.bundle, local));
+    planSettingsImport(pending.bundle)
+      .then((p) => {
+        if (!cancelled) setPlan(p);
       })
       .catch((e) => {
         if (!cancelled) setPlanError(errorText(e));
@@ -82,7 +80,7 @@ export function ImportSettingsDialog() {
     setBusy(true);
     try {
       const before = useApp.getState().appSettings;
-      const r = await applySettingsBundle(pending.bundle, plan, setAppSettings, setTheme);
+      const r = await applySettingsBundle(pending.bundle);
       // The server holds the token and bind it started with; restart it on
       // the imported ones so the saved settings and the running API agree.
       if (plan.includePreferences && changesApi(pending.bundle.appSettings, before)) {

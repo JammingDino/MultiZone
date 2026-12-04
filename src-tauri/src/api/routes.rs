@@ -302,6 +302,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/usage/nudge/dismiss", "Hide a CLI's unused-plan nudge until its weekly reset: {cli} → {cli, snoozedUntil (s)}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
+    r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones, skills, MCP servers, global memories, preferences and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in; without it keys are left out and those values blanked, names kept"),
+    r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
+    r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
@@ -606,6 +610,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings::get_setting", Route("GET /api/settings/:key -> value")),
     ("settings::set_setting", Route("PUT /api/settings/:key")),
     ("settings::patch_setting", Route("PATCH /api/settings/:key -> value")),
+    ("settings_bundle::export_settings", Route("POST /api/settings/export")),
+    ("settings_bundle::plan_settings_import", Route("POST /api/settings/import/plan")),
+    ("settings_bundle::import_settings", Route("POST /api/settings/import")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
@@ -2594,6 +2601,71 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
 fn same_rules(a: Option<&str>, b: Option<&str>) -> bool {
     let parse = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| !v.is_null());
     parse(a) == parse(b)
+}
+
+/// `GET /api/settings/export?includeKeys=`: the whole setup, keys only when asked.
+pub async fn export_settings(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let include_secrets = q.get("includeKeys").is_some_and(|v| v == "true" || v == "1");
+    let sel = commands::settings_bundle::ExportSelection { include_secrets, ..Default::default() };
+    let app = &st.app;
+    Ok(Json(commands::settings_bundle::build(&st.db, &sel, Some(app.package_info().version.to_string())).await?).into_response())
+}
+
+/// `POST /api/settings/export {selection}`: the window's export, by its selection.
+pub async fn export_settings_selected(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let sel = match body.get("selection").filter(|s| !s.is_null()) {
+        Some(s) => serde_json::from_value(s.clone()).map_err(|e| ApiError(crate::error::AppError::Invalid(e.to_string())))?,
+        None => Default::default(),
+    };
+    let app = &st.app;
+    Ok(Json(commands::settings_bundle::build(&st.db, &sel, Some(app.package_info().version.to_string())).await?).into_response())
+}
+
+/// `{bundle: …}` as the window sends it, or the export file itself.
+fn bundle_of(body: Value) -> Result<Value, ApiError> {
+    let raw = match body {
+        Value::Object(mut m) if !m.contains_key("kind") && m.contains_key("bundle") => m.remove("bundle").unwrap_or_default(),
+        other => other,
+    };
+    Ok(commands::settings_bundle::parse(raw)?)
+}
+
+pub async fn plan_settings_import(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let bundle = bundle_of(body)?;
+    let local = commands::settings_bundle::read_local(&st.db).await?;
+    Ok(Json(commands::settings_bundle::plan_against(&bundle, &local)).into_response())
+}
+
+pub async fn import_settings(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let bundle = bundle_of(body)?;
+    if agent.is_some() {
+        // The same rules as a PATCH of app_settings and a zone write from app_control.
+        let prefs = bundle["appSettings"].as_object().cloned().unwrap_or_default();
+        if let Some(v) = prefs.get(crate::chat_lock::IDLE_KEY) {
+            agent_idle_check(Some(v))?;
+        }
+        agent_settings_check(&st, &prefs).await?;
+        let plan = commands::settings_bundle::plan_against(&bundle, &commands::settings_bundle::read_local(&st.db).await?);
+        for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
+            let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
+                .bind(&row.target_id)
+                .fetch_optional(&st.db)
+                .await
+                .map_err(|e| ApiError(e.into()))?
+                .flatten();
+            if !same_rules(row.item.get("approvals").and_then(Value::as_str), existing.as_deref()) {
+                return Err(agent_rules_refused("A zone's approval rules"));
+            }
+        }
+    }
+    Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
 }
 
 /// Merge fields into a JSON settings row — the one-call form of "change this

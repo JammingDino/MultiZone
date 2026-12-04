@@ -82,3 +82,11 @@ test("a file without secrets keeps MCP env and header names but no values, and i
   assert.equal(keepLocalValues(null, headers), null);
   assert.equal(keepLocalValues(blank, null), blank);
 });
+
+import { readFileSync } from "node:fs";
+
+test("the Rust export leaves out the same machine-local settings the window's file parser drops", () => {
+  const rs = readFileSync(new URL("../src-tauri/src/commands/settings_bundle.rs", import.meta.url), "utf8");
+  const list = rs.match(/LOCAL_ONLY_SETTINGS: \[&str; \d+\] = \[([^\]]*)\]/)[1];
+  assert.deepEqual([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort(), [...LOCAL_ONLY_SETTINGS].sort());
+});
