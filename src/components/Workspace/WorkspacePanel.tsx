@@ -344,7 +344,7 @@ const PAST_LABEL: Record<string, string> = { done: "Finished", superseded: "Repl
 /** Finished, replaced and declined plans stay on view, greyed out, newest
  *  first, so a replacement can be compared with what it replaced (30 Nov
  *  review, BD 5). Read-only: a past plan is a record, not a control. */
-function PastPlans({ plans, chatId }: { plans: Plan[]; chatId: string }) {
+export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId: string; openFirst?: boolean }) {
   const past = plans
     .filter((p) => p.chatId === chatId && !p.parentPlanId && p.status in PAST_LABEL)
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -353,12 +353,12 @@ function PastPlans({ plans, chatId }: { plans: Plan[]; chatId: string }) {
     <section data-past-plans className="mt-3 opacity-60">
       <h4 className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Past plans</h4>
       <ul className="flex flex-col gap-1">
-        {past.map((p) => {
+        {past.map((p, i) => {
           const steps = parsePlanSteps(p);
           const done = steps.filter((s) => s.status === "done").length;
           return (
             <li key={p.id}>
-              <details className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
+              <details open={openFirst && i === 0} className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
                 <summary className="cursor-pointer">
                   <span>{p.title || "Untitled plan"}</span>
                   <span className="block pl-3 text-[var(--color-text-muted)]">

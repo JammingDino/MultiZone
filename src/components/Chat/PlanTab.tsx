@@ -4,6 +4,7 @@ import { planOf } from "@/lib/tabLayout";
 import { PlanReview } from "./PlanReview";
 import { TaskPanel } from "./TaskPanel";
 import { approveAndRun, keepPlanning } from "./PlanStrip";
+import { PastPlans } from "@/components/Workspace/WorkspacePanel";
 
 /**
  * A chat's plan in a tab of its own (30 Nov review, BD 7): the waiting plan with
@@ -14,6 +15,8 @@ export function PlanTab({ tab }: { tab: string }) {
   const chatId = planOf(tab)!;
   const pending = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const plans = useApp((s) => s.planTreeByChat[chatId]);
+  const live = (plans ?? []).some((p) => !p.parentPlanId && ["approved", "executing", "stopped"].includes(p.status));
   const loadPendingPlan = useApp((s) => s.loadPendingPlan);
   const loadPlanTree = useApp((s) => s.loadPlanTree);
   const [busy, setBusy] = useState(false);
@@ -43,6 +46,12 @@ export function PlanTab({ tab }: { tab: string }) {
       ) : (
         <TaskPanel chatId={chatId} streaming={streaming} full />
       )}
+      {/* "Open plan" on an older plan's card lands here too: with nothing
+          waiting or running it used to be a blank page (4 Dec plan-mode run). */}
+      {!pending && !live && (
+        <p className="text-xs text-[var(--color-text-muted)]">No plan is waiting or running in this chat.</p>
+      )}
+      {!pending && <PastPlans plans={plans ?? []} chatId={chatId} openFirst={!live} />}
     </div>
   );
 }
