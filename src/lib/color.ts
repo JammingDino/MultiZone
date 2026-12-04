@@ -49,3 +49,17 @@ export function shade(hex: string, amount: number): string {
   const parts = [1, 3, 5].map((i) => mix(parseInt(c.slice(i, i + 2), 16)));
   return `#${parts.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
 }
+
+/**
+ * The text colour for a label on a filled `background`: white, unless white
+ * falls under 3:1 on it (amber, green, a light accent), then near-black.
+ * Anything that isn't hex (a CSS variable) keeps white, as before.
+ */
+export function inkOn(background: string): string {
+  const c = normalizeHex(background);
+  if (!c) return "#ffffff";
+  const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(c.slice(i, i + 2), 16) / 255));
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (lum + 0.05) >= 3 ? "#ffffff" : "#111111";
+}

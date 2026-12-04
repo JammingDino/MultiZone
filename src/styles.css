@@ -62,6 +62,11 @@ html.light {
 /* A second colour that follows the theme without being its accent: the accent's
    lightness and chroma, 150° round the hue (a blue theme gets an amber-orange).
    For "someone else answered" notices. Amber where relative colours aren't known. */
+/* A colour of the user's (a zone's) used as text: kept on dark, mixed 40% toward
+   the text colour on light, where amber or green on white falls under 3:1. */
+:root { --mz-ink-mix: 100%; }
+html.light { --mz-ink-mix: 60%; }
+
 html { --color-notice: #f59e0b; }
 @supports (color: oklch(from red l c h)) {
   html { --color-notice: oklch(from var(--color-accent) l c calc(h + 150)); }
