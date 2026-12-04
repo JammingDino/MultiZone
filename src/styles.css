@@ -1431,12 +1431,13 @@ body,
    for this; its own rules are :where(), so these win. The selected tab keeps
    its whole label (up to the tab's max width); the others shrink first. */
 .trellis [data-trellis-part="tab"][aria-selected="true"] {
-  /* Last: the others give way first (20× its weight), but in a pane too narrow
-     for it alone it ends in "…" rather than being cut. */
+  flex-shrink: 0;
+}
+/* Alone in a pane too narrow for its title, it ends in "…" rather than being cut. */
+.trellis [data-trellis-part="tab"][aria-selected="true"]:only-child {
   flex-shrink: 1;
 }
 .trellis [data-trellis-part="tab"][aria-selected="false"] {
-  flex-shrink: 20;
   padding-right: 10px;
 }
 .trellis [data-trellis-part="tab"][aria-selected="false"] [data-trellis-part="tab-close"] {
