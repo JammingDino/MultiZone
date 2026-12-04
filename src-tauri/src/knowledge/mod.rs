@@ -911,7 +911,6 @@ mod index_tests {
         let s = index_project(&db, &http, "p").await.unwrap();
         assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
         assert_eq!(s.failed, 1, "a PDF with no text is reported, the binary .md is not: {:?}", s.errors);
-        assert!(!is_indexing("p"), "a finished run no longer reads as indexing");
         assert!(s.errors[0].starts_with("scan.pdf: no text could be read"), "{:?}", s.errors);
         std::fs::remove_file(f("scan.pdf")).unwrap();
         let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();
@@ -935,6 +934,16 @@ mod index_tests {
         width.store(16, Ordering::SeqCst);
         let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
         assert!(e.contains("re-index"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_finished_or_failed_run_no_longer_reads_as_indexing() {
+        // Its own project id: INDEXING is process-wide and other tests index "p" in parallel.
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let http = reqwest::Client::new();
+        assert!(index_project(&db, &http, "indexing-guard").await.is_err());
+        assert!(!is_indexing("indexing-guard"));
     }
 
     #[tokio::test]
