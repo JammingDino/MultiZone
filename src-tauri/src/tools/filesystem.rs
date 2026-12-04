@@ -461,9 +461,9 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                      more than once the edit is refused with the count, so include enough \
                      surrounding lines to make it unique (or set `replace_all` when you really do \
                      mean every occurrence). Indentation and trailing whitespace are matched \
-                     leniently. To \
-                     change several places in one file, pass them all in `edits` (search/replace \
-                     blocks) in one call rather than calling once per place: they apply in order, \
+                     leniently. One change is `path`, `old_text` and `new_text` at the top \
+                     level. To change several places in one file, pass them all in `edits` \
+                     (search/replace blocks) in one call rather than calling once per place: they apply in order, \
                      and if any block fails nothing is written. Put `path` on each block to change \
                      several files at once; all apply or none do. The result is the diff that landed."
                 ),
@@ -479,7 +479,7 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                         },
                         "edits": {
                             "type": "array",
-                            "description": "Several replacements in one call, applied in order, instead of old_text/new_text. If any one fails nothing is written.",
+                            "description": "Two or more replacements in one call, applied in order, instead of old_text/new_text. If any one fails nothing is written.",
                             "items": {
                                 "type": "object",
                                 "properties": {
@@ -2659,6 +2659,17 @@ mod tests {
 
     /// The chat every test acts as.
     const CHAT: &str = "test-chat";
+
+    /// Haiku through Claude Code wrote `edits` with one block every time and
+    /// broke its JSON (`"old_text">`) 15 times in 3 of 8 SWE-bench cells; the
+    /// CLI's flat Edit never did. One change is named as the flat form.
+    #[test]
+    fn edit_names_the_flat_form_for_one_change() {
+        let edit = definitions(None, false).into_iter().find(|t| t.function.name == "edit").unwrap();
+        assert!(edit.function.description.contains("One change is `path`, `old_text` and `new_text`"));
+        let edits = edit.function.parameters["properties"]["edits"]["description"].as_str().unwrap();
+        assert!(edits.starts_with("Two or more"), "{edits}");
+    }
 
     /// A scratch directory that is also the only allowed root, so the tests
     /// exercise the same scoping the tools enforce in the app.
