@@ -25,6 +25,7 @@ import { openPath } from "@/lib/tauri";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
+import { useApp } from "@/store/app";
 
 /**
  * The plan the model filed, waiting on the user (0.12.0, rebuilt in 0.14.6).
@@ -86,18 +87,36 @@ export function PlanReview({
 
   const context = plan.context?.trim() || "";
 
+  // The plan as the model proposed it, for "Reset to the proposal": edits are
+  // saved as they are made (below), so the saved steps stop being that.
+  const proposal = useRef<{ id: string; steps: PlanStep[] }>({ id: plan.id, steps: original });
+  if (proposal.current.id !== plan.id) proposal.current = { id: plan.id, steps: original };
+
   // A newer plan replacing this one (the model revised after a rejection)
   // resets the editor — otherwise the user would be editing the old proposal.
+  // The same plan's steps changing (an edit saved here or in the strip) only
+  // refreshes them: the reader keeps their place (4 Dec plan-mode run).
   useEffect(() => {
-    setSteps(original);
     setEditingId(null);
     setCursorId(original[0]?.id ?? null);
     setOnContext(!!plan.context?.trim());
-  }, [plan.id, plan.context, original]);
+  }, [plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSteps(original), [original]);
+
+  // Edits are saved to the plan as they are made, as the strip's are, so every
+  // way of approving it ("Approve" in the strip, "go ahead" in the composer)
+  // runs what is on screen, and a reload keeps them. Not while a step's fields
+  // are open: half-typed text is not an edit yet.
+  const setPlanSteps = useApp((s) => s.setPlanSteps);
+  useEffect(() => {
+    if (editingId || JSON.stringify(steps) === JSON.stringify(original)) return;
+    if (!steps.every((s) => s.step.trim())) return;
+    void setPlanSteps(plan.chatId, plan.id, steps).catch(reportError("Couldn't save the plan"));
+  }, [steps, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const edited = useMemo(
-    () => JSON.stringify(steps) !== JSON.stringify(original),
-    [steps, original],
+    () => JSON.stringify(steps) !== JSON.stringify(proposal.current.steps),
+    [steps, plan.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const index = Math.max(0, steps.findIndex((s) => s.id === cursorId));
@@ -326,7 +345,7 @@ export function PlanReview({
           </button>
           {edited && (
             <button
-              onClick={() => { setSteps(original); setEditingId(null); }}
+              onClick={() => { setSteps(proposal.current.steps); setEditingId(null); }}
               className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
             >
               <RotateCcw size={11} /> Reset to the proposal
