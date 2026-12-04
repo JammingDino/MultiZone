@@ -143,6 +143,10 @@ impl Drop for EventBridge {
 /// is using the app, which is most of the time, and a silent socket is what a
 /// home router reaps after a few minutes — so a phone left on a chat screen
 /// would go quiet with no error and no reconnect.
+/// A comment line this often on the event stream, so a phone that hears nothing for three
+/// (src/lib/remote/stall.ts) knows the connection is dead. About 3 bytes per client each time.
+pub const KEEPALIVE_SECS: u64 = 5;
+
 pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let mut rx = st.events.subscribe();
     // Read now: the stream is polled after this handler has returned, outside
@@ -189,7 +193,7 @@ pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream
         }
     };
 
-    Sse::new(stream.boxed()).keep_alive(KeepAlive::default())
+    Sse::new(stream.boxed()).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(KEEPALIVE_SECS)))
 }
 
 #[cfg(test)]
