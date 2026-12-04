@@ -587,6 +587,8 @@ pub async fn cancel_chat(
     // Stop also ends a wait for the usage limit to reset (0.23.0).
     let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
+    // Stop ends the chat's compete run too, and with it the hold on its edits (0.23.3).
+    crate::compete::run::stop_open(&db, chat_id).await;
     // Once the turn has unwound and written its ending, the window offers
     // Continue (0.23.3).
     let app2 = app.clone();
@@ -1265,6 +1267,11 @@ async fn run_send(
     for p in parts.iter_mut() {
         match p {
             InputPart::Text { text } => {
+                // `/agents compete <task>` (0.23.3) arms a run: asking for agents, and more.
+                if crate::compete::run::take_command(text) {
+                    crate::compete::run::arm(&ctx.db, chat_id, text).await?;
+                    agents_asked = true;
+                }
                 agents_asked |= crate::agent_gate::take_command(text)
                     || (!ov.agent_driven && crate::agent_gate::reads_as_request(text));
             }
@@ -2237,6 +2244,9 @@ fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
 /// own reason (answer from the sources, or say they don't cover it).
 async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
     let why = not_offered(name, step, turn)?;
+    if let Some(held) = crate::compete::run::refusal(db, chat_id, name).await {
+        return Some(held);
+    }
     if crate::study::withholds(name) && crate::study::study_project_for_chat(db, chat_id).await.is_some() {
         return Some(crate::study::refusal(name));
     }
@@ -2380,6 +2390,7 @@ async fn run_participant_turn(
             research = true;
             sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
         }
+        crate::compete::run::begin(&ctx.db, chat_id, &turn_id).await;
     }
     let result =
         run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
@@ -2388,6 +2399,7 @@ async fn run_participant_turn(
     if let Some(run) = crate::research::end_turn(&ctx.db, &turn_id).await {
         sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
     }
+    crate::compete::run::end_turn(&ctx.db, &turn_id).await;
     let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
     if !changed.is_empty() {
         sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });
@@ -2587,7 +2599,9 @@ async fn run_participant_turn_inner(
     // model can move the chat in or out of it mid-turn.
     // Held for the rest of the turn once a loaded skill asks for agents.
     let mut skill_ask: Option<crate::agent_gate::Asked> = None;
-    let mut skill_asked_now = false;
+    // A step whose call changed what the turn offers: a loaded skill that asks for
+    // agents, or a compete run moving on (the pick offered, then the hold released).
+    let mut tools_changed = false;
     let (mut tools, mut planning) =
         turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
     // This turn is a research run (0.22.x); `turn_toolset` has already cut
@@ -3617,6 +3631,7 @@ async fn run_participant_turn_inner(
             policy.plan_entry = crate::plans::PlanEntry::Auto;
         }
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
+        policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -3974,9 +3989,10 @@ async fn run_participant_turn_inner(
             };
             let failed = crate::commands::tool_usage::result_is_error(&result);
             // A skill that relies on sub-agents asks for them, as `/skill` does.
+            tools_changed |= approved && matches!(tc.function.name.as_str(), "compete" | "compete_pick");
             if approved && !failed && tc.function.name == "load_skill" && skill_ask.is_none() {
                 skill_ask = crate::agent_gate::ask_for_loaded_skill(chat_id, &result);
-                skill_asked_now |= skill_ask.is_some();
+                tools_changed |= skill_ask.is_some();
             }
             if approved && failed {
                 step_failures.push((tc.function.name.clone(), result.clone()));
@@ -4260,7 +4276,7 @@ async fn run_participant_turn_inner(
         // what makes the mode take effect from the *next* step rather than only
         // on the next turn.
         let planning_now = crate::plans::in_plan_mode(&ctx.db, chat_id).await;
-        if planning_now != planning || std::mem::take(&mut skill_asked_now) {
+        if planning_now != planning || std::mem::take(&mut tools_changed) {
             (tools, planning) =
                 turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
         }
@@ -4597,6 +4613,16 @@ async fn load_tool_context(
 /// and used twice — to execute the file tools, and to tell the model in each
 /// tool's description which directory its paths resolve against.
 pub(crate) async fn resolve_working_dir(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    // A compete candidate works in its own copy of the project.
+    let own: Option<String> = sqlx::query_scalar("SELECT work_dir FROM chats WHERE id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?
+        .flatten();
+    if own.is_some() {
+        return Ok(own);
+    }
+
     let from_project: Option<String> = sqlx::query_scalar(
         "SELECT p.directory FROM projects p
          JOIN chats c ON c.project_id = p.id

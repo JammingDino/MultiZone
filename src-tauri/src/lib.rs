@@ -90,6 +90,9 @@ mod reviewer;
 // Sub-agents only when asked (0.24): a zone toggle and an app default.
 #[cfg(desktop)]
 mod agent_gate;
+// Compete mode (0.23.3): candidates fix one issue in copies; tests pick.
+#[cfg(desktop)]
+mod compete;
 #[cfg(desktop)]
 mod pdf_bridge;
 #[cfg(desktop)]

@@ -282,9 +282,11 @@ pub async fn record_request_on(
     let res = sqlx::query(
         "INSERT INTO chat_usage (chat_id, requests, reported_requests, input_tokens,
                                  cached_input_tokens, output_tokens, last_input_tokens,
-                                 last_request_at, updated_at)
-         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?3, ?6, ?6)
+                                 last_request_at, updated_at, reported_cost_micros)
+         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?3, ?6, ?6, ?7)
          ON CONFLICT(chat_id) DO UPDATE SET
+           reported_cost_micros = CASE WHEN ?7 IS NULL THEN reported_cost_micros
+                                       ELSE COALESCE(reported_cost_micros, 0) + ?7 END,
            requests            = requests + 1,
            reported_requests   = reported_requests + ?2,
            input_tokens        = input_tokens + ?3,
@@ -300,6 +302,7 @@ pub async fn record_request_on(
     .bind(cached)
     .bind(output)
     .bind(now)
+    .bind(reported.and_then(|u| u.cost).map(|c| (c * 1e6).round() as i64))
     .execute(db)
     .await;
 

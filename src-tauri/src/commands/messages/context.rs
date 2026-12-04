@@ -742,6 +742,10 @@ pub(super) async fn turn_toolset(
     if let Some(run) = crate::research::running(db, chat_id).await.filter(|_| !is_perspective) {
         crate::research::apply(&mut tools, crate::research::may_split(db, &run).await);
     }
+    // A compete run (0.23.3): the lead hands the writing to its candidates.
+    if !is_perspective {
+        crate::compete::run::apply(db, chat_id, &mut tools).await;
+    }
     crate::study::apply(db, chat_id, ctx, &mut tools).await;
     // Auto-save off (`memoryAutoSave`): the model can still read and forget,
     // but only the user adds memories.
