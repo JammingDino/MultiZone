@@ -518,6 +518,10 @@ pub async fn restore(
         .into_iter()
         .filter(|(path, ..)| only.is_none_or(|list| list.iter().any(|p| p == path)))
         .collect();
+    // Naming only paths it doesn't hold would still stamp it restored (and use up a rewind mark).
+    if chosen.is_empty() {
+        return Err(AppError::Invalid(format!("none of those paths are in checkpoint {checkpoint_id}")));
+    }
 
     // Snapshot the current state first, under a checkpoint of its own, so the
     // restore can itself be undone. Its turn id is the restore's own id, which
@@ -1603,6 +1607,27 @@ mod tests {
         assert!(r.reports[0].files.iter().all(|f| f.outcome == "unchanged"), "{:?}", r.reports);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "one");
         assert!(!created.exists());
+    }
+
+    /// Paths the checkpoint doesn't hold are refused, and leave it unrestored.
+    #[tokio::test]
+    async fn a_restore_naming_no_path_it_holds_is_refused() {
+        let dir = workspace("a_restore_naming_no_path_it_holds_is_refused");
+        let db = pool().await;
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "c", "m0", 200).await;
+        capture(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "two").unwrap();
+        record_after(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        let id = list_for_chat(&db, "c").await.unwrap().remove(0).id;
+        let err = restore(&db, &id, Some(&["/nope".to_string()]), false).await.unwrap_err();
+        assert!(matches!(err, AppError::Invalid(_)));
+        let cps = list_for_chat(&db, "c").await.unwrap();
+        assert_eq!(cps.len(), 1, "no empty undo checkpoint");
+        assert!(cps[0].restored_at.is_none());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
     }
 
     /// A rewind to the newest message is a no-op — there is nothing after it —
