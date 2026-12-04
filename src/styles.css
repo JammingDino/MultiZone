@@ -1876,3 +1876,19 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   outline-offset: -2px;
 }
 /* ── end: Keyboard control ── */
+
+/* The Plan panel's footer stays one row (BU follow-up): in a narrow panel the
+   secondary buttons keep their icons and drop their words; each keeps its
+   name as aria-label and title. */
+.mz-plan-foot { container: mz-plan-foot / inline-size; }
+.mz-plan-foot-short { display: none; }
+@container mz-plan-foot (max-width: 26rem) {
+  .mz-plan-foot-label { display: none; }
+}
+/* Thinner still, "Approve my version" says "Approve"; the hint under the
+   buttons still says the edited steps are what runs. */
+@container mz-plan-foot (max-width: 17rem) {
+  .mz-plan-foot-long { display: none; }
+  .mz-plan-foot-short { display: inline; }
+  .mz-plan-foot-row, .mz-plan-foot-row > div { gap: 0.25rem; }
+}

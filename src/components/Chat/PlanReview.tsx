@@ -9,6 +9,7 @@ import {
   ClipboardList,
   FileText,
   List,
+  MessageSquare,
   Pencil,
   Plus,
   RotateCcw,
@@ -353,19 +354,27 @@ export function PlanReview({
         )}
 
         <RemovedSteps removed={revision?.removed} className="mb-1.5" />
-        <div className="flex flex-wrap items-center gap-2">
+        {/* One row down to a narrow panel: below 26rem the secondary buttons
+            drop their words and keep their icons (mz-plan-foot in styles.css);
+            only a pane too thin for that wraps. */}
+        <div className="mz-plan-foot">
+        <div className="mz-plan-foot-row flex flex-wrap items-center gap-2">
           <button
             onClick={add}
-            className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
+            aria-label="Add step"
+            title="Add step"
+            className={`flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
           >
-            <Plus size={11} /> Add step
+            <Plus size={11} /> <span className="mz-plan-foot-label">Add step</span>
           </button>
           {changedHere && (
             <button
               onClick={() => { setSteps(proposal.current.steps); setEditingId(null); }}
-              className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
+              aria-label="Reset to the proposal"
+              title="Reset to the proposal"
+              className={`flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
             >
-              <RotateCcw size={11} /> Reset to the proposal
+              <RotateCcw size={11} /> <span className="mz-plan-foot-label">Reset to the proposal</span>
             </button>
           )}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -373,20 +382,24 @@ export function PlanReview({
             <button
               onClick={onKeepPlanning}
               title="Say what to change in the composer; the plan waits until you send"
+              aria-label="Comment"
               disabled={busy}
-              className={`rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
+              className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
             >
-              Comment
+              <MessageSquare size={11} /> <span className="mz-plan-foot-label">Comment</span>
             </button>
             <button
               onClick={() => onApprove(steps, edited)}
               disabled={busy || !canApprove}
               title={canApprove ? undefined : "Every step needs some text"}
-              className={`flex items-center gap-1 rounded px-3 py-1 text-xs font-medium ${PRIMARY_ACTION}`}
+              aria-label={approveLabel(edited)}
+              className={`flex items-center gap-1 whitespace-nowrap rounded px-3 py-1 text-xs font-medium ${PRIMARY_ACTION}`}
             >
-              <Check size={12} /> {approveLabel(edited)}
+              <Check size={12} /> <span className="mz-plan-foot-long">{approveLabel(edited)}</span>
+              <span className="mz-plan-foot-short">Approve</span>
             </button>
           </div>
+        </div>
         </div>
 
         <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
@@ -711,9 +724,10 @@ export function DiscardPlan({ plan, className = "" }: { plan: Plan; className?: 
       <button
         onClick={() => setAsking(true)}
         title="Throw this plan away and leave plan mode"
+        aria-label="Discard plan"
         className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} ${className}`}
       >
-        <Trash2 size={11} /> Discard plan
+        <Trash2 size={11} /> <span className="mz-plan-foot-label">Discard plan</span>
       </button>
     );
   return (
@@ -723,7 +737,7 @@ export function DiscardPlan({ plan, className = "" }: { plan: Plan; className?: 
       onKeyDown={(e) => e.key === "Escape" && setAsking(false)}
       className={`flex items-center gap-1 ${className}`}
     >
-      <span className="text-[var(--color-text-muted)]">Discard the plan?</span>
+      <span className="mz-plan-foot-label text-[var(--color-text-muted)]">Discard the plan?</span>
       <button
         onClick={() => discard(plan.chatId, plan.id).catch(reportError("Couldn't discard the plan"))}
         className="rounded px-1.5 py-0.5 font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
