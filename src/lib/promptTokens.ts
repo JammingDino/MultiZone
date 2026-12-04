@@ -47,9 +47,10 @@ export function commandState(word: string, commands: Set<string>): "none" | "par
 }
 
 /** Path-shaped words in a sent prompt: `C:\…` or `\\server\…`, up to the next space.
- *  The lookbehind keeps the `p://` of a URL from reading as a drive letter. */
+ *  The lookbehind keeps the `p://` of a URL from reading as a drive letter; a
+ *  UNC path needs its server name, so JSON's escaped `\\\"` is not one. */
 export function sentPaths(text: string): string[] {
-  return text.match(/(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)[^\s"']+/g) ?? [];
+  return text.match(/(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\(?=[^\\/\s"']))[^\s"']+/g) ?? [];
 }
 
 export type Segment = { kind: "text" | "command" | "partial" | "path"; text: string };
