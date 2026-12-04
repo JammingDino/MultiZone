@@ -97,4 +97,6 @@ test("spell-check goes off for a /word or a path, and stays on for prose", () =>
 test("a sent prompt's path words are drive or UNC paths, never the inside of a URL (audit 0.23.2)", () => {
   assert.deepEqual(sentPaths('read C:\\dev\\app and \\\\nas\\share\\x, not http://127.0.0.1:8804/page/a or https://x.org/b'), ["C:\\dev\\app", "\\\\nas\\share\\x,"]);
   assert.deepEqual(sentPaths("D:/repo"), ["D:/repo"]);
+  // JSON pasted into a prompt: an escaped quote is not a UNC path (sweep 14).
+  assert.deepEqual(sentPaths('script=[{\\\\\\"text\\\\\\":\\\\\\"hi\\\\\\"}]'), []);
 });
