@@ -17,6 +17,7 @@
 //! Asking, for one turn: the `/agents` command, the composer's "Allow
 //! sub-agents" switch (it sends `/agents`), words that read as a request for
 //! agents (`reads_as_request`), or a `/skill` whose instructions use sub-agents.
+//! A zone without the sub-agent tools gets them for that turn (`grant`).
 
 use crate::db::models::Zone;
 use crate::llm::types::Tool;
@@ -128,6 +129,28 @@ pub async fn held(db: &SqlitePool, chat_id: &str, zone: &Zone) -> bool {
         .await
         .unwrap_or(0);
     roster == 0
+}
+
+/// Add the sub-agent tools for a turn that asked for agents, or once the chat
+/// has sub-agents to reach, when the zone doesn't have them: `/agents` on a
+/// zone without them (the starter Code Companion, 4 Dec) answered "I can't
+/// start sub-agents". Before [`filter`], which still holds back what it holds.
+pub async fn grant(db: &SqlitePool, chat_id: &str, ctx: &ToolContext, tools: &mut Vec<Tool>) {
+    if tools.iter().any(|t| t.function.name == "spawn_subagent") {
+        return;
+    }
+    let has_subagents = || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL)",
+        )
+        .bind(chat_id)
+        .fetch_one(db)
+        .await
+        .unwrap_or(false)
+    };
+    if asked(chat_id) || has_subagents().await {
+        tools.extend(ToolId::Subchat.definitions(ctx));
+    }
 }
 
 /// Take the agent tools out of a turn's toolset when `held`. By tool name and
@@ -300,6 +323,34 @@ mod tests {
         let mut t = tools();
         filter(pool, chat, z, &ctx, &mut t).await;
         t.into_iter().map(|t| t.function.name).collect()
+    }
+
+    /// 4 Dec: `/agents` on a zone without the sub-agent tools (the starter Code
+    /// Companion) gets them for that turn, and the follow-up tools stay while the
+    /// chat has sub-agents; an unasked turn on such a zone gets nothing new.
+    #[tokio::test]
+    async fn asking_adds_the_agent_tools_a_zone_lacks() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        let ctx = ToolContext::default();
+        let run = |chat: &'static str| {
+            let (pool, z, ctx) = (pool.clone(), z.clone(), ctx.clone());
+            async move {
+                let mut t: Vec<Tool> = tools().into_iter().filter(|t| t.function.name == "read_file").collect();
+                grant(&pool, chat, &ctx, &mut t).await;
+                filter(&pool, chat, &z, &ctx, &mut t).await;
+                t.into_iter().map(|t| t.function.name).collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(run("c1").await, vec!["read_file"]);
+        let asked = ask("c1");
+        let names = run("c1").await;
+        assert!(names.contains(&"spawn_subagent".into()) && names.contains(&"send_subchat_message".into()), "{names:?}");
+        drop(asked);
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('s1','t','c1','z1',0,0)")
+            .execute(&pool).await.unwrap();
+        let names = run("c1").await;
+        assert!(names.contains(&"send_subchat_message".into()) && !names.contains(&"spawn_subagent".into()), "{names:?}");
     }
 
     #[tokio::test]
