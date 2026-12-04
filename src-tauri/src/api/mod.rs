@@ -703,7 +703,9 @@ impl From<AppError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let code = match &self.0 {
-            AppError::NotFound(_) => StatusCode::NOT_FOUND,
+            // A row looked up by an id from the URL that isn't there is the
+            // caller's mistake, not the server's (sweep 10: it answered 500).
+            AppError::NotFound(_) | AppError::Db(sqlx::Error::RowNotFound) => StatusCode::NOT_FOUND,
             AppError::Invalid(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -1268,6 +1270,14 @@ async fn resume(
 #[cfg(test)]
 mod tests {
     use super::{chat_lock_mw, lock_checked_chat};
+
+    /// An id that matches no row is a 404, not a 500.
+    #[test]
+    fn a_missing_row_is_not_found() {
+        use axum::response::IntoResponse;
+        let res = super::ApiError(crate::error::AppError::Db(sqlx::Error::RowNotFound)).into_response();
+        assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND);
+    }
     use axum::{body::Body, http::Request, middleware, routing::get, Router};
     use tower::ServiceExt;
 

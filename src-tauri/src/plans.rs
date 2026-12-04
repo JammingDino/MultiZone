@@ -729,9 +729,9 @@ pub async fn file_working_draft(db: &SqlitePool, plan_id: &str) -> AppResult<Pla
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     let plan = sqlx::query_as::<_, Plan>(&format!("SELECT {PLAN_COLS} FROM plans WHERE id = ?1"))
         .bind(id)
-        .fetch_one(db)
+        .fetch_optional(db)
         .await?;
-    Ok(plan)
+    plan.ok_or_else(|| crate::error::AppError::NotFound(format!("plan {id}")))
 }
 
 /// Every plan of a chat, oldest first — the transcript's own record of what was
@@ -885,6 +885,10 @@ pub async fn approve(
 /// `[-]` and the turn is told to leave it. Only a step not yet started or already skipped changes.
 pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, skip: bool) -> AppResult<Plan> {
     let plan = get(db, plan_id).await?;
+    // A replaced, declined or finished plan is a record, not something to change (sweep 10).
+    if !matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "stopped") {
+        return Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)));
+    }
     let mut steps = plan.parsed_steps();
     let step = steps
         .iter_mut()
@@ -1961,6 +1965,10 @@ mod tests {
         write_steps(&db, &plan.id, &steps).await.unwrap();
         let first = steps[0].id.clone();
         assert!(set_step_skipped(&db, &plan.id, &first, true).await.is_err());
+        // Nor a step of a plan that is no longer live, nor of no plan at all.
+        set_status(&db, &plan.id, "superseded").await.unwrap();
+        assert!(set_step_skipped(&db, &plan.id, &id, true).await.is_err());
+        assert!(matches!(set_step_skipped(&db, "nope", &id, true).await, Err(crate::error::AppError::NotFound(_))));
     }
 
     /// Discarding declines the waiting plan and leaves plan mode; there is no
