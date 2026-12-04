@@ -169,12 +169,15 @@ export function PlanReview({
   const thin = steps.filter((s) => (s.detail?.trim().length ?? 0) < 120).length;
 
   return (
-    /* A floor as well as a ceiling: without one the card resizes on every page
-       turn — tall for a step with three screens of specification, short for the
-       next one — and the Approve button moves under the pointer between them. */
+    /* A fixed height: without one the card resizes on every page turn — tall
+       for a step with three screens of specification, short for the next one —
+       and the Approve button moves under the pointer between them. It is the
+       Plan panel's height, not a fraction of it: at 46vh the heading and the
+       buttons left a step's specification about 60px while the panel stood
+       empty below (4 Dec plan-mode run). */
     <div
       className={`flex flex-col overflow-hidden rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-panel)] ${
-        full ? "min-h-0 flex-1" : "max-h-[min(46vh,560px)] min-h-[15rem]"
+        full ? "min-h-0 flex-1" : "h-[min(calc(100dvh-11rem),760px)] min-h-[15rem]"
       }`}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
@@ -374,8 +377,8 @@ export function PlanReview({
           {edited
             ? "Approving runs your edited steps — the model is held to these, not to what it proposed."
             : thin > 0 && thin * 2 > steps.length
-              ? "Most of these steps carry no detail. “Keep planning” — or just say what is missing in the box below — and the model fills them in."
-              : "Approving runs these steps in order. Say what is wrong in the box below, or press “Keep planning”, and the model revises."}
+              ? "Most of these steps carry no detail. “Keep planning” — or just tell the agent in the chat what is missing — and the model fills them in."
+              : "Approving runs these steps in order. Tell the agent in the chat what is wrong, and the model revises."}
         </p>
       </div>
     </div>
