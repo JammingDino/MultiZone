@@ -198,6 +198,7 @@ export function ApiTab() {
         <div className="flex items-center gap-2">
           <input
             readOnly
+            aria-label="Bearer token"
             value={appSettings.apiToken || "— none generated —"}
             className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-xs outline-none"
           />
