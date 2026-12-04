@@ -95,7 +95,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats", "All chats, most recently updated first"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
     r("GET", "/api/runs", "Every saved parameterised run"),
-    r("POST", "/api/runs", "Create or update a saved run"),
+    r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
     r("GET", "/api/schedules", "Every scheduled run"),
     r("POST", "/api/schedules", "Create or update a scheduled run"),
@@ -122,7 +122,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/projects/:id/scratchpad", "Put something on the scratchpad ({content, title?, replace?}): added at the end under `## title`, or the whole page with replace. 400 once it would pass 30000 characters"),
     r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it"),
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
-    r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }"),
+    r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }. 400 naming any required parameter left empty"),
     r("POST", "/api/chats", "Create a chat"),
     r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body)"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
@@ -317,7 +317,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks)"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start; rebinding the running server is window-only"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -2537,7 +2537,11 @@ pub async fn render_saved_run(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let values = body.get("values").cloned();
-    Ok(Json(commands::runs::render_saved_run(app_state(&st), id, values).await?).into_response())
+    let rendered = commands::runs::render_saved_run(app_state(&st), id, values).await?;
+    if !rendered.missing.is_empty() {
+        return Err(ApiError(crate::error::AppError::Invalid(format!("missing: {}", rendered.missing.join(", ")))));
+    }
+    Ok(Json(rendered).into_response())
 }
 
 pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {

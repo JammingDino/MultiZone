@@ -91,6 +91,19 @@ pub fn placeholders(template: &str) -> Vec<String> {
     out
 }
 
+/// The declared parameters plus one for every `{{blank}}` in the template that
+/// has none, in template order after them. A blank added this way is required:
+/// with no default, sending it empty leaves a hole in the prompt.
+pub fn with_blanks(template: &str, params: Vec<RunParam>) -> Vec<RunParam> {
+    let mut out = clean_params(params);
+    for name in placeholders(template) {
+        if !out.iter().any(|p| p.name == name) {
+            out.push(RunParam { name, label: None, description: None, default: None, required: true });
+        }
+    }
+    out
+}
+
 /// A supplied value as text. The API may send a number or a yes/no as itself.
 fn supplied(values: &Value, name: &str) -> Option<String> {
     match values.get(name)? {
@@ -156,6 +169,14 @@ mod tests {
             default: default.map(str::to_string),
             required,
         }
+    }
+
+    #[test]
+    fn every_blank_becomes_a_parameter_and_declared_ones_are_kept() {
+        let declared = vec![p("tone", Some("brief"), false)];
+        let got = with_blanks("Notes for {{version}} in a {{tone}} tone, {{version}} again", declared);
+        assert_eq!(got, vec![p("tone", Some("brief"), false), p("version", None, true)]);
+        assert_eq!(with_blanks("no blanks", vec![]), vec![]);
     }
 
     #[test]

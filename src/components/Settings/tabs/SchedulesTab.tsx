@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Play, Pencil, Trash2, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -53,6 +54,7 @@ function blank(): ScheduleInput {
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
   const [draft, setDraft] = useState<ScheduleInput | null>(null);
+  const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
@@ -80,7 +82,7 @@ export function SchedulesTab() {
       intervalMinutes: r.intervalMinutes ?? 60,
       timeOfDay: r.timeOfDay ?? "12:00",
       weekdays: r.weekdays ? JSON.parse(r.weekdays) : [1, 2, 3, 4, 5],
-      runAt: r.nextRunAt ?? Date.now() + 60 * 60_000,
+      runAt: r.runAt ?? r.nextRunAt ?? Date.now() + 60 * 60_000,
       enabled: r.enabled,
     });
   }
@@ -100,6 +102,13 @@ export function SchedulesTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      {askDelete && (
+        <ConfirmDelete
+          name={askDelete.name}
+          onConfirm={() => { const r = askDelete; setAskDelete(null); void api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run")); }}
+          onCancel={() => setAskDelete(null)}
+        />
+      )}
       <SchedulesNudge />
       <section>
         <h3 className="mb-1 text-sm font-medium">Scheduled runs</h3>
@@ -244,10 +253,9 @@ export function SchedulesTab() {
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">
                       {r.name}
-                      {!r.enabled && <span className="ml-2 text-[11px] font-normal text-[var(--color-text-muted)]">(off)</span>}
                     </div>
                     <div className="text-[11px] text-[var(--color-text-muted)]">
-                      {describe(r)} · next {when(r.nextRunAt)} ·{" "}
+                      {describe(r)} · {r.enabled ? `next ${when(r.nextRunAt)}` : "Off"} ·{" "}
                       {r.target === "chat" ? `adds to “${chatTitle(r.chatId)}”` : "new chat"}
                       {r.watchChatId && ` · reports on “${chatTitle(r.watchChatId)}”`}
                     </div>
@@ -265,7 +273,7 @@ export function SchedulesTab() {
                   <button title="Edit" onClick={() => edit(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Pencil size={14} />
                   </button>
-                  <button title="Delete" onClick={() => api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run"))} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
+                  <button title="Delete" onClick={() => setAskDelete(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Trash2 size={14} />
                   </button>
                 </div>

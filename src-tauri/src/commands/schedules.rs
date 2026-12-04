@@ -11,7 +11,7 @@ fn changed(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn list_scheduled_runs(state: State<'_, AppState>) -> AppResult<Vec<ScheduledRun>> {
-    schedule::list(&state.db).await
+    Ok(schedule::list(&state.db).await?.into_iter().map(schedule::ScheduledRun::presented).collect())
 }
 
 #[tauri::command]
@@ -22,7 +22,7 @@ pub async fn upsert_scheduled_run(
 ) -> AppResult<ScheduledRun> {
     let out = schedule::upsert(&state.db, run).await?;
     changed(&app);
-    Ok(out)
+    Ok(out.presented())
 }
 
 #[tauri::command]

@@ -1094,6 +1094,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Paired devices",
     "description": "Revoking one signs out only that device.",
     "keywords": [
+      "Remove",
+      "Revoke",
+      "It is already signed out; this takes it off the list.",
+      "It is signed out at once and has to be paired again to come back.",
       "No devices paired yet."
     ]
   },
@@ -1103,6 +1107,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Local HTTP API",
     "description": "A REST + SSE API for everything the app does. Local only unless remote access is on.",
     "keywords": [
+      "Change this on the computer itself.",
       "Enable API server",
       "The server is switched on but is not listening on",
       "Listening on"

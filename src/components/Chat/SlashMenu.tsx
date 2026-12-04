@@ -3,7 +3,7 @@ import { Terminal, FileText, Loader2, Sparkles, ClipboardList, Play } from "luci
 import { useSkillCommands } from "./PromptHighlight";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
-import type { McpPrompt, McpResource, SavedRun } from "@/lib/types";
+import { runParams, type McpPrompt, type McpResource, type SavedRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -78,7 +78,7 @@ export function SlashMenu({
   const [cursor, setCursor] = useState(0);
   // An MCP prompt that declares arguments asks for them first (0.22), in place
   // of the list; it used to be expanded with none, so a required one failed.
-  const [form, setForm] = useState<{ e: Extract<Entry, { kind: "prompt" }>; values: Record<string, string> } | null>(null);
+  const [form, setForm] = useState<{ e: Extract<Entry, { kind: "prompt" | "run" }>; values: Record<string, string> } | null>(null);
 
   // Only enabled servers, and only once per open — `prompts/list` and
   // `resources/list` reach a live process, so this is not something to do on
@@ -147,10 +147,15 @@ export function SlashMenu({
       setForm({ e, values: {} });
       return;
     }
+    // A run with blanks asks for them, as the command palette does, rather than inserting holes.
+    if (e.kind === "run" && !args && runParams(e.run).length > 0) {
+      setForm({ e, values: Object.fromEntries(runParams(e.run).map((p) => [p.name, p.default ?? ""])) });
+      return;
+    }
     try {
       const text =
         e.kind === "run"
-          ? (await api.renderSavedRun(e.run.id)).prompt
+          ? (await api.renderSavedRun(e.run.id, args)).prompt
           : e.kind === "prompt"
           ? await api.getMcpPrompt(e.serverId, e.prompt.name, args)
           : await api.readMcpResource(e.serverId, e.resource.uri);
@@ -196,7 +201,10 @@ export function SlashMenu({
 
   if (form) {
     const { e, values } = form;
-    const args = e.prompt.arguments;
+    const args = e.kind === "prompt"
+      ? e.prompt.arguments
+      : runParams(e.run).map((p) => ({ name: p.name, required: !!p.required, description: p.description ?? p.label }));
+    const title = e.kind === "prompt" ? e.prompt.name : e.run.name;
     const blank = args.filter((a) => a.required && !values[a.name]?.trim()).map((a) => a.name);
     const submit = (ev: React.FormEvent) => {
       ev.preventDefault();
@@ -207,13 +215,13 @@ export function SlashMenu({
     return (
       <form
         onSubmit={submit}
-        aria-label={`Arguments for ${e.prompt.name}`}
+        aria-label={`Arguments for ${title}`}
         className="absolute bottom-full left-0 z-50 mb-2 flex max-h-80 w-full max-w-md flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
       >
         <div className="flex items-center gap-2 text-sm font-medium">
-          <Terminal size={13} className="text-[var(--color-text-muted)]" />
-          <span className="min-w-0 flex-1 truncate">{e.prompt.name}</span>
-          <span className="text-[11px] font-normal text-[var(--color-text-muted)]">{e.serverName}</span>
+          {e.kind === "prompt" ? <Terminal size={13} className="text-[var(--color-text-muted)]" /> : <Play size={13} className="text-[var(--color-text-muted)]" />}
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          <span className="text-[11px] font-normal text-[var(--color-text-muted)]">{e.kind === "prompt" ? e.serverName : "saved run"}</span>
         </div>
         {args.map((a, i) => (
           <label key={a.name} className="block">

@@ -14,7 +14,7 @@ import {
   CornerDownLeft,
   Telescope,
 } from "lucide-react";
-import { useApp } from "@/store/app";
+import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useDialogFocus } from "@/lib/useDialogFocus";
@@ -141,7 +141,7 @@ function Palette() {
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
       { id: "act:keys", label: "Keyboard shortcuts", group: "Actions", icon: <Keyboard size={14} />, run: go(s.openShortcutsHelp) },
       // Brings a closed workspace tab back, or forward if it is behind another.
-      ...WORKSPACE_TABS.filter((t) => t.id !== "study").map((t) => ({
+      ...WORKSPACE_TABS.filter((t) => t.id !== "study" || inStudyProject(s)).map((t) => ({
         id: `act:show:${t.id}`, label: `Show ${t.name[0].toLowerCase()}${t.name.slice(1)}`, detail: t.title, group: "Actions", icon: t.icon,
         run: go(() => s.focusWorkspace(t.id)),
       })),

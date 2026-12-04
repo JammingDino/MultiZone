@@ -236,6 +236,12 @@ export interface TurnAggregate {
  *  chunks, short enough to follow a provider that changes speed. */
 export const LIVE_RATE_WINDOW_MS = 5_000;
 
+/** Whether the active chat is in a study project, where the Study workspace tab belongs. */
+export function inStudyProject(s: Pick<AppStore, "chats" | "projects" | "activeChatId">): boolean {
+  const pid = s.chats.find((c) => c.id === s.activeChatId)?.projectId;
+  return !!pid && !!s.projects.find((p) => p.id === pid)?.studyMode;
+}
+
 export function freshTurn(startedAt = Date.now()): TurnAggregate {
   return {
     startedAt,

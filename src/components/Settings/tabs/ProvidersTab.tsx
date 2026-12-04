@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Plus, Trash2, RefreshCw, ChevronRight, Search } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -250,6 +251,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
   // Done within the debounce would otherwise drop the last edit with the timer.
   useEffect(() => () => { if (timer.current) void latestSave.current(); }, []);
 
+  const [askDelete, setAskDelete] = useState(false);
   async function onDelete() {
     clearTimeout(timer.current);
     timer.current = undefined;
@@ -369,7 +371,11 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
       )}
       <ErrorNote error={saveError} context="Not saved" className="my-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-[11px] text-red-500" />
       <div className="mt-3 flex justify-end gap-2">
-        <button onClick={onDelete} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
+        {askDelete && (
+          <ConfirmDelete name={name.trim() || "this provider"} detail="Zones that use it are left with no provider." onConfirm={() => { setAskDelete(false); void onDelete(); }} onCancel={() => setAskDelete(false)} />
+        )}
+        {/* Discarding a form that never became a provider has nothing to ask about. */}
+        <button onClick={() => (id ? setAskDelete(true) : void onDelete())} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
           <Trash2 size={12} /> {id ? "Delete" : "Discard"}
         </button>
         <button onClick={onTest} disabled={testing} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50">

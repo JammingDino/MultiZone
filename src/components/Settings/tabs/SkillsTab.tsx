@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { Plus, Trash2, RefreshCw, Folder, FolderOpen, Copy, Check, FileUp, FileDown } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -35,6 +36,7 @@ export function SkillsTab() {
     await refreshSkills();
   }
 
+  const [askDelete, setAskDelete] = useState<Skill | null>(null);
   async function remove(s: Skill) {
     await api.deleteSkill(s.id);
     await refreshSkills();
@@ -63,6 +65,13 @@ export function SkillsTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      {askDelete && (
+        <ConfirmDelete
+          name={askDelete.name}
+          onConfirm={() => { const s = askDelete; setAskDelete(null); void remove(s).catch(reportError("Couldn't delete the skill")); }}
+          onCancel={() => setAskDelete(null)}
+        />
+      )}
       <section>
         <h3 className="mb-1 text-sm font-medium">Skills</h3>
         <p className="text-xs text-[var(--color-text-muted)]">Instructions a zone with the <span className="font-mono">Skills</span> tool loads when the description matches.</p>
@@ -142,7 +151,7 @@ export function SkillsTab() {
                 <div className="flex shrink-0 items-center gap-1">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
-                  <button onClick={() => remove(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
+                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>

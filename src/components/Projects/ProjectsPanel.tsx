@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
 import { X, Plus, Trash2, Folder, FolderOpen, Database, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, GraduationCap, PenTool } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -368,14 +369,29 @@ function ProjectForm({
     } finally { setSaving(false); }
   } : null, [name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review]);
 
-  async function onDelete() {
+  const [askDelete, setAskDelete] = useState(false);
+  const chats = useApp((s) => s.chats);
+  const refreshChats = useApp((s) => s.refreshChats);
+  // The same choice as the sidebar's project delete: keep the chats or take them too.
+  async function onDelete(deleteChats: boolean) {
+    setAskDelete(false);
     if (!project) return;
-    await api.deleteProject(project.id);
+    await api.deleteProject(project.id, deleteChats);
+    await refreshChats();
     onDeleted();
   }
 
   return (
     <>
+      {askDelete && project && (
+        <DeleteProjectDialog
+          project={project}
+          chatCount={chats.filter((c) => c.projectId === project.id).length}
+          onKeepChats={() => void onDelete(false).catch(reportError("Couldn't delete the project"))}
+          onDeleteChats={() => void onDelete(true).catch(reportError("Couldn't delete the project"))}
+          onCancel={() => setAskDelete(false)}
+        />
+      )}
       <div className="flex-1 overflow-y-auto p-4">
         {/* Name + icon preview */}
         <div className="mb-3 flex items-end gap-3">
@@ -638,7 +654,7 @@ function ProjectForm({
           </span>
         ))}
         {project && (
-          <button onClick={onDelete} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
+          <button onClick={() => setAskDelete(true)} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
             <Trash2 size={12} /> Delete
           </button>
         )}
