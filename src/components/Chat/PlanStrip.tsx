@@ -8,6 +8,7 @@ import {
   CircleDot,
   ClipboardList,
   Maximize2,
+  MessageSquare,
   Minus,
   Pencil,
   Plus,
@@ -24,6 +25,8 @@ import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { RiskChip } from "./PlanReview";
+import { CodeSpans } from "@/components/common/CodeSpans";
+import { chatTab, openTab } from "@/lib/tabLayout";
 
 /** Approve a waiting plan and start the run — the button's path, shared with
  *  the Plan panel. The approval turn is a system line, not words in the
@@ -31,6 +34,15 @@ import { RiskChip } from "./PlanReview";
 export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[] | null, edited: boolean) {
   await useApp.getState().approvePlan(chatId, plan.id, steps, edited || plan.editedByUser);
   await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
+}
+
+/** "Keep planning": the plan stays waiting and the cursor goes to the chat's
+ *  composer, since a reply is what the model revises from. It used to decline
+ *  the plan, after which nothing happened (4 Dec plan-mode run). */
+export function keepPlanning(chatId: string) {
+  useApp.getState().updateTabLayout((l) => openTab(l, chatTab(chatId)));
+  // After the chat tab is on screen (on a phone the plan tab covered it).
+  setTimeout(() => useApp.getState().focusComposer(), 0);
 }
 
 /** The plan the strip shows: the one waiting on the user, else (with no side
@@ -71,10 +83,16 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
   const byMessage = useApp((s) => s.appSettings.planApproveByMessage);
   const setPlanSteps = useApp((s) => s.setPlanSteps);
-  const rejectPlan = useApp((s) => s.rejectPlan);
   const requestPlanStop = useApp((s) => s.requestPlanStop);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenRaw] = useState(false);
+  // Opened through "Edit": the row buttons show without hovering, since after
+  // pressing Edit nothing looked editable (and touch has no hover).
+  const [editMode, setEditMode] = useState(false);
+  const setOpen = (v: boolean) => {
+    setOpenRaw(v);
+    if (!v) setEditMode(false);
+  };
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const steps = useMemo(() => (plan ? parsePlanSteps(plan) : []), [plan]);
@@ -161,7 +179,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           className="flex min-w-0 flex-1 basis-full items-center gap-2 overflow-hidden text-left sm:basis-0"
         >
           <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none">{plan.title || "Plan"}</span>
+          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none"><CodeSpans text={plan.title || "Plan"} /></span>
           <span
             className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] sm:max-w-none sm:shrink ${
               draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
@@ -191,7 +209,10 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           {draft ? (
             <>
               <button
-                onClick={() => setOpen(true)}
+                onClick={() => {
+                  setOpen(true);
+                  setEditMode(true);
+                }}
                 className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
                 title="Reorder, edit or remove steps"
                 aria-label="Edit the plan"
@@ -263,12 +284,12 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                           : "text-[var(--color-text)]"
                     }`}
                   >
-                    {s.step}
+                    <CodeSpans text={s.step} />
                   </span>
                 )}
                 <RiskChip risk={s.risk} />
                 {editable(s) && editing !== s.id && (
-                  <span className="flex shrink-0 items-center opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
+                  <span className={`flex shrink-0 items-center transition group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${editMode ? "opacity-100" : "opacity-0"}`}>
                     <Icon label={`Move step ${i + 1} up`} onClick={() => move(i, -1)} disabled={i === 0 || !editable(steps[i - 1])}>
                       <ArrowUp size={11} />
                     </Icon>
@@ -299,11 +320,11 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             </button>
             {draft && (
               <button
-                onClick={() => act(() => rejectPlan(chatId, plan.id), "Couldn't turn the plan down")}
-                disabled={busy}
+                onClick={() => keepPlanning(chatId)}
+                title="Say what to change in the composer; the plan waits until you send"
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
               >
-                <X size={11} /> Keep planning
+                <MessageSquare size={11} /> Keep planning
               </button>
             )}
             <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">

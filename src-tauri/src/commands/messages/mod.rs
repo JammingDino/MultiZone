@@ -2616,10 +2616,10 @@ async fn run_participant_turn_inner(
     // the nudge would point at nothing.
     // A plan is waiting and this message did not approve it (run_send would
     // have): it is feedback or a question, and the model should not guess.
-    if crate::plans::pending_draft(&ctx.db, chat_id).await.is_some()
-        && api_messages.last().is_some_and(|m| m.role == "user")
-    {
-        push_system_note(&mut api_messages, crate::plans::plan_feedback_note());
+    if let Some(plan) = crate::plans::pending_draft(&ctx.db, chat_id).await {
+        if api_messages.last().is_some_and(|m| m.role == "user") {
+            push_system_note(&mut api_messages, crate::plans::plan_feedback_note(&plan));
+        }
     }
 
     if !planning && tools.iter().any(|t| t.function.name == "enter_plan_mode") {

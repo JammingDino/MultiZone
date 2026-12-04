@@ -17,6 +17,7 @@ import type { Plan, PlanStep, Zone } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { Markdown } from "@/components/Renderers/Markdown";
+import { CodeSpans } from "@/components/common/CodeSpans";
 
 /**
  * The approved plan while it runs (0.12.1).
@@ -217,7 +218,7 @@ function PlanRows({
         )}
         <span className="truncate font-medium text-[var(--color-text)]">
           {zone ? `${zone.name} · ` : ""}
-          {plan.title || "Plan"}
+          <CodeSpans text={plan.title || "Plan"} />
         </span>
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {done} of {steps.length} done
@@ -322,7 +323,7 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
                       : "text-[var(--color-text-muted)]"
             }
           >
-            {step.step}
+            <CodeSpans text={step.step} />
           </span>
           {(step.error || step.note) && (
             <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">

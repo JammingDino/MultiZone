@@ -25,6 +25,8 @@ import { openPath } from "@/lib/tauri";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
+import { useApp } from "@/store/app";
+import { CodeSpans } from "@/components/common/CodeSpans";
 
 /**
  * The plan the model filed, waiting on the user (0.12.0, rebuilt in 0.14.6).
@@ -58,13 +60,13 @@ export function PlanReview({
   plan,
   busy,
   onApprove,
-  onReject,
+  onKeepPlanning,
   full,
 }: {
   plan: Plan;
   busy?: boolean;
   onApprove: (steps: PlanStep[], edited: boolean) => void;
-  onReject: () => void;
+  onKeepPlanning: () => void;
   /** In a tab of its own (BD 7): every step at once by default, and no ceiling. */
   full?: boolean;
 }) {
@@ -86,18 +88,36 @@ export function PlanReview({
 
   const context = plan.context?.trim() || "";
 
+  // The plan as the model proposed it, for "Reset to the proposal": edits are
+  // saved as they are made (below), so the saved steps stop being that.
+  const proposal = useRef<{ id: string; steps: PlanStep[] }>({ id: plan.id, steps: original });
+  if (proposal.current.id !== plan.id) proposal.current = { id: plan.id, steps: original };
+
   // A newer plan replacing this one (the model revised after a rejection)
   // resets the editor — otherwise the user would be editing the old proposal.
+  // The same plan's steps changing (an edit saved here or in the strip) only
+  // refreshes them: the reader keeps their place (4 Dec plan-mode run).
   useEffect(() => {
-    setSteps(original);
     setEditingId(null);
     setCursorId(original[0]?.id ?? null);
     setOnContext(!!plan.context?.trim());
-  }, [plan.id, plan.context, original]);
+  }, [plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSteps(original), [original]);
+
+  // Edits are saved to the plan as they are made, as the strip's are, so every
+  // way of approving it ("Approve" in the strip, "go ahead" in the composer)
+  // runs what is on screen, and a reload keeps them. Not while a step's fields
+  // are open: half-typed text is not an edit yet.
+  const setPlanSteps = useApp((s) => s.setPlanSteps);
+  useEffect(() => {
+    if (editingId || JSON.stringify(steps) === JSON.stringify(original)) return;
+    if (!steps.every((s) => s.step.trim())) return;
+    void setPlanSteps(plan.chatId, plan.id, steps).catch(reportError("Couldn't save the plan"));
+  }, [steps, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const edited = useMemo(
-    () => JSON.stringify(steps) !== JSON.stringify(original),
-    [steps, original],
+    () => JSON.stringify(steps) !== JSON.stringify(proposal.current.steps),
+    [steps, plan.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const index = Math.max(0, steps.findIndex((s) => s.id === cursorId));
@@ -150,12 +170,15 @@ export function PlanReview({
   const thin = steps.filter((s) => (s.detail?.trim().length ?? 0) < 120).length;
 
   return (
-    /* A floor as well as a ceiling: without one the card resizes on every page
-       turn — tall for a step with three screens of specification, short for the
-       next one — and the Approve button moves under the pointer between them. */
+    /* A fixed height: without one the card resizes on every page turn — tall
+       for a step with three screens of specification, short for the next one —
+       and the Approve button moves under the pointer between them. It is the
+       Plan panel's height, not a fraction of it: at 46vh the heading and the
+       buttons left a step's specification about 60px while the panel stood
+       empty below (4 Dec plan-mode run). */
     <div
       className={`flex flex-col overflow-hidden rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-panel)] ${
-        full ? "min-h-0 flex-1" : "max-h-[min(46vh,560px)] min-h-[15rem]"
+        full ? "min-h-0 flex-1" : "h-[min(calc(100dvh-11rem),760px)] min-h-[15rem]"
       }`}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
@@ -163,9 +186,9 @@ export function PlanReview({
         <div className="flex items-start gap-2">
           <ClipboardList size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{plan.title || "Plan"}</div>
+            <div className="truncate text-sm font-medium"><CodeSpans text={plan.title || "Plan"} /></div>
             {plan.goal && (
-              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{plan.goal}</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]"><CodeSpans text={plan.goal} /></div>
             )}
           </div>
           {plan.docPath && (
@@ -326,7 +349,7 @@ export function PlanReview({
           </button>
           {edited && (
             <button
-              onClick={() => { setSteps(original); setEditingId(null); }}
+              onClick={() => { setSteps(proposal.current.steps); setEditingId(null); }}
               className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
             >
               <RotateCcw size={11} /> Reset to the proposal
@@ -334,7 +357,8 @@ export function PlanReview({
           )}
           <div className="ml-auto flex items-center gap-2">
             <button
-              onClick={onReject}
+              onClick={onKeepPlanning}
+              title="Say what to change in the composer; the plan waits until you send"
               disabled={busy}
               className={`rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
             >
@@ -355,8 +379,8 @@ export function PlanReview({
           {edited
             ? "Approving runs your edited steps — the model is held to these, not to what it proposed."
             : thin > 0 && thin * 2 > steps.length
-              ? "Most of these steps carry no detail. “Keep planning” — or just say what is missing in the box below — and the model fills them in."
-              : "Approving runs these steps in order. Say what is wrong in the box below, or press “Keep planning”, and the model revises."}
+              ? "Most of these steps carry no detail. “Keep planning” — or just tell the agent in the chat what is missing — and the model fills them in."
+              : "Approving runs these steps in order. Tell the agent in the chat what is wrong, and the model revises."}
         </p>
       </div>
     </div>
@@ -447,7 +471,7 @@ function StepPage({
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-[var(--color-text)]">
-            {step.step || <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+            {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
           </div>
           {step.intent && (
             <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{step.intent}</div>
@@ -537,7 +561,7 @@ function CompactRow({
       </span>
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
         <div className="truncate text-xs text-[var(--color-text)]">
-          {step.step || <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+          {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
         </div>
         <div className="truncate text-[10px] text-[var(--color-text-muted)]">
           {detailLen > 0 ? `${step.intent ? `${step.intent} · ` : ""}${detailLen} characters of detail` : "no detail"}
