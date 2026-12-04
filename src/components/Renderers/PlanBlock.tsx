@@ -262,7 +262,7 @@ export function planCardStatus(status: string | undefined, done: number, total: 
  * A filed plan's card in the transcript (30 Nov review, BD 3): where the plan
  * is, so a reader (and a model scrolling back) finds it in the chat. Its status
  * follows the plan's row, which the chat reloads with every tool result; the
- * steps as proposed fold under it, and Open plan opens it in a tab (BD 7).
+ * steps, as edited since, fold under it, and Open plan opens it in a tab (BD 7).
  */
 export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
   const proposal = toPlanProposal(result);
@@ -310,7 +310,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
           aria-expanded={open}
           className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
         >
-          {open ? "Hide" : "Show"} {proposal.steps.length} step{proposal.steps.length === 1 ? "" : "s"}
+          {open ? "Hide" : "Show"} {steps.length} step{steps.length === 1 ? "" : "s"}
         </button>
         <button
           onClick={() => updateTabLayout((l) => openBeside(l, planTab(chatId)))}
@@ -322,7 +322,8 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
       </div>
       {open && (
         <div className="mt-2 border-t border-[var(--color-border)] pt-2">
-          <PlanProposalBlock {...proposal} awaiting={false} />
+          {/* The plan as it stands (edits in the strip or panel), not as first filed. */}
+          <PlanProposalBlock {...proposal} title={title} goal={goal} context={row?.context ?? proposal.context} steps={steps} awaiting={false} />
         </div>
       )}
     </div>
