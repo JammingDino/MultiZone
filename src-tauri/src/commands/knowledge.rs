@@ -167,10 +167,13 @@ pub async fn remove_knowledge_document(
     state: State<'_, AppState>,
     document_id: String,
 ) -> AppResult<()> {
-    sqlx::query("DELETE FROM kb_documents WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM kb_documents WHERE id = ?1")
         .bind(&document_id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("knowledge document {document_id}")));
+    }
     Ok(())
 }
 
@@ -180,6 +183,10 @@ pub async fn clear_project_knowledge(
     state: State<'_, AppState>,
     project_id: String,
 ) -> AppResult<()> {
+    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)").bind(&project_id).fetch_one(&state.db).await?;
+    if !found {
+        return Err(AppError::NotFound(format!("project {project_id}")));
+    }
     sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1")
         .bind(&project_id)
         .execute(&state.db)

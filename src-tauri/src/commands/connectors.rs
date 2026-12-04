@@ -203,6 +203,9 @@ pub async fn delete_connector(state: State<'_, AppState>, entry_id: String) -> A
         return Err(AppError::Invalid("not a connector id".into()));
     }
     let path = catalog::connectors_dir(&state.app_data_dir).join(format!("{entry_id}.json"));
+    if !path.exists() && catalog::find(&state.app_data_dir, &entry_id).is_none() {
+        return Err(AppError::NotFound(format!("connector {entry_id}")));
+    }
     if !path.exists() {
         return Err(AppError::Invalid(
             "that entry ships with the app, so there is no file to remove".into(),

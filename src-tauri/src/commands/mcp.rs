@@ -121,12 +121,37 @@ pub async fn upsert_mcp_server(
 #[tauri::command]
 pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> AppResult<()> {
     mcp::manager().disconnect(&id).await;
-    // mcp_tools cascade-delete via the FK.
-    sqlx::query("DELETE FROM mcp_servers WHERE id = ?1")
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
+    if !delete_server(&state.db, &id).await? {
+        return Err(AppError::NotFound(format!("MCP server {id}")));
+    }
     Ok(())
+}
+
+/// Delete a server and, in the same transaction, its tools from every zone's
+/// tool list: a zone kept them enabled for a server that can never come back.
+/// Its `mcp_tools` rows cascade-delete via the FK. False when there was no such server.
+async fn delete_server(db: &SqlitePool, id: &str) -> AppResult<bool> {
+    let mut tx = db.begin().await?;
+    if sqlx::query("DELETE FROM mcp_servers WHERE id = ?1").bind(id).execute(&mut *tx).await?.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let prefix = format!("mcp__{}__", mcp::short_id(id));
+    let zones: Vec<(String, String)> = sqlx::query_as("SELECT id, tools_enabled FROM zones WHERE instr(tools_enabled, ?1) > 0")
+        .bind(&prefix)
+        .fetch_all(&mut *tx)
+        .await?;
+    for (zone, tools) in zones {
+        // A list that isn't JSON is left as found rather than failing the delete.
+        let Ok(list) = serde_json::from_str::<Vec<String>>(&tools) else { continue };
+        let kept: Vec<&String> = list.iter().filter(|t| !t.starts_with(&prefix)).collect();
+        sqlx::query("UPDATE zones SET tools_enabled = ?1 WHERE id = ?2")
+            .bind(serde_json::to_string(&kept)?)
+            .bind(&zone)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Connect to a server, fetch its tool list, and reconcile the persisted
@@ -377,6 +402,27 @@ mod tests {
         assert!(!same_connection(&row, &typed_on));
         let new_header = McpServer { headers: Some("{\"Authorization\":\"Bearer t\"}".into()), ..row };
         assert!(!same_connection(&typed_on, &new_header));
+    }
+
+    /// Deleting a server takes its tools out of every zone's tool list, and
+    /// nothing else: other servers' tools and built-ins stay (round 13).
+    #[tokio::test]
+    async fn deleting_a_server_removes_its_tools_from_every_zone() {
+        let db = fixture().await;
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at) VALUES ('s2', 'web', 'stdio', 'x', 1, 1, 1)")
+            .execute(&db).await.unwrap();
+        for (id, tools) in [
+            ("z1", r#"["web_search","mcp__s1__read","mcp__s2__fetch","mcp__s1__write"]"#),
+            ("z2", r#"["mcp__s1__read"]"#),
+            ("z3", r#"["mcp__s2__fetch"]"#),
+        ] {
+            sqlx::query("INSERT INTO zones (id, name, provider_id, model, tools_enabled, created_at, updated_at) VALUES (?1, ?1, NULL, 'm', ?2, 1, 1)")
+                .bind(id).bind(tools).execute(&db).await.unwrap();
+        }
+        assert!(delete_server(&db, "s1").await.unwrap());
+        let lists: Vec<String> = sqlx::query_scalar("SELECT tools_enabled FROM zones WHERE id IN ('z1','z2','z3') ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(lists, vec![r#"["web_search","mcp__s2__fetch"]"#, "[]", r#"["mcp__s2__fetch"]"#]);
+        assert!(!delete_server(&db, "s1").await.unwrap(), "a second delete finds nothing");
     }
 
     fn tool(name: &str, description: &str) -> DiscoveredTool {

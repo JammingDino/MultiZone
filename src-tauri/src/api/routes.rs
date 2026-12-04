@@ -67,7 +67,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/providers", "Configured model providers"),
     r("POST", "/api/providers", "Create or update a provider"),
     r("DELETE", "/api/providers/:id", "Delete a provider"),
-    r("GET", "/api/providers/:id/models", "Models the provider advertises"),
+    r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
     r("POST", "/api/zones", "Create or update a zone. Its `toolConfig` (a JSON string) takes `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings)"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
@@ -765,7 +765,17 @@ pub async fn provider_models(
     State(st): State<ApiState>,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::providers::fetch_models(app_state(&st), id).await?).into_response())
+    use crate::error::AppError;
+    match commands::providers::fetch_models(app_state(&st), id).await {
+        Ok(models) => Ok(Json(models).into_response()),
+        // The provider failed, not this app: it can't be reached, or it answered an error.
+        Err(e @ (AppError::Http(_) | AppError::Provider(_))) => {
+            let mut res = ApiError(e).into_response();
+            *res.status_mut() = StatusCode::BAD_GATEWAY;
+            Ok(res)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub async fn upsert_zone(

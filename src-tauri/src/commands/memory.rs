@@ -319,6 +319,10 @@ pub async fn pin_memory(state: State<'_, AppState>, id: String, pinned: bool) ->
 #[tauri::command]
 pub async fn delete_memory(state: State<'_, AppState>, id: String) -> AppResult<()> {
     ensure_visible(&state.db, &id).await?;
+    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memories WHERE id = ?1)").bind(&id).fetch_one(&state.db).await?;
+    if !found {
+        return Err(AppError::NotFound(format!("memory {id}")));
+    }
     crate::tools::memory::delete_node(&state.db, &id).await?;
     Ok(())
 }

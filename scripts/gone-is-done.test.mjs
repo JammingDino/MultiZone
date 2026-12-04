@@ -1,0 +1,18 @@
+// A delete that answers 404 is already done (round 13): no error toast for a double-click or a race.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { goneIsDone } from "../src/lib/goneIsDone.ts";
+
+test("a 404 from either transport resolves", async () => {
+  assert.equal(await goneIsDone(Promise.reject("not found: chat abc")), undefined);
+  assert.equal(await goneIsDone(Promise.reject(new Error("not found: zone z1"))), undefined);
+});
+
+test("a success passes through", async () => {
+  assert.equal(await goneIsDone(Promise.resolve(3)), 3);
+});
+
+test("any other error still rejects", async () => {
+  await assert.rejects(goneIsDone(Promise.reject("Wrong password.")), /Wrong password/);
+  await assert.rejects(goneIsDone(Promise.reject(new Error("database is locked"))), /locked/);
+});

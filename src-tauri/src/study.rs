@@ -1546,7 +1546,9 @@ pub async fn write_scratchpad(
 }
 
 pub async fn delete_set(db: &SqlitePool, set_id: &str) -> AppResult<()> {
-    sqlx::query("DELETE FROM study_sets WHERE id = ?1").bind(set_id).execute(db).await?;
+    if sqlx::query("DELETE FROM study_sets WHERE id = ?1").bind(set_id).execute(db).await?.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("study set {set_id}")));
+    }
     Ok(())
 }
 

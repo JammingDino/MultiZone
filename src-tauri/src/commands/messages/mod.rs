@@ -961,7 +961,7 @@ pub async fn regenerate_response(
 /// HTTP API: registers a cancel flag, runs the loop + perspectives, cleans up.
 /// A 404 for a chat that isn't there: a regenerate answered 200 with nothing,
 /// and a participant's failed on the messages table's foreign key (a 500).
-async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+pub(crate) async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     let found: Option<String> =
         sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?;
     found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))

@@ -253,11 +253,14 @@ pub async fn remove_chat_tag(
     chat_id: String,
     tag_id: String,
 ) -> AppResult<()> {
-    sqlx::query("DELETE FROM chat_tags WHERE chat_id = ?1 AND tag_id = ?2")
+    let gone = sqlx::query("DELETE FROM chat_tags WHERE chat_id = ?1 AND tag_id = ?2")
         .bind(&chat_id)
         .bind(&tag_id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("tag {tag_id} on chat {chat_id}")));
+    }
     Ok(())
 }
 
@@ -908,11 +911,14 @@ pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String,
     crate::chat_lock::hand_down(&state.db, &id).await?;
     // A running turn would otherwise keep waiting on an approval no window can show any more.
     crate::commands::messages::cancel_chat(&app, &state.active_streams, &state.tool_approvals, &id).await;
-    sqlx::query("DELETE FROM chats WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM chats WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
     after_delete(&state.db, &id).await;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("chat {id}")));
+    }
     Ok(())
 }
 
@@ -1977,7 +1983,9 @@ pub async fn delete_context_pin(
     chat_id: String,
     pin_id: String,
 ) -> AppResult<()> {
-    crate::tools::rolling::delete(&state.db, &chat_id, &pin_id).await?;
+    if crate::tools::rolling::delete(&state.db, &chat_id, &pin_id).await? == 0 {
+        return Err(AppError::NotFound(format!("pin {pin_id} in chat {chat_id}")));
+    }
     Ok(())
 }
 
