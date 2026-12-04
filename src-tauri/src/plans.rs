@@ -1462,6 +1462,10 @@ pub fn plan_feedback_note(plan: &Plan) -> String {
             if let Some(d) = s.detail.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                 note.push_str(&format!(" — {d}"));
             }
+            // A revision filed every step pending, so a skip quietly came back (sweep 10).
+            if s.status == "skipped" {
+                note.push_str(" [the user skipped this step: leave it out unless their message brings it back]");
+            }
             note.push('\n');
         }
     }
@@ -1986,6 +1990,18 @@ mod tests {
         set_step_skipped(&db, &plan.id, &ids[0], true).await.unwrap();
         let three = set_step_skipped(&db, &plan.id, &ids[3], true).await.unwrap();
         assert_eq!(skipped_note(&three), "; steps 1, 3 and 4 skipped");
+    }
+
+    /// Feedback on a plan with a skipped step tells the model it was skipped,
+    /// so the revision does not bring it back.
+    #[tokio::test]
+    async fn feedback_on_a_plan_names_its_skipped_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        let id = plan.parsed_steps()[1].id.clone();
+        let note = plan_feedback_note(&set_step_skipped(&db, &plan.id, &id, true).await.unwrap());
+        assert!(note.contains("2. b — bb [the user skipped this step"), "{note}");
+        assert!(!note.contains("1. a — aa [the user skipped"), "{note}");
     }
 
     /// A plan with every step skipped can't be approved: nothing would run.
