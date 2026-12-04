@@ -866,3 +866,330 @@ for the session's usage window. A third run anywhere. The fixed build
 resolved nothing new: what still fails is the model's work (table above).
 On the cells it did run, it had one CLI process per cell, against 1.5 for
 feat/0.21.
+
+## SWE-bench, paired and deeper (2026-12-04)
+
+The 4 Dec review (BQ 5) asked for more depth: cost, time and solve rate per
+task, the same tasks on both harnesses every time, more tasks, a few on
+Haiku, and optionally a local model.
+
+**Method.** `pair.sh` runs every task on MultiZone (mz: a Claude Code zone,
+Code Companion) and on the plain Claude Code CLI side by side, in the same
+minute, so neither gets a quieter machine or a warmer hour. The launch
+order alternates from pair to pair, and no more than these two cells run at
+once. `table.mjs` reports only the tasks both harnesses ran, and the same
+number of cells per side for each task (paired and balanced). It also lists
+the cell pairs only one side solved. A cell cut off at the bench's
+40-minute cap never got its cost line, so its cost is unknown: it is left
+out of the $ columns and marked "capped". Costs are what the CLI reports
+(list price). Grading is SWE-bench's own, as on 2 and 3 Dec.
+
+The task set grew from 12 to 31. The 19 new ones are every SWE-bench
+Verified task from django, sympy and pytest rated "1-4 hours" that wasn't
+in the set yet; the 12 earlier ones were already the hardest of those
+three repositories. One more, django-13212, failed validation (its
+FAIL_TO_PASS names didn't match what the runner prints) and was left out.
+
+Rounds, all Sonnet (`claude-sonnet-5-5`, Claude Code 2.1.332) unless noted:
+
+| Round | Build | Tasks |
+|---|---|---|
+| 1204 | feat/0.21 at 0a4e223, debug | the 12 earlier tasks |
+| 1204c | + 5924eab (system prompt from cache), debug | all 31 |
+| 1204h | + c4d5c9d (bash timeout wording), release, **Haiku** | 8 tasks |
+| 1204t | as 1204h, Sonnet | sympy-16597 and -13878, twice each |
+| 1204r | as 1204h, Sonnet | 19 of the 31 again, for time on a release build |
+| 1204h2 | + 13dbab3 (edit wording, since reverted), release, **Haiku** | the same 8 |
+| 1204m | as 1204h2, bash ceiling set to 600 s | sympy-16597, twice |
+| 1205k | work/w5 at 95e6f55 (feat/0.21 merged: compete mode), release | one compete pair, set aside (below) |
+| 1205c, 1205cn | + 8938da6 (compete pick approval), release | the compete eval, below |
+
+### Results
+
+Fixed build (1204c, 1204t and 1204r, paired: 31 tasks, 54 cells a side):
+
+| Harness | Tasks | Cells | Solved | Solve rate | Tasks solved ≥1 | Mean wall (s) | Median wall (s) | Mean $/cell | $/solved | Tool calls | Capped |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| mz | 31 | 54 | 52 | 96% | 29 | 163 | 70 | 0.18 | 0.18 | 13.6 | 1 |
+| cli | 31 | 54 | 49 | 91% | 29 | 134 | 67 | 0.15 | 0.17 | 10.5 | 0 |
+
+Every paired Sonnet cell since 2 Dec (all rounds, 31 tasks, 112 cells a side):
+
+| Harness | Cells | Solved | Solve rate | Tasks solved ≥1 | Mean wall (s) | Median wall (s) | Mean $/cell | $/solved | Tool calls | Capped |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mz | 112 | 91 | 81% | 30 | 174 | 62 | 0.18 | 0.23 | 13.1 | 3 |
+| cli | 112 | 84 | 75% | 29 | 143 | 53 | 0.15 | 0.20 | 9.9 | 0 |
+
+Before the fix (1204, the 12 earlier tasks):
+
+| Harness | Tasks | Cells | Solved | Solve rate | Mean wall (s) | Median wall (s) | Mean $/cell | $/solved | Tool calls |
+|---|---|---|---|---|---|---|---|---|---|
+| mz | 12 | 12 | 11 | 92% | 332 | 71 | 0.24 | 0.27 | 14.3 |
+| cli | 12 | 12 | 8 | 67% | 130 | 59 | 0.19 | 0.28 | 11.8 |
+
+Per task on the fixed build (cells are solved/run · mean cost · mean wall; 19 tasks ran in 1204c and again in 1204r, sympy-16597 and -13878 three times):
+
+| Task | mz | cli | Better |
+|---|---|---|---|
+| django-10554 | 2/2 · $0.23 · 202s | 2/2 · $0.15 · 54s | tie |
+| django-11138 | 2/2 · $0.24 · 70s | 2/2 · $0.21 · 65s | tie |
+| django-12325 | 2/2 · $0.28 · 252s | 2/2 · $0.12 · 70s | tie |
+| django-12708 | 2/2 · $0.12 · 42s | 2/2 · $0.11 · 37s | tie |
+| django-13344 | 2/2 · $0.11 · 155s | 1/2 · $0.13 · 171s | mz |
+| django-13449 | 2/2 · $0.16 · 42s | 2/2 · $0.13 · 35s | tie |
+| django-13837 | 2/2 · $0.08 · 30s | 2/2 · $0.09 · 28s | tie |
+| django-14007 | 2/2 · $0.07 · 28s | 2/2 · $0.09 · 30s | tie |
+| django-14011 | 2/2 · $0.15 · 77s | 2/2 · $0.17 · 85s | tie |
+| django-14631 | 2/2 · $0.11 · 116s | 2/2 · $0.10 · 108s | tie |
+| django-15268 | 2/2 · $0.18 · 56s | 2/2 · $0.14 · 44s | tie |
+| django-15503 | 2/2 · $0.13 · 37s | 2/2 · $0.11 · 31s | tie |
+| django-15957 | 2/2 · $0.15 · 54s | 2/2 · $0.12 · 38s | tie |
+| django-16631 | 2/2 · $0.09 · 35s | 2/2 · $0.11 · 47s | tie |
+| pytest-6197 | 2/2 · $0.18 · 144s | 2/2 · $0.15 · 87s | tie |
+| sympy-12489 | 2/2 · $0.14 · 61s | 2/2 · $0.12 · 56s | tie |
+| sympy-13852 | 2/2 · $0.19 · 146s | 1/2 · $0.19 · 171s | mz |
+| sympy-14248 | 2/2 · $0.21 · 73s | 2/2 · $0.23 · 78s | tie |
+| sympy-17630 | 2/2 · $0.21 · 110s | 2/2 · $0.17 · 91s | tie |
+| django-11400 | 1/1 · $0.08 · 39s | 1/1 · $0.09 · 52s | tie |
+| django-11885 | 1/1 · $0.18 · 67s | 1/1 · $0.16 · 52s | tie |
+| django-13128 | 1/1 · $0.12 · 45s | 1/1 · $0.13 · 42s | tie |
+| django-15128 | 1/1 · $0.21 · 82s | 1/1 · $0.22 · 470s | tie |
+| django-15629 | 1/1 · $0.21 · 70s | 1/1 · $0.25 · 72s | tie |
+| django-16263 | 0/1 · $0.63 · 421s | 0/1 · $0.25 · 209s | neither |
+| django-16560 | 1/1 · $0.19 · 47s | 1/1 · $0.15 · 39s | tie |
+| pytest-10356 | 1/1 · $0.14 · 63s | 1/1 · $0.12 · 68s | tie |
+| pytest-5787 | 1/1 · $0.22 · 85s | 1/1 · $0.20 · 65s | tie |
+| sympy-13878 | 3/3 · $0.21 · 274s | 3/3 · $0.27 · 259s | tie |
+| sympy-16597 | 3/3 · $0.32 · 1180s (capped) | 2/3 · $0.18 · 896s | mz |
+| sympy-18199 | 0/1 · $0.06 · 36s | 0/1 · $0.07 · 27s | neither |
+
+Tasks: mz solved more 3, cli solved more 0, tied 26, neither solved 2.
+Cell pairs: only mz solved 3, only cli solved 0, both 49, neither 2.
+
+**Headline.** On the fixed build mz solved 52 of 54 cells (96%) and the
+CLI 49 (91%). Three cell pairs went to mz alone (django-13344, sympy-13852,
+sympy-16597) and none to the CLI alone; both failed django-16263 and
+sympy-18199. Over every paired Sonnet cell since 2 Dec, mz solved 91 of 112
+(81%) and the CLI 84 (75%): only mz solved 12 cell pairs, only the CLI 5.
+mz still costs a little more per cell ($0.18 against $0.15) and about the
+same per solved task ($0.18 against $0.17). Its median time is 3 s longer
+on the fixed build and 6 s shorter on the release-only round 1204r (see
+"Time").
+
+### What changed in the app
+
+1. **A new chat read the system prompt from cache instead of writing it**
+   (5924eab). Claude Code caches a system prompt only whole, and ours had
+   the working directory, the date and the repository map in the middle.
+   Every new chat, and so every bench cell, wrote about 20k tokens (prompt
+   and tool list) to cache at the 1-hour price. The CLI read most of its
+   own from cache. The environment and the repository map now go last, and
+   the CLI bridge moves them to the top of the first message. The first
+   step of an mz cell went from 20,369 tokens written and 0 read to 3,702
+   written and 17,789 read. mz's cost gap fell from about +25% a cell
+   (1204: $0.24 against $0.19) to about +10% (1204c: $0.18 against $0.15).
+   This helps every Claude Code chat, not only the bench.
+2. **bash's timeout reads as a ceiling a hanging command uses up**
+   (c4d5c9d). On sympy-16597 the model gave a broad test run the whole
+   hour (`timeout: 3600`). Its change made a test loop, and the cell sat on
+   that one call until the bench's cap, where the CLI's `Bash` stops at
+   10 minutes. The new wording did not stop it: in 1204t the model again
+   asked for 1800 s and one of the two cells hit the cap. See "Time" below.
+3. **Tried and reverted: edit naming the flat form for one change**
+   (13dbab3, reverted in 1c2152c). On Haiku, mz wrote every edit as an
+   `edits` array of one block and broke its JSON the same way each time
+   (`"old_text">` instead of `"old_text":`): 15 refused calls in 3 of 8
+   cells in 1204h, 12 in a row in django-16560, which it then lost. The
+   CLI's flat `Edit` never failed, and Sonnet never did it. The new
+   description named the flat `path`/`old_text`/`new_text` form for one
+   change, but on the rerun (1204h2) Haiku broke 18 calls in 4 of 8 cells,
+   so the wording made no difference and was reverted. Still open: a
+   parser that accepts `">` as `":`, or the flat form only for models that
+   break the array, would each need their own test.
+
+**Bench fix (outside the repo).** `swe.py` now gives every test run its own
+`TMPDIR`. pytest's own test suite leaves directories it can't delete in the
+shared `pytest-of-<user>`. The next pytest run's cleanup of those failed the
+setup of all 146 tests, so mz's pytest-6197 cell was graded as a failure.
+Graded again with its own `TMPDIR`, the same patch passes 2/2 and 145/145.
+The row says `"regraded"`.
+
+### Where mz loses or both fail
+
+- **django-16263** (both, every run since 2 Dec): the model removes unused
+  `annotate()`s but not an unused `alias()`. The model's limit, not the harness.
+- **sympy-18199** (both in 1204c): the issue asks for one thing, and the
+  hidden test also needs `solveset` changes. The model's limit.
+- **sympy-16597**: mz solved it in all 4 runs on 4 Dec and the CLI in 2 of 4.
+  But 2 mz runs sat on a hanging test until the cap (see 2 above).
+- **Haiku django-11400 and -16560** (mz lost cells the CLI solved): -16560
+  was the edit JSON failure above. In -11400 mz's failed cell changed 1 file
+  where the fix needs 3; the CLI made the full change both times.
+
+### Time
+
+On the debug build (1204c) mz's median cell took 67 s against the CLI's
+57 s. The parts:
+
+- **Before the first step: 2.8 s** (median). That is the app building the
+  repository map of a fresh checkout. It takes 0.3 s on pytest and 2.6–3.2 s
+  on django and sympy. Timed through the API on a fresh django checkout,
+  the first build took 6.1 s and later turns 0.13 s. The bench ran a debug
+  build until 1204t. In everyday use a project's map is built once.
+- **Two more steps** (median 12 against 10) **and five more tool calls**
+  (14 against 9). mz reads, greps and edits with separate tools, where the
+  CLI chains `sed`, `grep` and `python` in one `Bash` call. Time per step is
+  the same (5.5 s against 5.2 s).
+- **Not effort.** mz sends `--effort medium`. The CLI's default, measured
+  by output tokens on the same prompt three times at each level, behaves
+  like medium (621 tokens on average, against 668 at medium and 732 at high).
+- **Long commands** dominate the means, not the medians: one hung sympy
+  test costs mz 45 minutes and the CLI 10 (its `Bash` ceiling).
+
+**On a release build the gap goes.** The app's time before the CLI starts
+is 0.46 s on release against 2.8 s on debug. Round 1204r ran 19 tasks again
+on release: mz solved 19 of 19 at a median 63 s and $0.16 a cell, the CLI
+18 of 19 at 69 s and $0.14. The two more steps remain (13.6 tool calls
+against 10.2), and they cost about as much time as the CLI's chained
+commands take to run. No app change was needed for time beyond the cache
+fix: the debug build was the bench's, not the users'.
+
+**The bash ceiling (1204m).** To test whether a 10-minute ceiling like the
+CLI's would have saved sympy-16597, round 1204m set the app's
+`bashMaxTimeoutSecs` to 600 (default 3600; settable through
+`PATCH /api/settings/app_settings`) and ran the pair twice.
+mz solved both (1107 s and 841 s, $0.23 and $0.25) and
+neither reached the bench's cap; the CLI solved 1 of 2 (1317 s and 713 s).
+On the default 3600 s, 5 of mz's 8 runs of this task since 3 Dec sat on
+a hung test until the cap (3 of them with a passing patch already in place). Two runs are too few to change the default, but
+the setting is there for anyone running long unattended tasks. The w5
+profile is back on 3600.
+
+### Haiku: is there an intelligence cap?
+
+Two paired rounds of 8 tasks (1204h, then 1204h2 on the build with the
+edit wording above), `claude-haiku` on both harnesses:
+
+| Harness | Tasks | Cells | Solved | Solve rate | Tasks solved ≥1 | Mean wall (s) | Median wall (s) | Mean $/cell | $/solved | Tool calls |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mz | 8 | 16 | 11 | 69% | 6 | 104 | 83 | 0.02 | 0.02 | 16.6 |
+| cli | 8 | 16 | 12 | 75% | 6 | 111 | 70 | 0.02 | 0.02 | 16.7 |
+
+| Task | mz | cli | Better |
+|---|---|---|---|
+| django-11400 | 1/2 | 2/2 | cli |
+| django-13128 | 2/2 | 2/2 | tie |
+| django-15629 | 0/2 | 0/2 | neither |
+| django-16560 | 0/2 | 2/2 | cli |
+| django-11885 | 2/2 | 2/2 | tie |
+| pytest-5787 | 2/2 | 2/2 | tie |
+| pytest-10356 | 2/2 | 0/2 | mz |
+| sympy-13878 | 2/2 | 2/2 | tie |
+
+Yes, there is a cap, and it is the model's. Sonnet solved all 8 of these on
+both harnesses; Haiku solved 69–75% of cells. Its losses are partial
+fixes, not missing tools: django-15629 (both), django-16560 (mz changed 1
+file of the 4–5 the fix needs, twice), pytest-10356 (the CLI, twice).
+Haiku cells cost about a tenth of Sonnet's ($0.02 a cell on both
+harnesses) and take more steps (17 tool calls against 11–14). The
+harness moves Haiku's result by a cell or two either way; only mz has the
+`edits` JSON fault (fix 3), which cost it django-16560 in 1204h.
+
+### Local model (Ornith)
+
+Unsloth Studio on this Mac already serves **Ornith-1.5-35B-A3B** (Q4_K_M
+GGUF, 20 GB, plus a 0.9 GB vision projector) through its own
+`llama-server` on 127.0.0.1, with a 64k context, 4 slots and a unified KV
+cache. It answers both the OpenAI API (`/v1/chat/completions`) and the
+Anthropic one (`/v1/messages`), so both harnesses could run on it, paired:
+mz through an OpenAI-compatible provider, the CLI through
+`ANTHROPIC_BASE_URL`. `run.mjs` takes `LOCAL_BASE` and `LOCAL_KEY` for that,
+and a two-line probe through the CLI worked (18 s). The server needs Studio's
+API key, and using it for the bench was blocked by the permission check,
+so no Ornith cells have run. That needs the user's go-ahead. Nothing needs
+downloading. Other Ornith copies in the Hugging Face cache (1.0-35B MLX
+4/8/6-bit, 1.5 MLX 4-bit) hold only their READMEs.
+
+### Compete mode (decision 10)
+
+The same tasks on mz alone and on mz with `/agents compete` (armed through
+`POST /api/chats/:id/compete`), Sonnet, one cell at a time so a pair's
+candidates never share the machine with the other cell. The tasks are the
+8 hardest for single-agent mz: the two it never solves (django-16263,
+sympy-18199), the ones it lost or was slow on (sympy-13852, django-13344,
+pytest-6197, sympy-13878, sympy-16597), and django-15629, which Haiku
+missed.
+
+**An app fix first** (8938da6). The first compete cell (1205k) ranked its
+candidates and then waited on `compete_pick`. The pick names no path, so
+under the bench project's edit boundary (`{project}`) it was always asked
+about. Nobody answered, the lead gave up after 5 minutes, and no change
+reached the project. The pick now counts as an edit in the project, and
+under a deny list it still asks. That cell is marked `skip` and the round
+was run again (1205c).
+
+Round 1205c (8 tasks, one pair each, review on):
+
+| Harness | Cells | Solved | Mean wall (s) | Median wall (s) | Mean $/cell | Tokens/cell | Tool calls |
+|---|---|---|---|---|---|---|---|
+| mz with compete | 8 | 6 (75%) | 457 | 215 | 0.81 | 1.35M | 40.9 |
+| mz single | 8 | 6 (75%) | 123 | 95 | 0.22 | 0.53M | 16.1 |
+
+| Task | compete | single |
+|---|---|---|
+| django-16263 | 0/1 · $1.03 · 210s | 0/1 · $0.31 · 123s |
+| sympy-18199 | 0/1 · $0.32 · 95s | 0/1 · $0.05 · 24s |
+| sympy-13852 | 1/1 · $0.55 · 210s | 1/1 · $0.25 · 57s |
+| django-13344 | 1/1 · $0.44 · 486s | 1/1 · $0.11 · 111s |
+| pytest-6197 | 1/1 · $0.69 · 220s | 1/1 · $0.23 · 79s |
+| sympy-13878 | 1/1 · $1.03 · 375s | 1/1 · $0.30 · 261s |
+| django-15629 | 1/1 · $0.73 · 175s | 1/1 · $0.22 · 72s |
+| sympy-16597 | 1/1 · $0.71 · 1881s | 1/1 · $0.30 · 260s |
+
+$ per task is what the CLI reported. The lead's CLI processes that ended
+without a result line report no cost, so
+the $0.81 mean adds those at prices fitted to the 326 Sonnet processes that
+did report (within 3% on 80% of them); the per-task column leaves them out.
+Every run used 2 candidates.
+
+Compete solved the same 6 tasks as single-agent mz, at about 3.7× the
+cost, 2.5× the tokens and 3.7× the mean time. On django-16263 and
+sympy-18199 both candidates passed their own tests and missed what the
+hidden test checks, as the single agent does, so the pick had nothing
+better to choose from. On
+these tasks the single agent was already right where it was going to be
+right; compete would pay where one attempt sometimes misses (the tasks a
+single agent solves in 1 of 2 runs), which this round had too few of to
+show.
+
+**Review off** (1205cn: the lead told to pass `review: false`, against
+compete as before, on 3 tasks):
+
+| Harness | Cells | Solved | Mean wall (s) | Mean $/cell | Tokens/cell |
+|---|---|---|---|---|---|
+| compete, review off | 3 | 3 | 305 | 0.65 | 1.00M |
+| compete, review on | 3 | 2 | 290 | 0.59 | 1.05M |
+
+Too few to tell what the review adds. The review-on cell that failed,
+sympy-13852, has no review recorded either, and both of its candidates
+failed the task's test command (in the review-off run the lead traced
+that to old sympy's `collections.Iterable` on Python 3.9), so the lead
+picked between two fixes with no test signal, and picked the wrong one. The review that did run found real things: on
+pytest-6197 that a candidate had deleted `test_skip_package`, and on
+django-13344 an unasked-for release note. Neither changed the grade.
+
+### Not done
+
+- Ornith cells (above).
+- A second Sonnet run of the 10 tasks 1204c ran only once on the fixed
+  build (19 others ran twice, sympy-16597 and -13878 three times).
+- The team harnesses on the new tasks.
+- Haiku's `edits` JSON fault in mz (fix 3): still open.
+- Bench files: `~/.claude/skills/multizone-harness/bench-cc/swe/` is not a
+  git repository. Changed there: `pair.sh` (new: paired rounds, `HS` for any
+  two harnesses, `SEQ` to run a pair's cells one after the other, the
+  usage pause), `table.mjs` (paired and balanced report, per-task grid),
+  `run.mjs` (`MODEL`, `PAIR`, `LOCAL_BASE`/`LOCAL_KEY`, the `compete` and
+  `compete-norev` harnesses), `swe.py` (`TMPDIR` per test run), `batch.sh`
+  (points at `pair.sh`). `ROUND=1204c,1204t,1204r node table.mjs` prints
+  the main tables above; `H=mz,compete ROUND=1205k,1205c` the compete one.
