@@ -735,6 +735,9 @@ export async function seedDefaultZones(
     if (taken.has(z.name)) continue; // don't create duplicates on re-seed
     try {
       await api.upsertZone({
+        // One id per install and preset: two clients seeding at once (browser mode's
+        // tab and its hidden window) then write the same row instead of two.
+        id: `${curatedId(z.name)}-${providerId}`,
         name: z.name,
         providerId,
         model,
