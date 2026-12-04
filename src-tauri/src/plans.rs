@@ -1590,6 +1590,20 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_naming_steps_works_on_one_step_and_on_twenty() {
+        // One step: naming it is the whole plan; skipping it leaves nothing, so it is feedback.
+        assert_eq!(steps_from_reply("only step 1", 1), Some(vec![0]));
+        assert_eq!(steps_from_reply("skip step 1", 1), None);
+        assert_eq!(steps_from_reply("just the first two", 1), None);
+        // Twenty: two-digit numbers, ranges and skips past ten.
+        let run = |t: &str| steps_from_reply(t, 20);
+        assert_eq!(run("only do steps 11 to 20"), Some((10..20).collect()));
+        assert_eq!(run("skip steps 15 and 16"), Some((0..20).filter(|i| *i != 14 && *i != 15).collect()));
+        assert_eq!(run("just the first ten"), Some((0..10).collect()));
+        assert_eq!(run("only step 21"), None);
+    }
+
+    #[test]
     fn a_reply_naming_steps_approves_those_and_skips_the_rest() {
         let run = |t: &str| steps_from_reply(t, 4);
         assert_eq!(run("Only do steps 1 and 2 for now"), Some(vec![0, 1]));

@@ -50,3 +50,18 @@ test("a plan's status says how many steps were skipped", () => {
   assert.deepEqual(planCardStatus("done", 4, 4), { label: "Finished", live: false });
   assert.equal(planCardStatus("draft", 0, 4, 2).label, "Waiting for you");
 });
+
+test("steps with the same title are matched one to one", () => {
+  const prev = [st("a", "Run tests"), st("b", "Fix bug"), st("c", "Run tests")];
+  // A third "Run tests" is new; the other two match the two there were.
+  assert.deepEqual(stepChanges(prev, [st("1", "Run tests"), st("2", "Fix bug"), st("3", "Run tests"), st("4", "Run tests")]), { marks: { 4: "new" }, removed: [] });
+  // One of the two dropped: one "Run tests" is listed as removed.
+  assert.deepEqual(stepChanges(prev, [st("1", "Run tests"), st("2", "Fix bug")]), { marks: {}, removed: ["Run tests"] });
+});
+
+test("a one-step revision and a twenty-step one", () => {
+  assert.deepEqual(stepChanges([st("a", "Only")], [st("x", "Only", "now with detail")]), { marks: { x: "changed" }, removed: [] });
+  const twenty = Array.from({ length: 20 }, (_, i) => st(`p${i}`, `Step ${i}`));
+  const next = twenty.map((s, i) => (i === 7 ? st("n7", "Step 7b") : st(`n${i}`, s.step)));
+  assert.deepEqual(stepChanges(twenty, next), { marks: { n7: "new" }, removed: ["Step 7"] });
+});
