@@ -9,10 +9,11 @@ import * as api from "@/lib/tauri";
 import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
-import { inkOn } from "@/lib/color";
+import { fillFor, inkMix, inkOn } from "@/lib/color";
 
-/** A zone's colour as text on the page: as is on dark, pulled toward the text colour on light (styles.css). */
-const nameInk = (accent: string) => `color-mix(in srgb, ${accent} var(--mz-ink-mix), var(--color-text))`;
+/** A zone's colour as text on the page, pulled toward the text colour where it would read under 4.5:1 (.mz-zone-ink).
+ * shortcut: measured on the built-in panels (dark #14171c, light #fafafa); a custom theme's panel may read a little lower. */
+const nameInk = (accent: string) => ({ "--zone": accent, "--ink-dark": `${inkMix(accent, "#14171c", "#e4e6eb", 100)}%`, "--ink-light": `${inkMix(accent, "#fafafa", "#1f2329", 60)}%` }) as React.CSSProperties;
 import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
@@ -763,7 +764,7 @@ function TeamCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-[14px] font-semibold tracking-tight" style={{ color: nameInk(accent) }}>{team.name}</span>
+            <span className="mz-zone-ink truncate text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{team.name}</span>
             <span className="flex-shrink-0 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]">
               {total} zones · {installedCount} installed
             </span>
@@ -781,7 +782,7 @@ function TeamCard({
             onClick={onInstallTeam}
             disabled={!canInstall || busy}
             className="flex h-9 flex-shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[12.5px] font-semibold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-            style={{ background: accent, color: inkOn(accent) }}
+            style={{ background: fillFor(accent), color: inkOn(accent) }}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             Install team ({total - installedCount})
@@ -865,7 +866,7 @@ function ZoneCard({
         <Icon size={21} color="white" />
       </span>
       {/* The name is the card's keyboard way in (0.21); the card is a click target only. */}
-      <button type="button" onClick={(e) => stop(e, onOpen)} className="mb-1 self-start text-left text-[14px] font-semibold tracking-tight" style={{ color: nameInk(accent) }}>{entry.name}</button>
+      <button type="button" onClick={(e) => stop(e, onOpen)} className="mz-zone-ink mb-1 self-start text-left text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{entry.name}</button>
       <div className="text-[12px] leading-snug text-[var(--color-text-muted)]" style={{ display: "-webkit-box", WebkitLineClamp: compact ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
         {entry.description || (entry.systemPrompt ?? "").replace(/\s+/g, " ").trim() || "No description."}
       </div>
@@ -889,7 +890,7 @@ function ZoneCard({
           onClick={(e) => stop(e, onInstall)}
           disabled={!canInstall || busy}
           className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ background: accent, color: inkOn(accent) }}
+          style={{ background: fillFor(accent), color: inkOn(accent) }}
         >
           <Download size={14} /> Install
         </button>
@@ -987,7 +988,7 @@ function DetailView({
               <Check size={14} /> <span className="group-hover:hidden">Installed</span><span className="hidden group-hover:inline">Uninstall</span>
             </button>
           ) : (
-            <button onClick={onInstall} disabled={!canInstall || busy} className="flex h-8 items-center gap-1.5 rounded-lg px-4 text-[12.5px] font-bold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50" style={{ background: accent, color: inkOn(accent) }}>
+            <button onClick={onInstall} disabled={!canInstall || busy} className="flex h-8 items-center gap-1.5 rounded-lg px-4 text-[12.5px] font-bold transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50" style={{ background: fillFor(accent), color: inkOn(accent) }}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Install zone
             </button>
           )}

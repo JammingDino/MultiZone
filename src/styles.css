@@ -59,13 +59,11 @@ html.light {
   --viz-4: #eda100;
 }
 
-/* A second colour that follows the theme without being its accent: the accent's
-   lightness and chroma, 150° round the hue (a blue theme gets an amber-orange).
-   For "someone else answered" notices. Amber where relative colours aren't known. */
-/* A colour of the user's (a zone's) used as text: kept on dark, mixed 40% toward
-   the text colour on light, where amber or green on white falls under 3:1. */
-:root { --mz-ink-mix: 100%; }
-html.light { --mz-ink-mix: 60%; }
+/* A colour of the user's (a zone's) used as text: mixed toward the text colour
+   just enough to read at 4.5:1, per theme; the element sets --zone and the two
+   percentages (inkMix in lib/color.ts). Kept as is on dark where it already reads. */
+.mz-zone-ink { color: color-mix(in srgb, var(--zone) var(--ink-dark), var(--color-text)); }
+html.light .mz-zone-ink { color: color-mix(in srgb, var(--zone) var(--ink-light), var(--color-text)); }
 
 /* Status text on the light theme (5 Dec): amber, yellow, green and emerald at
    their 400-600 steps fell to 1.5-3.2:1 on white. One override here rather than
@@ -75,6 +73,9 @@ html.light :is(.text-amber-400, .text-amber-500, .text-amber-600, .text-yellow-5
 html.light :is(.text-green-400, .text-green-500, .text-green-600) { color: #137535; }
 html.light :is(.text-emerald-400, .text-emerald-500, .text-emerald-600) { color: #047857; }
 
+/* A second colour that follows the theme without being its accent: the accent's
+   lightness and chroma, 150° round the hue (a blue theme gets an amber-orange).
+   For "someone else answered" notices. Amber where relative colours aren't known. */
 html { --color-notice: #f59e0b; }
 @supports (color: oklch(from red l c h)) {
   html { --color-notice: oklch(from var(--color-accent) l c calc(h + 150)); }
