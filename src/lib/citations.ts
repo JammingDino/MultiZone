@@ -197,6 +197,17 @@ class CitationSink {
   }
 
   absorbToolResult(name: string, rawContent: string) {
+    // A team research lead's split (0.23.3): its parts' pages come back as text,
+    // `[n] title — url` under "## Pages", numbered for the lead's answer.
+    if (name === "research_split") {
+      const pages = toolResultText(rawContent).split("\n## Pages\n")[1] ?? "";
+      // One entry per line starting "[", whitespace collapsed: a page title with a line break spans two lines.
+      for (const entry of pages.split(/\n(?=\[)/)) {
+        const m = /^\[(\d+)\]\s*(.*?)\s*— (https?:\/\/\S+)$/.exec(entry.replace(/\s+/g, " ").trim());
+        if (m) this.push(m[3], Number(m[1]), { kind: "web", url: m[3], title: m[2].trim() || hostname(m[3]) });
+      }
+      return;
+    }
     // `search_knowledge` is the pre-0.9.0 name for `search_local_files`; stored
     // history from before the rename still carries it.
     const isLocalSearch = name === "search_local_files" || name === "search_knowledge";

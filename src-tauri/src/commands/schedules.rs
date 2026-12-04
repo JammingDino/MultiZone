@@ -31,7 +31,10 @@ pub async fn delete_scheduled_run(
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<()> {
-    schedule::delete(&state.db, &id).await?;
+    // A 404 for a run that isn't there, like every other missing row (e85e752).
+    if !schedule::delete(&state.db, &id).await? {
+        return Err(AppError::NotFound(format!("scheduled run {id}")));
+    }
     changed(&app);
     Ok(())
 }

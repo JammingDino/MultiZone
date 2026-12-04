@@ -296,6 +296,11 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/research", get(h::list_research).post(start_research))
         .route("/api/research/:id", get(h::get_research))
         .route("/api/research/:id/stop", post(h::stop_research))
+        .route("/api/chats/:id/compete", get(h::list_compete).post(start_compete))
+        .route("/api/compete/:id", get(h::get_compete))
+        .route("/api/compete/:id/candidates/:k/diff", get(h::compete_diff))
+        .route("/api/compete/:id/stop", post(h::stop_compete))
+        .route("/api/compete/:id/pick", post(h::pick_compete))
         .route("/api/chats/:id/reviews", get(h::list_reviews))
         .route("/api/reviews/:id", get(h::get_review))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
@@ -314,7 +319,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/plans/pending", get(h::pending_plan))
         .route("/api/plans/:id/approve", post(h::approve_plan))
         .route("/api/plans/:id/reject", post(h::reject_plan))
+        .route("/api/plans/:id/discard", post(h::discard_plan))
         .route("/api/plans/:id/steps", post(h::update_plan_steps))
+        .route("/api/plans/:id/steps/:stepId/skip", post(h::skip_plan_step))
         .route("/api/plans/:id/stop", post(h::request_plan_stop))
         .route("/api/chats/:id/plan-tree", get(h::plan_tree))
         .route("/api/chats/:id/events", get(h::list_session_events))
@@ -476,10 +483,14 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/usage/history", get(h::usage_history))
         .route("/api/usage/trends", get(h::usage_trends))
         .route("/api/usage/nudge/dismiss", post(h::usage_nudge_dismiss))
+        .route("/api/usage/review", get(h::usage_review_prompt).post(h::usage_review))
         .route("/api/chats/:id/zone-snapshot", get(h::get_zone_snapshot))
         .route("/api/chats/:id/zone-snapshot/refresh", post(h::refresh_zone_snapshot))
         .route("/api/stats", get(h::db_stats))
         .route("/api/data/vacuum", post(h::vacuum_database))
+        .route("/api/settings/export", get(h::export_settings).post(h::export_settings_selected))
+        .route("/api/settings/import", post(h::import_settings))
+        .route("/api/settings/import/plan", post(h::plan_settings_import))
         .route(
             "/api/settings/:key",
             get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),
@@ -697,7 +708,9 @@ impl From<AppError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let code = match &self.0 {
-            AppError::NotFound(_) => StatusCode::NOT_FOUND,
+            // A row looked up by an id from the URL that isn't there is the
+            // caller's mistake, not the server's (sweep 10: it answered 500).
+            AppError::NotFound(_) | AppError::Db(sqlx::Error::RowNotFound) => StatusCode::NOT_FOUND,
             AppError::Invalid(_) => StatusCode::BAD_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -996,6 +1009,26 @@ struct SendBody {
     override_model: Option<String>,
 }
 
+/// The window's chip warns above this many estimated tokens (`LARGE_TEXT_TOKENS` in largeDrop.ts).
+const LARGE_TEXT_TOKENS: usize = 100_000;
+
+/// Text parts over ~100k tokens, by the chip's chars/4 estimate: reported back
+/// with a `?wait=true` send, never refused.
+fn large_parts(parts: &[InputPart]) -> Vec<Value> {
+    parts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, p)| match p {
+            InputPart::Text { text } | InputPart::HiddenText { text } => {
+                let chars = text.chars().count();
+                let est_tokens = chars.div_ceil(4);
+                (est_tokens > LARGE_TEXT_TOKENS).then(|| json!({ "index": index, "chars": chars, "estTokens": est_tokens }))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn resolve_parts(body: SendBody) -> Result<Vec<InputPart>, ApiError> {
     if let Some(parts) = body.parts {
         if !parts.is_empty() {
@@ -1027,6 +1060,7 @@ async fn send_message(
         ..TurnOverride::default()
     };
     let parts = resolve_parts(body)?;
+    let large = large_parts(&parts);
     let ctx = st.engine();
 
     // A message sent on behalf of a zone marks the chat as that zone's subchat
@@ -1076,7 +1110,10 @@ async fn send_message(
         .fetch_all(&st.db)
         .await
         .map_err(AppError::from)?;
-        return Ok(Json(json!({ "messages": rows })).into_response());
+        if large.is_empty() {
+            return Ok(Json(json!({ "messages": rows })).into_response());
+        }
+        return Ok(Json(json!({ "messages": rows, "largeParts": large })).into_response());
     }
 
     // Streaming: feed the same event envelopes the GUI gets over SSE.
@@ -1116,6 +1153,31 @@ async fn start_research(
         }));
     }
     Ok((StatusCode::CREATED, Json(run)).into_response())
+}
+
+/// `POST /api/chats/:id/compete` (0.23.3): arm a compete run and, unless
+/// `send` is false, start the lead's turn with the task as the message.
+async fn start_compete(
+    State(st): State<ApiState>,
+    Path(chat_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let task = body.get("task").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let send = body.get("send").and_then(Value::as_bool).unwrap_or(true);
+    if send && task.is_empty() {
+        return Err(AppError::Invalid("give the `task`, or send: false and send it yourself".into()).into());
+    }
+    let run = crate::compete::run::arm(&st.db, &chat_id, &task).await?;
+    crate::compete::run::announce(&st.app, &run);
+    if send {
+        let ctx = st.engine();
+        let sink = StreamSink::tauri(st.app.clone());
+        let parts = vec![InputPart::Text { text: task }];
+        tokio::spawn(crate::chat_lock::carry(async move {
+            let _ = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await;
+        }));
+    }
+    Ok((StatusCode::CREATED, Json(crate::compete::run::view(&run))).into_response())
 }
 
 /// `POST /api/chats/:id/study-tools`: a study tool's turn, as the Study panel
@@ -1261,7 +1323,26 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_part_over_100k_estimated_tokens_is_reported() {
+        use super::{large_parts, InputPart};
+        let small = InputPart::Text { text: "x".repeat(400_000) };
+        let big = InputPart::Text { text: "é".repeat(400_001) };
+        let out = large_parts(&[small, big]);
+        assert_eq!(out.len(), 1, "exactly 100k is not over");
+        assert_eq!(out[0]["index"], 1);
+        assert_eq!(out[0]["chars"], 400_001, "characters, not bytes");
+        assert_eq!(out[0]["estTokens"], 100_001);
+    }
     use super::{chat_lock_mw, lock_checked_chat};
+
+    /// An id that matches no row is a 404, not a 500.
+    #[test]
+    fn a_missing_row_is_not_found() {
+        use axum::response::IntoResponse;
+        let res = super::ApiError(crate::error::AppError::Db(sqlx::Error::RowNotFound)).into_response();
+        assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND);
+    }
     use axum::{body::Body, http::Request, middleware, routing::get, Router};
     use tower::ServiceExt;
 

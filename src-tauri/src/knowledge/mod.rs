@@ -420,11 +420,38 @@ pub async fn build_knowledge_block(db: &SqlitePool, project_id: &str) -> Option<
 /// (Re)index a project's directory. Unchanged files (same content hash) are
 /// skipped; changed/new files are re-embedded; files gone from disk are pruned.
 /// Per-file failures are recorded without aborting the whole run.
+/// One index run at a time. Two over the same files (Index pressed while the
+/// watcher re-indexes) each created the new documents, and one failed on the
+/// other's rows with a foreign-key or "database is locked" error.
+/// shortcut: one lock for every scope, so a long index holds up another project's; key it by project if that bites.
+static INDEX_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The first statement of a write: the project still embeds with what this run started with. A Save that
+/// changed the model cleared the index without waiting for the run (4 Dec sweep 8); the run stops here
+/// instead of filling the cleared index with the old model's vectors. A write, so nothing lands between.
+async fn still_current(conn: &mut sqlx::SqliteConnection, project: &Project) -> AppResult<()> {
+    let r = sqlx::query(
+        "UPDATE projects SET kb_provider_id = kb_provider_id WHERE id = ?1 AND kb_provider_id IS ?2 AND kb_embedding_model IS ?3",
+    )
+    .bind(&project.id)
+    .bind(&project.kb_provider_id)
+    .bind(&project.kb_embedding_model)
+    .execute(conn)
+    .await?;
+    if r.rows_affected() == 0 {
+        return Err(AppError::Invalid(
+            "The embedding model changed while this index ran, so it stopped. Index again to use the new model.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn index_project(
     db: &SqlitePool,
     http: &reqwest::Client,
     project_id: &str,
 ) -> AppResult<IndexSummary> {
+    let _one_at_a_time = INDEX_RUN.lock().await;
     let project = load_project(db, project_id).await?;
     let dir = project
         .directory
@@ -513,6 +540,7 @@ pub async fn index_project(
                     }
                     // Replace this document's chunks atomically.
                     let mut tx = db.begin().await?;
+                    still_current(&mut tx, &project).await?;
                     sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
                         .bind(&doc_id)
                         .execute(&mut *tx)
@@ -573,12 +601,15 @@ pub async fn index_project(
 
         summary.dimensions = dimensions;
         let now = now_ts();
+        let mut tx = db.begin().await?;
+        still_current(&mut tx, &project).await?;
         sqlx::query("UPDATE projects SET kb_dimensions = ?1, kb_indexed_at = ?2 WHERE id = ?3")
             .bind(dimensions.map(|d| d as i64))
             .bind(now)
             .bind(project_id)
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
 
         return Ok(summary);
     }
@@ -784,6 +815,52 @@ mod index_tests {
         sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = 'p' ORDER BY path").fetch_all(db).await.unwrap()
     }
 
+    /// Save changes the model mid-run (what `apply_kb_config` does: drop the documents, set the model, clear
+    /// the indexed time) without waiting for the run: the run stops rather than refill the index.
+    #[tokio::test]
+    async fn a_model_changed_mid_run_stops_the_run_and_leaves_the_index_to_redo() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (c, save_db) = (calls.clone(), db.clone());
+        let app = axum::Router::new().route(
+            "/embeddings",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let (c, db) = (c.clone(), save_db.clone());
+                async move {
+                    if c.fetch_add(1, Ordering::SeqCst) == 3 {
+                        sqlx::query("DELETE FROM kb_documents WHERE project_id = 'p'").execute(&db).await.unwrap();
+                        sqlx::query("UPDATE projects SET kb_embedding_model = 'm2', kb_dimensions = NULL, kb_indexed_at = NULL WHERE id = 'p'").execute(&db).await.unwrap();
+                    }
+                    let n = body["input"].as_array().map_or(1, |a| a.len());
+                    let data: Vec<_> = (0..n).map(|i| serde_json::json!({ "index": i, "embedding": vec![1.0f32; 4] })).collect();
+                    axum::Json(serde_json::json!({ "data": data }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        for i in 0..10 {
+            std::fs::write(dir.path().join(format!("d{i}.md")), format!("Document {i}.")).unwrap();
+        }
+        let http = reqwest::Client::new();
+        let err = index_project(&db, &http, "p").await.unwrap_err().to_string();
+        assert!(err.contains("model changed"), "{err}");
+        assert!(docs(&db).await.is_empty(), "nothing the old model embedded is left");
+        let at: Option<i64> = sqlx::query_scalar("SELECT kb_indexed_at FROM projects WHERE id = 'p'").fetch_one(&db).await.unwrap();
+        assert_eq!(at, None, "still reads as needing an index");
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.indexed, docs(&db).await.len()), (10, 10), "the next run indexes everything with the new model");
+    }
+
     #[tokio::test]
     async fn the_index_reads_latin1_skips_binary_prunes_emptied_files_and_follows_a_model_swap() {
         let dir = tempfile::tempdir().unwrap();
@@ -826,6 +903,38 @@ mod index_tests {
         width.store(16, Ordering::SeqCst);
         let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
         assert!(e.contains("re-index"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn two_index_runs_at_once_both_finish_and_index_each_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = embedder(Arc::new(AtomicUsize::new(4))).await;
+        // A file database with several connections, as the app has: in memory there is no race.
+        let opts = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("t.db"))
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .busy_timeout(std::time::Duration::from_secs(10))
+            .foreign_keys(true);
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(8).connect_with(opts).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let files = dir.path().join("kb");
+        std::fs::create_dir(&files).unwrap();
+        for i in 0..30 {
+            std::fs::write(files.join(format!("d{i}.md")), format!("Document {i}.")).unwrap();
+        }
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(files.to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        let http = reqwest::Client::new();
+        let (a, b) = tokio::join!(index_project(&db, &http, "p"), index_project(&db, &http, "p"));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.indexed + b.indexed, 30, "each file embedded once");
+        let chunks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_chunks").fetch_one(&db).await.unwrap();
+        assert_eq!((docs(&db).await.len(), chunks), (30, 30));
     }
 }
 

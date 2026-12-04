@@ -1,20 +1,23 @@
 import "@danfessler/trellis/style.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ClipboardList, GraduationCap, MessageSquare, PanelLeft, Plus, Repeat, Settings } from "lucide-react";
+import { ChevronsRight, ClipboardList, GraduationCap, MessageSquare, PanelLeft, Plus, Repeat, Settings } from "lucide-react";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
 import { useIsNarrow } from "@/lib/useIsNarrow";
+import { phoneNow } from "@/lib/mobileLayout";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { useApp } from "@/store/app";
 import { paneTokens } from "@/lib/themes";
+import { Popover } from "@/components/common/Popover";
+import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import {
-  DEFAULT_SECTIONS, HOME_TAB, SETTINGS_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, dockPanel, sectionTab, focusGroup, focusedGroup, groupOf,
+  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { evenPanels, fromDocument, resizePanel, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, evenPanels, fromDocument, resizePanel, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const SettingsView = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsView })));
@@ -91,16 +94,9 @@ const SECTION_NAMES: Record<Section, string> = {
 
 /**
  * On a phone the sidebar and the workspace stay drawers over the chat — two
- * panes beside it would leave it no width — so Trellis is not shown them, and
- * what it reports back has them put back where they were docked.
+ * panes beside it would leave it no width — so Trellis is not shown them.
  */
 const withoutPanels = (l: TabLayout) => closeWhere(l, isPanelTab);
-function keepPanels(next: TabLayout, cur: TabLayout): TabLayout {
-  const had = allGroups(cur).flatMap((g) => g.tabs).filter(isPanelTab);
-  if (had.includes(SIDEBAR_TAB)) next = dockPanel(next, [SIDEBAR_TAB], "left", 0.2);
-  const sections = had.filter((t) => sectionOf(t));
-  return sections.length ? dockPanel(next, sections, "right", 0.26) : next;
-}
 
 // Trellis draws with the app's own colours, so a theme or accent change in
 // Settings reaches the tiles too.
@@ -155,9 +151,14 @@ export function Tiles({ renderTab, renderBar }: {
   const fromTiles = useRef<TabLayout | null>(null);
   const initial = useMemo(() => toDocument(shown), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function take(reported: TabLayout) {
+  function take(next: TabLayout) {
+    // At phone width the phone's own tabs (MobileTiles) are in charge, and
+    // what Trellis reports as the window narrows is it dropping the panels
+    // and squeezing the rest, not the user: taking it re-docked the panels at
+    // their default sizes, or lost them, so the widened window did not get
+    // its layout back (BU 6).
+    if (narrowRef.current || phoneNow()) return;
     const cur = useApp.getState().tabLayout;
-    const next = narrowRef.current ? keepPanels(reported, cur) : reported;
     if (JSON.stringify(next) === JSON.stringify(cur)) return;
     fromTiles.current = next;
     change(() => next);
@@ -252,7 +253,7 @@ export function Tiles({ renderTab, renderBar }: {
             title={(v) => nameOf(v.id, useApp.getState())}
             icon={<TabIcon />}
             menu={MENUS[k]}
-            accessory={k === "chat" ? (v) => renderBar(v.id) : undefined}
+            accessory={(v) => <>{v.selected && <TabOverflow />}{k === "chat" && renderBar(v.id)}</>}
           >
             <Tile render={renderTab} />
           </ViewType>
@@ -564,12 +565,83 @@ function SectionView({ section }: { section: Section }) {
   );
 }
 
+/**
+ * "»" after a crowded tab strip (BT 9 suggestion 3): the tabs it has cut off,
+ * by name. Picking one makes it the pane's tab through the app's layout, the
+ * same layout /api/layout reads and sets. Shown only while something is cut.
+ */
+function TabOverflow() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const strip = ref.current?.closest('[data-trellis-part="tabbar"]')?.querySelector<HTMLElement>('[data-trellis-part="tabs"]');
+    if (!strip) return;
+    const measure = () => {
+      const tabs = [...strip.querySelectorAll<HTMLElement>('[data-trellis-part="tab"]')];
+      const ids = clippedTabs(strip.getBoundingClientRect(), tabs.map((t) => t.getBoundingClientRect())).map((i) => tabs[i].dataset.view ?? "");
+      setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(strip);
+    const mo = new MutationObserver(measure);
+    mo.observe(strip, { childList: true, subtree: true, characterData: true });
+    strip.addEventListener("scroll", measure, { passive: true });
+    return () => { ro.disconnect(); mo.disconnect(); strip.removeEventListener("scroll", measure); };
+  }, []);
+  const pick = (tab: string) => {
+    setOpen(false);
+    useApp.getState().updateTabLayout((l) => {
+      const g = groupOf(l, tab);
+      return g ? focusGroup(activate(l, g.id, tab), g.id) : l;
+    });
+  };
+  return (
+    <span ref={ref} className="flex shrink-0 items-center">
+      {cut.length > 0 && (
+        <button
+          onClick={() => setOpen((o) => !o)}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title={`${cut.length} more tab${cut.length === 1 ? "" : "s"}`}
+          className={`flex items-center rounded px-1 py-0.5 text-xs ${open ? CHROME_ACTIVE : CHROME_QUIET}`}
+        >
+          <ChevronsRight size={13} />
+          <span className="tabular-nums">{cut.length}</span>
+        </button>
+      )}
+      <Popover
+        open={open && cut.length > 0}
+        onClose={() => setOpen(false)}
+        anchorRef={ref}
+        align="end"
+        className="min-w-[200px] max-w-[320px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+      >
+        <div role="menu" aria-label="More tabs">
+          {cut.map((tab) => (
+            <button
+              key={tab}
+              role="menuitem"
+              onClick={() => pick(tab)}
+              className="block w-full truncate px-3 py-1.5 text-left text-xs hover:bg-[var(--color-panel-hover)]"
+            >
+              {nameOf(tab, useApp.getState())}
+            </button>
+          ))}
+        </div>
+      </Popover>
+    </span>
+  );
+}
+
 function TabIcon() {
   const tab = useView().id;
   if (tab === SIDEBAR_TAB) return <PanelLeft size={12} />;
   if (tab === SETTINGS_TAB) return <Settings size={12} />;
   const section = sectionOf(tab);
-  if (section) return <>{SECTIONS.find((s) => s.id === section)?.icon}</>;
+  // The name as a tooltip: a narrow sections pane shows its tabs as icons alone (styles.css).
+  if (section) return <span className="inline-flex" title={SECTION_NAMES[section]}>{SECTIONS.find((s) => s.id === section)?.icon}</span>;
   const study = studyOf(tab);
   const { Icon, color } = chatOf(tab)
     ? { Icon: MessageSquare, color: undefined }

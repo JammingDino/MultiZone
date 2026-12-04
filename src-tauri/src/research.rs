@@ -27,6 +27,11 @@
 //! left to learn from) or when the model asks for a search the budget no longer
 //! has. Either way the next step has no tools and must answer. A model that
 //! decides it knows enough simply answers first.
+//!
+//! Unless `researchRequirement` (4 Dec review, on by default) makes the budget
+//! a requirement: then the run stops only when both are spent, and an answer
+//! written before that is sent back with what is left ([`requirement`]), until
+//! a safety valve ends the run early and says why in its stop reason.
 
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
@@ -34,6 +39,8 @@ use crate::llm::types::{Tool, ToolFunction};
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
 pub const DEFAULT_SEARCHES: i64 = 8;
 pub const DEFAULT_FETCHES: i64 = 6;
@@ -80,6 +87,8 @@ pub struct ResearchRun {
     pub notes: String,
     /// `budget` (spent, or a search past it was refused), `answered`, `ended`
     /// (the turn stopped without an answer), `replaced` (re-armed before it ran).
+    /// Under the requirement, a valve that let an early answer stand: `dry`,
+    /// `stuck`, `nudges`, `limit` (see [`gate`]).
     pub stop_reason: Option<String>,
     pub answer_message_id: Option<String>,
     pub created_at: i64,
@@ -127,9 +136,17 @@ impl Budget {
         granted as usize
     }
 
+    /// Every search made and every page read.
+    pub fn met(&self) -> bool {
+        self.searches >= self.max_searches && self.fetches >= self.max_fetches
+    }
+
     /// The stop rule. Every page has been read, or the model asked for a search
-    /// the budget did not have (`refused`).
-    pub fn should_stop(&self, refused: bool) -> bool {
+    /// the budget did not have (`refused`). Under the requirement, only both.
+    pub fn should_stop(&self, refused: bool, required: bool) -> bool {
+        if required {
+            return self.met();
+        }
         refused || self.fetches >= self.max_fetches
     }
 
@@ -182,6 +199,15 @@ pub fn auto_from(settings: &Value) -> bool {
 /// off by default (one agent, as before 0.23.3).
 pub fn team_from(settings: &Value) -> bool {
     settings.get("researchTeam").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether the budget is a requirement: `researchRequirement`, on by default.
+pub fn required_from(settings: &Value) -> bool {
+    settings.get("researchRequirement").and_then(Value::as_bool) != Some(false)
+}
+
+pub async fn required(db: &SqlitePool) -> bool {
+    required_from(&app_settings(db).await)
 }
 
 /// `researchSearches`, `researchFetches`, `researchExcerptChars`, with defaults.
@@ -459,6 +485,7 @@ pub async fn end_turn(db: &SqlitePool, turn_id: &str) -> Option<ResearchRun> {
     .await
     .ok()
     .flatten();
+    forget_hits(id.as_deref()?);
     get(db, &id?).await.ok()
 }
 
@@ -579,8 +606,9 @@ fn note_definition() -> Tool {
 }
 
 /// The instructions a research turn starts with.
-pub fn brief(run: &ResearchRun) -> String {
-    let base = solo_brief(run);
+/// `required`: `researchRequirement`, the budget is a requirement.
+pub fn brief(run: &ResearchRun, required: bool) -> String {
+    let base = solo_brief(run, required);
     if !run.team || run.parent_run_id.is_some() {
         return base;
     }
@@ -593,20 +621,27 @@ pub fn brief(run: &ResearchRun) -> String {
     )
 }
 
-fn solo_brief(run: &ResearchRun) -> String {
+fn solo_brief(run: &ResearchRun, required: bool) -> String {
+    let stop = if required {
+        "4. Make every search and read every page of the budget before you answer: this run requires them, \
+         and an answer written sooner is sent back. Then write the answer."
+    } else {
+        "4. Stop as soon as your notes answer the question, or when the budget runs out, and write \
+         the answer."
+    };
+    let size = if required { " The run requires all of it, so ask for what the question deserves." } else { "" };
     if run.auto_budget {
         return format!(
             "This is a research run on the question in the user's message. You set its budget: at most \
              {s} searches and {f} page reads, and spend only what the question needs.\n\nWork like this:\n\
              1. Call research_note with the sub_questions the answer depends on and your `budget` \
              ({{\"searches\": n, \"pages\": n}}). Size it to the question: one fact needs one or two \
-             searches and a page or two; comparing options or surveying a field needs more. You can't raise it later.\n\
+             searches and a page or two; comparing options or surveying a field needs more. You can't raise it later.{size}\n\
              2. For each sub-question, smart_search, then smart_fetch the one or two most promising pages. \
              A page already read is never read again. Search snippets are leads, not sources: read a page \
              before you rely on it.\n\
              3. After each page, research_note what it establishes, with its page number.\n\
-             4. Stop as soon as your notes answer the question, or when the budget runs out, and write \
-             the answer. Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
+             {stop} Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
              list of the pages you read is added under your answer for you, so do not write one.",
             s = run.max_searches,
             f = run.max_fetches,
@@ -620,8 +655,7 @@ fn solo_brief(run: &ResearchRun) -> String {
          you read is one of your {f}; a page already read is never read again. Search snippets are \
          leads, not sources: read a page before you rely on it.\n\
          3. After each page, research_note what it establishes, with its page number.\n\
-         4. Stop as soon as your notes answer the question, or when the budget runs out, and write \
-         the answer. Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
+         {stop} Cite each claim with the page's number in square brackets, e.g. [2]. A numbered \
          list of the pages you read is added under your answer for you, so do not write one.",
         s = run.max_searches,
         f = run.max_fetches,
@@ -648,6 +682,16 @@ pub async fn handle(db: &SqlitePool, chat_id: &str, name: &str, args: &Value) ->
 async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
     let mut b = run.budget();
     if !b.charge_search() {
+        if !b.should_stop(true, required(db).await) {
+            return Ok(json!({
+                "error": format!(
+                    "Every search is made ({}), and the run still requires {} more page reads: read the most useful pages from the hits you have.",
+                    b.line(),
+                    b.max_fetches - b.fetches
+                )
+            })
+            .to_string());
+        }
         set_stop(db, &run.id, "budget").await?;
         return Ok(json!({
             "error": format!("The search budget is used up ({}). Read pages you have already found, or write the answer.", b.line())
@@ -674,6 +718,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
                 .collect()
         })
         .unwrap_or_default();
+    note_hits(&run.id, hits.iter().filter(|h| h.get("read_as").is_none()).filter_map(|h| h["url"].as_str()));
     let mut queries = ResearchRun::list(&run.queries);
     queries.push(json!(query));
     sqlx::query("UPDATE research_runs SET searches = ?2, queries = ?3, updated_at = ?4 WHERE id = ?1")
@@ -752,7 +797,7 @@ async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<St
         .bind(now_ts())
         .execute(db)
         .await?;
-    if b.should_stop(false) {
+    if b.should_stop(false, required(db).await) {
         set_stop(db, &run.id, "budget").await?;
     }
     Ok(json!({
@@ -813,10 +858,155 @@ pub async fn after_step(db: &SqlitePool, chat_id: &str) -> Option<String> {
     })
 }
 
+// ── The requirement (4 Dec review) ────────────────────────────────────────────
+
+/// Early answers sent back in one turn before the run is let answer anyway.
+pub const REQUIREMENT_NUDGES: usize = 8;
+/// Searches in a row that turned up no page the run hadn't seen.
+pub const DRY_SEARCHES: i64 = 3;
+
+/// Per run: the hit URLs its searches turned up, and the searches in a row
+/// that found none new. shortcut: in memory, not a column, so a restart forgets
+/// it; a restart interrupts the run anyway.
+static HITS: LazyLock<Mutex<HashMap<String, (HashSet<String>, i64)>>> = LazyLock::new(Default::default);
+
+/// Record a search's unread hits; a search with none new (none at all, or only
+/// pages seen before) is dry.
+fn note_hits<'a>(run_id: &str, urls: impl Iterator<Item = &'a str>) {
+    let mut all = HITS.lock().unwrap_or_else(|e| e.into_inner());
+    let (seen, dry) = all.entry(run_id.to_string()).or_default();
+    let mut fresh = false;
+    for u in urls {
+        fresh |= seen.insert(same_page(u));
+    }
+    *dry = if fresh { 0 } else { *dry + 1 };
+}
+
+fn dry(run_id: &str) -> i64 {
+    HITS.lock().unwrap_or_else(|e| e.into_inner()).get(run_id).map_or(0, |(_, d)| *d)
+}
+
+fn forget_hits(run_id: &str) {
+    HITS.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
+}
+
+/// What the engine does with an answer the run wrote.
+#[derive(Debug, PartialEq)]
+pub enum Gate {
+    Accept,
+    /// Send it back with this note.
+    Nudge(String),
+    /// Let it stand, with this stop reason saying why the run ended early.
+    Valve(&'static str),
+}
+
+/// The requirement's rule. `nudges`: answers already sent back this turn;
+/// `spent_then`: searches + pages when the last one was; `final_step`: the
+/// turn has no step left to research in.
+pub fn gate(run: &ResearchRun, dry: i64, nudges: usize, spent_then: Option<i64>, final_step: bool) -> Gate {
+    let b = run.budget();
+    // A stop already decided (the budget spent, the user's Stop) stands.
+    if run.stop_reason.is_some() || b.met() {
+        return Gate::Accept;
+    }
+    if final_step {
+        return Gate::Valve("limit");
+    }
+    if dry >= DRY_SEARCHES {
+        return Gate::Valve("dry");
+    }
+    if spent_then == Some(b.searches + b.fetches) {
+        return Gate::Valve("stuck");
+    }
+    if nudges >= REQUIREMENT_NUDGES {
+        return Gate::Valve("nudges");
+    }
+    Gate::Nudge(requirement_note(run))
+}
+
+fn requirement_note(run: &ResearchRun) -> String {
+    let b = run.budget();
+    let left: Vec<String> = [(b.max_searches - b.searches, "search", "searches"), (b.max_fetches - b.fetches, "page read", "page reads")]
+        .into_iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+    let made: Vec<String> = ResearchRun::list(&run.queries).iter().filter_map(Value::as_str).map(|q| format!("\"{q}\"")).collect();
+    format!(
+        "Not yet: this research run requires {} searches and {} page reads before it answers, and {} remain ({}). \
+         Your answer was not accepted. Keep researching, then write the answer again. Spend what remains on:\n\
+         - new angles: sub-questions and viewpoints your notes don't cover yet;\n\
+         - follow-ups: what your notes left open, and where sources disagree;\n\
+         - primary sources: the official documents, data and original papers behind the pages you've read.\n\
+         {}Searches made so far, not to repeat: {}.",
+        b.max_searches,
+        b.max_fetches,
+        left.join(" and "),
+        b.line(),
+        one_left(&b),
+        if made.is_empty() { "none".to_string() } else { made.join(", ") },
+    )
+}
+
+/// When only one of the two is left, what it is good for (4 Dec, real runs: a
+/// model with its pages read thought more searches pointless).
+fn one_left(b: &Budget) -> &'static str {
+    if b.fetches >= b.max_fetches {
+        "Every page is read, so use the searches to check your notes: newer figures, other sources that \
+         confirm or contradict them, anything the pages missed. Cite only pages read, and say in the answer \
+         where a search result disagrees with them.\n"
+    } else if b.searches >= b.max_searches {
+        "Every search is made, so read the most useful pages among the hits you haven't read.\n"
+    } else {
+        ""
+    }
+}
+
+/// Under `researchRequirement`, an answer the running run wrote before making
+/// its searches and reading its pages: the note that sends it back, and the
+/// searches + pages spent now (the next call's `spent_then`), and the line the
+/// draft is stored under ([`draft_marker`]). `None`: the answer stands; a valve
+/// records why the run ended early.
+pub async fn requirement(db: &SqlitePool, chat_id: &str, nudges: usize, spent_then: Option<i64>, final_step: bool) -> Option<(String, i64, String)> {
+    if !required(db).await {
+        return None;
+    }
+    let run = running(db, chat_id).await?;
+    match gate(&run, dry(&run.id), nudges, spent_then, final_step) {
+        Gate::Accept => None,
+        Gate::Valve(why) => {
+            let _ = set_stop(db, &run.id, why).await;
+            None
+        }
+        Gate::Nudge(note) => Some((note, run.searches + run.fetches, draft_marker(&run.budget().line()))),
+    }
+}
+
+/// Whether an answer written in the step about to start would be sent back, so
+/// the window can stream it as a draft rather than as the answer. Read-only: the
+/// same rule as [`requirement`] on the same inputs, which a step that ends in an
+/// answer leaves unchanged (only tool calls move them).
+pub async fn would_send_back(db: &SqlitePool, chat_id: &str, nudges: usize, spent_then: Option<i64>, final_step: bool) -> bool {
+    if !required(db).await {
+        return false;
+    }
+    let Some(run) = running(db, chat_id).await else { return false };
+    matches!(gate(&run, dry(&run.id), nudges, spent_then, final_step), Gate::Nudge(_))
+}
+
+/// The first line of a sent-back draft, which is stored as hidden text under
+/// it: the window shows it as one folded step, not a second answer, and the
+/// model reads it back knowing it was a draft. The window's `DRAFT_MARKER`
+/// (grouping.ts) parses this.
+pub fn draft_marker(line: &str) -> String {
+    format!("[Draft answer sent back at {line}: more research needed]")
+}
+
 /// The run's answer has been written: close the run and return the source
 /// list to put under it, numbered as the pages were read.
 pub async fn answer(db: &SqlitePool, chat_id: &str, message_id: &str) -> Option<(String, ResearchRun)> {
     let run = running(db, chat_id).await?;
+    forget_hits(&run.id);
     sqlx::query(
         "UPDATE research_runs SET status = 'done', stop_reason = COALESCE(stop_reason, 'answered'),
          answer_message_id = ?2, updated_at = ?3 WHERE id = ?1",
@@ -994,13 +1184,105 @@ mod tests {
     #[test]
     fn the_run_stops_when_the_pages_are_read_or_a_search_is_refused() {
         let mut b = budget(1, 2);
-        assert!(!b.should_stop(false));
+        assert!(!b.should_stop(false, false));
         b.charge_search();
         // Out of searches but with pages left: found pages can still be read.
-        assert!(!b.should_stop(false));
-        assert!(b.should_stop(true), "asking for one more search ends it");
+        assert!(!b.should_stop(false, false));
+        assert!(b.should_stop(true, false), "asking for one more search ends it");
+        assert!(!b.should_stop(true, true), "unless the pages are required too");
         b.charge_fetches(2);
-        assert!(b.should_stop(false), "every page read ends it");
+        assert!(b.should_stop(false, false), "every page read ends it");
+        assert!(b.should_stop(false, true));
+        // Required: every page read with searches left does not end it.
+        let mut b = budget(3, 1);
+        b.charge_fetches(1);
+        assert!(b.should_stop(false, false) && !b.should_stop(false, true));
+    }
+
+    fn run_at(searches: i64, max_s: i64, fetches: i64, max_f: i64) -> ResearchRun {
+        ResearchRun {
+            id: "r".into(),
+            chat_id: "c".into(),
+            turn_id: None,
+            question: "q".into(),
+            status: "running".into(),
+            max_searches: max_s,
+            max_fetches: max_f,
+            searches,
+            fetches,
+            queries: r#"["mtg formats", "mtg banned list"]"#.into(),
+            sources: "[]".into(),
+            sub_questions: "[]".into(),
+            notes: "[]".into(),
+            stop_reason: None,
+            answer_message_id: None,
+            created_at: 0,
+            updated_at: 0,
+            auto_budget: true,
+            team: false,
+            parent_run_id: None,
+            subchat_id: None,
+            parts: vec![],
+        }
+    }
+
+    #[test]
+    fn an_early_answer_is_sent_back_with_what_is_left() {
+        // The 3 Dec run: done at searches 2/20 · pages 5/10.
+        let run = run_at(2, 20, 5, 10);
+        let Gate::Nudge(note) = gate(&run, 0, 0, None, false) else { panic!("an answer at 2/20 must be sent back") };
+        assert!(note.contains("18 searches and 5 page reads remain"), "{note}");
+        assert!(note.contains("\"mtg banned list\""), "the searches made, so they aren't repeated: {note}");
+        assert!(note.contains("primary sources") && note.contains("new angles") && note.contains("follow-ups"));
+        // Only what is left is named.
+        let Gate::Nudge(note) = gate(&run_at(20, 20, 9, 10), 0, 0, None, false) else { panic!() };
+        assert!(note.contains("and 1 page read remain"), "{note}");
+        assert!(note.contains("Every search is made, so read"), "{note}");
+        let Gate::Nudge(note) = gate(&run_at(4, 10, 8, 8), 0, 0, None, false) else { panic!() };
+        assert!(note.contains("Every page is read, so use the searches to check your notes"), "{note}");
+        assert!(!requirement_note(&run).contains("Every"), "both left: no such line");
+        // The window parses this line (scripts/research-draft.test.mjs uses the same string).
+        assert_eq!(
+            draft_marker("searches 4/10 · pages 8/8"),
+            "[Draft answer sent back at searches 4/10 · pages 8/8: more research needed]"
+        );
+        // Met, or a stop already decided: the answer stands.
+        assert_eq!(gate(&run_at(20, 20, 10, 10), 0, 0, None, false), Gate::Accept);
+        let stopped = ResearchRun { stop_reason: Some("budget".into()), ..run_at(2, 20, 5, 10) };
+        assert_eq!(gate(&stopped, 0, 0, None, false), Gate::Accept);
+    }
+
+    #[test]
+    fn the_valves_let_an_early_answer_stand_and_say_why() {
+        let run = run_at(14, 20, 6, 10);
+        assert_eq!(gate(&run, 0, 0, None, true), Gate::Valve("limit"), "no step left");
+        assert_eq!(gate(&run, DRY_SEARCHES, 0, None, false), Gate::Valve("dry"));
+        assert!(matches!(gate(&run, DRY_SEARCHES - 1, 0, None, false), Gate::Nudge(_)));
+        assert_eq!(gate(&run, 0, 1, Some(20), false), Gate::Valve("stuck"), "nothing spent since the last nudge");
+        assert!(matches!(gate(&run, 0, 1, Some(18), false), Gate::Nudge(_)), "progress since: keep going");
+        assert_eq!(gate(&run, 0, REQUIREMENT_NUDGES, Some(18), false), Gate::Valve("nudges"));
+    }
+
+    #[test]
+    fn searches_that_find_nothing_new_run_dry() {
+        let id = "dry-test";
+        note_hits(id, ["https://a.example/", "https://b.example"].into_iter());
+        assert_eq!(dry(id), 0);
+        note_hits(id, ["https://a.example", "https://b.example/#x"].into_iter());
+        assert_eq!(dry(id), 1, "the same pages again");
+        note_hits(id, std::iter::empty());
+        assert_eq!(dry(id), 2, "no results");
+        note_hits(id, ["https://c.example"].into_iter());
+        assert_eq!(dry(id), 0, "a new page resets it");
+        forget_hits(id);
+        assert_eq!(dry(id), 0);
+    }
+
+    #[test]
+    fn the_requirement_is_on_unless_turned_off() {
+        assert!(required_from(&Value::Null));
+        assert!(required_from(&json!({ "researchRequirement": true })));
+        assert!(!required_from(&json!({ "researchRequirement": false })));
     }
 
     #[test]
@@ -1051,7 +1333,9 @@ mod tests {
         let run = start(&db, "c1", "How tall is Everest?", None, None, None, false).await.unwrap();
         assert!(run.auto_budget);
         assert_eq!((run.max_searches, run.max_fetches), (AUTO_SEARCHES, AUTO_FETCHES));
-        assert!(brief(&run).contains("You set its budget"));
+        assert!(brief(&run, false).contains("You set its budget"));
+        assert!(brief(&run, true).contains("an answer written sooner is sent back"));
+        assert!(!brief(&run, false).contains("sent back"));
         begin(&db, "c1", "t1").await.unwrap();
         let (_, r) = handle(&db, "c1", "research_note", &json!({ "sub_questions": ["height"], "budget": { "searches": 2, "pages": 1 } })).await.unwrap();
         assert_eq!((r.max_searches, r.max_fetches), (2, 1));
@@ -1066,7 +1350,7 @@ mod tests {
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"researchBudget\":\"fixed\"}')").execute(&db).await.unwrap();
         let fixed = start(&db, "c1", "q", None, None, None, false).await.unwrap();
         assert_eq!((fixed.auto_budget, fixed.max_searches, fixed.max_fetches), (false, DEFAULT_SEARCHES, DEFAULT_FETCHES));
-        assert!(!brief(&fixed).contains("You set its budget"));
+        assert!(!brief(&fixed, true).contains("You set its budget"));
         // And a fixed run's budget is not the agent's to move.
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c2', 't', 0, 0)").execute(&db).await.unwrap();
         let other = start(&db, "c2", "q", None, None, None, false).await.unwrap();
@@ -1105,6 +1389,22 @@ mod tests {
         assert!(list.contains("No pages were read"));
         assert_eq!((done.status.as_str(), done.stop_reason.as_deref(), done.answer_message_id.as_deref()), ("done", Some("budget"), Some("m1")));
         assert!(end_turn(&db, "t1").await.is_none(), "an answered run is not stopped again");
+    }
+
+    #[tokio::test]
+    async fn a_step_knows_up_front_whether_its_answer_would_go_back() {
+        let db = pool().await;
+        assert!(!would_send_back(&db, "c1", 0, None, false).await, "no run");
+        let run = start(&db, "c1", "q", Some(3), Some(2), None, false).await.unwrap();
+        begin(&db, "c1", "t1").await.unwrap();
+        // Under budget (the requirement is on by default): an answer now is a draft, and nothing is written.
+        assert!(would_send_back(&db, "c1", 0, None, false).await);
+        assert_eq!(get(&db, &run.id).await.unwrap().stop_reason, None);
+        // The turn's last step, or no progress since the last send-back: it would stand.
+        assert!(!would_send_back(&db, "c1", 0, None, true).await);
+        assert!(!would_send_back(&db, "c1", 1, Some(0), false).await);
+        // The same answer as the rule applied at the end of the step.
+        assert!(requirement(&db, "c1", 0, None, false).await.is_some());
     }
 
     #[tokio::test]
@@ -1172,6 +1472,12 @@ mod tests {
         assert!(v["results"][1]["skipped"].is_string(), "{out}");
         assert_eq!(v["results"][2]["ref"], 3);
         assert_eq!(r.fetches, 3);
+        // Required (the default): searches are left, so the run goes on.
+        assert_eq!(r.stop_reason, None, "searches left under the requirement");
+        assert!(after_step(&db, "c1").await.is_none());
+        // Without it, every page read stops the run.
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"researchRequirement\":false}')").execute(&db).await.unwrap();
+        let (_, r) = handle(&db, "c1", "smart_fetch", &json!({ "urls": [format!("{base}/p/epsilon")] })).await.unwrap();
         assert_eq!(r.stop_reason.as_deref(), Some("budget"), "every page read: the run stops");
         assert!(after_step(&db, "c1").await.is_some());
 

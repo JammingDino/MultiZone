@@ -50,9 +50,10 @@ pub async fn restore_from_backup_if_empty(db: &SqlitePool, backup_path: &Path) -
     };
     let mut restored = 0;
     for (k, v) in map {
-        if !BACKUP_KEYS.contains(&k.as_str()) {
+        if !BACKUP_KEYS.contains(&k.as_str()) || k == "default_zone_id" {
             continue;
         }
+        let v = if k == "app_settings" { for_an_empty_database(&v) } else { v };
         sqlx::query(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -67,6 +68,27 @@ pub async fn restore_from_backup_if_empty(db: &SqlitePool, backup_path: &Path) -
         tracing::info!("restored {restored} setting(s) from installer-safe backup");
     }
     Ok(())
+}
+
+/// The database is new, so what the backed-up settings say about the old one's
+/// rows is not true here: with the seeding flags kept, a wiped install got no
+/// starter zones, library or skills, and with onboarding marked skipped no
+/// setup either. Those flags and the ids of rows that are gone are dropped
+/// (`default_zone_id` is skipped for the same reason).
+fn for_an_empty_database(app_settings: &str) -> String {
+    const ABOUT_THE_OLD_ROWS: [&str; 10] = [
+        "seededStarterZones", "seededLibrary", "seededSkills", "seededSkillsVersion", "libraryCuratedVersion",
+        "onboardingSkipped", "onboardingStarted", "baseZoneId", "sttProviderId", "ttsProviderId",
+    ];
+    match serde_json::from_str::<serde_json::Value>(app_settings) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            for k in ABOUT_THE_OLD_ROWS {
+                m.remove(k);
+            }
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => app_settings.to_string(),
+    }
 }
 
 #[tauri::command]
@@ -415,5 +437,38 @@ mod vacuum_tests {
         assert!(r.bytes_after < r.bytes_before / 10, "{r:?}");
         let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM t").fetch_one(&db).await.unwrap();
         assert_eq!(left, 0);
+    }
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_wiped_database_gets_the_preferences_back_but_seeds_and_sets_up_again() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings-backup.json");
+        let app = serde_json::json!({
+            "fontSize": 15, "seededStarterZones": true, "seededSkills": true, "onboardingSkipped": true, "baseZoneId": "z-gone",
+        });
+        let map = std::collections::HashMap::from([
+            ("app_settings", app.to_string()),
+            ("theme", "{\"mode\":\"dark\"}".to_string()),
+            ("default_zone_id", "z-gone".to_string()),
+        ]);
+        std::fs::write(&path, serde_json::to_string(&map).unwrap()).unwrap();
+        sqlx::query("DELETE FROM settings").execute(&db).await.unwrap();
+
+        restore_from_backup_if_empty(&db, &path).await.unwrap();
+        let get = |k: &'static str| {
+            let db = db.clone();
+            async move { sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = ?1").bind(k).fetch_optional(&db).await.unwrap() }
+        };
+        let restored: serde_json::Value = serde_json::from_str(&get("app_settings").await.unwrap()).unwrap();
+        assert_eq!(restored, serde_json::json!({ "fontSize": 15 }));
+        assert_eq!(get("theme").await.as_deref(), Some("{\"mode\":\"dark\"}"));
+        assert_eq!(get("default_zone_id").await, None);
     }
 }

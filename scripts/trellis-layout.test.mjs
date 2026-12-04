@@ -80,3 +80,13 @@ test("evening out shares the room between chats and files, not the sidebar or th
   assert.deepEqual(round(evenPanels(two).weights), [0.2, 0.4, 0.4]);
   assert.equal(evenPanels(null), null);
 });
+
+test("a crowded strip lists the tabs it cuts off, at either end, and none that fit", async () => {
+  const { clippedTabs } = await import("../src/lib/trellisLayout.ts");
+  const strip = { left: 100, right: 400 };
+  const tab = (left, width) => ({ left, right: left + width });
+  assert.deepEqual(clippedTabs(strip, [tab(100, 100), tab(200, 100), tab(300, 100)]), []);
+  assert.deepEqual(clippedTabs(strip, [tab(100, 100), tab(200, 100), tab(300, 100), tab(400, 100)]), [3]);
+  assert.deepEqual(clippedTabs(strip, [tab(20, 100), tab(120, 100), tab(220, 100), tab(320, 100)]), [0, 3]);
+  assert.deepEqual(clippedTabs(strip, [tab(99.7, 100), tab(300, 100.4)]), [], "subpixel slack");
+});

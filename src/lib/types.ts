@@ -270,6 +270,8 @@ export interface Plan {
     | "done"
     | "stopped"
     | "rejected"
+    /** "Discard plan": the user's "never mind"; ends the revision chain. */
+    | "discarded"
     | "superseded";
   /** True when the user changed the steps before approving. */
   editedByUser: boolean;
@@ -769,8 +771,7 @@ export interface McpTool {
 
 /** Runtime connection status for an MCP server (not persisted). */
 export interface McpServerStatus {
-  /** "connected" | "error" | "disconnected" */
-  state: "connected" | "error" | "disconnected";
+  state: "connected" | "connecting" | "error" | "disconnected";
   error?: string;
 }
 
@@ -954,7 +955,7 @@ export interface ZoneFallback {
 /** Stream event payloads emitted by the backend over the `stream` event. */
 export type StreamEvent =
   | { type: "user_message_saved"; message: Message }
-  | { type: "assistant_start"; messageId: string }
+  | { type: "assistant_start"; messageId: string; draft?: boolean }
   | { type: "token"; delta: string }
   | { type: "thinking_token"; delta: string }
   | { type: "tool_call_start"; index: number; id: string; name: string }
@@ -989,6 +990,8 @@ export type StreamEvent =
   | { type: "files_changed"; count: number }
   /** A research run moved (0.22.x): taken, charged, noted, answered or stopped. */
   | { type: "research"; run: ResearchRun }
+  /** A compete run moved (0.23.3): armed, a candidate's progress, ranked, picked or stopped. */
+  | { type: "compete"; run: CompeteRun }
   /** A review of a response moved (0.24): started, or finished with its findings. */
   | { type: "review"; review: Review }
   | { type: "error"; message: string };
@@ -1166,6 +1169,12 @@ export interface AppSettings {
   researchExcerptChars: number;
   /** Team research (0.23.3): `/research` splits the question across 2-4 sub-agents on the same budget. Off: one agent. */
   researchTeam: boolean;
+  /**
+   * The budget is a requirement (4 Dec review): a run answers only after every search and page read, unless a
+   * safety valve ends it early (searches finding nothing new, no progress, 8 answers sent back, the step limit).
+   * Off: the budget is a ceiling and the agent may answer sooner.
+   */
+  researchRequirement: boolean;
   /** Automatically generate a chat title after the first assistant response. */
   autoTitle: boolean;
   /** Start thinking/reasoning blocks expanded instead of collapsed. */
@@ -1628,6 +1637,12 @@ export interface AppSettings {
    */
   planApproveByMessage: boolean;
   /**
+   * Under planEntry "ask": when the user's own message asks for a plan ("make a
+   * plan", "what's your plan for…"), `enter_plan_mode` skips the approval card
+   * (4 Dec). The plan itself still waits for approval.
+   */
+  planAskedSkipsApproval: boolean;
+  /**
    * Tokens of repository map injected at session start (0.14.5), or 0 for none.
    *
    * The map is every source file's definitions, ranked by a PageRank over which
@@ -1767,6 +1782,12 @@ export interface AppSettings {
    */
   onboardingSkipped: boolean;
   /**
+   * First-run setup got as far as Connect (4 Dec): a reload before Start
+   * chatting reopens it on that provider instead of leaving no setup and no
+   * banner. Cleared on Start chatting. Machine-local, like the skip.
+   */
+  onboardingStarted: boolean;
+  /**
    * Whether the app checks for a new version shortly after launch (1.0).
    *
    * This is the one network request MultiZone makes that the user did not
@@ -1795,6 +1816,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   researchFetches: 6,
   researchExcerptChars: 1500,
   researchTeam: false,
+  researchRequirement: true,
   autoTitle: true,
   expandThinkingByDefault: false,
   compactSteps: true,
@@ -1878,6 +1900,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   promptSections: {},
   planEntry: "ask",
   planApproveByMessage: true,
+  planAskedSkipsApproval: true,
   repoMapTokens: 1000,
   checkpointMaxMb: 512,
   visionOverrides: {},
@@ -1885,6 +1908,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   videoOverrides: {},
   thinkingOverrides: {},
   onboardingSkipped: false,
+  onboardingStarted: false,
   updateCheckOnLaunch: true,
   sttProviderId: null,
   sttModel: "",
@@ -2048,6 +2072,48 @@ export interface Review {
 }
 
 /** Deep research with one agent (0.22.x): `GET /api/research/:id`. */
+/** One candidate of a compete run (0.23.3). Its diff text is `competeDiff`. */
+export interface CompeteCandidate {
+  k: number;
+  /** null: told to find a cause other than the listed ones. */
+  diagnosis: { title: string; hypothesis: string; where: string } | null;
+  subchatId: string;
+  copy: { dir: string; method: "clone" | "worktree" | "copy" } | null;
+  status: "working" | "testing" | "done" | "failed" | "stopped";
+  tokens: number;
+  costUsd: number | null;
+  tests: { regressions: string[]; fixed: string[]; passed: boolean } | null;
+  testTail: string;
+  reproCommand: string | null;
+  reproFiles: string[];
+  crossPassed: number;
+  ownRepro: boolean;
+  diffStat: { files: string[]; added: number; removed: number };
+  summary: string;
+  error: string | null;
+}
+
+/** A compete run (0.23.3): candidates fixing one issue in copies, ranked by tests, one picked. */
+export interface CompeteRun {
+  id: string;
+  chatId: string;
+  status: "armed" | "running" | "ranked" | "applied" | "stopped" | "failed";
+  task: string;
+  testCommand: string | null;
+  n: number | null;
+  candidates: CompeteCandidate[];
+  /** Candidate numbers, best first. */
+  ranking: number[];
+  winner: number | null;
+  reason: string | null;
+  review: { findings?: { severity: string; file?: string; line?: number; text: string }[]; fixed?: boolean; error?: string } | null;
+  tokens: number;
+  costUsd: number | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ResearchRun {
   id: string;
   chatId: string;
@@ -2063,7 +2129,7 @@ export interface ResearchRun {
   sources: { n: number; url: string; title: string }[];
   subQuestions: string[];
   notes: { text: string; sources: number[] }[];
-  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | null;
+  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | "dry" | "stuck" | "nudges" | "limit" | null;
   answerMessageId: string | null;
   createdAt: number;
   updatedAt: number;
@@ -2732,6 +2798,14 @@ export interface UsageNudge {
 export type UsageTrends = Record<string, {
   fiveHour: { opened: number; avgPeak: number; hitLimit: number };
   weekly: { used: number; projected: number; unused: number; resetsAt: number; msLeft: number } | null;
+  /** Each day's rise in weekly use and the adaptive daily average after it, in % of the weekly plan (last 28 days). */
+  daily: { day: string; pct: number; avgPct: number | null }[];
+  /** % of the weekly plan a day, recent days weighted most. */
+  dailyAvgPct: number | null;
+  /** Where the week ends if every day to the reset is average, in %. */
+  projectedWeekPct: number | null;
+  /** The allowance left after that projection, in %. */
+  headroomPct: number | null;
   /** Rises in weekly use, Mon first. */
   byWeekday: number[];
   byHour: number[];

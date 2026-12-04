@@ -9,6 +9,7 @@ import * as api from "@/lib/tauri";
 import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
+import { notAZone } from "@/lib/zoneFile";
 
 /** Bump when the shipped curated set changes so existing installs re-seed the
  * library (idempotent — stable ids overwrite, user snapshots are untouched). */
@@ -229,6 +230,8 @@ export async function importEntryFromJson(text: string, fallbackName: string): P
   } catch {
     throw new Error("Not valid JSON");
   }
+  const why = notAZone(raw);
+  if (why) throw new Error(why);
   const toolsEnabled =
     typeof raw.toolsEnabled === "string"
       ? raw.toolsEnabled

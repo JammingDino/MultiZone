@@ -18,7 +18,7 @@ pub async fn list_memories(state: State<'_, AppState>, query: Option<String>) ->
     list(&state.db, query.as_deref()).await
 }
 
-async fn list(db: &SqlitePool, query: Option<&str>) -> AppResult<Vec<Memory>> {
+pub(crate) async fn list(db: &SqlitePool, query: Option<&str>) -> AppResult<Vec<Memory>> {
     let rows = sqlx::query_as::<_, Memory>(&format!(
         "SELECT {MEMORY_COLS} FROM memories WHERE {}
          ORDER BY pinned DESC, (source = 'user') DESC, updated_at DESC",
@@ -95,7 +95,7 @@ pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> A
     upsert(&state.db, memory).await
 }
 
-async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Memory> {
+pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Memory> {
     let source = memory.source.as_deref().unwrap_or("user");
     if !matches!(source, "user" | "model") {
         return Err(crate::error::AppError::Invalid(format!("source must be user or model, not {source}")));

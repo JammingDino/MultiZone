@@ -444,7 +444,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "smart_search" | "smart_fetch" | "smart_crawl"
         | "read"
         | "write" | "edit" | "list_zones" | "change_zone"
-        | "spawn_subagent" | "send_subchat_message"
+        | "spawn_subagent" | "send_subchat_message" | "compete" | "compete_pick"
         | "update_skill"
         | "glob" | "grep"
         | "move_file" | "copy_file" | "create_folder"
@@ -509,6 +509,11 @@ pub fn canonical_name(name: &str) -> &str {
         "search_file_text" | "search_file_content" | "search_files" => "grep",
         "run_command" | "run_shell_command" | "execute_command" | "shell" => "bash",
         "create_directory" | "make_directory" | "mkdir" => "create_folder",
+        // Our own retired names: renamed here, so a call to one is checked against
+        // what the zone offers under the name it runs as.
+        "web_search" => "smart_search",
+        "extract_url" => "smart_fetch",
+        "search_knowledge" => "search_local_files",
         other => other,
     }
 }
@@ -527,6 +532,11 @@ pub async fn dispatch(
     caller_zone_id: Option<&str>,
 ) -> AppResult<String> {
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+
+    // Applies a compete winner as this turn's change: checkpointed by the run itself.
+    if name == crate::compete::run::PICK {
+        return crate::compete::run::pick_tool(&args, ctx, sink, caller_zone_id, chat_id, turn_id).await;
+    }
 
     // Checkpoint the paths this call is about to change, before it changes them
     // (0.10.0). A no-op for every tool that doesn't write, which is nearly all
@@ -713,6 +723,7 @@ async fn dispatch_inner(
             out
         }
         "study_progress" => study::progress(db, chat_id).await,
+        "compete" => crate::compete::run::run_tool(args, ctx, sink, caller_zone_id, chat_id).await,
         "spawn_subagent" => subchat::spawn(args, ctx, sink, caller_zone_id, chat_id).await,
         "send_subchat_message" => subchat::send(args, ctx, sink).await,
         "collect_subagents" => subchat::collect(args, db, chat_id).await,
@@ -776,6 +787,11 @@ mod tests {
         // An alias is not a round trip: the canonical id is what gets written back.
         assert_eq!(ToolId::from_str("web_search").unwrap().as_str(), "smart_search");
         assert_eq!(ToolId::from_str("extract").unwrap().as_str(), "smart_fetch");
+        // A call by a retired name runs as its replacement, so a zone offering that is
+        // not refused for "a tool it does not offer" (sweep 8).
+        assert_eq!(canonical_name("web_search"), "smart_search");
+        assert_eq!(canonical_name("extract_url"), "smart_fetch");
+        assert_eq!(canonical_name("search_knowledge"), "search_local_files");
         // Nothing offers the retired names in a definition any more.
         for id in ALL_TOOL_IDS {
             for def in id.definitions(&ToolContext::default()) {

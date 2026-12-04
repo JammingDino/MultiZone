@@ -9,6 +9,7 @@ import {
   ClipboardList,
   FileText,
   List,
+  MessageSquare,
   Pencil,
   Plus,
   RotateCcw,
@@ -25,6 +26,9 @@ import { openPath } from "@/lib/tauri";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
+import { approveLabel, previousVersion, stepChanges } from "@/lib/planReview";
+import { useApp } from "@/store/app";
+import { CodeSpans } from "@/components/common/CodeSpans";
 
 /**
  * The plan the model filed, waiting on the user (0.12.0, rebuilt in 0.14.6).
@@ -48,7 +52,7 @@ import { reportError } from "@/lib/reportError";
  *
  * **It is bounded.** The card used to grow to whatever the plan needed and
  * shove the transcript off the top of the window, taking the composer with it —
- * so the only way to object was the "Keep planning" button, and the wheel did
+ * so the only way to object was the "Keep planning" button (now "Comment"), and the wheel did
  * nothing anywhere near it because the region was not a scroll container at
  * all. It now has a ceiling and scrolls inside it, the detail pane scrolls
  * inside *that*, and the composer stays where it was: typing an objection is a
@@ -58,13 +62,13 @@ export function PlanReview({
   plan,
   busy,
   onApprove,
-  onReject,
+  onKeepPlanning,
   full,
 }: {
   plan: Plan;
   busy?: boolean;
   onApprove: (steps: PlanStep[], edited: boolean) => void;
-  onReject: () => void;
+  onKeepPlanning: () => void;
   /** In a tab of its own (BD 7): every step at once by default, and no ceiling. */
   full?: boolean;
 }) {
@@ -86,19 +90,42 @@ export function PlanReview({
 
   const context = plan.context?.trim() || "";
 
+  // The plan as the model proposed it, for "Reset to the proposal": edits are
+  // saved as they are made (below), so the saved steps stop being that.
+  const proposal = useRef<{ id: string; steps: PlanStep[] }>({ id: plan.id, steps: original });
+  if (proposal.current.id !== plan.id) proposal.current = { id: plan.id, steps: original };
+
   // A newer plan replacing this one (the model revised after a rejection)
   // resets the editor — otherwise the user would be editing the old proposal.
+  // The same plan's steps changing (an edit saved here or in the strip) only
+  // refreshes them: the reader keeps their place (4 Dec plan-mode run).
   useEffect(() => {
-    setSteps(original);
     setEditingId(null);
     setCursorId(original[0]?.id ?? null);
-    setOnContext(!!plan.context?.trim());
-  }, [plan.id, plan.context, original]);
+    // The steps first, not Context (BU 5): the steps are what is being
+    // decided; Context stays a click away in the rail.
+    setOnContext(false);
+  }, [plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSteps(original), [original]);
 
-  const edited = useMemo(
-    () => JSON.stringify(steps) !== JSON.stringify(original),
-    [steps, original],
+  // Edits are saved to the plan as they are made, as the strip's are, so every
+  // way of approving it ("Approve" in the strip, "go ahead" in the composer)
+  // runs what is on screen, and a reload keeps them. Not while a step's fields
+  // are open: half-typed text is not an edit yet.
+  const setPlanSteps = useApp((s) => s.setPlanSteps);
+  useEffect(() => {
+    if (editingId || JSON.stringify(steps) === JSON.stringify(original)) return;
+    if (!steps.every((s) => s.step.trim())) return;
+    void setPlanSteps(plan.chatId, plan.id, steps).catch(reportError("Couldn't save the plan"));
+  }, [steps, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const changedHere = useMemo(
+    () => JSON.stringify(steps) !== JSON.stringify(proposal.current.steps),
+    [steps, plan.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  // Edited before this panel opened (the strip, a reload): the saved plan says so.
+  const edited = changedHere || plan.editedByUser;
+  const revision = useRevision(plan);
 
   const index = Math.max(0, steps.findIndex((s) => s.id === cursorId));
   const current = steps[index] ?? null;
@@ -146,16 +173,20 @@ export function PlanReview({
     if (listView && !full) setListView(false);
   }
 
-  const canApprove = steps.length > 0 && steps.every((s) => s.step.trim().length > 0);
+  const allSkipped = steps.length > 0 && steps.every((s) => s.status === "skipped");
+  const canApprove = steps.length > 0 && !allSkipped && steps.every((s) => s.step.trim().length > 0);
   const thin = steps.filter((s) => (s.detail?.trim().length ?? 0) < 120).length;
 
   return (
-    /* A floor as well as a ceiling: without one the card resizes on every page
-       turn — tall for a step with three screens of specification, short for the
-       next one — and the Approve button moves under the pointer between them. */
+    /* A fixed height: without one the card resizes on every page turn — tall
+       for a step with three screens of specification, short for the next one —
+       and the Approve button moves under the pointer between them. It is the
+       Plan panel's height, not a fraction of it: at 46vh the heading and the
+       buttons left a step's specification about 60px while the panel stood
+       empty below (4 Dec plan-mode run). */
     <div
       className={`flex flex-col overflow-hidden rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-panel)] ${
-        full ? "min-h-0 flex-1" : "max-h-[min(46vh,560px)] min-h-[15rem]"
+        full ? "min-h-0 flex-1" : "h-[min(calc(100dvh-11rem),760px)] min-h-[15rem]"
       }`}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
@@ -163,9 +194,9 @@ export function PlanReview({
         <div className="flex items-start gap-2">
           <ClipboardList size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{plan.title || "Plan"}</div>
+            <div className="truncate text-sm font-medium"><CodeSpans text={plan.title || "Plan"} /></div>
             {plan.goal && (
-              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{plan.goal}</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]"><CodeSpans text={plan.goal} /></div>
             )}
           </div>
           {plan.docPath && (
@@ -230,12 +261,14 @@ export function PlanReview({
                   <StepEditor step={s} index={i} onChange={(fields) => patch(s.id, fields)} onDone={() => setEditingId(null)} />
                 ) : (
                   <StepPage
+                    mark={revision?.marks[s.id]}
                     step={s}
                     index={i}
                     count={steps.length}
                     onEdit={() => setEditingId(s.id)}
                     onMove={(d) => move(i, d)}
                     onRemove={() => remove(s.id)}
+                    onSkip={(on) => patch(s.id, { status: on ? "skipped" : "pending" })}
                   />
                 )}
               </div>
@@ -246,18 +279,20 @@ export function PlanReview({
             {steps.map((s, i) => (
               <li key={s.id}>
                 <CompactRow
+                  mark={revision?.marks[s.id]}
                   step={s}
                   index={i}
                   count={steps.length}
                   onOpen={() => { setListView(false); go(i); }}
                   onMove={(d) => move(i, d)}
                   onRemove={() => remove(s.id)}
+                  onSkip={(on) => patch(s.id, { status: on ? "skipped" : "pending" })}
                 />
               </li>
             ))}
             {steps.length === 0 && (
               <li className="py-4 text-center text-xs italic text-[var(--color-text-muted)]">
-                Every step was removed — add one, or keep planning.
+                Every step was removed — add one, or comment on the plan.
               </li>
             )}
           </ol>
@@ -278,17 +313,19 @@ export function PlanReview({
             </div>
           ) : (
             <StepPage
+              mark={revision?.marks[current.id]}
               step={current}
               index={index}
               count={steps.length}
               onEdit={() => setEditingId(current.id)}
               onMove={(d) => move(index, d)}
               onRemove={() => remove(current.id)}
+              onSkip={(on) => patch(current.id, { status: on ? "skipped" : "pending" })}
             />
           )
         ) : (
           <div className="py-4 text-center text-xs italic text-[var(--color-text-muted)]">
-            Every step was removed — add one, or keep planning.
+            Every step was removed — add one, or comment on the plan.
           </div>
         )}
       </div>
@@ -317,46 +354,61 @@ export function PlanReview({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
+        <RemovedSteps removed={revision?.removed} className="mb-1.5" />
+        {/* One row down to a narrow panel: below 26rem the secondary buttons
+            drop their words and keep their icons (mz-plan-foot in styles.css);
+            only a pane too thin for that wraps. */}
+        <div className="mz-plan-foot">
+        <div className="mz-plan-foot-row flex flex-wrap items-center gap-2">
           <button
             onClick={add}
-            className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
+            aria-label="Add step"
+            title="Add step"
+            className={`flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
           >
-            <Plus size={11} /> Add step
+            <Plus size={11} /> <span className="mz-plan-foot-label">Add step</span>
           </button>
-          {edited && (
+          {changedHere && (
             <button
-              onClick={() => { setSteps(original); setEditingId(null); }}
-              className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
+              onClick={() => { setSteps(proposal.current.steps); setEditingId(null); }}
+              aria-label="Reset to the proposal"
+              title="Reset to the proposal"
+              className={`flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs ${CHROME_QUIET}`}
             >
-              <RotateCcw size={11} /> Reset to the proposal
+              <RotateCcw size={11} /> <span className="mz-plan-foot-label">Reset to the proposal</span>
             </button>
           )}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <DiscardPlan plan={plan} className="text-xs" />
             <button
-              onClick={onReject}
+              onClick={onKeepPlanning}
+              title="Say what to change in the composer; the plan waits until you send"
+              aria-label="Comment"
               disabled={busy}
-              className={`rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
+              className={`flex items-center gap-1 rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
             >
-              Keep planning
+              <MessageSquare size={11} /> <span className="mz-plan-foot-label">Comment</span>
             </button>
             <button
               onClick={() => onApprove(steps, edited)}
               disabled={busy || !canApprove}
-              title={canApprove ? undefined : "Every step needs some text"}
-              className={`flex items-center gap-1 rounded px-3 py-1 text-xs font-medium ${PRIMARY_ACTION}`}
+              title={canApprove ? undefined : allSkipped ? "Every step is skipped: bring one back, or discard the plan" : "Every step needs some text"}
+              aria-label={approveLabel(edited)}
+              className={`flex items-center gap-1 whitespace-nowrap rounded px-3 py-1 text-xs font-medium ${PRIMARY_ACTION}`}
             >
-              <Check size={12} /> {edited ? "Approve my version" : "Approve & run"}
+              <Check size={12} /> <span className="mz-plan-foot-long">{approveLabel(edited)}</span>
+              <span className="mz-plan-foot-short">Approve</span>
             </button>
           </div>
+        </div>
         </div>
 
         <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
           {edited
             ? "Approving runs your edited steps — the model is held to these, not to what it proposed."
             : thin > 0 && thin * 2 > steps.length
-              ? "Most of these steps carry no detail. “Keep planning” — or just say what is missing in the box below — and the model fills them in."
-              : "Approving runs these steps in order. Say what is wrong in the box below, or press “Keep planning”, and the model revises."}
+              ? "Most of these steps carry no detail. Comment — tell the agent in the chat what is missing — and the model fills them in."
+              : "Approving runs these steps in order. Tell the agent in the chat what is wrong, and the model revises."}
         </p>
       </div>
     </div>
@@ -430,13 +482,17 @@ function StepPage({
   onEdit,
   onMove,
   onRemove,
+  onSkip,
+  mark,
 }: {
   step: PlanStep;
   index: number;
   count: number;
+  mark?: StepMark;
   onEdit: () => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
+  onSkip: (on: boolean) => void;
 }) {
   const detail = step.detail?.trim() || "";
   return (
@@ -446,13 +502,15 @@ function StepPage({
           {index + 1}.
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-[var(--color-text)]">
-            {step.step || <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+          <div className={`text-sm font-medium ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
+            {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+            <ChangeTag mark={mark} />
           </div>
           {step.intent && (
             <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{step.intent}</div>
           )}
         </div>
+        <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
         <RiskChip risk={step.risk} />
         <div className="flex shrink-0 items-center gap-0.5">
           <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
@@ -521,13 +579,17 @@ function CompactRow({
   onOpen,
   onMove,
   onRemove,
+  onSkip,
+  mark,
 }: {
   step: PlanStep;
   index: number;
   count: number;
+  mark?: StepMark;
   onOpen: () => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
+  onSkip: (on: boolean) => void;
 }) {
   const detailLen = step.detail?.trim().length ?? 0;
   return (
@@ -536,13 +598,15 @@ function CompactRow({
         {index + 1}
       </span>
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
-        <div className="truncate text-xs text-[var(--color-text)]">
-          {step.step || <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+        <div className={`truncate text-xs ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
+          {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+          <ChangeTag mark={mark} />
         </div>
         <div className="truncate text-[10px] text-[var(--color-text-muted)]">
           {detailLen > 0 ? `${step.intent ? `${step.intent} · ` : ""}${detailLen} characters of detail` : "no detail"}
         </div>
       </button>
+      <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
       <RiskChip risk={step.risk} />
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
         <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
@@ -650,6 +714,98 @@ function StepEditor({
 }
 
 /** Risk is the column the user reads first, so it is a chip and not a word. */
+/** A step's Skip toggle (BU 1), in the strip and the panel: a skipped step is shown as skipped and not run. */
+/** "Discard plan" (BU 4): the user's "never mind", confirmed in place rather
+ *  than in a dialog. The plan is declined and the chat leaves plan mode. */
+export function DiscardPlan({ plan, className = "" }: { plan: Plan; className?: string }) {
+  const [asking, setAsking] = useState(false);
+  const discard = useApp((s) => s.discardPlan);
+  if (!asking)
+    return (
+      <button
+        onClick={() => setAsking(true)}
+        title="Throw this plan away and leave plan mode"
+        aria-label="Discard plan"
+        className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} ${className}`}
+      >
+        <Trash2 size={11} /> <span className="mz-plan-foot-label">Discard plan</span>
+      </button>
+    );
+  return (
+    <span
+      role="group"
+      aria-label="Discard the plan?"
+      onKeyDown={(e) => e.key === "Escape" && setAsking(false)}
+      className={`flex items-center gap-1 ${className}`}
+    >
+      <span className="mz-plan-foot-label text-[var(--color-text-muted)]">Discard the plan?</span>
+      <button
+        onClick={() => discard(plan.chatId, plan.id).catch(reportError("Couldn't discard the plan"))}
+        className="rounded px-1.5 py-0.5 font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+      >
+        Discard
+      </button>
+      <button autoFocus onClick={() => setAsking(false)} className={`rounded px-1.5 py-0.5 ${CHROME_QUIET}`}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
+type StepMark = "new" | "changed";
+
+/** What a revised plan changed against the version before it, until it is
+ *  approved (BU 3). */
+export function useRevision(plan: Plan | null) {
+  const tree = useApp((s) => (plan ? s.planTreeByChat[plan.chatId] : undefined));
+  return useMemo(() => {
+    if (!plan || plan.status !== "draft") return null;
+    const prev = previousVersion(tree, plan);
+    return prev ? stepChanges(parsePlanSteps(prev), parsePlanSteps(plan)) : null;
+  }, [plan, tree]);
+}
+
+/** A small "new" or "changed" tag beside a revised step's title (BU 3). */
+export function ChangeTag({ mark }: { mark?: StepMark }) {
+  if (!mark) return null;
+  return (
+    <span
+      title={mark === "new" ? "Not in the version before this one" : "Different from the version before this one"}
+      className="ml-1.5 inline-block shrink-0 rounded bg-[var(--color-accent)]/15 px-1 align-middle text-[10px] font-normal not-italic text-[var(--color-accent)] no-underline"
+    >
+      {mark}
+    </span>
+  );
+}
+
+/** The steps a revision dropped, under its list (BU 3). */
+export function RemovedSteps({ removed, className = "" }: { removed?: string[]; className?: string }) {
+  if (!removed?.length) return null;
+  return (
+    <div className={`text-[11px] text-[var(--color-text-muted)] ${className}`}>
+      Removed since the last version: {removed.map((t, i) => (
+        <span key={i}>{i > 0 && "; "}<CodeSpans text={t} /></span>
+      ))}
+    </div>
+  );
+}
+
+export function SkipToggle({ skipped, index, onToggle, className = "" }: { skipped: boolean; index: number; onToggle: (on: boolean) => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(!skipped)}
+      aria-pressed={skipped}
+      title={skipped ? `Step ${index + 1} is skipped: click to run it after all` : `Skip step ${index + 1}: it won't be run`}
+      className={`shrink-0 rounded px-1.5 py-px text-[10px] ${
+        skipped ? "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]" : CHROME_QUIET
+      } ${className}`}
+    >
+      {skipped ? "Skipped" : "Skip"}
+    </button>
+  );
+}
+
 export function RiskChip({ risk }: { risk: PlanStep["risk"] }) {
   if (risk === "low") return null;
   const high = risk === "high";

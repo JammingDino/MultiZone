@@ -77,7 +77,7 @@ pub fn is_mcp_tool(name: &str) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerStatus {
-    /// "connected" | "error" | "disconnected"
+    /// "connected" | "connecting" | "error" | "disconnected"
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -86,6 +86,9 @@ pub struct ServerStatus {
 impl ServerStatus {
     fn disconnected() -> Self {
         Self { state: "disconnected".into(), error: None }
+    }
+    fn connecting() -> Self {
+        Self { state: "connecting".into(), error: None }
     }
     fn connected() -> Self {
         Self { state: "connected".into(), error: None }
@@ -408,6 +411,11 @@ impl Manager {
             .unwrap_or_else(ServerStatus::disconnected)
     }
 
+    /// Show a connect that has been started in the background.
+    pub async fn mark_connecting(&self, server_id: &str) {
+        self.set_status(server_id, ServerStatus::connecting()).await;
+    }
+
     /// Drop a live connection (if any) and mark the server disconnected.
     pub async fn disconnect(&self, server_id: &str) {
         self.conns.lock().await.remove(server_id);
@@ -668,6 +676,14 @@ impl Manager {
         let (short, tool) = parse_qualified(qualified)
             .ok_or_else(|| AppError::Invalid(format!("not an MCP tool: {qualified}")))?;
         let server = self.server_by_short_id(&short).await?;
+        // Its tools are no longer offered, but a model can still name one from an
+        // earlier turn; a server the user turned off is not started for it.
+        if !server.enabled {
+            return Err(AppError::Invalid(format!(
+                "The MCP server \"{}\" is turned off in Settings → MCP, so its tools can't be used.",
+                server.name
+            )));
+        }
 
         let conn = self.ensure_connected(&server).await?;
         let result = conn
@@ -1120,6 +1136,32 @@ pub(crate) fn shell_split(input: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_turned_off_server_is_not_started_for_a_tool_call() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at)
+             VALUES ('abcd1234-0000', 'files', 'stdio', 'no-such-mcp-binary', 0, 1, 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let m = Manager {
+            db,
+            http: reqwest::Client::new(),
+            conns: Mutex::new(HashMap::new()),
+            status: Mutex::new(HashMap::new()),
+        };
+        let err = m.call("mcp__abcd1234__read", json!({}), false).await.unwrap_err().to_string();
+        assert!(err.contains("turned off"), "{err}");
+        assert!(m.conns.lock().await.is_empty());
+    }
 
     #[test]
     fn qualified_name_round_trips() {

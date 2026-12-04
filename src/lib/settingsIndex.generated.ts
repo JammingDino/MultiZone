@@ -217,7 +217,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "chat",
     "tabLabel": "Chat",
     "heading": "Deep research",
-    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Basics).",
+    "description": "Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes through its budget, then answers with numbered sources. A page is never read twice. A zone can research every message (zone editor, Behaviour).",
     "keywords": [
       "Agent decides",
       "It sets a budget to fit the question, up to 20 searches and 15 pages",
@@ -227,7 +227,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Pages read",
       "Characters kept per page",
       "Team research",
-      "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once."
+      "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once.",
+      "Use the whole budget",
+      "A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it makes no progress, and says so. Off: the budget is a ceiling."
     ]
   },
   {
@@ -397,7 +399,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Repair malformed tool calls",
       "Fix broken JSON, a misspelled tool name or a number sent as text before the call runs. The fix is shown on the tool's result.",
       "Tell the model what failed",
-      "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay."
+      "After a failed tool call, one short note on what went wrong and what the tool expects. Each note is listed in Replay.",
+      "Stop a looping reply",
+      "Cut off a reply that writes tool calls as text instead of making them, or keeps repeating itself, and say why."
     ]
   },
   {
@@ -446,7 +450,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "System prompt sections",
-    "description": "What every zone's system prompt may include. A zone can override each one in its editor (Tools → First request), where sizes are shown.",
+    "description": "What every zone's system prompt may include. A zone can override each one in its editor (More options → Request size), where sizes are shown.",
     "keywords": []
   },
   {
@@ -463,6 +467,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "The model never switches by itself.",
       "Approve a plan by replying to it",
       "A short “looks good, go ahead” or “approve” approves the waiting plan; anything more goes to the model as feedback.",
+      "No approval for a plan you asked for",
+      "When your message asks for a plan (“make a plan”, “plan this out”), the model goes straight to planning.",
       "Full planning offer in the system prompt",
       "Off sends one line instead (~270 tokens less)."
     ]
@@ -921,7 +927,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "mcp",
     "tabLabel": "MCP",
     "heading": "Connector catalog",
-    "description": "Installing writes the server; nothing connects until you press Connect.",
+    "description": "Installing writes the server and connects it; one that needs a key shows an error until you add it under Edit.",
     "keywords": [
       "← Back",
       "Loading…",
@@ -1277,9 +1283,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Settings backup & transfer",
     "description": "Providers, zones, skills, MCP servers, memories and preferences as one file. Chats are not included.",
     "keywords": [
-      "Include provider API keys",
-      "The exported file will contain your API keys in plain text — keep it somewhere safe.",
-      "Keys are left out; you'll re-enter them on the other machine.",
+      "Include API keys and tokens",
+      "The exported file will contain your provider keys and MCP tokens in plain text — keep it somewhere safe.",
+      "Provider keys and MCP server values are left out; you'll re-enter them on the other machine.",
       "Choose what to include",
       "Preferences",
       "send key, tool approval, layout, voice, and your API token: share the file only with people you'd let use your API",

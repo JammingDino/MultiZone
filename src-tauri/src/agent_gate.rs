@@ -6,9 +6,9 @@
 //! user asked for agents in this message. Smaller plans then pay for agents
 //! only when someone wants them, and every other request is shorter.
 //!
-//! Held back: `spawn_subagent` and `send_subchat_message`; `collect_subagents`,
+//! Held back: `spawn_subagent`; `send_subchat_message`, `collect_subagents`,
 //! `list_subchats` and `read_subchat` while the chat has no sub-agents (so work
-//! already running is never stranded); `ask_zone`; the `teamwork` group unless
+//! already running is never stranded, and any message may talk to it: 4 Dec); `ask_zone`; the `teamwork` group unless
 //! the chat is itself a sub-agent's or already has sub-agents; and the Leader
 //! prompt section. Exempt: leader zones (they exist to delegate) and a chat
 //! with a Multizone roster (the user picked its agents). Perspective zones are
@@ -17,6 +17,7 @@
 //! Asking, for one turn: the `/agents` command, the composer's "Allow
 //! sub-agents" switch (it sends `/agents`), words that read as a request for
 //! agents (`reads_as_request`), or a `/skill` whose instructions use sub-agents.
+//! A zone without the sub-agent tools gets them for that turn (`grant`).
 
 use crate::db::models::Zone;
 use crate::llm::types::Tool;
@@ -27,9 +28,9 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 /// Gone whenever agents are held back.
-const START: &[&str] = &["spawn_subagent", "send_subchat_message", "ask_zone"];
+const START: &[&str] = &["spawn_subagent", "ask_zone"];
 /// Gone while held back and the chat has no sub-agents yet.
-const FOLLOW_UP: &[&str] = &["collect_subagents", "list_subchats", "read_subchat"];
+const FOLLOW_UP: &[&str] = &["send_subchat_message", "collect_subagents", "list_subchats", "read_subchat"];
 
 /// Chats whose running turn the user asked agents for.
 static ASKED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -130,6 +131,28 @@ pub async fn held(db: &SqlitePool, chat_id: &str, zone: &Zone) -> bool {
     roster == 0
 }
 
+/// Add the sub-agent tools for a turn that asked for agents, or once the chat
+/// has sub-agents to reach, when the zone doesn't have them: `/agents` on a
+/// zone without them (the starter Code Companion, 4 Dec) answered "I can't
+/// start sub-agents". Before [`filter`], which still holds back what it holds.
+pub async fn grant(db: &SqlitePool, chat_id: &str, ctx: &ToolContext, tools: &mut Vec<Tool>) {
+    if tools.iter().any(|t| t.function.name == "spawn_subagent") {
+        return;
+    }
+    let has_subagents = || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL)",
+        )
+        .bind(chat_id)
+        .fetch_one(db)
+        .await
+        .unwrap_or(false)
+    };
+    if asked(chat_id) || has_subagents().await {
+        tools.extend(ToolId::Subchat.definitions(ctx));
+    }
+}
+
 /// Take the agent tools out of a turn's toolset when `held`. By tool name and
 /// by group (teamwork's names come from the group), so a group that changes
 /// its tools needs no change here.
@@ -211,8 +234,20 @@ pub fn reads_as_request(text: &str) -> bool {
 /// A `/skill` the composer loaded (its hidden part starts "The user ran the
 /// /…") whose instructions use sub-agents.
 pub fn skill_uses_agents(hidden: &str) -> bool {
-    hidden.starts_with("The user ran the /")
-        && (hidden.contains("spawn_subagent") || normalise(hidden).contains("sub-agent"))
+    hidden.starts_with("The user ran the /") && uses_agents(hidden)
+}
+
+fn uses_agents(instructions: &str) -> bool {
+    instructions.contains("spawn_subagent") || normalise(instructions).contains("sub-agent")
+}
+
+/// A skill the model loaded itself (`load_skill`'s result) that relies on
+/// sub-agents asks for them, as `/skill` does: for the rest of the turn, while
+/// the returned ask lives. None when the turn already asked or it doesn't.
+pub fn ask_for_loaded_skill(chat_id: &str, result: &str) -> Option<Asked> {
+    let skill: serde_json::Value = serde_json::from_str(result).ok()?;
+    let instructions = skill.get("instructions")?.as_str()?;
+    (!asked(chat_id) && uses_agents(instructions)).then(|| ask(chat_id))
 }
 
 /// The message without `/agents`, when it holds the command. Left as typed
@@ -232,6 +267,19 @@ pub fn take_command(text: &mut String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loaded_skill_that_relies_on_sub_agents_asks_for_them_for_the_turn() {
+        let fan_out = serde_json::json!({ "name": "fan-out", "instructions": "Start a sub-agent per file." }).to_string();
+        let plain = serde_json::json!({ "name": "json-output", "instructions": "Return strict JSON." }).to_string();
+        assert!(ask_for_loaded_skill("ls1", &plain).is_none());
+        assert!(ask_for_loaded_skill("ls1", r#"{"error":"no skill named x"}"#).is_none());
+        let held = ask_for_loaded_skill("ls1", &fan_out).expect("asks");
+        assert!(asked("ls1"));
+        assert!(ask_for_loaded_skill("ls1", &fan_out).is_none(), "already asked this turn");
+        drop(held);
+        assert!(!asked("ls1"), "the ask ends with the turn");
+    }
     use crate::llm::types::ToolFunction;
 
     async fn pool() -> SqlitePool {
@@ -302,6 +350,34 @@ mod tests {
         t.into_iter().map(|t| t.function.name).collect()
     }
 
+    /// 4 Dec: `/agents` on a zone without the sub-agent tools (the starter Code
+    /// Companion) gets them for that turn, and the follow-up tools stay while the
+    /// chat has sub-agents; an unasked turn on such a zone gets nothing new.
+    #[tokio::test]
+    async fn asking_adds_the_agent_tools_a_zone_lacks() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        let ctx = ToolContext::default();
+        let run = |chat: &'static str| {
+            let (pool, z, ctx) = (pool.clone(), z.clone(), ctx.clone());
+            async move {
+                let mut t: Vec<Tool> = tools().into_iter().filter(|t| t.function.name == "read_file").collect();
+                grant(&pool, chat, &ctx, &mut t).await;
+                filter(&pool, chat, &z, &ctx, &mut t).await;
+                t.into_iter().map(|t| t.function.name).collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(run("c1").await, vec!["read_file"]);
+        let asked = ask("c1");
+        let names = run("c1").await;
+        assert!(names.contains(&"spawn_subagent".into()) && names.contains(&"send_subchat_message".into()), "{names:?}");
+        drop(asked);
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('s1','t','c1','z1',0,0)")
+            .execute(&pool).await.unwrap();
+        let names = run("c1").await;
+        assert!(names.contains(&"send_subchat_message".into()) && !names.contains(&"spawn_subagent".into()), "{names:?}");
+    }
+
     #[tokio::test]
     async fn on_request_holds_every_agent_tool_back_and_keeps_the_rest() {
         let pool = pool().await;
@@ -345,6 +421,24 @@ mod tests {
         let sub = names(&pool, "sub", &z).await;
         assert!(sub.contains(&"team_status".into()), "{sub:?}");
         assert!(!sub.contains(&"spawn_subagent".into()) && !sub.contains(&"collect_subagents".into()), "{sub:?}");
+    }
+
+    /// 4 Dec: once the chat has sub-agents, a message that never mentions
+    /// agents can still message and read them; starting new ones still needs the ask.
+    #[tokio::test]
+    async fn a_chat_with_sub_agents_can_message_them_unasked() {
+        let pool = pool().await;
+        let z = zone(r#"{"agents":"on_request"}"#, false);
+        assert!(!names(&pool, "c1", &z).await.contains(&"send_subchat_message".into()), "no sub-agents yet");
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub','s','c1','z1',0,0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let kept = names(&pool, "c1", &z).await;
+        for t in ["send_subchat_message", "read_subchat", "list_subchats", "collect_subagents"] {
+            assert!(kept.contains(&t.into()), "{t} kept: {kept:?}");
+        }
+        assert!(!kept.contains(&"spawn_subagent".into()), "{kept:?}");
     }
 
     #[tokio::test]

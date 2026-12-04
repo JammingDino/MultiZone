@@ -16,6 +16,7 @@ import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
 import { ResearchStrip } from "./ResearchStrip";
+import { CompeteStrip } from "./CompeteStrip";
 import { FallbackNotice } from "./FallbackNotice";
 import { ZoneSnapshotNotice } from "./ZoneSnapshotNotice";
 import { ZonePicker } from "./ZonePicker";
@@ -371,13 +372,13 @@ function ChatPane({ chatId }: { chatId: string }) {
   // cause. Surfacing it here — in the leader's chat, where the user is actually
   // sitting while the panel works — is what closes that loop.
   const elsewhereApprovals = useMemo(() => {
-    const out: { chatId: string; title: string; count: number }[] = [];
+    const out: { chatId: string; title: string; count: number; sub: boolean }[] = [];
     for (const [cid, list] of Object.entries(pendingApprovalByChat)) {
       // Not one that is on screen already, in this pane or another.
       if (!list?.length || isShowing(tabLayout, chatTab(cid))) continue;
       const chat = chats.find((c) => c.id === cid);
       if (!chat) continue;
-      out.push({ chatId: cid, title: chat.title || "Untitled chat", count: list.length });
+      out.push({ chatId: cid, title: chat.title || "Untitled chat", count: list.length, sub: !!chat.parentChatId });
     }
     return out;
   }, [pendingApprovalByChat, tabLayout, chats]);
@@ -614,7 +615,7 @@ function ChatPane({ chatId }: { chatId: string }) {
                 <ShieldAlert size={14} className="shrink-0 text-amber-500" />
                 <span className="text-[var(--color-text)]">
                   {e.count === 1
-                    ? "A sub-agent is waiting for approval in"
+                    ? e.sub ? "A sub-agent is waiting for approval in" : "An approval is waiting in"
                     : `${e.count} approvals are waiting in`}{" "}
                   <span className="font-medium">{e.title}</span>
                 </span>
@@ -693,6 +694,7 @@ function ChatPane({ chatId }: { chatId: string }) {
                 {subchatNotice}
                 <PlanStrip chatId={activeChat.id} />
                 <ResearchStrip chatId={activeChat.id} />
+                <CompeteStrip chatId={activeChat.id} />
               </>
             }
           />

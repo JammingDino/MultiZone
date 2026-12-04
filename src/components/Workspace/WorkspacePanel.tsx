@@ -9,7 +9,8 @@ import { reportError } from "@/lib/reportError";
 import { Toggle } from "@/components/common/Toggle";
 import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
-import { approveAndRun } from "@/components/Chat/PlanStrip";
+import { approveAndRun, keepPlanning } from "@/components/Chat/PlanStrip";
+import { CodeSpans } from "@/components/common/CodeSpans";
 import { openBeside, planTab } from "@/lib/tabLayout";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
@@ -240,7 +241,6 @@ function PlanSection({ chatId }: { chatId: string }) {
   );
   const pendingPlan = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const plans = useApp((s) => s.planTreeByChat[chatId]);
-  const rejectPlan = useApp((s) => s.rejectPlan);
   const [planBusy, setPlanBusy] = useState(false);
   const updateTabLayout = useApp((s) => s.updateTabLayout);
   const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "stopped"].includes(p.status));
@@ -315,14 +315,7 @@ function PlanSection({ chatId }: { chatId: string }) {
               setPlanBusy(false);
             }
           }}
-          onReject={async () => {
-            setPlanBusy(true);
-            try {
-              await rejectPlan(chatId, pendingPlan.id);
-            } finally {
-              setPlanBusy(false);
-            }
-          }}
+          onKeepPlanning={() => keepPlanning(chatId)}
         />
       ) : null}
       {(pendingPlan || livePlans.length > 0) && (
@@ -347,12 +340,12 @@ function PlanSection({ chatId }: { chatId: string }) {
   );
 }
 
-const PAST_LABEL: Record<string, string> = { done: "Finished", superseded: "Replaced", rejected: "Declined" };
+const PAST_LABEL: Record<string, string> = { done: "Finished", superseded: "Replaced", rejected: "Declined", discarded: "Discarded" };
 
 /** Finished, replaced and declined plans stay on view, greyed out, newest
  *  first, so a replacement can be compared with what it replaced (30 Nov
  *  review, BD 5). Read-only: a past plan is a record, not a control. */
-function PastPlans({ plans, chatId }: { plans: Plan[]; chatId: string }) {
+export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId: string; openFirst?: boolean }) {
   const past = plans
     .filter((p) => p.chatId === chatId && !p.parentPlanId && p.status in PAST_LABEL)
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -361,22 +354,23 @@ function PastPlans({ plans, chatId }: { plans: Plan[]; chatId: string }) {
     <section data-past-plans className="mt-3 opacity-60">
       <h4 className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">Past plans</h4>
       <ul className="flex flex-col gap-1">
-        {past.map((p) => {
+        {past.map((p, i) => {
           const steps = parsePlanSteps(p);
           const done = steps.filter((s) => s.status === "done").length;
+          const skipped = steps.filter((s) => s.status === "skipped").length;
           return (
             <li key={p.id}>
-              <details className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
+              <details open={openFirst && i === 0} className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
                 <summary className="cursor-pointer">
-                  <span>{p.title || "Untitled plan"}</span>
+                  <span><CodeSpans text={p.title || "Untitled plan"} /></span>
                   <span className="block pl-3 text-[var(--color-text-muted)]">
-                    {PAST_LABEL[p.status]} · {done} of {steps.length} done · {new Date(p.updatedAt).toLocaleDateString()}
+                    {PAST_LABEL[p.status]} · {done} of {steps.length} done{skipped ? ` · ${skipped} skipped` : ""} · {new Date(p.updatedAt).toLocaleDateString()}
                   </span>
                 </summary>
                 <ol className="mt-1 list-decimal pl-5">
                   {steps.map((s) => (
                     <li key={s.id} className={s.status === "skipped" ? "line-through" : ""}>
-                      {s.step}
+                      <CodeSpans text={s.step} />
                     </li>
                   ))}
                 </ol>

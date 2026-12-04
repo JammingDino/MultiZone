@@ -25,6 +25,13 @@ test("the switch adds /agents once", () => {
   assert.equal(withAgentsCommand(""), "/agents");
 });
 
+test("the Compete item sends /agents compete, once", () => {
+  assert.equal(withAgentsCommand("fix the parser", true), "/agents compete fix the parser");
+  assert.equal(withAgentsCommand("/agents fix it", true), "/agents compete fix it");
+  assert.equal(withAgentsCommand("/agents compete fix it", true), "/agents compete fix it");
+  assert.equal(withAgentsCommand("fix /AGENTS", true), "fix /agents compete");
+});
+
 test("Claude Code and Codex plans get the suggestion; others don't", () => {
   assert.ok(isPlanProvider("cli://claude"));
   assert.ok(isPlanProvider("cli://codex"));

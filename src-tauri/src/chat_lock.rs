@@ -1592,7 +1592,9 @@ mod tests {
         // The rows elsewhere that quote it: a plan with its Markdown copy, a
         // research run, a memory kept in the sub-agent and a project topic
         // remembered in the branch; and a global memory that quotes nothing.
-        crate::plans::set_docs_root(std::env::temp_dir().join("mz-lock-plan-docs"));
+        // Per test process: a shared folder let another process's run (another
+        // worker's `cargo test`) write this fixture's plan back in plain text.
+        crate::plans::set_docs_root(std::env::temp_dir().join(format!("mz-lock-plan-docs-{}", std::process::id())));
         let steps = serde_json::json!([{ "title": format!("check the {SECRET_WORD} flashing"), "status": "pending" }]).to_string();
         sqlx::query("INSERT INTO plans (id, chat_id, title, goal, context, steps, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?3, ?3, ?4, 'approved', 0, 0)")
             .bind(format!("plan-{root}")).bind(root).bind(format!("{SECRET_WORD} plan")).bind(steps)

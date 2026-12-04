@@ -1,0 +1,527 @@
+//! Compete mode (0.23.3, BR): N candidates fix one issue in copies of the
+//! project, each on its own diagnosis; a deterministic verifier runs the
+//! lead's test command in every copy and ranks them; the lead picks one.
+//!
+//! This file is the engine (the run itself, its tool and its table are in `run`): making the copies, diffing them, running and
+//! reading tests, cross-checking repro tests and ranking. No model calls.
+//!
+//! A copy is an APFS clone where the filesystem has one (`cp -c`: instant,
+//! and it carries `.venv`, `node_modules` and uncommitted work), else a
+//! detached `git worktree` with the dirty diff and untracked files laid on
+//! top, else a plain copy. Its starting state is recorded as a git tree in a
+//! private index, so a candidate's change is `git diff` of two trees and its
+//! own git use (commits, stashes) never moves the base.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+
+use crate::error::{AppError, AppResult};
+
+pub mod run;
+
+/// One candidate's copy of the project.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Copy {
+    pub dir: PathBuf,
+    /// "clone" | "worktree" | "copy"
+    pub method: String,
+    /// The git tree of the copy as made: what a candidate's diff is against.
+    pub base: String,
+    /// The repository a worktree belongs to, to remove it from.
+    #[serde(default)]
+    worktree_of: Option<PathBuf>,
+}
+
+async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> AppResult<String> {
+    let out = Command::new(prog)
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| AppError::Other(format!("{prog}: {e}")))?;
+    if !out.status.success() {
+        return Err(AppError::Other(format!(
+            "{prog} {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+async fn git(dir: &Path, args: &[&str]) -> AppResult<String> {
+    run(dir, "git", args, &[]).await
+}
+
+/// The copy's own index, so recording a tree never touches the index a
+/// candidate (or, for a worktree, the real repository) uses.
+async fn index_env(dir: &Path) -> AppResult<String> {
+    let p = git(dir, &["rev-parse", "--git-path", "compete-index"]).await?;
+    let p = PathBuf::from(p.trim());
+    Ok(if p.is_absolute() { p } else { dir.join(p) }.to_string_lossy().into_owned())
+}
+
+/// What running tests leaves behind, kept out of a diff even where the
+/// project doesn't ignore it.
+const ARTEFACTS: [&str; 4] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**", ":(exclude,glob)**/.compete-*.patch"];
+
+/// Every file git would track in `dir` (ignored ones left out), as a tree.
+async fn snapshot(dir: &Path) -> AppResult<String> {
+    let index = index_env(dir).await?;
+    let env = [("GIT_INDEX_FILE", index.as_str())];
+    let mut args = vec!["add", "-A", "--", "."];
+    args.extend(ARTEFACTS);
+    run(dir, "git", &args, &env).await?;
+    Ok(run(dir, "git", &["write-tree"], &env).await?.trim().to_string())
+}
+
+async fn is_repo(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--show-toplevel"]).await.is_ok_and(|top| Path::new(top.trim()) == dir.canonicalize().unwrap_or(dir.to_path_buf()))
+}
+
+/// Copy `src` (a project folder) to `dest`, which must not exist yet.
+pub async fn isolate(src: &Path, dest: &Path) -> AppResult<Copy> {
+    isolate_with(src, dest, cfg!(target_os = "macos")).await
+}
+
+async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Copy> {
+    if dest.exists() {
+        return Err(AppError::Invalid(format!("{} already exists", dest.display())));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let (s, d) = (src.to_string_lossy().into_owned(), dest.to_string_lossy().into_owned());
+    let mut worktree_of = None;
+    let method = if try_clone && run(Path::new("/"), "cp", &["-c", "-R", &s, &d], &[]).await.is_ok() {
+        "clone"
+    } else {
+        let _ = std::fs::remove_dir_all(dest); // a clone that failed part-way
+        if is_repo(src).await {
+            git(src, &["worktree", "add", "--detach", "-q", &d, "HEAD"]).await?;
+            worktree_of = Some(src.to_path_buf());
+            // The work not yet committed comes along: the tracked changes, then the untracked files.
+            let dirty = git(src, &["diff", "HEAD", "--binary"]).await?;
+            if !dirty.trim().is_empty() {
+                let patch = dest.join(".compete-dirty.patch");
+                std::fs::write(&patch, dirty)?;
+                let applied = git(dest, &["apply", "--binary", "--whitespace=nowarn", ".compete-dirty.patch"]).await;
+                let _ = std::fs::remove_file(&patch);
+                applied?;
+            }
+            let untracked = git(src, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+            for rel in untracked.split('\0').filter(|r| !r.is_empty()) {
+                let to = dest.join(rel);
+                if let Some(p) = to.parent() {
+                    std::fs::create_dir_all(p)?;
+                }
+                std::fs::copy(src.join(rel), to)?;
+            }
+            "worktree"
+        } else {
+            run(Path::new("/"), "cp", &["-R", &s, &d], &[]).await?;
+            "copy"
+        }
+    };
+    if !is_repo(dest).await {
+        git(dest, &["init", "-q"]).await?;
+    }
+    let base = snapshot(dest).await?;
+    Ok(Copy { dir: dest.to_path_buf(), method: method.into(), base, worktree_of })
+}
+
+/// What the candidate changed in its copy, as a patch `git apply` takes.
+pub async fn diff(copy: &Copy) -> AppResult<String> {
+    let now = snapshot(&copy.dir).await?;
+    // No rename detection: every path the patch touches is named, for the checkpoints that cover applying it.
+    git(&copy.dir, &["diff", "--binary", "--no-renames", &copy.base, &now]).await
+}
+
+/// `+added -removed` and the files a patch touches.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffStat {
+    pub files: Vec<String>,
+    pub added: usize,
+    pub removed: usize,
+}
+
+pub fn diff_stat(patch: &str) -> DiffStat {
+    let mut s = DiffStat::default();
+    for line in patch.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git a/") {
+            if let Some((_, b)) = rest.split_once(" b/") {
+                s.files.push(b.to_string());
+            }
+        } else if line.starts_with('+') && !line.starts_with("+++") {
+            s.added += 1;
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            s.removed += 1;
+        }
+    }
+    s
+}
+
+/// The part of `patch` that touches `paths` (a candidate's repro test files).
+pub fn only_files(patch: &str, paths: &[String]) -> String {
+    let mut out = String::new();
+    let mut keep = false;
+    for chunk in patch.split_inclusive('\n') {
+        if let Some(rest) = chunk.strip_prefix("diff --git a/") {
+            keep = rest.split_once(" b/").is_some_and(|(_, b)| paths.iter().any(|p| p == b.trim_end()));
+        }
+        if keep {
+            out.push_str(chunk);
+        }
+    }
+    out
+}
+
+/// Remove a copy: the folder, and a worktree's entry in its repository.
+pub async fn remove(copy: &Copy) {
+    if let Some(repo) = &copy.worktree_of {
+        let _ = git(repo, &["worktree", "remove", "--force", &copy.dir.to_string_lossy()]).await;
+    }
+    let _ = std::fs::remove_dir_all(&copy.dir);
+    if let Some(repo) = &copy.worktree_of {
+        let _ = git(repo, &["worktree", "prune"]).await;
+    }
+}
+
+/// One run of a test command.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestRun {
+    /// None when it was stopped at the time limit.
+    pub exit_code: Option<i32>,
+    /// The tests the output names as failing or erroring.
+    pub failing: BTreeSet<String>,
+    /// The output's last lines, for the lead to read.
+    pub tail: String,
+}
+
+impl TestRun {
+    pub fn passed(&self) -> bool {
+        self.exit_code == Some(0) && self.failing.is_empty()
+    }
+}
+
+/// Run `command` in `dir` through the shell, killed (with what it started)
+/// at `limit`.
+pub async fn run_tests(dir: &Path, command: &str, limit: Duration) -> TestRun {
+    let mut cmd = if cfg!(windows) { Command::new("cmd") } else { Command::new("sh") };
+    cmd.args(if cfg!(windows) { ["/C", command] } else { ["-c", command] })
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return TestRun { exit_code: Some(-1), tail: format!("could not start: {e}"), ..Default::default() },
+    };
+    let pid = child.id();
+    match tokio::time::timeout(limit, child.wait_with_output()).await {
+        Ok(Ok(out)) => {
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            TestRun { exit_code: Some(out.status.code().unwrap_or(-1)), failing: failing_tests(&text), tail: tail(&text, 40) }
+        }
+        Ok(Err(e)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
+        Err(_) => {
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{pid}")]).status();
+            }
+            TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() }
+        }
+    }
+}
+
+fn tail(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+/// The failing tests a runner's output names: pytest, unittest and Django,
+/// cargo, Go, and jest/vitest. Unknown output names none, and the exit code
+/// decides.
+pub fn failing_tests(output: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in output.lines() {
+        let l = line.trim();
+        // pytest's short summary: "FAILED tests/t.py::test_x - AssertionError"
+        if let Some(rest) = l.strip_prefix("FAILED ").or_else(|| l.strip_prefix("ERROR ")) {
+            if let Some(id) = rest.split(" - ").next().filter(|id| id.contains("::")) {
+                out.insert(id.trim().to_string());
+                continue;
+            }
+        }
+        // unittest / Django: "FAIL: test_x (app.tests.Case)" or "(app.tests.Case.test_x)"
+        if let Some(rest) = l.strip_prefix("FAIL: ").or_else(|| l.strip_prefix("ERROR: ")) {
+            out.insert(rest.trim().to_string());
+            continue;
+        }
+        // cargo: "test m::t ... FAILED"
+        if let Some(name) = l.strip_prefix("test ").and_then(|r| r.strip_suffix(" ... FAILED")) {
+            out.insert(name.to_string());
+            continue;
+        }
+        // go: "--- FAIL: TestX (0.00s)"
+        if let Some(rest) = l.strip_prefix("--- FAIL: ") {
+            out.insert(rest.split(" (").next().unwrap_or(rest).to_string());
+            continue;
+        }
+        // jest / vitest: "✕ adds (3 ms)" / "× adds"
+        if let Some(rest) = l.strip_prefix("✕ ").or_else(|| l.strip_prefix("× ")) {
+            out.insert(rest.rsplit_once(" (").map_or(rest, |(n, _)| n).to_string());
+        }
+    }
+    out
+}
+
+/// A candidate's result against the baseline (the command run in an untouched copy).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Verdict {
+    /// Tests failing now that did not fail before; a command that newly fails
+    /// without naming a test is "the test command (exit N)".
+    pub regressions: Vec<String>,
+    /// Tests failing before that pass now.
+    pub fixed: Vec<String>,
+    pub passed: bool,
+}
+
+pub fn verdict(baseline: &TestRun, run: &TestRun) -> Verdict {
+    let mut regressions: Vec<String> = run.failing.difference(&baseline.failing).cloned().collect();
+    if regressions.is_empty() && run.failing.is_empty() && !run.passed() && baseline.exit_code == Some(0) {
+        regressions.push(match run.exit_code {
+            Some(c) => format!("the test command (exit {c})"),
+            None => "the test command (stopped at the time limit)".into(),
+        });
+    }
+    Verdict { regressions, fixed: baseline.failing.difference(&run.failing).cloned().collect(), passed: run.passed() }
+}
+
+/// What a candidate's repro test does against each copy: its patch (only the
+/// test files) is laid on the copy, the command run, and the patch taken off.
+pub async fn cross_check(copy: &Copy, test_patch: &str, command: &str, limit: Duration) -> AppResult<bool> {
+    if test_patch.trim().is_empty() {
+        return Ok(false);
+    }
+    let file = copy.dir.join(".compete-repro.patch");
+    std::fs::write(&file, test_patch)?;
+    let name = ".compete-repro.patch";
+    // The candidate's own copy already has its test: run it as it is.
+    let laid = git(&copy.dir, &["apply", "--binary", "--whitespace=nowarn", name]).await.is_ok();
+    let run = run_tests(&copy.dir, command, limit).await;
+    if laid {
+        git(&copy.dir, &["apply", "-R", "--binary", "--whitespace=nowarn", name]).await?;
+    }
+    let _ = std::fs::remove_file(&file);
+    Ok(run.passed())
+}
+
+/// What ranking reads of one candidate.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Score {
+    pub regressions: usize,
+    /// Repro tests (every candidate's) this candidate's code passes.
+    pub cross_passed: usize,
+    pub own_repro_passed: bool,
+    /// Lines added plus removed.
+    pub diff_lines: usize,
+    /// No diff at all: never picked over one that changed something.
+    pub empty: bool,
+}
+
+/// Indices of `scores`, best first: something changed, no regressions, the most
+/// cross repro tests passed, its own repro passing, the smaller diff.
+pub fn rank(scores: &[Score]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..scores.len()).collect();
+    order.sort_by_key(|&i| {
+        let s = &scores[i];
+        (s.empty, s.regressions > 0, std::cmp::Reverse(s.cross_passed), !s.own_repro_passed, s.diff_lines, i)
+    });
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(dir: &Path, script: &str) {
+        let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
+        assert!(ok, "{script}");
+    }
+
+    /// A repo with one commit, an uncommitted change, an untracked file and an ignored one.
+    fn repo() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        sh(
+            t.path(),
+            "git init -q && git config user.email t@t && git config user.name t && \
+             printf 'def add(a, b):\\n    return a - b\\n' > calc.py && printf 'venv/\\n' > .gitignore && \
+             git add -A && git commit -qm init && \
+             printf '# note\\n' >> calc.py && printf 'scratch\\n' > notes.txt && mkdir venv && printf 'lib\\n' > venv/lib.py",
+        );
+        t
+    }
+
+    async fn check_copy(src: &Path, copy: &Copy) {
+        // Uncommitted and untracked work came along; the base is that state, so the diff starts empty.
+        assert!(std::fs::read_to_string(copy.dir.join("calc.py")).unwrap().ends_with("# note\n"));
+        assert_eq!(std::fs::read_to_string(copy.dir.join("notes.txt")).unwrap(), "scratch\n");
+        assert_eq!(diff(copy).await.unwrap(), "");
+        // A fix and a new test in the copy are its diff; the real tree is untouched.
+        sh(&copy.dir, "sed -i.bak 's/a - b/a + b/' calc.py && rm calc.py.bak && printf 'from calc import add\\nassert add(2, 2) == 4\\n' > test_add.py");
+        let patch = diff(copy).await.unwrap();
+        let stat = diff_stat(&patch);
+        assert_eq!(stat.files, ["calc.py", "test_add.py"]);
+        assert_eq!((stat.added, stat.removed), (3, 1));
+        assert!(std::fs::read_to_string(src.join("calc.py")).unwrap().contains("a - b"));
+        // Its own commit doesn't move the base.
+        sh(&copy.dir, "git -c user.email=t@t -c user.name=t commit -qam fix || true");
+        assert_eq!(diff_stat(&diff(copy).await.unwrap()).files.len(), 2);
+        // The patch applies to the real tree.
+        std::fs::write(src.join("w.patch"), &patch).unwrap();
+        sh(src, "git apply --binary w.patch && rm w.patch");
+        assert!(std::fs::read_to_string(src.join("calc.py")).unwrap().contains("a + b"));
+        sh(src, "git checkout -q calc.py && rm test_add.py && printf '# note\\n' >> calc.py");
+    }
+
+    #[tokio::test]
+    async fn a_copy_carries_uncommitted_work_and_its_diff_is_the_candidates_alone() {
+        let src = repo();
+        let root = tempfile::tempdir().unwrap();
+        let copy = isolate(src.path(), &root.path().join("1")).await.unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(copy.method, "clone");
+            assert!(copy.dir.join("venv/lib.py").exists(), "a clone carries ignored folders too");
+        }
+        check_copy(src.path(), &copy).await;
+        remove(&copy).await;
+        assert!(!copy.dir.exists());
+    }
+
+    #[tokio::test]
+    async fn without_a_clone_a_worktree_takes_the_dirty_diff_and_untracked_files() {
+        let src = repo();
+        let root = tempfile::tempdir().unwrap();
+        let copy = isolate_with(src.path(), &root.path().join("2"), false).await.unwrap();
+        assert_eq!(copy.method, "worktree");
+        assert!(!copy.dir.join("venv").exists(), "a worktree leaves ignored folders behind");
+        check_copy(src.path(), &copy).await;
+        remove(&copy).await;
+        assert!(!copy.dir.exists());
+        assert!(!git(src.path(), &["worktree", "list"]).await.unwrap().contains("/2"), "the worktree entry is gone");
+    }
+
+    #[test]
+    fn failing_tests_are_read_from_the_common_runners() {
+        let out = "\
+FAILED tests/test_calc.py::test_add - assert -1 == 4
+ERROR tests/test_io.py::test_read
+FAIL: test_count (queries.tests.QueryTests.test_count)
+ERROR: test_setup (admin.tests.AdminTests)
+test parser::tests::empty ... FAILED
+test parser::tests::full ... ok
+--- FAIL: TestSum (0.00s)
+  ✕ adds two numbers (3 ms)
+  × subtracts
+FAILED (failures=2)
+collected 12 items";
+        let got: Vec<String> = failing_tests(out).into_iter().collect();
+        assert_eq!(
+            got,
+            [
+                "TestSum",
+                "adds two numbers",
+                "parser::tests::empty",
+                "subtracts",
+                "test_count (queries.tests.QueryTests.test_count)",
+                "test_setup (admin.tests.AdminTests)",
+                "tests/test_calc.py::test_add",
+                "tests/test_io.py::test_read",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_regression_is_a_test_that_newly_fails_or_a_command_that_newly_fails() {
+        let run = |code: Option<i32>, failing: &[&str]| TestRun {
+            exit_code: code,
+            failing: failing.iter().map(|s| s.to_string()).collect(),
+            tail: String::new(),
+        };
+        let base = run(Some(1), &["t::issue", "t::flaky"]);
+        let v = verdict(&base, &run(Some(1), &["t::flaky", "t::other"]));
+        assert_eq!((v.regressions, v.fixed, v.passed), (vec!["t::other".to_string()], vec!["t::issue".to_string()], false));
+        assert_eq!(verdict(&base, &run(Some(0), &[])), Verdict { regressions: vec![], fixed: vec!["t::flaky".into(), "t::issue".into()], passed: true });
+        // Unparsed output: the exit code against a clean baseline decides.
+        let clean = run(Some(0), &[]);
+        assert_eq!(verdict(&clean, &run(Some(2), &[])).regressions, ["the test command (exit 2)"]);
+        assert_eq!(verdict(&clean, &run(None, &[])).regressions, ["the test command (stopped at the time limit)"]);
+        assert!(verdict(&run(Some(2), &[]), &run(Some(2), &[])).regressions.is_empty(), "already failing is not new");
+    }
+
+    #[test]
+    fn ranking_puts_no_regressions_then_cross_tests_then_own_repro_then_size() {
+        let s = |regressions, cross_passed, own_repro_passed, diff_lines| Score { regressions, cross_passed, own_repro_passed, diff_lines, empty: false };
+        let scores = [
+            s(1, 3, true, 5),   // 0: a regression sinks it
+            s(0, 1, true, 4),   // 1
+            s(0, 2, false, 90), // 2: more cross passes beat its own repro and size
+            s(0, 1, true, 2),   // 3: same as 1 but smaller
+            Score { empty: true, ..s(0, 3, true, 0) }, // 4: changed nothing
+        ];
+        assert_eq!(rank(&scores), [2, 3, 1, 0, 4]);
+    }
+
+    #[test]
+    fn a_patch_narrows_to_the_repro_files() {
+        let patch = "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/test_add.py b/test_add.py\nnew file mode 100644\n--- /dev/null\n+++ b/test_add.py\n@@ -0,0 +1 @@\n+t\n";
+        let only = only_files(patch, &["test_add.py".into()]);
+        assert!(only.starts_with("diff --git a/test_add.py") && only.ends_with("+t\n") && !only.contains("calc.py"));
+    }
+
+    #[tokio::test]
+    async fn a_repro_test_runs_against_another_copy_and_comes_off_again() {
+        let src = repo();
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = (isolate(src.path(), &root.path().join("a")).await.unwrap(), isolate(src.path(), &root.path().join("b")).await.unwrap());
+        // a fixes the bug and writes a repro test; b changes nothing.
+        sh(&a.dir, "sed -i.bak 's/a - b/a + b/' calc.py && rm calc.py.bak && printf 'from calc import add\\nassert add(2, 2) == 4\\n' > test_add.py");
+        let repro = only_files(&diff(&a).await.unwrap(), &["test_add.py".into()]);
+        let cmd = "python3 test_add.py";
+        let limit = Duration::from_secs(30);
+        assert!(cross_check(&a, &repro, cmd, limit).await.unwrap(), "its own fix passes its test");
+        assert!(!cross_check(&b, &repro, cmd, limit).await.unwrap(), "the unfixed copy fails it");
+        assert!(!b.dir.join("test_add.py").exists(), "and the test is taken off again");
+        assert_eq!(diff(&b).await.unwrap(), "");
+        for c in [&a, &b] {
+            remove(c).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_test_command_past_its_limit_is_stopped() {
+        let t = tempfile::tempdir().unwrap();
+        let started = std::time::Instant::now();
+        let r = run_tests(t.path(), "sleep 30", Duration::from_millis(300)).await;
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(r.exit_code, None);
+        let ok = run_tests(t.path(), "echo '--- FAIL: TestX (0.1s)'; exit 1", Duration::from_secs(10)).await;
+        assert_eq!((ok.exit_code, ok.failing.into_iter().collect::<Vec<_>>()), (Some(1), vec!["TestX".to_string()]));
+    }
+}

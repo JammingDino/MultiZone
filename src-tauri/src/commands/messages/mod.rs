@@ -266,7 +266,9 @@ pub enum InputPart {
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum StreamPayload<'a> {
     UserMessageSaved { message: &'a Message },
-    AssistantStart { message_id: String },
+    /// `draft`: a research run would send an answer from this step back, so the
+    /// window streams its text as a draft step, not as the answer.
+    AssistantStart { message_id: String, draft: bool },
     Token { delta: String },
     ThinkingToken { delta: String },
     ToolCallStart { index: usize, id: String, name: String },
@@ -585,6 +587,10 @@ pub async fn cancel_chat(
     // Stop also ends a wait for the usage limit to reset (0.23.0).
     let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
+    // Stop ends the chat's compete run too, and with it the hold on its edits (0.23.3).
+    if let Some(run) = crate::compete::run::stop_open(&db, chat_id).await {
+        crate::compete::run::announce(app, &run);
+    }
     // Once the turn has unwound and written its ending, the window offers
     // Continue (0.23.3).
     let app2 = app.clone();
@@ -953,11 +959,20 @@ pub async fn regenerate_response(
 
 /// Shared entry point for "regenerate" used by both the Tauri command and the
 /// HTTP API: registers a cancel flag, runs the loop + perspectives, cleans up.
+/// A 404 for a chat that isn't there: a regenerate answered 200 with nothing,
+/// and a participant's failed on the messages table's foreign key (a 500).
+async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    let found: Option<String> =
+        sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?;
+    found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))
+}
+
 pub async fn run_regenerate_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
     chat_id: &str,
 ) -> AppResult<()> {
+    require_chat(&ctx.db, chat_id).await?;
     // Every turn reads the transcript into a model, so a locked chat runs none
     // until the user opens it — whoever asks (window, API, scheduler).
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
@@ -1012,6 +1027,7 @@ pub async fn run_regenerate_participant_entry(
     chat_id: &str,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    require_chat(&ctx.db, chat_id).await?;
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let cancel = Arc::new(AtomicBool::new(false));
     ctx.active_streams
@@ -1253,6 +1269,12 @@ async fn run_send(
     for p in parts.iter_mut() {
         match p {
             InputPart::Text { text } => {
+                // `/agents compete <task>` (0.23.3) arms a run: asking for agents, and more.
+                if crate::compete::run::take_command(text) {
+                    let run = crate::compete::run::arm(&ctx.db, chat_id, text).await?;
+                    crate::compete::run::announce(sink.app(), &run);
+                    agents_asked = true;
+                }
                 agents_asked |= crate::agent_gate::take_command(text)
                     || (!ov.agent_driven && crate::agent_gate::reads_as_request(text));
             }
@@ -1266,6 +1288,8 @@ async fn run_send(
     }
     // Team research (0.23.3) starts sub-agents, so choosing it is asking.
     agents_asked |= crate::research::armed_team(&ctx.db, chat_id).await;
+    // So is a compete run armed from the window or the API (0.23.3).
+    agents_asked |= crate::compete::run::open(&ctx.db, chat_id).await.is_some_and(|r| r.status == "armed");
     // Kept on the message, so a regenerate or resume asks again (the loop
     // reads it: `agent_gate::ask_from_message`).
 
@@ -1344,14 +1368,24 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
             _ => return None,
         }
     }
-    if !crate::plans::reads_as_approval(&text) {
+    let whole = crate::plans::reads_as_approval(&text);
+    // Before any query: most messages are neither.
+    if !whole && crate::plans::steps_from_reply(&text, 99).is_none() {
         return None;
     }
     if !app_flag(db, "planApproveByMessage", true).await {
         return None;
     }
     let plan = crate::plans::pending_draft(db, chat_id).await?;
-    let plan = crate::plans::approve(db, &plan.id, None, plan.edited_by_user).await.ok()?;
+    // "only do steps 1 and 2" (BU 1): those steps approved, the rest marked skipped, no second round.
+    let mut steps = plan.parsed_steps();
+    let keep = if whole { None } else { Some(crate::plans::steps_from_reply(&text, steps.len())?) };
+    if let Some(keep) = &keep {
+        for (i, s) in steps.iter_mut().enumerate() {
+            s.status = if keep.contains(&i) { "pending" } else { "skipped" }.into();
+        }
+    }
+    let plan = crate::plans::approve(db, &plan.id, keep.as_ref().map(|_| steps.as_slice()), plan.edited_by_user).await.ok()?;
     let _ = sqlx::query("UPDATE plans SET approved_via = 'message' WHERE id = ?1")
         .bind(&plan.id)
         .execute(db)
@@ -1362,11 +1396,22 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
         None,
         plan.zone_id.as_deref(),
         "plan_approved",
-        format!("You approved “{}” in your message", plan.title),
+        format!("You approved “{}” in your message{}", plan.title, crate::plans::skipped_note(&plan)),
         Some(plan.to_json()),
     )
     .await;
-    Some("[MultiZone] The user approved the plan with this message — carry out the plan.".into())
+    Some(match keep {
+        None => "[MultiZone] The user approved the plan with this message — carry out the plan.".into(),
+        Some(keep) => {
+            let n: Vec<String> = keep.iter().map(|i| (i + 1).to_string()).collect();
+            format!(
+                "[MultiZone] The user approved only step{} {} of the plan with this message; the other steps are \
+                 marked skipped. Carry out those steps and nothing else.",
+                if n.len() == 1 { "" } else { "s" },
+                n.join(", ")
+            )
+        }
+    })
 }
 
 async fn answer_check_from_reply(db: &SqlitePool, sink: &StreamSink, chat_id: &str, parts: &[InputPart]) {
@@ -2090,6 +2135,12 @@ fn annotate_repair(result: String, fixes: &[String]) -> String {
 
 /// The note sent after a step whose tool calls failed (0.22.0): each failure,
 /// short, with what the tool takes. `None` when there is nothing new to say.
+/// Whether the turn's message is the user's own request for a plan. A message a
+/// leader or a parent agent wrote is not the user asking, as with `/agents`.
+fn user_asked_for_plan(agent_driven: bool, latest_user_text: Option<&str>) -> bool {
+    !agent_driven && latest_user_text.is_some_and(crate::plans::reads_as_plan_request)
+}
+
 /// The result of a call Stop ended while it ran, with what a shell had
 /// printed by then.
 fn stopped_result(output: Option<Value>) -> String {
@@ -2176,6 +2227,35 @@ fn step_tools(tools: &[Tool], final_step: bool, plan_endgame: bool, cli: bool) -
     } else {
         None
     }
+}
+
+/// A call to a tool this step did not offer: one the zone has switched off, an
+/// MCP server's that is turned off, a name from an earlier turn, or any tool on a
+/// step that withholds them (the last step, a plan's endgame). It is not run. (A CLI runs its own tools and refuses unknown names itself.)
+fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
+    if step.iter().any(|t| t.function.name == name) {
+        return None;
+    }
+    // The zone has it, this step held it back: say so, or a continued turn steers clear of a tool it has.
+    let error = if turn.iter().any(|t| t.function.name == name) {
+        format!("`{name}` is not offered on this step (the last of the turn), so it was not run. Answer with what you have.")
+    } else {
+        format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given.")
+    };
+    Some(serde_json::json!({ "error": error, "error_kind": "not_offered" }).to_string())
+}
+
+/// [`not_offered`], except that a study project's withheld web tool keeps its
+/// own reason (answer from the sources, or say they don't cover it).
+async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
+    let why = not_offered(name, step, turn)?;
+    if let Some(held) = crate::compete::run::refusal(db, chat_id, name).await {
+        return Some(held);
+    }
+    if crate::study::withholds(name) && crate::study::study_project_for_chat(db, chat_id).await.is_some() {
+        return Some(crate::study::refusal(name));
+    }
+    Some(why)
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
@@ -2315,6 +2395,7 @@ async fn run_participant_turn(
             research = true;
             sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
         }
+        crate::compete::run::begin(&ctx.db, chat_id, &turn_id).await;
     }
     let result =
         run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
@@ -2322,6 +2403,9 @@ async fn run_participant_turn(
     // After `Done`, so the window is told separately to re-read them.
     if let Some(run) = crate::research::end_turn(&ctx.db, &turn_id).await {
         sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
+    }
+    for run in crate::compete::run::end_turn(&ctx.db, &turn_id).await {
+        crate::compete::run::announce(sink.app(), &run);
     }
     let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
     if !changed.is_empty() {
@@ -2520,6 +2604,11 @@ async fn run_participant_turn_inner(
     };
     // Plan mode (0.12.0). Re-evaluated after every tool batch below, because the
     // model can move the chat in or out of it mid-turn.
+    // Held for the rest of the turn once a loaded skill asks for agents.
+    let mut skill_ask: Option<crate::agent_gate::Asked> = None;
+    // A step whose call changed what the turn offers: a loaded skill that asks for
+    // agents, or a compete run moving on (the pick offered, then the hold released).
+    let mut tools_changed = false;
     let (mut tools, mut planning) =
         turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
     // This turn is a research run (0.22.x); `turn_toolset` has already cut
@@ -2552,6 +2641,11 @@ async fn run_participant_turn_inner(
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
+    // The user's own message asked for a plan (4 Dec): `enter_plan_mode` then
+    // needs no approval card. Read before any note is appended as a user message.
+    let latest = api_messages.last().filter(|m| m.role == "user").and_then(|_| last_user_text(&api_messages));
+    let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
+        && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
@@ -2586,7 +2680,7 @@ async fn run_participant_turn_inner(
         push_system_note(&mut api_messages, note);
     }
     if let Some(run) = &research_run {
-        push_system_note(&mut api_messages, crate::research::brief(run));
+        push_system_note(&mut api_messages, crate::research::brief(run, crate::research::required(&ctx.db).await));
     }
 
     // "Plan this out first" should reach the tool without the user having to
@@ -2605,10 +2699,10 @@ async fn run_participant_turn_inner(
     // the nudge would point at nothing.
     // A plan is waiting and this message did not approve it (run_send would
     // have): it is feedback or a question, and the model should not guess.
-    if crate::plans::pending_draft(&ctx.db, chat_id).await.is_some()
-        && api_messages.last().is_some_and(|m| m.role == "user")
-    {
-        push_system_note(&mut api_messages, crate::plans::plan_feedback_note());
+    if let Some(plan) = crate::plans::pending_draft(&ctx.db, chat_id).await {
+        if api_messages.last().is_some_and(|m| m.role == "user") {
+            push_system_note(&mut api_messages, crate::plans::plan_feedback_note(&plan));
+        }
     }
 
     if !planning && tools.iter().any(|t| t.function.name == "enter_plan_mode") {
@@ -2638,7 +2732,13 @@ async fn run_participant_turn_inner(
     // exception below, which leaves `exit_plan_mode` reachable.
     let max_steps = {
         let base = max_tool_steps(&ctx.db).await;
-        if planning { continuity::plan_mode_steps(base) } else { base }
+        match &research_run {
+            // Room for every search and page the run may be required to make,
+            // with a note after each (4 Dec review); reading only, like planning.
+            Some(r) => continuity::clamp_steps(base + 2 * (r.max_searches + r.max_fetches) as usize),
+            None if planning => continuity::plan_mode_steps(base),
+            None => base,
+        }
     };
     // 0 = no ceiling, which is the default (see `max_session_tokens`).
     let spend_cap = max_session_tokens(&ctx.db, chat_id).await;
@@ -2660,6 +2760,8 @@ async fn run_participant_turn_inner(
     // Stall recovery state, tracked across the whole turn.
     let mut used_tools_this_turn = false;
     let mut nudges_used = 0usize;
+    // A research run's early answers sent back, and its searches + pages at the last.
+    let (mut research_nudges, mut research_spent_then) = (0usize, None::<i64>);
     // Did any step of this turn yield something the user can see? Drives the
     // empty-response check after the loop.
     let mut produced_output = false;
@@ -2831,11 +2933,14 @@ async fn run_participant_turn_inner(
         }
 
         let assistant_msg_id = new_id();
+        let draft = researching
+            && crate::research::would_send_back(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await;
         sink.emit_for(
             chat_id,
             persp,
             StreamPayload::AssistantStart {
                 message_id: assistant_msg_id.clone(),
+                draft,
             },
         );
 
@@ -3139,9 +3244,10 @@ async fn run_participant_turn_inner(
         // early. Every step of the turn re-sends the whole context, so this is
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
-        crate::llm::tokens::record_request(
+        crate::llm::tokens::record_request_on(
             &ctx.db,
             chat_id,
+            Some(zone.id.as_str()).filter(|z| *z != SIMPLE_ZONE_ID),
             &provider.id,
             &zone.model,
             &measure,
@@ -3187,14 +3293,22 @@ async fn run_participant_turn_inner(
 
         // A research run's answer gets the pages it read listed under it, as
         // they were numbered (0.22.x): the list matches the run, whatever the
-        // model would have written.
-        if researching
+        // model would have written. Unless it came before the searches and
+        // pages the run requires: then it is sent back (4 Dec review).
+        let research_answer = researching
             && stall == Stall::None
             && agg.tool_calls.is_empty()
             && !agg.cancelled
             && agg.error.is_none()
-            && !agg.content.trim().is_empty()
-        {
+            // A reply the guard cut off is no answer: the run stays open for the next step.
+            && agg.runaway.is_none()
+            && !agg.content.trim().is_empty();
+        let research_more = if research_answer {
+            crate::research::requirement(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await
+        } else {
+            None
+        };
+        if research_answer && research_more.is_none() {
             if let Some((list, run)) = crate::research::answer(&ctx.db, chat_id, &assistant_msg_id).await {
                 // The brief says the list is added; a model that writes one anyway loses it.
                 agg.content.truncate(crate::research::without_own_sources(&agg.content).len());
@@ -3203,8 +3317,14 @@ async fn run_participant_turn_inner(
             }
         }
 
-        // Persist whatever the model produced before cancellation.
-        let assistant_content_json = if agg.content.is_empty() {
+        // Persist whatever the model produced before cancellation. A research
+        // draft sent back is kept hidden under its marker, so the window folds
+        // it into the steps rather than showing a second answer.
+        let assistant_content_json = if let Some((_, _, marker)) = &research_more {
+            serde_json::to_string(&vec![ContentPart::HiddenText {
+                text: format!("{marker}\n\n{}", agg.content),
+            }])?
+        } else if agg.content.is_empty() {
             "[]".to_string()
         } else {
             serde_json::to_string(&vec![ContentPart::Text {
@@ -3437,6 +3557,22 @@ async fn run_participant_turn_inner(
                     continue;
                 }
             }
+            if let Some((note, spent, _)) = research_more {
+                research_nudges += 1;
+                research_spent_then = Some(spent);
+                crate::events::record(
+                    &ctx.db,
+                    chat_id,
+                    Some(&turn_id),
+                    persp,
+                    "nudge",
+                    "The research run answered before its searches and pages were done; asked it to keep going".to_string(),
+                    Some(serde_json::json!({ "research": true, "note": note })),
+                )
+                .await;
+                push_system_note(&mut api_messages, note);
+                continue;
+            }
             if stall == Stall::None {
                 break;
             }
@@ -3498,7 +3634,11 @@ async fn run_participant_turn_inner(
         // The chat's own planEntry (0.22.1) beats the zone's and the project's; one reader
         // for it, so the tool's offer and its approval cannot disagree.
         policy.plan_entry = crate::plans::PlanEntry::load(&ctx.db, chat_id, zone.approvals.as_deref()).await;
+        if asked_for_plan && policy.plan_entry == crate::plans::PlanEntry::Ask {
+            policy.plan_entry = crate::plans::PlanEntry::Auto;
+        }
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
+        policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -3543,6 +3683,10 @@ async fn run_participant_turn_inner(
                 && !crate::tools::presets::read_only_allows(&tc.function.name)
             {
                 Some(crate::tools::presets::read_only_refusal(&tc.function.name))
+            } else if !cli {
+                // What this step offered, not the turn's whole set: a last step or a plan's
+                // endgame withholds tools, and a name the model sends anyway is not run.
+                unoffered_refusal(&ctx.db, chat_id, &tc.function.name, req.tools.as_deref().unwrap_or_default(), &tools).await
             } else {
                 None
             };
@@ -3809,7 +3953,7 @@ async fn run_participant_turn_inner(
                     }
                 };
                 // After the select: the dropped call has parked its output by now.
-                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped(chat_id)))) } else { out };
+                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped_for(chat_id, &tc.function.name)))) } else { out };
                 let out = out
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
@@ -3851,6 +3995,12 @@ async fn run_participant_turn_inner(
                 None => result,
             };
             let failed = crate::commands::tool_usage::result_is_error(&result);
+            // A skill that relies on sub-agents asks for them, as `/skill` does.
+            tools_changed |= approved && matches!(tc.function.name.as_str(), "compete" | "compete_pick");
+            if approved && !failed && tc.function.name == "load_skill" && skill_ask.is_none() {
+                skill_ask = crate::agent_gate::ask_for_loaded_skill(chat_id, &result);
+                tools_changed |= skill_ask.is_some();
+            }
             if approved && failed {
                 step_failures.push((tc.function.name.clone(), result.clone()));
             }
@@ -4133,7 +4283,7 @@ async fn run_participant_turn_inner(
         // what makes the mode take effect from the *next* step rather than only
         // on the next turn.
         let planning_now = crate::plans::in_plan_mode(&ctx.db, chat_id).await;
-        if planning_now != planning {
+        if planning_now != planning || std::mem::take(&mut tools_changed) {
             (tools, planning) =
                 turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
         }
@@ -4470,6 +4620,16 @@ async fn load_tool_context(
 /// and used twice — to execute the file tools, and to tell the model in each
 /// tool's description which directory its paths resolve against.
 pub(crate) async fn resolve_working_dir(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    // A compete candidate works in its own copy of the project.
+    let own: Option<String> = sqlx::query_scalar("SELECT work_dir FROM chats WHERE id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?
+        .flatten();
+    if own.is_some() {
+        return Ok(own);
+    }
+
     let from_project: Option<String> = sqlx::query_scalar(
         "SELECT p.directory FROM projects p
          JOIN chats c ON c.project_id = p.id
@@ -4581,6 +4741,14 @@ mod cut_off_tests {
     }
 
     #[test]
+    fn only_the_users_own_words_skip_the_plan_approval() {
+        assert!(super::user_asked_for_plan(false, Some("make a plan for the move")));
+        assert!(!super::user_asked_for_plan(true, Some("make a plan for the move")), "a leader's brief");
+        assert!(!super::user_asked_for_plan(false, Some("fix the test")));
+        assert!(!super::user_asked_for_plan(false, None));
+    }
+
+    #[test]
     fn a_stopped_call_keeps_what_it_printed() {
         let v: serde_json::Value = serde_json::from_str(&super::stopped_result(Some(serde_json::json!({ "stdout": "3 of 9 tests passed" })))).unwrap();
         assert_eq!((v["error_kind"].as_str(), v["stdout"].as_str()), (Some("stopped"), Some("3 of 9 tests passed")));
@@ -4642,6 +4810,16 @@ mod approval_queue_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_regenerate_in_a_chat_that_is_gone_is_not_found() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        assert!(matches!(require_chat(&db, "gone").await, Err(AppError::NotFound(_))));
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 't', 0, 0)")
+            .execute(&db).await.unwrap();
+        assert!(require_chat(&db, "c1").await.is_ok());
+    }
 
     fn msg(id: &str, role: &str, tool_calls: Option<&str>, tool_call_id: Option<&str>) -> Message {
         Message {
@@ -4742,6 +4920,25 @@ mod tests {
 
     // ── Reaching plan mode at all (0.14.6) ───────────────────────────────────
 
+    #[tokio::test]
+    async fn a_withheld_web_tool_in_a_study_project_says_why() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO projects (id, name, study_mode, created_at, updated_at) VALUES ('p', 'Biology', 1, 0, 0)",
+            "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 't', 'p', 0, 0)",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('d', 't', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let tools = vec![tool_named("scratchpad_write")];
+        assert_eq!(unoffered_refusal(&db, "c", "scratchpad_write", &tools, &tools).await, None);
+        let web = crate::study::WITHHELD[0];
+        assert_eq!(unoffered_refusal(&db, "c", web, &tools, &tools).await, Some(crate::study::refusal(web)));
+        assert_eq!(unoffered_refusal(&db, "d", web, &tools, &tools).await, not_offered(web, &tools, &tools));
+        assert_eq!(unoffered_refusal(&db, "c", "bash", &tools, &tools).await, not_offered("bash", &tools, &tools));
+    }
+
     fn tool_named(name: &str) -> Tool {
         Tool {
             tool_type: "function".into(),
@@ -4755,6 +4952,22 @@ mod tests {
 
     fn names(tools: &[Tool]) -> Vec<&str> {
         tools.iter().map(|t| t.function.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_tool_the_turn_never_offered_is_refused() {
+        let tools = vec![tool_named("get_current_datetime"), tool_named("mcp__abcd1234__echo")];
+        assert_eq!(not_offered("get_current_datetime", &tools, &tools), None);
+        assert_eq!(not_offered("mcp__abcd1234__echo", &tools, &tools), None);
+        for name in ["bash", "mcp__abcd1234__write", "mcp__ffff0000__echo"] {
+            let why = not_offered(name, &tools, &tools).expect(name);
+            assert!(why.contains("not_offered") && why.contains(name), "{why}");
+        }
+        assert!(not_offered("read", &[], &[]).is_some(), "no tools offered, none run");
+        // A last step offers no tools to an API model: one it names anyway is not run.
+        let last = step_tools(&tools, true, false, false);
+        let why = not_offered("get_current_datetime", last.as_deref().unwrap_or_default(), &tools).unwrap();
+        assert!(why.contains("this step") && !why.contains("zone offers"), "{why}");
     }
 
     #[test]

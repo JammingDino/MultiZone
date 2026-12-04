@@ -157,6 +157,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       // A chat route can move a chat between projects or retag it, so the chat
       // list and its tag links both have to come back.
       else if (path.startsWith("/api/chats")) { refreshChats(); refreshTags(); }
+      // A settings import writes every kind at once.
+      else if (path === "/api/settings/import") { refreshZones(); refreshProviders(); refreshSkills(); refreshMcpServers().catch(() => {}); }
     });
     return () => { unlisten.then((fn) => fn()); };
   }, [refreshZones, refreshProviders, refreshProjects, refreshTags, refreshSkills, refreshChats, refreshMcpServers]);

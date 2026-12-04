@@ -150,7 +150,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
   const autoFocus = focusOnMount && typeof window !== "undefined" && !window.matchMedia("(pointer: coarse)").matches;
 
   const field = (
-    <div className="relative ml-2 w-60 narrow:w-36">
+    <div className="relative ml-2 w-60 narrow:w-44">
       <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]" />
       <input
         ref={inputRef}
@@ -166,7 +166,7 @@ export function useSettingsSearch({ initial = "", owns, autoFocus: focusOnMount 
         aria-controls="settings-search-results"
         aria-activedescendant={q && flat[cursor] ? `settings-hit-${cursor}` : undefined}
         spellCheck={false}
-        className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] py-1.5 pl-7 pr-7 text-[13px] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
+        className={`w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] py-1.5 pl-7 ${query ? "pr-7" : "pr-2"} text-[13px] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
       />
       {query && (
         <button

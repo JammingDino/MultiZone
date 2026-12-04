@@ -24,8 +24,17 @@ export function setAgentsMode(toolConfig: string, mode: AgentsMode): string {
   }
 }
 
-/** The message with `/agents` in front, unless it already holds the command. */
-export function withAgentsCommand(text: string): string {
+/**
+ * The message with `/agents` in front, unless it already holds the command.
+ * `compete` (0.23.3): `/agents compete`, which arms a compete run; a message
+ * with a bare `/agents` gains the word after it.
+ */
+export function withAgentsCommand(text: string, compete = false): string {
+  if (compete) {
+    if (/(^|\s)\/agents\s+compete(\s|$)/i.test(text)) return text;
+    const bare = /(^|\s)\/agents(\s|$)/i;
+    return bare.test(text) ? text.replace(/(^|\s)\/agents(?=\s|$)/i, "$1/agents compete") : `/agents compete ${text}`.trim();
+  }
   return /(^|\s)\/agents(\s|$)/i.test(text) ? text : `/agents ${text}`.trim();
 }
 

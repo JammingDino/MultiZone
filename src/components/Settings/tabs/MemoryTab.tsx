@@ -192,12 +192,12 @@ export function MemoryTab() {
       ) : (
         <>
           <div
-            className={`text-xs font-medium ${m.label ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}`}
+            className={`text-xs font-medium [overflow-wrap:anywhere] ${m.label ? "text-[var(--color-text)]" : "text-[var(--color-text-muted)]"}`}
             title={m.label ? "Short title: listings show it instead of the whole fact" : "Short title taken from the text; Edit to give one"}
           >
             {m.label || m.autoLabel}
           </div>
-          <div className="text-xs text-[var(--color-text)]">{m.content}</div>
+          <div className="text-xs text-[var(--color-text)] [overflow-wrap:anywhere]">{m.content}</div>
         </>
       )}
     </div>

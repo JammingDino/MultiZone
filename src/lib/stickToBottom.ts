@@ -55,3 +55,25 @@ export function afterRelease(pinned: boolean, g: ScrollGeom): boolean {
 export function showJump(pinned: boolean, g: ScrollGeom): boolean {
   return !pinned && !hidden(g) && distanceFromBottom(g) > NEAR_BOTTOM_PX;
 }
+
+/**
+ * A new user message in the thread. One sent from this window means "show me
+ * the reply", so it follows; one from elsewhere (the API, a phone, a schedule)
+ * follows only a reader who was already at the bottom or near it — `before` is
+ * the view as it was before that message arrived — and otherwise leaves them
+ * reading, with the jump button to come down.
+ */
+export function followNewUserMessage(pinned: boolean, sentHere: boolean, before: ScrollGeom | null): boolean {
+  if (sentHere || pinned || !before || hidden(before)) return true;
+  return distanceFromBottom(before) <= NEAR_BOTTOM_PX;
+}
+
+/** Chats this window sent a message in, and when: what tells its own send from one made elsewhere. */
+const localSends = new Map<string, number>();
+export const noteLocalSend = (chatId: string, now = Date.now()) => void localSends.set(chatId, now);
+/** Whether this window sent in the chat within the last minute; consumes the note. */
+export function takeLocalSend(chatId: string, now = Date.now()): boolean {
+  const at = localSends.get(chatId);
+  localSends.delete(chatId);
+  return at !== undefined && now - at < 60_000;
+}

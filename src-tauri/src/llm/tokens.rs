@@ -236,6 +236,20 @@ pub async fn record_request(
     measure: &RequestMeasure,
     usage: Option<&Usage>,
 ) {
+    record_request_on(db, chat_id, None, provider_id, model, measure, usage).await
+}
+
+/// [`record_request`] for a turn on `zone_id` rather than the chat's own zone
+/// (a perspective, an asked zone, a fallback), for the usage history's by-zone rows.
+pub async fn record_request_on(
+    db: &SqlitePool,
+    chat_id: &str,
+    zone_id: Option<&str>,
+    provider_id: &str,
+    model: &str,
+    measure: &RequestMeasure,
+    usage: Option<&Usage>,
+) {
     let reported = usage.filter(|u| !u.is_empty());
     let (input, output, cached) = match reported {
         Some(u) => (u.prompt_tokens, u.completion_tokens, u.cached_prompt_tokens()),
@@ -268,9 +282,11 @@ pub async fn record_request(
     let res = sqlx::query(
         "INSERT INTO chat_usage (chat_id, requests, reported_requests, input_tokens,
                                  cached_input_tokens, output_tokens, last_input_tokens,
-                                 last_request_at, updated_at)
-         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?3, ?6, ?6)
+                                 last_request_at, updated_at, reported_cost_micros)
+         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?3, ?6, ?6, ?7)
          ON CONFLICT(chat_id) DO UPDATE SET
+           reported_cost_micros = CASE WHEN ?7 IS NULL THEN reported_cost_micros
+                                       ELSE COALESCE(reported_cost_micros, 0) + ?7 END,
            requests            = requests + 1,
            reported_requests   = reported_requests + ?2,
            input_tokens        = input_tokens + ?3,
@@ -286,6 +302,7 @@ pub async fn record_request(
     .bind(cached)
     .bind(output)
     .bind(now)
+    .bind(reported.and_then(|u| u.cost).map(|c| (c * 1e6).round() as i64))
     .execute(db)
     .await;
 
@@ -293,7 +310,7 @@ pub async fn record_request(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    crate::usage_history::record_daily(db, chat_id, provider_id, model, input, cached, output, cost).await;
+    crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, output, cost).await;
 }
 
 /// Everything recorded for one chat. Absent rows read as zero — a chat that has

@@ -9,7 +9,7 @@
 use crate::commands::now_ts;
 use crate::error::AppResult;
 use crate::state::AppState;
-use chrono::{Datelike, Local, TimeZone, Timelike};
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
@@ -17,7 +17,10 @@ use tauri::State;
 
 const WINDOWS: [&str; 2] = ["five_hour", "seven_day"];
 const HOUR_MS: i64 = 3_600_000;
-const WEEK_MS: i64 = 7 * 24 * HOUR_MS;
+const DAY_MS: i64 = 24 * HOUR_MS;
+const WEEK_MS: i64 = 7 * DAY_MS;
+/// How far each finished day moves the daily average: the last week or so counts most.
+const DAILY_ALPHA: f64 = 0.3;
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 async fn enabled(db: &SqlitePool) -> bool {
@@ -32,12 +35,13 @@ fn local_day(ms: i64) -> String {
     Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now).format("%Y-%m-%d").to_string()
 }
 
-/// Add one request to today's row for its provider, the chat's zone and the
-/// model. Best-effort, like the `chat_usage` write beside it.
+/// Add one request to today's row for its provider, its zone (`zone_id`, else
+/// the chat's) and the model. Best-effort, like the `chat_usage` write beside it.
 #[allow(clippy::too_many_arguments)]
 pub async fn record_daily(
     db: &SqlitePool,
     chat_id: &str,
+    zone_id: Option<&str>,
     provider_id: &str,
     model: &str,
     input: i64,
@@ -51,7 +55,7 @@ pub async fn record_daily(
     // `WHERE true`: SQLite needs it to read ON CONFLICT after INSERT … SELECT.
     let res = sqlx::query(
         "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros)
-         SELECT ?1, ?2, COALESCE((SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8 WHERE true
+         SELECT ?1, ?2, COALESCE(?9, (SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8 WHERE true
          ON CONFLICT(day, provider_id, zone_id, model) DO UPDATE SET
            requests = requests + 1,
            input_tokens = input_tokens + excluded.input_tokens,
@@ -68,6 +72,7 @@ pub async fn record_daily(
     .bind(cached)
     .bind(output)
     .bind(cost.map(|c| (c * 1e6).round() as i64))
+    .bind(zone_id)
     .execute(db)
     .await;
     if let Err(e) = res {
@@ -114,9 +119,8 @@ pub async fn sample(db: &SqlitePool) {
 }
 
 async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> {
-    if !enabled(db).await {
-        return Ok(());
-    }
+    // Off stops recording, not pruning: what was kept still ages out.
+    let usage = if enabled(db).await { usage } else { &Value::Null };
     for s in samples_of(usage) {
         let last: Option<(f64, i64, String)> = sqlx::query_as(
             "SELECT utilization, resets_at, status FROM plan_usage_samples
@@ -266,10 +270,56 @@ fn left(ms: i64) -> String {
     }
 }
 
+fn pct1(f: f64) -> f64 {
+    (f * 1000.0).round() / 10.0
+}
+
+/// The daily pace of weekly use (BT 6). Each day's rise in weekly use (a new
+/// week rises from 0; a rise lands on the day it was seen, wherever it
+/// happened), and an average that adapts across days: an exponentially
+/// weighted mean of the finished days, the first (partial) day of history
+/// left out. Projected to the reset as if every day from now were average.
+/// Before a finished day, the average is this week's so far.
+/// `{daily: [{day, pct, avgPct}] (last 28 days), dailyAvgPct, projectedWeekPct, headroomPct}`, in % of the weekly plan.
+fn pace(seven_day: &[&Sample], weekly: &Value, now: i64, day: &impl Fn(i64) -> NaiveDate) -> Value {
+    let Some(first) = seven_day.first() else { return json!({"daily": [], "dailyAvgPct": null, "projectedWeekPct": null, "headroomPct": null}) };
+    let mut rises: std::collections::BTreeMap<NaiveDate, f64> = Default::default();
+    for pair in seven_day.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let rise = b.utilization - if a.resets_at == b.resets_at { a.utilization } else { 0.0 };
+        if rise > 0.0 {
+            *rises.entry(day(b.seen_at)).or_default() += rise;
+        }
+    }
+    let (start, today) = (day(first.seen_at), day(now));
+    let mut avg: Option<f64> = None;
+    let mut daily = vec![];
+    for d in start.iter_days().take_while(|d| *d <= today) {
+        let rise = rises.get(&d).copied().unwrap_or(0.0);
+        if d != start && d != today {
+            avg = Some(avg.map_or(rise, |a| a + DAILY_ALPHA * (rise - a)));
+        }
+        daily.push(json!({"day": d.format("%Y-%m-%d").to_string(), "pct": pct1(rise), "avgPct": avg.map(pct1)}));
+    }
+    let daily_avg = avg.or_else(|| weekly["projected"].as_f64().map(|p| p / 7.0));
+    let projected = match (weekly["used"].as_f64(), weekly["msLeft"].as_i64(), daily_avg) {
+        (Some(used), Some(ms_left), Some(a)) => Some(used + a * ms_left as f64 / DAY_MS as f64),
+        _ => None,
+    };
+    let keep = daily.len().saturating_sub(28);
+    json!({
+        "daily": daily.split_off(keep),
+        "dailyAvgPct": daily_avg.map(pct1),
+        "projectedWeekPct": projected.map(pct1),
+        "headroomPct": projected.map(|p| pct1((1.0 - p).max(0.0))),
+    })
+}
+
 /// One CLI's trends from its samples (seen order) at `now`.
-fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize)) -> Value {
+fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize), day: &impl Fn(i64) -> NaiveDate) -> Value {
     let seven_day: Vec<&Sample> = samples.iter().filter(|s| s.window == "seven_day").collect();
     let weekly = weekly(&seven_day, now);
+    let pace = pace(&seven_day, &weekly, now, day);
     // This week: since the current weekly window opened, else the last 7 days.
     let week_start = weekly["resetsAt"].as_i64().map_or(now - WEEK_MS, |r| r * 1000 - WEEK_MS);
     let five: Vec<Window> = windows_of(samples)
@@ -292,11 +342,9 @@ fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize
     }
     if let Some(used) = weekly["used"].as_f64() {
         let mut line = format!("{}% of the weekly plan used, {} left.", pct(used), left(weekly["msLeft"].as_i64().unwrap_or(0)));
-        let unused = weekly["unused"].as_f64().unwrap_or(0.0);
-        if unused > 0.0 {
-            line += &format!(" At this pace about {}% goes unused.", pct(unused));
-        } else {
-            line += " At this pace it runs out before the reset.";
+        if let (Some(a), Some(p), Some(h)) = (pace["dailyAvgPct"].as_f64(), pace["projectedWeekPct"].as_f64(), pace["headroomPct"].as_f64()) {
+            line += &format!(" At the daily average, {a}% a day, the week ends near {}%", p.round());
+            line += &if h > 0.0 { format!(": about {}% goes unused.", h.round()) } else { ", past the limit before the reset.".into() };
         }
         sentences.push(line);
     }
@@ -331,11 +379,19 @@ fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize
     json!({
         "fiveHour": {"opened": opened, "avgPeak": avg_peak, "hitLimit": hit},
         "weekly": weekly,
+        "daily": pace["daily"],
+        "dailyAvgPct": pace["dailyAvgPct"],
+        "projectedWeekPct": pace["projectedWeekPct"],
+        "headroomPct": pace["headroomPct"],
         "byWeekday": by_weekday,
         "byHour": by_hour,
         "elsewhere": elsewhere,
         "sentences": sentences,
     })
+}
+
+fn local_date(ms: i64) -> NaiveDate {
+    Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now).date_naive()
 }
 
 fn local_slot(ms: i64) -> (usize, usize) {
@@ -364,7 +420,7 @@ pub async fn trends(db: &SqlitePool) -> AppResult<Value> {
     let now = now_ts();
     let mut out = Map::new();
     for (cli, samples) in by_cli(samples_since(db, 0).await?) {
-        let mut t = trends_of(&samples, now, &local_slot);
+        let mut t = trends_of(&samples, now, &local_slot, &local_date);
         t["nudge"] = nudge(db, &cli, &t).await?;
         out.insert(cli, t);
     }
@@ -440,7 +496,9 @@ async fn nudge(db: &SqlitePool, cli: &str, t: &Value) -> AppResult<Value> {
         return Ok(Value::Null);
     }
     let w = &t["weekly"];
-    let (Some(unused), Some(resets_at), Some(ms_left)) = (w["unused"].as_f64(), w["resetsAt"].as_i64(), w["msLeft"].as_i64()) else {
+    // What the daily average leaves at the reset (BT 6), else this week's straight-line pace.
+    let unused = t["headroomPct"].as_f64().map(|h| h / 100.0).or(w["unused"].as_f64());
+    let (Some(unused), Some(resets_at), Some(ms_left)) = (unused, w["resetsAt"].as_i64(), w["msLeft"].as_i64()) else {
         return Ok(Value::Null);
     };
     let min = setting("usageNudgeUnusedPct").await.as_f64().unwrap_or(30.0) / 100.0;
@@ -490,6 +548,8 @@ async fn nudge(db: &SqlitePool, cli: &str, t: &Value) -> AppResult<Value> {
     Ok(json!({
         "cli": cli,
         "unusedPct": pct(unused),
+        "dailyAvgPct": t["dailyAvgPct"],
+        "projectedWeekPct": t["projectedWeekPct"],
         "resetsAt": resets_at,
         "timeOfDay": format!("{hour:02}:00"),
         "sentence": format!("About {}% of this week's {label} plan will go unused. Set up a run for {ampm}?", pct(unused)),
@@ -642,10 +702,27 @@ mod tests {
             .await
             .unwrap();
         sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
-        record_daily(&db, "c1", "p1", "m", 100, 10, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 100, 10, 5, None).await;
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(daily, 0);
+    }
+
+    /// Turning recording off still lets old rows age out (bug sweep 5).
+    #[tokio::test]
+    async fn history_off_still_prunes() {
+        let db = db().await;
+        sqlx::query("INSERT INTO plan_usage_samples VALUES ('claude', 'seven_day', 0.1, 1, 'allowed', ?1)")
+            .bind(NOW - 100 * 24 * HOUR_MS)
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"usageHistory\":false}')")
+            .execute(&db)
+            .await
+            .unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        assert_eq!(count(&db).await, 0);
     }
 
     #[tokio::test]
@@ -667,9 +744,9 @@ mod tests {
     async fn daily_rows_add_up_per_day_zone_and_model() {
         let db = db().await;
         sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'Mock', 'http://x', 0)").execute(&db).await.unwrap();
-        record_daily(&db, "c1", "p1", "m", 100, 10, 5, None).await;
-        record_daily(&db, "c1", "p1", "m", 50, 0, 5, None).await;
-        record_daily(&db, "c1", "p1", "other", 1, 0, 1, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 100, 10, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 50, 0, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "other", 1, 0, 1, None).await;
         let h = history(&db, 30).await.unwrap();
         let daily = h["daily"].as_array().unwrap();
         assert_eq!(daily.len(), 2);
@@ -681,6 +758,19 @@ mod tests {
         assert_eq!(daily[0]["providerName"], "Mock");
         assert_eq!(daily[0]["zoneId"], "");
         assert_eq!(h["since"], local_day(now_ts()));
+    }
+
+    /// A perspective or ask_zone turn runs in the chat but on another zone:
+    /// its tokens are that zone's, not the chat's primary's (bug sweep 5).
+    #[tokio::test]
+    async fn a_turn_on_another_zone_is_booked_to_that_zone() {
+        let db = db().await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('primary', 'P', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c1', 't', 'primary', 0, 0)").execute(&db).await.unwrap();
+        record_daily(&db, "c1", None, "p1", "m", 1, 0, 1, None).await;
+        record_daily(&db, "c1", Some("persp"), "p1", "m", 1, 0, 1, None).await;
+        let zones: Vec<String> = sqlx::query_scalar("SELECT zone_id FROM usage_daily ORDER BY zone_id").fetch_all(&db).await.unwrap();
+        assert_eq!(zones, vec!["persp", "primary"]);
     }
 
     #[tokio::test]
@@ -756,6 +846,41 @@ mod tests {
         assert!((days.iter().sum::<f64>() - 0.07).abs() < 1e-9);
     }
 
+    fn utc_day(ms: i64) -> NaiveDate {
+        chrono::DateTime::from_timestamp_millis(ms).unwrap().date_naive()
+    }
+
+    #[test]
+    fn the_daily_average_adapts_across_days_and_projects_the_week() {
+        // NOW is 02:53 UTC; days run in UTC here. A week reset 2.5 days from now.
+        let reset_s = (NOW + 60 * HOUR_MS) / 1000;
+        let at = |days_ago: i64, u: f64| s("seven_day", u, reset_s, "allowed", NOW - days_ago * DAY_MS);
+        // History starts 4 days ago at 10% (that day is partial: left out), then +10, +10, +30 over three days, +5 today.
+        let samples = [at(4, 0.10), at(3, 0.20), at(2, 0.30), at(1, 0.60), at(0, 0.65)];
+        let refs: Vec<&Sample> = samples.iter().collect();
+        let w = weekly(&refs, NOW);
+        let p = pace(&refs, &w, NOW, &utc_day);
+        let daily: Vec<(f64, Option<f64>)> =
+            p["daily"].as_array().unwrap().iter().map(|d| (d["pct"].as_f64().unwrap(), d["avgPct"].as_f64())).collect();
+        // 10, then 10 + 0.3 × (10 − 10), then 10 + 0.3 × (30 − 10) = 16; today carries it.
+        assert_eq!(daily, [(0.0, None), (10.0, Some(10.0)), (10.0, Some(10.0)), (30.0, Some(16.0)), (5.0, Some(16.0))]);
+        assert_eq!(p["dailyAvgPct"], 16.0);
+        // 65% used + 16% a day × 2.5 days = 105%: no headroom.
+        assert_eq!(p["projectedWeekPct"], 105.0);
+        assert_eq!(p["headroomPct"], 0.0);
+        // A new week rises from 0, and a fall is not use.
+        let next = s("seven_day", 0.04, reset_s + 7 * 24 * 3600, "allowed", NOW);
+        let fresh = [at(2, 0.90), next.clone()];
+        let refs: Vec<&Sample> = fresh.iter().collect();
+        let p = pace(&refs, &weekly(&refs, NOW), NOW, &utc_day);
+        assert_eq!(p["daily"].as_array().unwrap().last().unwrap()["pct"], 4.0);
+        // No finished day after the first: this week's straight-line pace, per day.
+        let p = pace(&refs[1..], &json!({"used": 0.04, "projected": 0.28, "msLeft": 7 * DAY_MS}), NOW, &utc_day);
+        assert_eq!((p["dailyAvgPct"].clone(), p["projectedWeekPct"].clone(), p["headroomPct"].clone()), (json!(4.0), json!(32.0), json!(68.0)));
+        // Nothing seen: nothing claimed.
+        assert!(pace(&[], &Value::Null, NOW, &utc_day)["dailyAvgPct"].is_null());
+    }
+
     #[test]
     fn trends_say_it_in_words() {
         let reset_s = (NOW + 3 * 24 * HOUR_MS) / 1000;
@@ -765,12 +890,12 @@ mod tests {
             s("five_hour", 1.0, (NOW - 2 * HOUR_MS) / 1000, "rejected", NOW - 3 * HOUR_MS),
             s("seven_day", 0.40, reset_s, "allowed", NOW - 3 * HOUR_MS + 60_000),
         ];
-        let t = trends_of(&samples, NOW, &|_| (1, 10));
+        let t = trends_of(&samples, NOW, &|_| (1, 10), &utc_day);
         assert_eq!(t["fiveHour"]["opened"], 2);
         assert_eq!(t["fiveHour"]["hitLimit"], 1);
         let lines: Vec<&str> = t["sentences"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
         assert_eq!(lines[0], "You opened 2 five-hour windows this week and used 65% of each on average. 1 hit the limit.");
-        assert_eq!(lines[1], "40% of the weekly plan used, 3 days left. At this pace about 30% goes unused.");
+        assert_eq!(lines[1], "40% of the weekly plan used, 3 days left. At the daily average, 10% a day, the week ends near 70%: about 30% goes unused.");
         // The rise after a 29 h gap is elsewhere, so no busiest-day line yet.
         assert_eq!(lines.len(), 3);
         assert!(lines[2].starts_with("Most of the weekly use rose between"));
@@ -780,7 +905,7 @@ mod tests {
         let samples = [near(0.40, 1), near(0.47, 2), near(0.52, 3), near(0.60, 4)];
         let slots = [(0, 0), (2, 9), (0, 14), (4, 10)];
         let slot = |ms: i64| slots[((ms - (NOW - 3 * HOUR_MS)) / 60_000 - 1) as usize];
-        let t = trends_of(&samples, NOW, &slot);
+        let t = trends_of(&samples, NOW, &slot, &utc_day);
         let last = t["sentences"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string();
         assert_eq!(last, "Most of your weekly use in the app is on Wed and Fri, busiest at 09:00, 10:00 and 14:00.");
     }
@@ -808,6 +933,11 @@ mod tests {
         let n = nudge(&db, "claude", &week(0.35, 3 * 24 * HOUR_MS)).await.unwrap();
         assert_eq!(n["unusedPct"], 35);
         assert_eq!(n["sentence"], "About 35% of this week's Claude Code plan will go unused. Set up a run for 2am?");
+        // The daily average's headroom, when there is one, is what goes unused.
+        let mut paced = week(0.10, 3 * 24 * HOUR_MS);
+        (paced["headroomPct"], paced["dailyAvgPct"]) = (json!(42.0), json!(6.0));
+        let p = nudge(&db, "claude", &paced).await.unwrap();
+        assert_eq!((p["unusedPct"].clone(), p["dailyAvgPct"].clone()), (json!(42), json!(6.0)));
         let run: crate::schedule::ScheduleInput = serde_json::from_value(n["suggestedRun"].clone()).unwrap();
         assert_eq!((run.zone_id.as_deref(), run.repeat.as_deref(), run.time_of_day.as_deref()), (Some("z1"), Some("daily"), Some("02:00")));
         crate::schedule::upsert(&db, run).await.unwrap();
@@ -862,11 +992,11 @@ mod tests {
             .await
             .unwrap();
         // Two reported costs add up; a request that reports none leaves the sum alone.
-        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0012)).await;
-        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0003)).await;
-        record_daily(&db, "c", "or", "deepseek/deepseek-chat", 1000, 0, 100, None).await;
-        record_daily(&db, "c", "ds", "deepseek-chat", 2_000_000, 1_000_000, 1_000_000, None).await;
-        record_daily(&db, "c", "ds", "unknown-model", 10, 0, 10, None).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0012)).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0003)).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, None).await;
+        record_daily(&db, "c", None, "ds", "deepseek-chat", 2_000_000, 1_000_000, 1_000_000, None).await;
+        record_daily(&db, "c", None, "ds", "unknown-model", 10, 0, 10, None).await;
         let h = history(&db, 30).await.unwrap();
         let row = |m: &str| h["daily"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap().clone();
         assert_eq!(row("deepseek/deepseek-chat")["costSource"], "reported");

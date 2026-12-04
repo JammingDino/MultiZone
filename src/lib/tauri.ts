@@ -4,6 +4,7 @@
 // below is unchanged — that was the point of there being a single seam.
 import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { noteLocalSend } from "@/lib/stickToBottom";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
   InterruptedRun,
@@ -37,6 +38,7 @@ import type {
   Checkpoint,
   QuickStatus,
   ResearchRun,
+  CompeteRun,
   Review,
   TurnChangeSet,
   FileDiff,
@@ -195,8 +197,13 @@ export const approvePlan = (planId: string, steps: PlanStep[] | null, edited: bo
   invoke<Plan>("approve_plan", { planId, steps, edited });
 export const rejectPlan = (planId: string) =>
   invoke<void>("reject_plan", { planId });
+/** "Discard plan": decline the waiting plan and leave plan mode (`POST /api/plans/:id/discard`). */
+export const discardPlan = (planId: string) => invoke<Plan>("discard_plan", { planId });
 export const updatePlanSteps = (planId: string, steps: PlanStep[]) =>
   invoke<Plan>("update_plan_steps", { planId, steps });
+/** Skip a step of a plan, or bring it back (`POST /api/plans/:id/steps/:stepId/skip`). */
+export const skipPlanStep = (planId: string, stepId: string, skip: boolean) =>
+  invoke<Plan>("skip_plan_step", { planId, stepId, skip });
 export const requestPlanStop = (planId: string) =>
   invoke<void>("request_plan_stop", { planId });
 export const planTree = (chatId: string) =>
@@ -639,13 +646,15 @@ export const sendMessage = (
   chatId: string,
   parts: InputPart[],
   override?: { zoneId?: string | null; model?: string | null },
-) =>
-  invoke<void>("send_message", {
+) => {
+  noteLocalSend(chatId);
+  return invoke<void>("send_message", {
     chatId,
     parts,
     overrideZoneId: override?.zoneId ?? null,
     overrideModel: override?.model ?? null,
   });
+};
 export const regenerateResponse = (chatId: string) =>
   invoke<void>("regenerate_response", { chatId });
 /** A chat's interrupted run, its loop-guard stops, and whether it is running (0.22.0). */
@@ -664,6 +673,8 @@ export const usageHistory = (days = 30) => invoke<UsageHistory>("usage_history",
 /** Plan trends per CLI, with plain-English sentences (0.23.3). */
 export const usageTrends = () => invoke<UsageTrends>("usage_trends");
 export const usageNudgeDismiss = (cli: string) => invoke<unknown>("usage_nudge_dismiss", { cli });
+/** Start a "Usage review" chat that plans how to use the subscription; answers with its id (`POST /api/usage/review`). */
+export const usageReview = (zoneId?: string) => invoke<string>("usage_review", { zoneId: zoneId ?? null });
 /** The chat's snapshot of its zone, or null (0.23.3). */
 export const getZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot | null>("get_zone_snapshot", { chatId });
 /** Re-take the chat's zone snapshot from the live zone. */
@@ -878,6 +889,13 @@ export function onAppDataChanged(
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
 /** VACUUM + PRAGMA optimize; refused while any chat is running. */
 export const vacuumDatabase = () => invoke<VacuumResult>("vacuum_database");
+// Settings export / import, built in Rust so the window and the API share it.
+export const exportSettings = (selection: import("./settingsBundle").ExportSelection) =>
+  invoke<import("./settingsBundle").SettingsBundle>("export_settings", { selection });
+export const planSettingsImport = (bundle: import("./settingsBundle").SettingsBundle) =>
+  invoke<import("./settingsBundle").ImportPlan>("plan_settings_import", { bundle });
+export const importSettings = (bundle: import("./settingsBundle").SettingsBundle) =>
+  invoke<import("./settingsBundle").ImportResult>("import_settings", { bundle });
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
@@ -990,6 +1008,16 @@ export const getAttachmentImages = (attachmentId: string) =>
 export const startResearch = (chatId: string, question: string, budget: { searches?: number; fetches?: number; team?: boolean } = {}) =>
   invoke<ResearchRun>("start_research", { chatId, question, ...budget, send: false });
 export const listResearch = (chatId: string) => invoke<ResearchRun[]>("list_research", { chatId });
+/**
+ * Compete mode (0.23.3). `startCompete` arms a run for the next message, which
+ * the window then sends (the API's default starts the turn itself).
+ */
+export const startCompete = (chatId: string, task: string) => invoke<CompeteRun>("start_compete", { chatId, task, send: false });
+export const listCompete = (chatId: string) => invoke<CompeteRun[]>("list_compete", { chatId });
+export const competeDiff = (id: string, k: number) => invoke<string>("compete_diff", { id, k });
+export const stopCompete = (id: string) => invoke<CompeteRun>("stop_compete", { id });
+/** Apply a ranked run's candidate, or swap an applied run's winner for it. */
+export const pickCompete = (id: string, candidate: number, reason?: string) => invoke<CompeteRun>("pick_compete", { id, candidate, reason });
 /** The reviewer's reviews of a chat's responses (0.24). */
 export const listReviews = (chatId: string) => invoke<Review[]>("list_reviews", { chatId });
 export const dismissReview = (id: string) => invoke<Review>("dismiss_review", { id });

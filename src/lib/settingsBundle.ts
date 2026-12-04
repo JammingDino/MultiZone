@@ -29,13 +29,12 @@
  * Chats, messages, projects and tags are *not* settings and are never included
  * — the markdown mirror in Settings → Data is the tool for content.
  */
-import type { AppSettings, McpServerView, Memory, Provider, Skill, Zone } from "./types";
+import type { AppSettings, Memory, Provider, Skill, Zone } from "./types";
 import type { ThemePrefs } from "@/store/app";
 import * as api from "./tauri";
-import { errorText } from "@/lib/errors";
+import type { BUNDLE_KIND } from "./settingsBundleFile";
 
 export { BUNDLE_KIND, BUNDLE_VERSION, parseSettingsBundle } from "./settingsBundleFile";
-import { BUNDLE_KIND, BUNDLE_VERSION, withoutLocalSettings } from "./settingsBundleFile";
 
 /** A provider as exported. `apiKey` is null when keys were excluded. */
 export type BundleProvider = Pick<Provider, "id" | "name" | "baseUrl" | "apiKey" | "defaultModel">;
@@ -107,13 +106,6 @@ export const DEFAULT_EXPORT_SELECTION: ExportSelection = {
   mcpServerIds: null,
 };
 
-/** `null` selects everything; otherwise keep only the listed ids. */
-function pick<T extends { id: string }>(rows: T[], ids: string[] | null): T[] {
-  if (ids === null) return rows;
-  const want = new Set(ids);
-  return rows.filter((r) => want.has(r.id));
-}
-
 /** What a bundle contains, for the confirmation UI on both ends. */
 export interface BundleCounts {
   providers: number;
@@ -150,86 +142,12 @@ export function describeCounts(c: BundleCounts): string {
 }
 
 /**
- * Collect the current setup into a bundle. `selection.includeSecrets` controls
- * whether provider API keys travel with it — off produces a file that is safe to
- * share, but the other machine has to re-enter every key.
+ * Collect the current setup into a bundle (built in Rust: `export_settings`,
+ * also `GET /api/settings/export`). `selection.includeSecrets` controls whether
+ * provider API keys and MCP env/header values travel with it.
  */
-export async function buildSettingsBundle(
-  settings: AppSettings,
-  theme: ThemePrefs,
-  selection: ExportSelection = DEFAULT_EXPORT_SELECTION,
-  appVersion?: string,
-): Promise<SettingsBundle> {
-  const [allProviders, allZones, allSkills, allMcpServers, allMemories] = await Promise.all([
-    api.listProviders(),
-    api.listZones(),
-    api.listSkills(),
-    api.listMcpServers(),
-    selection.memories ? api.listMemories() : Promise.resolve([] as Memory[]),
-  ]);
-
-  const providers = pick(allProviders, selection.providerIds);
-  const zones = pick(allZones, selection.zoneIds);
-  const skills = pick(allSkills, selection.skillIds);
-  const mcpServers = pick(allMcpServers, selection.mcpServerIds);
-
-  const appSettings = selection.preferences ? withoutLocalSettings(settings) : {};
-
-  // Name every provider the exported rows point at, even ones left out of the
-  // selection, so the far side can still resolve the reference by name.
-  const providerNames: Record<string, string> = {};
-  const noteProvider = (id: string | null | undefined) => {
-    if (!id) return;
-    const p = allProviders.find((x) => x.id === id);
-    if (p) providerNames[p.id] = p.name;
-  };
-  for (const p of providers) providerNames[p.id] = p.name;
-  for (const z of zones) noteProvider(z.providerId);
-  if (selection.preferences) {
-    noteProvider(settings.sttProviderId);
-    noteProvider(settings.ttsProviderId);
-  }
-
-  return {
-    kind: BUNDLE_KIND,
-    version: BUNDLE_VERSION,
-    exportedAt: new Date().toISOString(),
-    appVersion,
-    includesSecrets: selection.includeSecrets && providers.length > 0,
-    appSettings,
-    theme: selection.theme ? theme : {},
-    providers: providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      baseUrl: p.baseUrl,
-      apiKey: selection.includeSecrets ? p.apiKey : null,
-      defaultModel: p.defaultModel,
-    })),
-    zones: zones.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
-    skills: skills.map((s) => ({
-      id: s.id,
-      name: s.name,
-      description: s.description,
-      content: s.content,
-      enabled: s.enabled,
-    })),
-    mcpServers: mcpServers.map((s: McpServerView) => ({
-      id: s.id,
-      name: s.name,
-      transport: s.transport,
-      command: s.command,
-      url: s.url,
-      env: s.env,
-      headers: s.headers,
-      catalogId: s.catalogId,
-      enabled: s.enabled,
-    })),
-    memories: allMemories
-      // Facts only, flat: a topic is structure, not something to know.
-      .filter((m) => m.scope === "global" && !m.title)
-      .map((m) => ({ id: m.id, content: m.content })),
-    providerNames,
-  };
+export function buildSettingsBundle(selection: ExportSelection = DEFAULT_EXPORT_SELECTION): Promise<SettingsBundle> {
+  return api.exportSettings(selection);
 }
 
 export function serializeSettingsBundle(bundle: SettingsBundle): string {
@@ -272,146 +190,13 @@ export interface ImportPlan {
   includeTheme: boolean;
 }
 
-/** The local rows an import is reconciled against. */
-export interface LocalSnapshot {
-  providers: Provider[];
-  zones: Zone[];
-  skills: Skill[];
-  mcpServers: McpServerView[];
-  memories: Memory[];
-}
-
-export async function readLocalSnapshot(): Promise<LocalSnapshot> {
-  const [providers, zones, skills, mcpServers, memories] = await Promise.all([
-    api.listProviders(),
-    api.listZones(),
-    api.listSkills(),
-    api.listMcpServers(),
-    api.listMemories(),
-  ]);
-  return { providers, zones, skills, mcpServers, memories };
-}
-
-function norm(s: string): string {
-  return s.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
 /**
- * Reconcile one incoming section against the local rows: same id wins as an
- * update, else same name is skipped in favour of the local copy, else create.
+ * Work out what an import would do, without writing anything (Rust:
+ * `plan_settings_import`). The confirmation UI shows it and `applySettingsBundle`
+ * follows the same plan, so what the user is shown and what happens agree.
  */
-function planSection<T extends { id: string }, L extends { id: string }>(
-  incoming: T[],
-  local: L[],
-  nameOf: (row: T | L) => string,
-): { rows: PlanRow<T>[]; idMap: Record<string, string> } {
-  const byId = new Map(local.map((l) => [l.id, l]));
-  // Tracked as plain {id, name} rather than the row type, because rows decided
-  // during this loop join the table too and only these two fields are read.
-  const byName = new Map(local.map((l) => [norm(nameOf(l)), { id: l.id, name: nameOf(l) }]));
-  const rows: PlanRow<T>[] = [];
-  const idMap: Record<string, string> = {};
-
-  for (const item of incoming) {
-    if (byId.has(item.id)) {
-      rows.push({ item, disposition: "update", targetId: item.id });
-      idMap[item.id] = item.id;
-      continue;
-    }
-    const sameName = byName.get(norm(nameOf(item)));
-    if (sameName) {
-      rows.push({
-        item,
-        disposition: "skip",
-        targetId: sameName.id,
-        conflictWith: sameName.name,
-      });
-      idMap[item.id] = sameName.id;
-      continue;
-    }
-    rows.push({ item, disposition: "create", targetId: item.id });
-    idMap[item.id] = item.id;
-    // A second incoming row with the same name shouldn't create a duplicate
-    // either — fold it onto the one we just decided to create.
-    byName.set(norm(nameOf(item)), { id: item.id, name: nameOf(item) });
-  }
-  return { rows, idMap };
-}
-
-/**
- * Work out what an import would do, without writing anything. Drives both the
- * confirmation UI and `applySettingsBundle`, so what the user is shown and what
- * actually happens can't drift apart.
- */
-export function planSettingsImport(bundle: SettingsBundle, local: LocalSnapshot): ImportPlan {
-  const providers = planSection(bundle.providers, local.providers, (r) => r.name);
-  const zones = planSection(bundle.zones, local.zones, (r) => r.name);
-  const skills = planSection(bundle.skills, local.skills, (r) => r.name);
-  const mcpServers = planSection(bundle.mcpServers, local.mcpServers, (r) => r.name);
-
-  // Memories have no name, so content is the identity: importing the same fact
-  // twice should leave one copy.
-  const localMemoryContent = new Map(
-    local.memories.filter((m) => m.scope === "global").map((m) => [norm(m.content), m]),
-  );
-  const memoryRows: PlanRow<BundleMemory>[] = [];
-  for (const m of bundle.memories) {
-    const dup = localMemoryContent.get(norm(m.content));
-    if (dup) {
-      memoryRows.push({ item: m, disposition: "skip", targetId: dup.id, conflictWith: "an identical memory" });
-    } else {
-      memoryRows.push({ item: m, disposition: "create", targetId: m.id });
-      localMemoryContent.set(norm(m.content), { id: m.id } as Memory);
-    }
-  }
-
-  // Resolve every provider reference the zones carry. Ids that came in with the
-  // bundle are already in the map; anything else is matched by the name the
-  // exporter recorded, so a zone can still find its provider even when that
-  // provider wasn't part of the export.
-  const providerIdMap = { ...providers.idMap };
-  const localProviderByName = new Map(local.providers.map((p) => [norm(p.name), p]));
-  const knownProviderIds = new Set<string>([
-    ...local.providers.map((p) => p.id),
-    ...providers.rows.map((r) => r.targetId),
-  ]);
-  const unresolvedProviderZones: string[] = [];
-
-  const resolveProvider = (id: string | null): string | null => {
-    if (!id) return null;
-    const mapped = providerIdMap[id];
-    if (mapped && knownProviderIds.has(mapped)) return mapped;
-    const name = bundle.providerNames[id];
-    const byName = name ? localProviderByName.get(norm(name)) : undefined;
-    if (byName) {
-      providerIdMap[id] = byName.id;
-      return byName.id;
-    }
-    return null;
-  };
-
-  for (const row of zones.rows) {
-    if (row.item.providerId && resolveProvider(row.item.providerId) === null) {
-      unresolvedProviderZones.push(row.item.name);
-    }
-  }
-  for (const key of ["sttProviderId", "ttsProviderId"] as const) {
-    const id = bundle.appSettings[key];
-    if (typeof id === "string") resolveProvider(id);
-  }
-
-  return {
-    providers: providers.rows,
-    zones: zones.rows,
-    skills: skills.rows,
-    mcpServers: mcpServers.rows,
-    memories: memoryRows,
-    providerIdMap,
-    zoneIdMap: zones.idMap,
-    unresolvedProviderZones,
-    includePreferences: Object.keys(bundle.appSettings).length > 0,
-    includeTheme: Object.keys(bundle.theme).length > 0,
-  };
+export function planSettingsImport(bundle: SettingsBundle): Promise<ImportPlan> {
+  return api.planSettingsImport(bundle);
 }
 
 /** Counts for the confirmation UI: what lands, what's left alone. */
@@ -455,139 +240,12 @@ export interface ImportResult extends BundleCounts {
 }
 
 /**
- * Write a bundle into this install, following a plan from `planSettingsImport`.
- *
- * Providers go first so that zones (and the provider-keyed voice settings) land
- * on rows that already exist, and app settings go last so `baseZoneId` resolves
- * to a zone that is by then present. Every id reference is rewritten through the
- * plan's maps, so skipping a same-named provider re-points its zones at the
- * local copy rather than stranding them.
- *
- * One row failing is logged and skipped rather than aborting the rest — a
- * partial import the user can see is better than a rollback they can't.
+ * Write a bundle into this install (Rust: `import_settings`, also
+ * `POST /api/settings/import`). Providers go first, preferences last; every id
+ * reference is rewritten through the plan's maps; a row that fails is reported
+ * and the rest go on. Preferences and theme are written as settings rows, and
+ * the window picks them up from `settings-updated`.
  */
-export async function applySettingsBundle(
-  bundle: SettingsBundle,
-  plan: ImportPlan,
-  setAppSettings: (partial: Partial<AppSettings>) => Promise<void>,
-  setTheme: (partial: Partial<ThemePrefs>) => Promise<void>,
-): Promise<ImportResult> {
-  const result: ImportResult = {
-    providers: 0,
-    zones: 0,
-    skills: 0,
-    mcpServers: 0,
-    memories: 0,
-    skipped: summarizePlan(plan).totalSkipped,
-    failures: [],
-    unresolvedProviders: [...plan.unresolvedProviderZones],
-  };
-
-  /** Providers that exist here after the provider pass — the set zones may point at. */
-  const liveProviderIds = new Set<string>();
-
-  for (const row of plan.providers) {
-    if (row.disposition === "skip") {
-      liveProviderIds.add(row.targetId);
-      continue;
-    }
-    const p = row.item;
-    try {
-      await api.upsertProvider({
-        id: p.id,
-        name: p.name,
-        baseUrl: p.baseUrl,
-        apiKey: p.apiKey,
-        defaultModel: p.defaultModel,
-      });
-      liveProviderIds.add(p.id);
-      result.providers++;
-    } catch (e) {
-      result.failures.push(`provider "${p.name}": ${errorText(e)}`);
-    }
-  }
-
-  /**
-   * Map an incoming provider reference onto something that exists here. A
-   * provider that failed to import drops out of `liveProviderIds`, so its zones
-   * are written provider-less and reported rather than pointing at nothing.
-   */
-  const mapProvider = (id: string | null | undefined, label: string): string | null => {
-    if (!id) return null;
-    const mapped = plan.providerIdMap[id] ?? id;
-    if (liveProviderIds.has(mapped)) return mapped;
-    if (!result.unresolvedProviders.includes(label)) result.unresolvedProviders.push(label);
-    return null;
-  };
-
-  for (const row of plan.zones) {
-    if (row.disposition === "skip") continue;
-    const z = row.item;
-    try {
-      await api.upsertZone({ ...z, providerId: mapProvider(z.providerId, z.name) });
-      result.zones++;
-    } catch (e) {
-      result.failures.push(`zone "${z.name}": ${errorText(e)}`);
-    }
-  }
-
-  for (const row of plan.skills) {
-    if (row.disposition === "skip") continue;
-    try {
-      await api.upsertSkill(row.item);
-      result.skills++;
-    } catch (e) {
-      result.failures.push(`skill "${row.item.name}": ${errorText(e)}`);
-    }
-  }
-
-  for (const row of plan.mcpServers) {
-    if (row.disposition === "skip") continue;
-    try {
-      await api.upsertMcpServer(row.item);
-      result.mcpServers++;
-    } catch (e) {
-      result.failures.push(`MCP server "${row.item.name}": ${errorText(e)}`);
-    }
-  }
-
-  for (const row of plan.memories) {
-    if (row.disposition === "skip") continue;
-    try {
-      await api.upsertMemory({ id: row.item.id, scope: "global", content: row.item.content });
-      result.memories++;
-    } catch (e) {
-      result.failures.push(`memory: ${errorText(e)}`);
-    }
-  }
-
-  try {
-    if (plan.includeTheme) await setTheme(bundle.theme);
-  } catch (e) {
-    result.failures.push(`theme: ${errorText(e)}`);
-  }
-
-  try {
-    if (plan.includePreferences) {
-      const settings: Partial<AppSettings> = { ...bundle.appSettings };
-      // Rewrite the three id-valued preferences, dropping any that don't resolve
-      // — a dangling base zone silently disables Quick chat.
-      if (settings.baseZoneId) {
-        const mapped = plan.zoneIdMap[settings.baseZoneId] ?? settings.baseZoneId;
-        const live = plan.zones.some((r) => r.targetId === mapped);
-        settings.baseZoneId = live ? mapped : null;
-      }
-      if (settings.sttProviderId) {
-        settings.sttProviderId = mapProvider(settings.sttProviderId, "dictation provider");
-      }
-      if (settings.ttsProviderId) {
-        settings.ttsProviderId = mapProvider(settings.ttsProviderId, "speech provider");
-      }
-      await setAppSettings(settings);
-    }
-  } catch (e) {
-    result.failures.push(`preferences: ${errorText(e)}`);
-  }
-
-  return result;
+export function applySettingsBundle(bundle: SettingsBundle): Promise<ImportResult> {
+  return api.importSettings(bundle);
 }

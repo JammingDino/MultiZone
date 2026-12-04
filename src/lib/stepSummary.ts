@@ -239,7 +239,7 @@ export function pastTense(label: string): string {
 
 /** The label the rail shows for a single step, e.g. `Reading file · notes.md`. */
 export function stepLabel(step: Step): string {
-  if (step.kind === "thinking") return "Thinking";
+  if (step.kind === "thinking") return step.label ?? "Thinking";
   const name = step.toolCall.function.name;
   if (!name) return "Calling a tool";
   const label = toolLabel(name);

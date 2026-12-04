@@ -8,6 +8,7 @@ import { BootSplash } from "./components/BootSplash";
 import { TitleBar } from "./components/TitleBar";
 import { Onboarding } from "./components/Onboarding/Onboarding";
 import { NoProviderBanner } from "./components/Onboarding/NoProviderBanner";
+import { setupOpen } from "@/lib/setupGate";
 import { ImportSettingsDialog } from "./components/Settings/ImportSettingsDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { ShortcutsHelpModal } from "./components/common/ShortcutsHelpModal";
@@ -89,6 +90,7 @@ export default function App() {
   const seededSkillsVersion = useApp((s) => s.appSettings.seededSkillsVersion);
   const defaultDirectory = useApp((s) => s.appSettings.defaultDirectory);
   const onboardingSkipped = useApp((s) => s.appSettings.onboardingSkipped);
+  const onboardingStarted = useApp((s) => s.appSettings.onboardingStarted);
   const accent = useApp((s) => s.theme.accent);
   const refreshZones = useApp((s) => s.refreshZones);
   const refreshSkills = useApp((s) => s.refreshSkills);
@@ -227,7 +229,9 @@ export default function App() {
   // last session doesn't flash the overlay on the way in.
   const ready = providersLoaded && appSettingsLoaded;
   const noProvider = ready && providers.length === 0;
-  const showOnboarding = noProvider && !onboardingSkipped;
+  const setupStarted = useRef(false);
+  const showOnboarding = setupOpen(setupStarted.current || !!onboardingStarted, ready, providers, !!onboardingSkipped);
+  if (showOnboarding) setupStarted.current = true;
   const showNoProviderBanner = noProvider && onboardingSkipped;
 
   // Nothing to show and nothing to load: this device holds no copy of anything,

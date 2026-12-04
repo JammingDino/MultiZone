@@ -68,6 +68,8 @@ mod limit_resume;
 #[cfg(desktop)]
 mod usage_history;
 #[cfg(desktop)]
+mod usage_review;
+#[cfg(desktop)]
 mod zone_snapshot;
 #[cfg(desktop)]
 mod search;
@@ -88,6 +90,9 @@ mod reviewer;
 // Sub-agents only when asked (0.24): a zone toggle and an app default.
 #[cfg(desktop)]
 mod agent_gate;
+// Compete mode (0.23.3): candidates fix one issue in copies; tests pick.
+#[cfg(desktop)]
+mod compete;
 #[cfg(desktop)]
 mod pdf_bridge;
 #[cfg(desktop)]
@@ -467,7 +472,9 @@ pub fn run() {
             commands::plans::pending_plan,
             commands::plans::approve_plan,
             commands::plans::reject_plan,
+            commands::plans::discard_plan,
             commands::plans::update_plan_steps,
+            commands::plans::skip_plan_step,
             commands::plans::request_plan_stop,
             commands::plans::plan_tree,
             commands::plans::list_session_events,
@@ -571,6 +578,12 @@ pub fn run() {
             commands::research::start_research,
             commands::research::list_research,
             commands::research::stop_research,
+            commands::compete::start_compete,
+            commands::compete::list_compete,
+            commands::compete::get_compete,
+            commands::compete::compete_diff,
+            commands::compete::stop_compete,
+            commands::compete::pick_compete,
             commands::reviews::list_reviews,
             commands::reviews::get_review,
             commands::reviews::dismiss_review,
@@ -607,6 +620,7 @@ pub fn run() {
             usage_history::usage_history,
             usage_history::usage_trends,
             usage_history::usage_nudge_dismiss,
+            usage_review::usage_review,
             zone_snapshot::get_zone_snapshot,
             zone_snapshot::refresh_zone_snapshot,
             commands::messages::regenerate_participant,
@@ -637,6 +651,9 @@ pub fn run() {
             commands::settings::get_setting,
             commands::settings::set_setting,
             commands::settings::patch_setting,
+            commands::settings_bundle::export_settings,
+            commands::settings_bundle::plan_settings_import,
+            commands::settings_bundle::import_settings,
             commands::settings::get_db_stats,
             commands::settings::vacuum_database,
             commands::settings::reset_database,

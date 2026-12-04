@@ -26,6 +26,7 @@ export const LOCAL_ONLY_SETTINGS = [
   "seededSkillsVersion",
   "libraryCuratedVersion",
   "onboardingSkipped",     // this install's own first-run state
+  "onboardingStarted",
   "updateCheckOnLaunch",   // whether this install phones home for updates
 ] as const satisfies readonly (keyof AppSettings)[];
 
@@ -157,4 +158,34 @@ export function riskyImportChanges(
     approvals.push("Lets the model start plan mode without asking.");
   }
   return { network, approvals };
+}
+
+function jsonObject(json: string | null | undefined): Record<string, unknown> | null {
+  try {
+    const o = JSON.parse(json ?? "");
+    return o && typeof o === "object" && !Array.isArray(o) ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An MCP server's env or headers for a file without secrets: the names stay, so
+ * the other machine knows what to fill in, and every value is blanked.
+ */
+export function blankValues(json: string | null): string | null {
+  const o = jsonObject(json);
+  return o ? JSON.stringify(Object.fromEntries(Object.keys(o).map((k) => [k, ""]))) : null;
+}
+
+/**
+ * Importing a file without secrets over a row this install already has: each
+ * blanked value takes this install's own, so the import doesn't wipe a token.
+ */
+export function keepLocalValues(incoming: string | null, local: string | null | undefined): string | null {
+  const inc = jsonObject(incoming);
+  const loc = jsonObject(local);
+  if (!inc || !loc) return incoming;
+  for (const [k, v] of Object.entries(inc)) if (v === "" && typeof loc[k] === "string") inc[k] = loc[k];
+  return JSON.stringify(inc);
 }

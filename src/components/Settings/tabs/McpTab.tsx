@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Toggle } from "@/components/common/Toggle";
 import { X, Plus, Trash2, RefreshCw, Loader2, Wifi, WifiOff, Library, ChevronRight, Stethoscope, ExternalLink, Download } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -21,6 +22,7 @@ function StatusPill({ status }: { status: McpServerView["status"] }) {
     connected:   { icon: <Wifi size={11} />,    cls: "border-green-600/40 bg-green-600/10 text-green-500", label: "Connected" },
     error:       { icon: <WifiOff size={11} />,  cls: "border-red-600/40   bg-red-600/10   text-red-500",   label: "Error" },
     disconnected:{ icon: <WifiOff size={11} />,  cls: "border-[var(--color-border)] text-[var(--color-text-muted)]", label: "Disconnected" },
+    connecting:  { icon: <Loader2 size={11} className="animate-spin" />, cls: "border-[var(--color-border)] text-[var(--color-text-muted)]", label: "Connecting…" },
   }[status.state];
   return (
     <span
@@ -414,7 +416,7 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
         <h3 className="text-sm font-medium">Connector catalog</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
       </div>
-      <p className="text-xs text-[var(--color-text-muted)]">Installing writes the server; nothing connects until you press Connect.</p>
+      <p className="text-xs text-[var(--color-text-muted)]">Installing writes the server and connects it; one that needs a key shows an error until you add it under Edit.</p>
 
       {!catalog ? (
         <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -796,12 +798,7 @@ function McpServerEditor({
       )}
 
       <label className="flex cursor-pointer items-center gap-2 text-sm">
-        <button
-          onClick={() => setEnabled((v) => !v)}
-          className={`relative h-5 w-9 rounded-full transition-colors ${enabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-        >
-          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${enabled ? "translate-x-4" : ""}`} />
-        </button>
+        <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} />
         <span>Enabled — its tools are available to zones</span>
       </label>
 
@@ -827,7 +824,7 @@ function McpServerEditor({
         )}
       </div>
       <p className="text-[11px] text-[var(--color-text-muted)]">
-        Click <span className="font-medium">Connect</span> to fetch this server's tools.
+        An enabled server connects when it is saved, which fetches its tools.
       </p>
     </div>
   );

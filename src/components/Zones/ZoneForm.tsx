@@ -1,13 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  RefreshCw, Trash2, X, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Crown,
-  Sliders, MessageSquareText, Wrench, Cog, Brain, Compass,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
-import { MediaOverrideSelect, VisionOverrideSelect } from "@/components/common/VisionOverrideSelect";
+import { MediaInputs } from "@/components/common/VisionOverrideSelect";
 import { IconPicker } from "@/components/common/IconPicker";
 import { ColorPicker } from "@/components/common/ColorPicker";
 import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage, Zone, ThinkingEffort, ThinkingProfile } from "@/lib/types";
@@ -19,8 +15,9 @@ import { DEFAULT_ZONES } from "@/lib/defaultZones";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
-import { OptionCards } from "@/components/Settings/controls";
+import { ToggleRow } from "@/components/common/Toggle";
 import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
+import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
 
@@ -339,25 +336,17 @@ When debugging: reproduce first, hypothesise second, fix third. Always explain *
 
 
 /**
- * The anchors of the editor. The form is one continuous scroll — this list
- * drives both the section headings and the nav rail beside them, so adding a
- * section here is all it takes for it to appear in the rail.
+ * The editor is one short form in five groups (BM 7 follow-up, 3 Dec): identity,
+ * model, instructions, tools and behaviour, with the rare settings folded under
+ * More options. The folds reset each time it opens, so there is no view state
+ * to persist or expose; every value they hold is a zone field or an app setting
+ * the HTTP API already sets.
  *
  * Sampling (temperature, max tokens, top-p), thinking-in-history and the
  * code-exec headless switch left the editor in 0.24: they are the provider's
  * business or have one right answer. Zones keep their values, the request
  * still sends them, and `POST /api/zones` still sets them.
  */
-const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "basics",    label: "Basics",    icon: Sliders },
-  { id: "behaviour", label: "Behaviour", icon: Compass },
-  { id: "prompt",    label: "Prompt",    icon: MessageSquareText },
-  { id: "tools",     label: "Tools",     icon: Wrench },
-  { id: "advanced",  label: "Advanced",  icon: Cog },
-];
-
-const NAV_OPEN_KEY = "mz.zoneForm.navOpen";
-
 interface Props {
   zone: Zone | null;
   providers: Provider[];
@@ -451,50 +440,19 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   /** Which tool groups are expanded. Missing key = collapsed. */
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
-  // ── Section nav (anchor scroll) ────────────────────────────────────────────
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const [activeSection, setActiveSection] = useState(SECTIONS[0].id);
-  const [navOpen, setNavOpen] = useState(
-    () => localStorage.getItem(NAV_OPEN_KEY) !== "0",
-  );
+  // Folds and popovers: closed whenever the editor opens or switches zone.
+  const [modelOpen, setModelOpen] = useState(false);
+  const modelBtnRef = useRef<HTMLButtonElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
   useEffect(() => {
-    localStorage.setItem(NAV_OPEN_KEY, navOpen ? "1" : "0");
-  }, [navOpen]);
-
-  /**
-   * Scroll spy. An IntersectionObserver is the usual reach, but sections here
-   * differ wildly in height (Tools dwarfs Sampling) and collapse as groups are
-   * toggled, which makes ratio-based observers jumpy. Measuring tops against a
-   * fixed probe line is stable under all of that.
-   */
-  const syncActive = useCallback(() => {
-    const box = scrollRef.current;
-    if (!box) return;
-    const probe = box.getBoundingClientRect().top + 72;
-    let current = SECTIONS[0].id;
-    for (const s of SECTIONS) {
-      const el = sectionRefs.current[s.id];
-      if (el && el.getBoundingClientRect().top <= probe) current = s.id;
-    }
-    // At the very bottom the last section may never cross the probe line, so
-    // claim it explicitly — otherwise the rail sticks on the second-to-last.
-    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) {
-      current = SECTIONS[SECTIONS.length - 1].id;
-    }
-    setActiveSection(current);
-  }, []);
-
-  useLayoutEffect(syncActive, [syncActive]);
-
-  function goToSection(id: string) {
-    const el = sectionRefs.current[id];
-    const box = scrollRef.current;
-    if (!el || !box) return;
-    const top = el.offsetTop - 12;
-    box.scrollTo({ top, behavior: "smooth" });
-    setActiveSection(id);
-  }
+    setToolsOpen(false);
+    setMoreOpen(false);
+    setApprovalsOpen(false);
+    setRawOpen(false);
+  }, [zone?.id]);
 
   // Reset form when switching zones (keyed on zone id, not object reference).
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -734,201 +692,131 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     setTemplatePickerOpen(false);
   }
 
+  const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
+  const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
+  const toolLabel = (id: string) =>
+    ALL_TOOLS.find((t) => t.id === id)?.label ??
+    mcpServers.flatMap((sv) => sv.tools.map((t) => [mcpToolEnableId(sv.id, t.name), t.name])).find(([k]) => k === id)?.[1] ??
+    id;
+  const modelLabel = providerId
+    ? `${model.trim() || run.model || "Provider default"} · ${run.provider?.name ?? ""}`
+    : `Follows the chat · ${run.model || "no provider yet"}`;
+  const inputOverrides = [
+    useApp((s) => s.appSettings.visionOverrides),
+    useApp((s) => s.appSettings.audioOverrides),
+    useApp((s) => s.appSettings.videoOverrides),
+  ];
+  const moreSummary = moreOptionsSummary({
+    fallbackName: zones.find((z) => z.id === fallbackZoneId)?.name ?? null,
+    ttsVoice,
+    approvals,
+    inputsSet: effModel ? inputOverrides.filter((m) => m?.[effModel]).length : 0,
+    toolConfig,
+  });
+
   return (
     <>
-      <div className="flex min-h-0 flex-1">
-        <div ref={scrollRef} onScroll={syncActive} className="flex-1 overflow-y-auto p-4">
-        <Section id="basics" label="Basics" refs={sectionRefs}>
-        <Field label="Name">
-          <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
-        </Field>
-
-        {/* Identity: icon and colour sit side by side, and the icon grid lives in
-            a popover rather than inline — it used to be the tallest thing in the
-            form for what is a one-off choice. */}
-        <div className="mb-3 grid grid-cols-2 gap-3">
-          <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} />
-          <ColorPicker
-            value={accentColor}
-            onChange={setAccentColor}
-            label="Zone color"
+      <div data-zone-form-scroll="" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        {/* Identity: the icon tile (icon and colour in one popover) and the name as the title. */}
+        <div className="mb-7 flex items-center gap-4">
+          <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} label="Icon" tile>
+            <ColorPicker value={accentColor} onChange={setAccentColor} label="Colour" />
+          </IconPicker>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            aria-label="Zone name"
+            placeholder="Name this zone"
+            className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-lg font-semibold outline-none hover:border-[var(--color-border)] focus:border-[var(--color-accent)]"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Provider">
-            <select
-              value={providerId ?? ""}
-              onChange={(e) => setProviderId(e.target.value || null)}
-              className="input"
+        <Group label="Model">
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button
+              ref={modelBtnRef}
+              type="button"
+              data-zone-model=""
+              onClick={() => setModelOpen((v) => !v)}
+              aria-expanded={modelOpen}
+              title="Which provider and model this zone runs on"
+              className="input flex min-w-0 flex-1 items-center gap-2 text-left hover:border-[var(--color-accent)]"
             >
-              <option value="">Follow the chat</option>
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field
-            label={
-              <span className="flex items-center justify-between">
-                Model
-                {loadingModels && <RefreshCw size={10} className="animate-spin" />}
-              </span>
-            }
-          >
-            {providerId ? (
-              <ModelCombobox
-                value={model}
-                onChange={setModel}
-                options={models}
-                className="input"
-                placeholder={loadingModels ? "loading…" : run.model ? `${run.model} (provider default)` : "e.g. gpt-4o-mini"}
-              />
-            ) : (
-              <div
-                className="input truncate text-[var(--color-text-muted)]"
-                title="This zone runs on whatever model the chat uses: the composer's pick, else the base zone's. Pick a provider to pin one."
+              <span className="truncate">{modelLabel}</span>
+              {loadingModels && <RefreshCw size={11} className="shrink-0 animate-spin text-[var(--color-text-muted)]" />}
+              <ChevronDown size={13} className="ml-auto shrink-0 text-[var(--color-text-muted)]" />
+            </button>
+            {/* Only what this model supports, read from the provider where it says (0.24); none, no picker. */}
+            {reasoningOptions && (
+              <label
+                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[13px] focus-within:border-[var(--color-accent)] sm:w-56"
+                title={thinkingProfile ? `${thinkingProfile.family}: ${thinkingProfile.note}` : undefined}
               >
-                {run.model ? `${run.model} · ${run.provider?.name ?? ""}` : "No provider yet"}
-              </div>
-            )}
-          </Field>
-        </div>
-
-        {/* What the model takes as input — images, audio, video — and
-            reasoning, in one grid. The long-form rationale lives in tooltips. */}
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Image input">
-            <VisionOverrideSelect model={effModel} />
-          </Field>
-          <Field label="Audio input">
-            <MediaOverrideSelect model={effModel} kind="audio" />
-          </Field>
-          <Field label="Video input">
-            <MediaOverrideSelect model={effModel} kind="video" />
-          </Field>
-          {/* One picker with what this model supports, read from the provider
-              where it says (0.24). Hidden for a model with no reasoning mode. */}
-          {reasoningOptions && (
-            <div className="mb-3">
-              <label htmlFor="zone-reasoning" className="mb-1 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
-                <Brain size={12} /> Reasoning
+                <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Reasoning</span>
+                <select
+                  id="zone-reasoning"
+                  value={pickerValue(thinkingEnabled, thinkingEffort, reasoningOptions)}
+                  onChange={(e) => {
+                    const next = applyPick(e.target.value, thinkingEffort);
+                    setThinkingEnabled(next.enabled);
+                    setThinkingEffort(next.effort);
+                  }}
+                  // The padding is the select's, so a touchscreen's min-height on selects doesn't stack on the wrapper's.
+                  className="min-w-0 flex-1 bg-transparent py-2 outline-none"
+                >
+                  {reasoningOptions.map((o) => (
+                    <option key={o} value={o}>{LEVEL_LABELS[o] ?? o}</option>
+                  ))}
+                </select>
               </label>
-              <select
-                id="zone-reasoning"
-                value={pickerValue(thinkingEnabled, thinkingEffort, reasoningOptions)}
-                onChange={(e) => {
-                  const next = applyPick(e.target.value, thinkingEffort);
-                  setThinkingEnabled(next.enabled);
-                  setThinkingEffort(next.effort);
-                }}
-                className="input"
-              >
-                {reasoningOptions.map((o) => (
-                  <option key={o} value={o}>{LEVEL_LABELS[o] ?? o}</option>
+            )}
+          </div>
+          <Popover
+            open={modelOpen}
+            onClose={() => setModelOpen(false)}
+            anchorRef={modelBtnRef}
+            matchAnchorWidth
+            zIndex={80}
+            className="w-[340px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
+          >
+            <Field label="Provider">
+              <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">
+                <option value="">Follow the chat</option>
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
-              {thinkingProfile && (
-                <div className="mt-1 truncate text-[10px] leading-snug text-[var(--color-text-muted)]" title={thinkingProfile.note}>
-                  {thinkingProfile.family}: {thinkingProfile.note}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-        </Section>
+            </Field>
+            {providerId && (
+              <Field label="Model">
+                <ModelCombobox
+                  value={model}
+                  onChange={setModel}
+                  options={models}
+                  className="input"
+                  placeholder={loadingModels ? "loading…" : run.model ? `${run.model} (provider default)` : "e.g. gpt-4o-mini"}
+                />
+              </Field>
+            )}
+            <p className="text-[11px] text-[var(--color-text-muted)]">
+              Follow the chat runs on the chat's model: the composer's pick, else the base zone's. Pick a provider to pin one.
+            </p>
+          </Popover>
+        </Group>
 
-        {/* Per-zone behaviour switches: leader, research always, agents on request. */}
-        <Section id="behaviour" label="Behaviour" refs={sectionRefs}>
-        <div className="mb-3">
-          <label className="flex cursor-pointer items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-xs hover:border-[var(--color-accent)]">
-            <input
-              type="checkbox"
-              checked={isLeader}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setIsLeader(on);
-                // A leader drives sub-agents via the subchat tools — enable them
-                // automatically when the role is turned on.
-                if (on) {
-                  setTools((prev) => (prev.includes("subchat") ? prev : [...prev, "subchat"]));
-                }
-              }}
-              className="mt-0.5 shrink-0"
-            />
-            <div>
-              <div className="flex items-center gap-1.5">
-                <Crown size={12} className="text-amber-500" />
-                <span className="font-medium">Response Leader</span>
-              </div>
-              <div className="mt-0.5 text-[var(--color-text-muted)]">
-                Delegates to specialist zones and merges their answers.
-              </div>
-            </div>
-          </label>
-        </div>
-        {/* A deep research run for every message (0.23.x): `research: "always"` in the tool config. */}
-        <Field label="Deep research">
-          <label className="flex items-center gap-2 text-xs" title="Each message searches the web on a budget and is answered with sources, as /research does for one">
-            <input
-              type="checkbox"
-              checked={(() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })()}
-              onChange={(e) => {
-                try {
-                  const o = JSON.parse(toolConfig || "{}");
-                  if (e.target.checked) o.research = "always"; else delete o.research;
-                  setToolConfig(JSON.stringify(o));
-                } catch { /* the JSON is mid-edit in Advanced; leave it */ }
-              }}
-            />
-            Research every message, with sources
-          </label>
-        </Field>
-        {/* Sub-agents only when asked (0.24): `agents` in the tool config; no key follows Settings → Chat. */}
-        <div className="mb-3">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Sub-agents</div>
-          {isLeader ? (
-            <div className="text-xs text-[var(--color-text-muted)]">A Response Leader always can: delegating is its job.</div>
-          ) : (
+        <Group
+          label="Instructions"
+          labelFor="zone-system-prompt"
+          action={
             <>
-              <OptionCards
-                value={zoneAgentsMode(toolConfig, agentsDefault)}
-                onChange={(mode) => setToolConfig(setAgentsMode(toolConfig, mode))}
-                options={[["auto", "Automatic"], ["on_request", "Only when I ask"]]}
-              />
-              <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-                {zoneAgentsMode(toolConfig, agentsDefault) === "on_request"
-                  ? "No sub-agents, teamwork or asking other zones unless a message asks (/agents, Options for this message, or \"use sub-agents\"). Shorter requests."
-                  : "The zone starts sub-agents and asks other zones when it judges it useful."}
-              </div>
-              {zoneAgentsMode(toolConfig, agentsDefault) === "on_request" && promptUsesAgents(systemPrompt) && (
-                <div className="mt-1 text-xs text-amber-500">
-                  This zone's prompt mentions sub-agents, but it only gets them on messages that ask.
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        </Section>
-
-        <Section id="prompt" label="Prompt" refs={sectionRefs}>
-        {/* System prompt — kept as a plain div (not label) so the template-picker
-            backdrop overlay doesn't trigger label focus side-effects. */}
-        <div className="mb-3">
-          <div className="mb-1 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
-            <label htmlFor="zone-system-prompt">System prompt (optional)</label>
-            {/* Template picker */}
-            <div>
               <button
                 type="button"
                 ref={templateBtnRef}
                 onClick={() => setTemplatePickerOpen((v) => !v)}
-                className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+                className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-[11px] normal-case tracking-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
               >
                 <BookOpen size={10} />
-                Templates
+                Start from a template
                 <ChevronDown size={10} />
               </button>
               <Popover
@@ -939,76 +827,87 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 zIndex={90}
                 className="w-72 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-xl"
               >
-                  <div>
-                    <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
-                      Prompt templates
-                    </div>
-                    <div className="max-h-64 overflow-y-auto">
-                      {PROMPT_TEMPLATES.map((tpl) => (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => applyTemplate(tpl)}
-                          className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-[var(--color-panel-hover)]"
-                        >
-                          <span className="text-xs font-medium text-[var(--color-text)]">
-                            {tpl.label}
-                          </span>
-                          <span className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
-                            {tpl.description}
-                          </span>
-                          {tpl.suggestedTools && (
-                            <span className="mt-1 text-[10px] text-[var(--color-text-muted)] opacity-70">
-                              Enables: {tpl.suggestedTools.join(", ")}
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                <div className="max-h-64 overflow-y-auto">
+                  {PROMPT_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyTemplate(tpl)}
+                      className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-[var(--color-panel-hover)]"
+                    >
+                      <span className="text-xs font-medium text-[var(--color-text)]">{tpl.label}</span>
+                      <span className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{tpl.description}</span>
+                      {tpl.suggestedTools && (
+                        <span className="mt-1 text-[10px] text-[var(--color-text-muted)] opacity-70">
+                          Enables: {tpl.suggestedTools.join(", ")}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
               </Popover>
-            </div>
-          </div>
+            </>
+          }
+        >
           <textarea
             id="zone-system-prompt"
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
-            rows={4}
+            rows={5}
             className="input"
-            placeholder="You are a helpful assistant."
+            placeholder="How should this zone behave? e.g. You are a careful pair programmer…"
           />
-        </div>
+        </Group>
 
-        </Section>
-
-        <Section id="tools" label="Tools" refs={sectionRefs}>
-          <div className="flex flex-col gap-1.5">
-            {presets.length > 0 && (
-              <div className="mb-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {presets.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => applyPreset(p)}
-                    title={p.description}
-                    className={`rounded border px-2 py-1.5 text-left text-xs transition ${
-                      activePreset === p.id
-                        ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]"
-                        : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
-                    }`}
-                  >
-                    <span className="block font-medium">{p.label}</span>
-                    <span className="block text-[10px] leading-snug text-[var(--color-text-muted)]">{p.description}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <PromptSections tools={tools} toolConfig={toolConfig} setToolConfig={setToolConfig} draft={buildPayload()} />
-            {readOnly && (
-              <p className="text-[11px] text-[var(--color-text-muted)]">
-                Read-only: only tools that cannot change anything are offered, whatever is ticked below. MCP tools you tick still apply.
-              </p>
-            )}
+        <Group label="Tools">
+          {/* A preset replaces the built-in tools; anything else reads as Custom (or None). */}
+          {/* On a phone the labels don't fit five across: three columns, the last segment taking two.
+              The dividers are borders on the segments, not a gap over a filled box: under glass the
+              panel colour goes transparent and the fill showed through every segment.
+              shortcut: assumes four presets (five segments); revisit the narrow grid if that changes. */}
+          <div role="radiogroup" aria-label="Tool preset" className="grid grid-cols-3 overflow-hidden rounded border border-[var(--color-border)] sm:flex">
+            {[...presets.map((p) => ({ id: p.id, label: p.label, title: p.description, pick: () => applyPreset(p) })),
+              { id: "", label: tools.length ? "Custom" : "None", title: "Pick the tools one by one", pick: () => setToolsOpen(true) },
+            ].map((o) => {
+              const on = (activePreset ?? "") === o.id;
+              return (
+                <button
+                  key={o.id || "custom"}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={o.pick}
+                  title={o.title}
+                  className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
+                    on
+                      ? "bg-[var(--color-accent)]/15 font-medium text-[var(--color-accent)]"
+                      : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+                  }`}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setToolsOpen((v) => !v)}
+            aria-expanded={toolsOpen}
+            className="mt-2 flex w-full min-w-0 items-center gap-1 text-left text-xs"
+          >
+            <ChevronRight size={12} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${toolsOpen ? "rotate-90" : ""}`} />
+            <span className="shrink-0 text-[var(--color-accent)]">Choose tools</span>
+            <span className="truncate text-[var(--color-text-muted)]">
+              · {tools.length ? `${tools.length} on: ${tools.map(toolLabel).join(", ")}` : "none on"}
+            </span>
+          </button>
+          {readOnly && (
+            <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">
+              Read-only: only tools that cannot change anything are offered, whatever is ticked. MCP tools you tick still apply.
+            </p>
+          )}
+          {toolsOpen && (
+          <div className="mt-3 flex flex-col gap-1.5">
             {/* Master toggle. Enabling writes out every id explicitly rather than
                 storing a wildcard, so a zone's toolset stays a fixed, reviewable
                 list and a tool added in a later release is never silently granted
@@ -1021,18 +920,6 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 onToggle={() => setTools(everyToolEnabled ? [] : allToolIds)}
                 emphasis
               />
-              {zone?.id && usage.length > 0 && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await api.resetToolUsage(zone.id);
-                    setUsage([]);
-                  }}
-                  className="ml-auto text-[10px] text-[var(--color-text-muted)] underline hover:text-[var(--color-accent)]"
-                >
-                  reset usage stats
-                </button>
-              )}
             </div>
 
             {TOOL_CATEGORIES.map((category) => {
@@ -1240,95 +1127,165 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 );
               })}
           </div>
+          )}
+        </Group>
 
-        </Section>
-
-        <Section id="advanced" label="Advanced" refs={sectionRefs}>
-        <Field label="Fallback zone">
-          <select
-            value={fallbackZoneId ?? ""}
-            onChange={(e) => setFallbackZoneId(e.target.value || null)}
-            className="input"
-          >
-            <option value="">None — a provider failure ends the turn</option>
-            {zones
-              .filter((z) => z.id !== zone?.id)
-              .map((z) => (
-                <option key={z.id} value={z.id}>
-                  {z.name}
-                </option>
-              ))}
-          </select>
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Answers when this zone's provider fails. Pick one on a different provider.</p>
-        </Field>
-
-        <Field label="Voice (read aloud)">
-          <input
-            type="text"
-            value={ttsVoice}
-            onChange={(e) => setTtsVoice(e.target.value)}
-            className="input"
-            placeholder="Inherit global voice (e.g. alloy, nova)"
-            spellCheck={false}
+        <Group label="Behaviour">
+          {/* A deep research run for every message (0.23.x): `research: "always"` in the tool config. */}
+          <ToggleRow
+            label="Research every message"
+            description="Searches the web and answers with sources, as /research does."
+            checked={researchAlways}
+            onChange={(on) => {
+              try {
+                const o = JSON.parse(toolConfig || "{}");
+                if (on) o.research = "always"; else delete o.research;
+                setToolConfig(JSON.stringify(o));
+              } catch { /* the JSON is mid-edit in More options; leave it */ }
+            }}
           />
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">Empty uses the default voice.</p>
-        </Field>
-
-        {/* Approvals and the raw tool config are the sharp edges: last. */}
-        <Field label="Approvals">
-          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
-          <ApprovalsEditor value={approvals} onChange={setApprovals} />
-        </Field>
-
-        <Field label="Tool config (JSON)">
-          <textarea
-            value={toolConfig}
-            onChange={(e) => setToolConfig(e.target.value)}
-            rows={4}
-            className="input font-mono text-xs"
-            placeholder='{ "code_exec": { "timeout_secs": 10, "enabled_languages": ["python"] } }'
+          {/* Sub-agents only when asked (0.24): `agents` in the tool config; no key follows Settings → Chat.
+              A leader always can: delegating is its job. */}
+          {!isLeader && (
+            <>
+              <ToggleRow
+                label="Sub-agents only when I ask"
+                description="When off, it starts helpers and asks other zones on its own if it judges them useful."
+                checked={agentsMode === "on_request"}
+                onChange={(on) => setToolConfig(setAgentsMode(toolConfig, on ? "on_request" : "auto"))}
+              />
+              {agentsMode === "on_request" && promptUsesAgents(systemPrompt) && (
+                <p className="mb-1 text-[11px] text-amber-500">
+                  This zone's instructions mention sub-agents, but it only gets them on messages that ask.
+                </p>
+              )}
+            </>
+          )}
+          <ToggleRow
+            label={<span className="flex items-center gap-1.5">Lead a team <Crown size={12} className="text-amber-500" /></span>}
+            description="Hands parts of a question to other zones and merges their answers (a Response Leader)."
+            checked={isLeader}
+            onChange={(on) => {
+              setIsLeader(on);
+              // A leader drives sub-agents via the subchat tools — enable them with the role.
+              if (on) setTools((prev) => (prev.includes("subchat") ? prev : [...prev, "subchat"]));
+            }}
           />
-        </Field>
-        </Section>
-        </div>
+        </Group>
 
-        {/* Section rail. Collapses to icons — the labels are useful the first few
-            times and noise after that. */}
-        <nav
-          className="flex flex-shrink-0 flex-col gap-1 border-l border-[var(--color-border)] p-2 transition-[width] duration-150"
-          style={{ width: navOpen ? 136 : 44 }}
-        >
+        {/* The rare settings. The closed line names whatever inside isn't default. */}
+        <div className="border-t border-[var(--color-border)] pt-4">
           <button
             type="button"
-            onClick={() => setNavOpen((v) => !v)}
-            title={navOpen ? "Collapse section nav" : "Expand section nav"}
-            className="mb-1 flex h-7 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+            onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
+            className="flex w-full min-w-0 items-center gap-1.5 text-left"
           >
-            {navOpen ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            <ChevronRight size={14} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${moreOpen ? "rotate-90" : ""}`} />
+            <span className="shrink-0 text-sm font-medium">More options</span>
+            {!moreOpen && <span className="truncate text-xs text-[var(--color-text-muted)]">· {moreSummary}</span>}
           </button>
-          {SECTIONS.map((s) => {
-            const Icon = s.icon;
-            const active = activeSection === s.id;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => goToSection(s.id)}
-                title={navOpen ? undefined : s.label}
-                className={`flex h-8 items-center gap-2 overflow-hidden rounded-md px-2.5 text-xs font-medium transition ${
-                  navOpen ? "" : "justify-center"
-                } ${
-                  active
-                    ? "bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
-                    : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
-                }`}
-              >
-                <Icon size={14} className="flex-shrink-0" />
-                {navOpen && <span className="whitespace-nowrap">{s.label}</span>}
-              </button>
-            );
-          })}
-        </nav>
+
+          {moreOpen && (
+            <div className="mt-4 flex flex-col gap-5">
+              <div className="grid gap-4 sm:grid-cols-2 [&>label]:mb-0">
+                <Field label="If the provider fails, answer with">
+                  <select
+                    value={fallbackZoneId ?? ""}
+                    onChange={(e) => setFallbackZoneId(e.target.value || null)}
+                    className="input"
+                    title="A zone that answers when this zone's provider fails. Pick one on a different provider."
+                  >
+                    <option value="">No backup: the turn ends</option>
+                    {zones.filter((z) => z.id !== zone?.id).map((z) => (
+                      <option key={z.id} value={z.id}>{z.name}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Read-aloud voice">
+                  <input
+                    type="text"
+                    value={ttsVoice}
+                    onChange={(e) => setTtsVoice(e.target.value)}
+                    className="input"
+                    placeholder="Default (Settings → Speech)"
+                    title="A voice name such as alloy or nova. Empty uses the default voice."
+                    spellCheck={false}
+                  />
+                </Field>
+              </div>
+
+              <div>
+                <div className="mb-1 text-xs text-[var(--color-text-muted)]">Approvals</div>
+                <div className="flex items-center gap-2 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs">
+                  <span className="min-w-0 truncate">
+                    {approvalsSummary(approvals) ?? (
+                      <>Follows Settings → Approvals <span className="text-[var(--color-text-muted)]">· no rules of its own</span></>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setApprovalsOpen((v) => !v)}
+                    aria-expanded={approvalsOpen}
+                    className="ml-auto shrink-0 text-[var(--color-accent)] hover:underline"
+                  >
+                    {approvalsOpen ? "Done" : "Edit"}
+                  </button>
+                </div>
+                {approvalsOpen && (
+                  <div className="mt-2">
+                    <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
+                    <ApprovalsEditor value={approvals} onChange={setApprovals} />
+                  </div>
+                )}
+              </div>
+
+              {/* Per-model settings (`visionOverrides` / `audioOverrides` / `videoOverrides`), not the zone's. */}
+              <MediaInputs model={effModel} />
+
+              {/* Request size: the first request's size dry run, and Lean. */}
+              <PromptSections tools={tools} toolConfig={toolConfig} setToolConfig={setToolConfig} draft={buildPayload()} />
+
+              {/* The power-user box: closed even inside More options. */}
+              <div>
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setRawOpen((v) => !v)}
+                    aria-expanded={rawOpen}
+                    className="flex items-center gap-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                  >
+                    <ChevronRight size={12} className={`transition-transform ${rawOpen ? "rotate-90" : ""}`} />
+                    Raw tool config (JSON)
+                    <span className="text-[10px] opacity-70">· for power users</span>
+                  </button>
+                  {zone?.id && usage.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.resetToolUsage(zone.id);
+                        setUsage([]);
+                      }}
+                      className="ml-auto text-[11px] text-[var(--color-accent)] hover:underline"
+                    >
+                      Reset usage stats
+                    </button>
+                  )}
+                </div>
+                {rawOpen && (
+                  <textarea
+                    value={toolConfig}
+                    onChange={(e) => setToolConfig(e.target.value)}
+                    rows={6}
+                    aria-label="Raw tool config (JSON)"
+                    className="input mt-2 font-mono text-xs"
+                    placeholder='{ "code_exec": { "timeout_secs": 10, "enabled_languages": ["python"] } }'
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
@@ -1359,39 +1316,37 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
         )}
       </div>
 
-      <style>{`.input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 6px 8px; background: var(--color-panel); font-size: 13px; } .input:focus { border-color: var(--color-accent); outline: none; }`}</style>
+      <style>{`.input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 10px; background: var(--color-panel); font-size: 13px; } .input:focus { border-color: var(--color-accent); outline: none; }`}</style>
     </>
   );
 }
 
-/** One anchor target in the continuous scroll, registered with the nav rail. */
-function Section({
-  id,
+/** One of the editor's groups: a quiet heading, an optional action on its right, and room below. */
+function Group({
   label,
-  refs,
+  labelFor,
+  action,
   children,
 }: {
-  id: string;
   label: string;
-  refs: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
+  labelFor?: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <div
-      ref={(el) => { refs.current[id] = el; }}
-      className="mt-5 border-t border-[var(--color-border)] pt-4 first:mt-0 first:border-t-0 first:pt-0"
-    >
-      <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-        {label}
+    <section className="mb-7">
+      <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+        <label htmlFor={labelFor}>{label}</label>
+        {action}
       </div>
       {children}
-    </div>
+    </section>
   );
 }
 
 function Field({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
-    <label className="mb-3 block">
+    <label className="mb-3 block last:mb-0">
       <div className="mb-1 text-xs text-[var(--color-text-muted)]">{label}</div>
       {children}
     </label>

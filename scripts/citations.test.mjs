@@ -33,3 +33,27 @@ test("a read is marked as a read, a local search hit is not, so Sources can say 
   ]);
   assert.deepEqual(list.map((c) => [c.path, c.read]), [["/repo/src/cli.ts", true], ["docs/a.md", undefined]]);
 });
+
+test("a team lead's split result makes its parts' pages sources under their numbers (0.23.3)", () => {
+  const text = "The 2 parts are back. Their pages are numbered for your answer below: cite them as [n].\n\n## Part 1: UK\n- grants [1]\n\n## Pages\n[1] Boiler Upgrade Scheme — https://gov.uk/bus\n[2]  — https://kfw.de/458\n[x] not a page — https://no.example";
+  const list = collectCitations([
+    { kind: "step", step: { kind: "tool", toolCall: { function: { name: "research_split" } }, toolResult: { content: JSON.stringify([{ type: "text", text }]) } } },
+    step("smart_fetch", { results: [{ ref: 3, url: "https://lead.example", title: "Lead" }] }),
+  ]);
+  assert.deepEqual(list.map((c) => [c.index, c.refs, c.url, c.title]), [
+    [1, [1], "https://gov.uk/bus", "Boiler Upgrade Scheme"],
+    [2, [2], "https://kfw.de/458", "kfw.de"],
+    [3, [3], "https://lead.example", "Lead"],
+  ]);
+});
+
+test("a part's page title with a line break keeps its chip (sweep 7)", () => {
+  const text = "The 2 parts are back.\n## Pages\n[1] Heat pumps:\n  a guide — https://a.example/hp\n[2] Grants — https://b.example/g";
+  const list = collectCitations([
+    { kind: "step", step: { kind: "tool", toolCall: { function: { name: "research_split" } }, toolResult: { content: JSON.stringify([{ type: "text", text }]) } } },
+  ]);
+  assert.deepEqual(list.map((c) => [c.index, c.url, c.title]), [
+    [1, "https://a.example/hp", "Heat pumps: a guide"],
+    [2, "https://b.example/g", "Grants"],
+  ]);
+});

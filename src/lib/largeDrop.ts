@@ -51,3 +51,19 @@ export async function placeLarge<F extends DropFile>(
   for (const r of referenceable(big, paths)) if (await grant(r.path)) referenced.push(r);
   return { referenced, inline: big.filter((f) => !referenced.some((r) => r.file === f)) };
 }
+
+// ── Large text (round 12) ─────────────────────────────────────────────────────
+
+/** Above this many estimated tokens a text attachment's chip warns. No cap: the user decides. */
+export const LARGE_TEXT_TOKENS = 100_000;
+
+/** The rough estimate the chip and the API both use: four characters a token. */
+export const estimateTokens = (chars: number) => Math.ceil(chars / 4);
+
+/** What the chip says about a big text attachment, or null when it isn't big. Matches the API's `largeParts`. */
+export function largeTextWarning(chars: number): string | null {
+  const tokens = estimateTokens(chars);
+  if (tokens <= LARGE_TEXT_TOKENS) return null;
+  const size = chars >= 1_000_000 ? `${(chars / 1_000_000).toFixed(1)}M` : `${Math.round(chars / 1000)}k`;
+  return `~${Math.round(tokens / 1000)}k tokens (${size} characters)`;
+}

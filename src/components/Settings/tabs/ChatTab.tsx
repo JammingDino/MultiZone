@@ -52,8 +52,8 @@ export function ChatTab() {
         <h3 className="mb-1 text-sm font-medium">Deep research</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Press the telescope in the composer, or type /research and a question: one agent searches, reads and keeps notes
-          until it can answer or the budget runs out, then answers with numbered sources. A page is never read twice. A
-          zone can research every message (zone editor, Basics).
+          through its budget, then answers with numbered sources. A page is never read twice. A
+          zone can research every message (zone editor, Behaviour).
         </p>
         <div className="mb-3">
           <OptionCards
@@ -89,6 +89,12 @@ export function ChatTab() {
             description="Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once."
             checked={Boolean(appSettings.researchTeam)}
             onChange={(researchTeam) => setAppSettings({ researchTeam })}
+          />
+          <ToggleRow
+            label="Use the whole budget"
+            description="A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it makes no progress, and says so. Off: the budget is a ceiling."
+            checked={appSettings.researchRequirement !== false}
+            onChange={(researchRequirement) => setAppSettings({ researchRequirement })}
           />
         </div>
       </section>
@@ -430,6 +436,12 @@ export function AgentsTab() {
           checked={appSettings.correctiveNudge}
           onChange={(v) => setAppSettings({ correctiveNudge: v })}
         />
+        <ToggleRow
+          label="Stop a looping reply"
+          description="Cut off a reply that writes tool calls as text instead of making them, or keeps repeating itself, and say why."
+          checked={appSettings.replyGuard}
+          onChange={(v) => setAppSettings({ replyGuard: v })}
+        />
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Rolling context</h3>
@@ -560,6 +572,16 @@ export function AgentsTab() {
             onChange={(v) => setAppSettings({ planApproveByMessage: v })}
           />
         </div>
+        {appSettings.planEntry === "ask" && (
+          <div className="mt-3">
+            <ToggleRow
+              label="No approval for a plan you asked for"
+              description="When your message asks for a plan (“make a plan”, “plan this out”), the model goes straight to planning."
+              checked={appSettings.planAskedSkipsApproval}
+              onChange={(v) => setAppSettings({ planAskedSkipsApproval: v })}
+            />
+          </div>
+        )}
         {appSettings.planEntry !== "manual" && (
           <div className="mt-3">
             <ToggleRow

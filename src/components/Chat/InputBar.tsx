@@ -240,6 +240,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const [ovModel, setOvModel] = useState("");
   // "Allow sub-agents" for this message (0.24): sends it with `/agents`.
   const [ovAgents, setOvAgents] = useState(false);
+  // Its Compete item (0.23.3): `/agents compete`, candidates in copies, picked by tests.
+  const [ovCompete, setOvCompete] = useState(false);
   const [ovOpen, setOvOpen] = useState(false);
   const ovBtnRef = useRef<HTMLButtonElement>(null);
   const [ovModels, setOvModels] = useState<string[]>([]);
@@ -312,10 +314,10 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     else if (ovZone === SMART_ZONE_ID) parts.push("Smart chat");
     else if (typeof ovZone === "string") parts.push(zones.find((z) => z.id === ovZone)?.name ?? "zone");
     if (ovModel.trim()) parts.push(ovModel.trim());
-    if (ovAgents) parts.push("sub-agents allowed");
+    if (ovAgents) parts.push(ovCompete ? "compete" : "sub-agents allowed");
     return parts.join(" · ");
   })();
-  function clearOverride() { setOvZone(undefined); setOvModel(""); setOvAgents(false); }
+  function clearOverride() { setOvZone(undefined); setOvModel(""); setOvAgents(false); setOvCompete(false); }
 
   // Paths handed to the chat (0.19.3): offers from a paste, and what a folder
   // drop had to say. Both are per chat, so a switch clears them.
@@ -445,7 +447,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       const visibleTextParts: string[] = [];
       if (hasText) visibleTextParts.push(sourceText.trim());
 
-      const joined = ovAgents ? withAgentsCommand(visibleTextParts.join("\n\n")) : visibleTextParts.join("\n\n");
+      const joined = ovAgents ? withAgentsCommand(visibleTextParts.join("\n\n"), ovCompete) : visibleTextParts.join("\n\n");
       if (joined) {
         parts.push({ type: "text", text: joined });
       }
@@ -512,7 +514,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       }
     }
     if (!body) return;
-    if (ovAgents) body = withAgentsCommand(body);
+    if (ovAgents) body = withAgentsCommand(body, ovCompete);
     // Research starts a turn of its own: it waits for this one, and the
     // backend arms it when it is sent (`research::arm`).
     const research = researchArmed || commandsIn(body, RESEARCH_SET).length > 0;
@@ -714,7 +716,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               builtins={[
                 { name: "plan", description: planMode ? "Leave plan mode" : "Enter plan mode" },
                 { name: "research", description: "Research the question on a search budget, with sources (/research team: across sub-agents)" },
-                { name: "agents", description: "Allow sub-agents for this message, in a zone that only uses them when asked" },
+                { name: "agents", description: "Allow sub-agents for this message, in a zone that only uses them when asked (/agents compete: candidates fix it in copies, the tests rank them)" },
               ]}
             />
           )}
@@ -769,7 +771,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             disabled={disabled}
           />
           </div>
-          <div className="mt-1 flex items-center gap-0.5">
+          <div className="mt-1 flex flex-wrap items-center justify-end gap-0.5">
           <button
             onClick={() => fileRef.current?.click()}
             className={`rounded p-1.5 ${CHROME_QUIET}`}
@@ -876,6 +878,12 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     <span title="For a zone set to use sub-agents only when asked: this message may start them, as /agents does">Allow sub-agents</span>
                     <Toggle checked={ovAgents} onChange={setOvAgents} />
                   </label>
+                  {ovAgents && (
+                    <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-[11px] text-[var(--color-text-muted)]">
+                      <span title="Several candidates fix it at once, each in its own copy of the project; the tests rank them and the lead picks one (/agents compete). Needs a chat on a project folder and a test command">Compete</span>
+                      <Toggle checked={ovCompete} onChange={setOvCompete} />
+                    </label>
+                  )}
                 </div>
             </Popover>
           </div>

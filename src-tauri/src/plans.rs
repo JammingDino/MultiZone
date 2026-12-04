@@ -729,9 +729,9 @@ pub async fn file_working_draft(db: &SqlitePool, plan_id: &str) -> AppResult<Pla
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     let plan = sqlx::query_as::<_, Plan>(&format!("SELECT {PLAN_COLS} FROM plans WHERE id = ?1"))
         .bind(id)
-        .fetch_one(db)
+        .fetch_optional(db)
         .await?;
-    Ok(plan)
+    plan.ok_or_else(|| crate::error::AppError::NotFound(format!("plan {id}")))
 }
 
 /// Every plan of a chat, oldest first — the transcript's own record of what was
@@ -850,6 +850,14 @@ pub async fn approve(
             )))
         }
     }
+    // Every step skipped leaves nothing to run: the run would start and do
+    // nothing (sweep 10). Discarding the plan is the way to say no to all of it.
+    let left = steps.map(<[PlanStep]>::to_vec).unwrap_or_else(|| current.parsed_steps());
+    if !left.is_empty() && left.iter().all(|s| s.status == "skipped") {
+        return Err(crate::error::AppError::Invalid(
+            "every step is skipped, so there is nothing to run; bring one back, or discard the plan".into(),
+        ));
+    }
     if let Some(s) = steps {
         write_steps(db, id, s).await?;
     }
@@ -871,6 +879,109 @@ pub async fn approve(
     // be the plan that was *approved* — including the user's edits to it.
     write_doc(db, &plan).await;
     get(db, id).await
+}
+
+/// Skip one step of a plan, or bring it back (BU 1). A skipped step is not run: the task list marks it
+/// `[-]` and the turn is told to leave it. Only a step not yet started or already skipped changes.
+pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, skip: bool) -> AppResult<Plan> {
+    let plan = get(db, plan_id).await?;
+    // A replaced, declined or finished plan is a record, not something to change (sweep 10).
+    if !matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "stopped") {
+        return Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)));
+    }
+    let mut steps = plan.parsed_steps();
+    let step = steps
+        .iter_mut()
+        .find(|s| s.id == step_id)
+        .ok_or_else(|| crate::error::AppError::NotFound(format!("step {step_id} in plan {plan_id}")))?;
+    if !matches!(step.status.as_str(), "pending" | "skipped") {
+        return Err(crate::error::AppError::Invalid(format!("that step is {}, so it can't be skipped now", step.status)));
+    }
+    step.status = if skip { "skipped" } else { "pending" }.into();
+    write_steps(db, plan_id, &steps).await?;
+    // A skip in a waiting plan is the user's version of it, as an edit is:
+    // the approve button says "Approve my version" (BU 2).
+    sqlx::query("UPDATE plans SET edited_by_user = 1 WHERE id = ?1 AND status = 'draft'")
+        .bind(plan_id)
+        .execute(db)
+        .await?;
+    get(db, plan_id).await
+}
+
+/// "Discard plan" (BU 4): the user's "never mind". The waiting plan is
+/// declined and the chat leaves plan mode, unlike a rejection, which keeps
+/// planning. Only a plan still waiting can be discarded.
+pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<Plan> {
+    let plan = get(db, id).await?;
+    if plan.status != "draft" {
+        return Err(crate::error::AppError::Invalid(format!("that plan is {}, so there is nothing to discard", plan.status)));
+    }
+    // Its own status, not "rejected": a discard ends the revision chain, so
+    // the next plan is not marked against it.
+    set_status(db, id, "discarded").await?;
+    set_plan_mode(db, &plan.chat_id, false).await?;
+    get(db, id).await
+}
+
+/// The skipped steps, for the run's record: "; steps 3 and 4 skipped", or
+/// nothing when none are (BU 1).
+pub fn skipped_note(plan: &Plan) -> String {
+    let n: Vec<String> = plan
+        .parsed_steps()
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.status == "skipped")
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    match n.as_slice() {
+        [] => String::new(),
+        [one] => format!("; step {one} skipped"),
+        [rest @ .., last] => format!("; steps {} and {last} skipped", rest.join(", ")),
+    }
+}
+
+/// A deleted chat's plans go with it (sweep 10): plans have no foreign key
+/// onto chats, so they outlived the chat, and its plan tab still showed them.
+/// Their documents go too, but only ones in the plans folder.
+pub async fn delete_for_chat(db: &SqlitePool, chat_id: &str) {
+    let docs: Vec<Option<String>> = sqlx::query_scalar("SELECT doc_path FROM plans WHERE chat_id = ?1")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    if let Some(root) = docs_root() {
+        for p in docs.into_iter().flatten().map(PathBuf::from).filter(|p| p.parent() == Some(root)) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let _ = sqlx::query("DELETE FROM plans WHERE chat_id = ?1").bind(chat_id).execute(db).await;
+}
+
+/// Plan documents whose plan is gone (migration 079 deleted the rows of
+/// plans whose chat no longer exists; SQL can't reach the files). A document
+/// is `<slug>--<plan id>.md` in the plans folder; one whose id matches no plan
+/// is removed. Anything else in the folder is left alone. Idempotent.
+pub async fn sweep_orphan_docs(db: &SqlitePool, root: &Path) -> usize {
+    let Ok(dir) = std::fs::read_dir(root) else { return 0 };
+    let mut removed = 0;
+    for path in dir.flatten().map(|e| e.path()) {
+        let Some(id) = path
+            .extension()
+            .filter(|x| *x == "md")
+            .and_then(|_| path.file_stem()?.to_str()?.rsplit_once("--").map(|(_, id)| id.to_string()))
+        else {
+            continue;
+        };
+        let known: Option<String> = sqlx::query_scalar("SELECT id FROM plans WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(db)
+            .await
+            .unwrap_or(Some(id.clone())); // a failed lookup keeps the file
+        if known.is_none() && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
@@ -1025,6 +1136,7 @@ pub fn task_list_block(plan: &Plan) -> String {
         "\nKeep the plan's state current with `update_plan`: send every step, in this order, \
          with exactly one marked `in_progress`. Step text is fixed — only the statuses are \
          yours to change.\n\n\
+         Steps marked `[-]` are skipped: the user chose not to run them, so leave them as they are.\n\n\
          A step that fails does not have to end the run: mark it `failed` with a `note` saying \
          why, then decide — carry on with the steps that do not depend on it, or stop and \
          report. Say which you chose. The user may also strike a step or add one while you \
@@ -1156,20 +1268,36 @@ const PLAN_REQUEST_PHRASES: &[&str] = &[
     "how would you approach",
     "how you would approach",
     "how would you go about",
+    "what's your plan for",
+    "what is your plan for",
     "what's your approach",
     "what is your approach",
     "your approach to",
     "outline the steps",
     "outline how",
     "think this through first",
+    // 4 Dec session prep: phrasings that still stopped at the approval card.
+    "can you plan",
+    "could you plan",
+    "would you plan",
+    "please plan",
+    "plan how to",
+    "plan how we",
+    "'d like a plan",
+    "would like a plan",
+    "before any changes",
+    "before making any changes",
+    "before changing anything",
+    "don't change anything yet",
+    "do not change anything yet",
 ];
 
 /// Does this message read as a request for a plan?
 ///
-/// Used only to *remind* the model that `enter_plan_mode` exists, never to enter
-/// the mode on the user's behalf — so a false positive costs a sentence in one
-/// request and a false negative costs nothing that the prompt does not already
-/// cover.
+/// Used to *remind* the model that `enter_plan_mode` exists, and (setting
+/// `planAskedSkipsApproval`) to let its call skip the approval card. Never to
+/// enter the mode on the user's behalf — so a false positive costs a sentence
+/// and, at worst, a plan the user still approves before anything runs.
 pub fn reads_as_plan_request(text: &str) -> bool {
     // Normalise the apostrophes a phone or a word processor produces, so
     // "what’s your approach" matches the same phrase as "what's your approach".
@@ -1247,16 +1375,134 @@ pub fn reads_as_approval(text: &str) -> bool {
     approved
 }
 
+/// Which steps a reply to a waiting plan approves (BU 1): "only do steps 1 and 2", "just the first two",
+/// "skip step 3", "go ahead but skip steps 3 and 4", "everything except step 2". The 0-based indexes to
+/// run, or `None` when the message is anything else. As narrow as [`reads_as_approval`]: every word outside
+/// the one step selection must be approval or filler, so "skip the tests in step 2", "only step 3 is
+/// unclear" and "why only steps 1 and 2?" are feedback, not a partial approval.
+pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
+    const NUMBERS: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    const EXTRA: &[&str] = &[
+        "only", "just", "do", "run", "for", "now", "the", "then", "but", "skip", "except", "without", "all",
+        "everything", "rest", "of", "and", "implement", "steps", "step",
+    ];
+    let lower = text.to_lowercase().replace(['\u{2019}', '\u{02BC}'], "'");
+    if total == 0 || lower.chars().count() > 80 || lower.contains('?') {
+        return None;
+    }
+    // "1-3" is a range: the dash spaced out so it reads as a word.
+    let cleaned: String = lower
+        .replace(['-', '\u{2013}', '\u{2014}'], " - ")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '\'' || c == '-' || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 16 {
+        return None;
+    }
+    let num = |w: &str| -> Option<usize> {
+        w.parse().ok().or_else(|| NUMBERS.iter().position(|n| *n == w).map(|i| i + 1))
+    };
+    // A list after "step(s)": "1 2 and 4", "1 to 3", "1 - 3".
+    let list = |mut j: usize| -> Option<(Vec<usize>, usize)> {
+        let mut out = vec![num(words.get(j)?)?];
+        j += 1;
+        loop {
+            let next = words.get(j + 1).and_then(|w| num(w));
+            match (words.get(j).copied(), next) {
+                (Some("and"), Some(n)) => {
+                    out.push(n);
+                    j += 2;
+                }
+                (Some("to" | "through" | "thru" | "-"), Some(n)) => {
+                    let from = *out.last()?;
+                    out.extend((from + 1)..=n);
+                    j += 2;
+                }
+                (Some(w), _) if num(w).is_some() => {
+                    out.push(num(w)?);
+                    j += 1;
+                }
+                _ => return Some((out, j)),
+            }
+        }
+    };
+    let mut picked: Option<(Vec<usize>, usize, usize)> = None;
+    let mut i = 0;
+    while i < words.len() {
+        let found = match words[i] {
+            "step" | "steps" => list(i + 1).map(|(l, end)| (l, i, end)),
+            // "the first two (steps)"
+            "first" => words.get(i + 1).and_then(|w| num(w)).map(|n| {
+                let end = if matches!(words.get(i + 2), Some(&("step" | "steps"))) { i + 3 } else { i + 2 };
+                ((1..=n).collect(), i, end)
+            }),
+            _ => None,
+        };
+        match found {
+            Some(f) if picked.is_none() => {
+                i = f.2;
+                picked = Some(f);
+            }
+            Some(_) => return None, // two selections: not a simple partial approval
+            None => i += 1,
+        }
+    }
+    let (nums, start, end) = picked?;
+    // Skip mode when "skip", "except", "without" or "all/everything but" leads into the selection.
+    let before: Vec<&str> = words[..start].iter().rev().copied().filter(|w| *w != "the").take(2).collect();
+    let skip = match before.as_slice() {
+        [w, ..] if matches!(*w, "skip" | "except" | "without") => true,
+        ["but", w, ..] if matches!(*w, "all" | "everything") => true,
+        _ => false,
+    };
+    if !skip && !words.iter().any(|w| matches!(*w, "only" | "just")) {
+        return None;
+    }
+    let allowed = |w: &str| {
+        EXTRA.contains(&w) || APPROVE_PHRASES.iter().chain(APPROVE_FILLER).any(|p| p.split(' ').any(|x| x == w))
+    };
+    if !words[..start].iter().chain(&words[end..]).all(|w| allowed(w)) {
+        return None;
+    }
+    if nums.iter().any(|n| *n == 0 || *n > total) {
+        return None;
+    }
+    let keep: Vec<usize> = (0..total).filter(|i| nums.contains(&(i + 1)) != skip).collect();
+    (!keep.is_empty()).then_some(keep)
+}
+
 /// Pushed into a turn when a plan is waiting and the user's message was not
 /// read as approving it: say what to do with a reply rather than leave the
 /// model to guess whether it may start.
-pub fn plan_feedback_note() -> String {
-    "# Note\n\
-     The plan you filed is still waiting for the user's approval, and their message above did \
-     not approve it. If it asks for changes, revise the plan and file it again with \
-     `exit_plan_mode`. If it is a question, answer it and leave the plan waiting. Do not start \
-     the work."
-        .to_string()
+pub fn plan_feedback_note(plan: &Plan) -> String {
+    let mut note = String::from(
+        "# Note\n\
+         The plan you filed is still waiting for the user's approval, and their message above did \
+         not approve it. If it asks for changes, revise the plan and file it again with \
+         `exit_plan_mode`. If it is a question, answer it and leave the plan waiting. Do not start \
+         the work.",
+    );
+    // Without this the revision starts from the model's own proposal and the
+    // user's rewording of a step is silently lost (4 Dec plan-mode run).
+    if plan.edited_by_user {
+        note.push_str(
+            "\n\nThe user edited the plan after you filed it. Revise from their version below, \
+             keeping their wording unless their message says otherwise:\n\n",
+        );
+        for (i, s) in plan.parsed_steps().iter().enumerate() {
+            note.push_str(&format!("{}. {}", i + 1, s.step));
+            if let Some(d) = s.detail.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                note.push_str(&format!(" — {d}"));
+            }
+            // A revision filed every step pending, so a skip quietly came back (sweep 10).
+            if s.status == "skipped" {
+                note.push_str(" [the user skipped this step: leave it out unless their message brings it back]");
+            }
+            note.push('\n');
+        }
+    }
+    note
 }
 
 /// The reminder pushed into a turn whose opening message asks for a plan.
@@ -1373,6 +1619,57 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_naming_steps_works_on_one_step_and_on_twenty() {
+        // One step: naming it is the whole plan; skipping it leaves nothing, so it is feedback.
+        assert_eq!(steps_from_reply("only step 1", 1), Some(vec![0]));
+        assert_eq!(steps_from_reply("skip step 1", 1), None);
+        assert_eq!(steps_from_reply("just the first two", 1), None);
+        // Twenty: two-digit numbers, ranges and skips past ten.
+        let run = |t: &str| steps_from_reply(t, 20);
+        assert_eq!(run("only do steps 11 to 20"), Some((10..20).collect()));
+        assert_eq!(run("skip steps 15 and 16"), Some((0..20).filter(|i| *i != 14 && *i != 15).collect()));
+        assert_eq!(run("just the first ten"), Some((0..10).collect()));
+        assert_eq!(run("only step 21"), None);
+    }
+
+    #[test]
+    fn a_reply_naming_steps_approves_those_and_skips_the_rest() {
+        let run = |t: &str| steps_from_reply(t, 4);
+        assert_eq!(run("Only do steps 1 and 2 for now"), Some(vec![0, 1]));
+        assert_eq!(run("only do steps 1 and 2 for now…"), Some(vec![0, 1]));
+        assert_eq!(run("just the first two"), Some(vec![0, 1]));
+        assert_eq!(run("Just do the first 3 steps please"), Some(vec![0, 1, 2]));
+        assert_eq!(run("only step 2"), Some(vec![1]));
+        assert_eq!(run("steps 1-3 only"), Some(vec![0, 1, 2]));
+        assert_eq!(run("just do steps 1, 2 and 4"), Some(vec![0, 1, 3]));
+        assert_eq!(run("only steps one to three"), Some(vec![0, 1, 2]));
+        assert_eq!(run("skip step 3"), Some(vec![0, 1, 3]));
+        assert_eq!(run("Looks good, go ahead but skip steps 3 and 4"), Some(vec![0, 1]));
+        assert_eq!(run("do everything except step 2"), Some(vec![0, 2, 3]));
+        assert_eq!(run("all but step 4"), Some(vec![0, 1, 2]));
+        assert_eq!(run("skip the first two"), Some(vec![2, 3]));
+        // Feedback, questions and anything else stay messages to the model.
+        for no in [
+            "change step 3 to use postgres",
+            "only step 3 is unclear",
+            "skip the tests in step 2",
+            "don't skip step 3",
+            "why only steps 1 and 2?",
+            "just do steps 1 and 2 but use postgres",
+            "merge steps 1 and 2",
+            "do steps 1 and 2",
+            "only do step 7",
+            "skip steps 1 to 4",
+            "only do step 1 and skip step 3",
+            "go ahead",
+            "",
+        ] {
+            assert_eq!(run(no), None, "{no}");
+        }
+        assert_eq!(steps_from_reply("only step 1", 0), None, "no steps, nothing to pick");
+    }
+
+    #[test]
     fn short_approvals_approve_and_feedback_does_not() {
         for yes in [
             "approve", "Looks good, go ahead", "yes do it", "LGTM!", "ok go", "go ahead please",
@@ -1410,6 +1707,23 @@ mod tests {
             updated_at: 0,
             approved_at: Some(1),
         }
+    }
+
+    /// Feedback on an edited plan carries the user's version, so a revision
+    /// does not start from the model's original and drop their wording.
+    #[test]
+    fn feedback_note_carries_the_users_edits() {
+        let mut plan = fixture(&[
+            json!({ "step": "Store a due date" }),
+            json!({ "step": "Parse --due and reject bad dates", "detail": "exit 1 on 2026-02-30" }),
+        ]);
+        let note = plan_feedback_note(&plan);
+        assert!(note.contains("edited the plan"));
+        assert!(note.contains("2. Parse --due and reject bad dates — exit 1 on 2026-02-30"));
+        plan.edited_by_user = false;
+        let note = plan_feedback_note(&plan);
+        assert!(!note.contains("edited the plan") && !note.contains("Parse --due"));
+        assert!(note.contains("revise the plan"));
     }
 
     #[test]
@@ -1531,6 +1845,16 @@ mod tests {
             "let's do this in plan mode",
             "before you start, tell me what you're going to do",
             "draw up a plan  for   the   rewrite", // odd whitespace
+            // The 4 Dec wording: these skip the plan-mode approval card.
+            "make a plan",
+            "plan this out",
+            "What's your plan for the database move?",
+            // Phrasings from the 4 Dec plan-mode run that still asked for approval.
+            "Can you plan how to add due dates to tasks? Don't change anything yet.",
+            "I'd like a plan before any changes: move storage to SQLite",
+            "could you plan the SQLite move",
+            "please plan how we split the parser",
+            "fix the typo in the readme, but don't change anything yet",
         ] {
             assert!(reads_as_plan_request(s), "should have matched: {s}");
         }
@@ -1548,6 +1872,13 @@ mod tests {
             "our floor plan is in the attached PDF",
             "what does the release plan say about 0.13?",
             "thanks, that plan worked",
+            "did your plan for the migration work?",
+            "what's the plan status",
+            "I planned this out yesterday",
+            "fix the parser and don't change anything else",
+            "the plan however still misses tests",
+            "did you plan for the weekend?",
+            "that looks like a plan worth trying",
             "approve",
             "",
             "   ",
@@ -1657,6 +1988,121 @@ mod tests {
         crate::events::record(&db, "c1", None, None, "plan_edit", "You added a step to the plan", None).await;
         assert!(user_edited_since(&db, "c1", 0).await);
         assert!(!user_edited_since(&db, "c1", now_ts() + 1).await);
+    }
+
+    /// A step skipped in a waiting plan is the user's version; one already
+    /// started can't be skipped (BU 1, 2).
+    #[tokio::test]
+    async fn skipping_a_step_marks_the_plan_as_the_users() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")])
+            .await
+            .unwrap();
+        let id = plan.parsed_steps()[1].id.clone();
+        let skipped = set_step_skipped(&db, &plan.id, &id, true).await.unwrap();
+        assert_eq!(skipped.parsed_steps()[1].status, "skipped");
+        assert!(skipped.edited_by_user);
+        assert_eq!(set_step_skipped(&db, &plan.id, &id, false).await.unwrap().parsed_steps()[1].status, "pending");
+        let mut steps = plan.parsed_steps();
+        steps[0].status = "done".into();
+        write_steps(&db, &plan.id, &steps).await.unwrap();
+        let first = steps[0].id.clone();
+        assert!(set_step_skipped(&db, &plan.id, &first, true).await.is_err());
+        // Nor a step of a plan that is no longer live, nor of no plan at all.
+        set_status(&db, &plan.id, "superseded").await.unwrap();
+        assert!(set_step_skipped(&db, &plan.id, &id, true).await.is_err());
+        assert!(matches!(set_step_skipped(&db, "nope", &id, true).await, Err(crate::error::AppError::NotFound(_))));
+    }
+
+    /// Discarding declines the waiting plan and leaves plan mode; there is no
+    /// waiting plan after it, and a plan that is not waiting can't be discarded.
+    #[tokio::test]
+    async fn discarding_declines_the_plan_and_leaves_plan_mode() {
+        let db = pool().await;
+        set_plan_mode(&db, "c1", true).await.unwrap();
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        assert_eq!(discard(&db, &plan.id).await.unwrap().status, "discarded");
+        assert!(!in_plan_mode(&db, "c1").await);
+        assert!(pending_draft(&db, "c1").await.is_none());
+        assert!(discard(&db, &plan.id).await.is_err());
+    }
+
+    /// The record of an approval names the steps left out.
+    #[tokio::test]
+    async fn the_skipped_note_names_the_skipped_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb"), step("c", "cc"), step("d", "dd")])
+            .await
+            .unwrap();
+        assert_eq!(skipped_note(&plan), "");
+        let ids: Vec<String> = plan.parsed_steps().iter().map(|s| s.id.clone()).collect();
+        let one = set_step_skipped(&db, &plan.id, &ids[2], true).await.unwrap();
+        assert_eq!(skipped_note(&one), "; step 3 skipped");
+        set_step_skipped(&db, &plan.id, &ids[0], true).await.unwrap();
+        let three = set_step_skipped(&db, &plan.id, &ids[3], true).await.unwrap();
+        assert_eq!(skipped_note(&three), "; steps 1, 3 and 4 skipped");
+    }
+
+    /// Feedback on a plan with a skipped step tells the model it was skipped,
+    /// so the revision does not bring it back.
+    #[tokio::test]
+    async fn feedback_on_a_plan_names_its_skipped_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        let id = plan.parsed_steps()[1].id.clone();
+        let note = plan_feedback_note(&set_step_skipped(&db, &plan.id, &id, true).await.unwrap());
+        assert!(note.contains("2. b — bb [the user skipped this step"), "{note}");
+        assert!(!note.contains("1. a — aa [the user skipped"), "{note}");
+    }
+
+    /// A plan with every step skipped can't be approved: nothing would run.
+    #[tokio::test]
+    async fn a_plan_with_every_step_skipped_is_not_approved() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        let id = plan.parsed_steps()[0].id.clone();
+        let all = set_step_skipped(&db, &plan.id, &id, true).await.unwrap();
+        assert!(approve(&db, &plan.id, None, false).await.is_err());
+        assert!(approve(&db, &plan.id, Some(&all.parsed_steps()), true).await.is_err());
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "draft");
+        set_step_skipped(&db, &plan.id, &id, false).await.unwrap();
+        assert_eq!(approve(&db, &plan.id, None, false).await.unwrap().status, "approved");
+    }
+
+    /// Migration 079 deletes plans whose chat is gone, and only those, and can
+    /// run again; the startup sweep then removes their documents, and only theirs.
+    #[tokio::test]
+    async fn orphaned_plans_and_their_documents_are_swept() {
+        let db = pool().await;
+        let kept = save_draft(&db, "c1", None, "Kept", None, None, &[step("a", "aa")]).await.unwrap();
+        let orphan = save_draft(&db, "gone", None, "Orphan", None, None, &[step("b", "bb")]).await.unwrap();
+        let root = std::env::temp_dir().join(format!("mz-orphan-docs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        for name in [format!("kept--{}.md", kept.id), format!("orphan--{}.md", orphan.id), "notes.md".into(), "x--y.txt".into()] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!("../migrations/079_orphan_plans.sql")).execute(&db).await.unwrap();
+        }
+        assert!(matches!(get(&db, &orphan.id).await, Err(crate::error::AppError::NotFound(_))));
+        assert_eq!(get(&db, &kept.id).await.unwrap().title, "Kept");
+        assert_eq!(sweep_orphan_docs(&db, &root).await, 1);
+        assert_eq!(sweep_orphan_docs(&db, &root).await, 0);
+        let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into()).collect();
+        left.sort();
+        assert_eq!(left, vec![format!("kept--{}.md", kept.id), "notes.md".to_string(), "x--y.txt".to_string()]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Deleting a chat deletes its plans, and only its plans.
+    #[tokio::test]
+    async fn a_deleted_chats_plans_go_with_it() {
+        let db = pool().await;
+        save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        let other = save_draft(&db, "c2", None, "Q", None, None, &[step("b", "bb")]).await.unwrap();
+        delete_for_chat(&db, "c1").await;
+        assert!(pending_draft(&db, "c1").await.is_none());
+        assert_eq!(get(&db, &other.id).await.unwrap().status, "draft");
     }
 
     /// Approving writes back what the *user* agreed to and leaves plan mode.

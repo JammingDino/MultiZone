@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 21;
+pub const ROUTE_SET_VERSION: u32 = 22;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -130,7 +130,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open} — always [] for the API token"),
     r("POST", "/api/chat-locks/activity", "Report the person's activity on this device ({} keeps its unlocks open; the phone sends it at most every 30 s while one is open), or {\"idle\":true} to close them all now. Only ever the caller's own unlocks"),
     r("GET", "/api/chats/:id/messages", "Every message in a chat"),
-    r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only); streams SSE unless ?wait=true. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn"),
+    r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only); streams SSE unless ?wait=true. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused"),
     r("PATCH", "/api/chats/:id/messages/:messageId", "Replace a message's text in place"),
     r("DELETE", "/api/chats/:id/messages/from", "Delete a message and everything after it"),
     r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages"),
@@ -143,7 +143,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
     r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn a plan down; the chat stays in plan mode"),
+    r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is marked discarded, the chat leaves plan mode, and the next plan is not marked as a revision of it"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps})"),
+    r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
     r("GET", "/api/chats/:id/plan-tree", "This chat's plans and every sub-agent's beneath it"),
     r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail)"),
@@ -168,7 +170,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/subagents", "Replace the sub-agent roster"),
     r("GET", "/api/chats/:id/subchats", "The leader→sub-agent call tree"),
     r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this)"),
-    r("POST", "/api/chats/:id/regenerate", "Re-run the last turn; streams SSE unless ?wait=true"),
+    r("POST", "/api/chats/:id/regenerate", "Run a turn on the transcript as it stands: continues a stopped or unanswered turn, or answers the last message again. The last answer is kept, not replaced (DELETE /api/chats/:id/messages/from first to replace it); streams SSE unless ?wait=true"),
     r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), and its latest turn's loop-guard stops"),
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
@@ -281,10 +283,16 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
     r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
     r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick"),
-    r("POST", "/api/chats/:id/research", "Deep research with one agent: arm a research run ({question, searches?, fetches?, team?, send?}) and, unless send is false, start the turn that does it with the question as the message. The turn may only search (each search costs one of `searches`), read pages (each new page costs one of `fetches`; a page already read is not fetched again; pages are cut to their most relevant `researchExcerptChars`) and keep notes; it answers when its notes suffice or the budget is spent, citing pages as [n], with the pages it read listed under the answer. Budgets default to app_settings researchSearches (8) and researchFetches (6), max 50. `team: true` (default app_settings researchTeam, false) is team research: the lead may call research_split once to divide the question into 2-4 parts, each researched in a sub-chat on the chat's zone, at most 3 at once, on a share of the same budget (split, not multiplied); the parts' pages are merged and de-duplicated into one numbered list and the lead reconciles them into the answer. Team research counts as asking for sub-agents in a zone set to only when asked. 201 with the run; 400 while the chat is already researching"),
+    r("POST", "/api/chats/:id/research", "Deep research with one agent: arm a research run ({question, searches?, fetches?, team?, send?}) and, unless send is false, start the turn that does it with the question as the message. The turn may only search (each search costs one of `searches`), read pages (each new page costs one of `fetches`; a page already read is not fetched again; pages are cut to their most relevant `researchExcerptChars`) and keep notes; it answers when the budget is spent (app_settings researchRequirement, default true: an earlier answer is sent back with what is left, until a valve lets it stand with stopReason dry (3 searches in a row found no new page), stuck (no search or page since the last send-back), nudges (8 sent back) or limit (the turn's last step); false: the budget is a ceiling and it may answer when its notes suffice), citing pages as [n], with the pages it read listed under the answer. Budgets default to app_settings researchSearches (8) and researchFetches (6), max 50. `team: true` (default app_settings researchTeam, false) is team research: the lead may call research_split once to divide the question into 2-4 parts, each researched in a sub-chat on the chat's zone, at most 3 at once, on a share of the same budget (split, not multiplied); the parts' pages are merged and de-duplicated into one numbered list and the lead reconciles them into the answer. Team research counts as asking for sub-agents in a zone set to only when asked. 201 with the run; 400 while the chat is already researching"),
     r("GET", "/api/chats/:id/research", "A chat's research runs, newest first: {id, question, status: queued|running|done|stopped, searches, maxSearches, fetches, maxFetches, queries, sources: [{n, url, title}], subQuestions, notes: [{text, sources}], stopReason, answerMessageId, team, parentRunId, subchatId, parts?: [run]}; a team lead carries its parts, and stopping it stops them"),
     r("GET", "/api/research/:id", "One research run, as listed by GET /api/chats/:id/research: its progress, notes and sources"),
     r("POST", "/api/research/:id/stop", "Stop a research run: a queued one never starts; a running one has its budget closed, so its next step writes the answer from what it has"),
+    r("POST", "/api/chats/:id/compete", "Compete mode (0.23.3): arm a compete run ({task, send?}) and, unless send is false, start the lead's turn with the task as the message (the same as typing `/agents compete <task>`; it counts as asking for sub-agents). The lead reads the issue, then calls `compete` with its diagnoses and a test command: each candidate fixes the issue alone in its own copy of the project (an APFS clone, else a git worktree with the uncommitted work), writing a failing repro test first; the test command runs in every copy and in an untouched one (the baseline), every candidate's repro test runs against every copy, and the candidates are ranked: changed something, no new failures, the most other candidates' repro tests passed, its own repro passing, the smaller diff. The lead picks with `compete_pick` (an optional fix round with another candidate's idea, then one review round while a quarter of the session's spend limit is left), and the winner is applied as a checkpointed change of its turn, so Restore undoes it. While a run is open the lead's write/edit/move/copy/delete tools are held. The lead chooses how many candidates; the session's spend limit counts them all. 201 with the run"),
+    r("GET", "/api/chats/:id/compete", "A chat's compete runs, newest first: {id, chatId, status: armed|running|ranked|applied|stopped|failed, task, testCommand, testTimeoutSecs, n (candidates the lead chose), projectDir, baseline: {exitCode, failing, tail}, candidates: [{k, diagnosis: {title, hypothesis, where}|null, subchatId, copy: {dir, method: clone|worktree|copy}, status: working|testing|done|failed, tokens, costUsd, tests: {regressions, fixed, passed}, testTail, reproCommand, reproFiles, crossPassed, ownRepro, diffStat: {files, added, removed}, summary, error}], ranking: [k, best first], winner, reason, review: {findings, fixed}|null, tokens, costUsd (where the provider reports it), error}. A candidate's diff text is its own route"),
+    r("GET", "/api/compete/:id", "One compete run, as listed by GET /api/chats/:id/compete"),
+    r("GET", "/api/compete/:id/candidates/:k/diff", "Candidate k's change, as a patch `git apply` takes (text/x-diff); kept after the copies are gone"),
+    r("POST", "/api/compete/:id/stop", "Stop a compete run at any stage: its copies are removed and the lead's file tools come back; the candidates' diffs stay"),
+    r("POST", "/api/compete/:id/pick", "Pick a candidate ({candidate, reason?}): a ranked run's is applied as it stands (no fix round or review; refused while the lead's turn is still choosing), or an applied run's winner is swapped (its change taken off, the new one put on; if that fails the earlier pick goes back). Each change is a checkpoint, so Restore undoes it"),
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -296,10 +304,16 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/usage/history", "Usage history over the last ?days= (30): {since (first day recorded), plans: {claude: {samples: [{window: five_hour|seven_day, utilization 0–1, resetsAt (s), status, seenAt (ms)}], windows: [{window, resetsAt, peak, hitLimit}]}}, daily: [{day, providerId, providerName, zoneId, zoneName, model, requests, inputTokens, cachedInputTokens, outputTokens, cost ($) | null, costSource: reported|price|null}]}. cost is what the provider reported (OpenRouter's usage.cost), else the tokens priced by app_settings modelPrices {<model>: {input, cachedInput?, output}} in $ per million tokens, so changing a price re-prices history. A plan sample is stored when a CLI's reported use changes; tokens are added per local day, provider, zone and model. app_settings usageHistory (true) turns recording on/off, usageRetentionDays (90) bounds what is kept (PATCH /api/settings/app_settings)"),
     r("GET", "/api/chats/:id/zone-snapshot", "The chat's snapshot of its zone (?zoneId= for another zone it ran on), or null: {zoneId, takenAt, stale, changed: [field], promptDiff (a FileDiff, when the prompt changed), snapshot, current}. A chat's first turn on a zone snapshots its role (systemPrompt, toolsEnabled, toolConfig, approvals, temperature, maxTokens, topP, thinking fields, isLeader, fallbackZoneId); with app_settings zoneSnapshots \"keep\" (default \"live\") later turns use the snapshot, so editing the zone leaves old chats as they were. Provider and model stay live. stale: the zone was edited since and a role field differs"),
     r("POST", "/api/chats/:id/zone-snapshot/refresh", "Re-take the chat's zone snapshot from the live zone ({zoneId?}); returns the new snapshot"),
-    r("GET", "/api/usage/trends", "Plan trends per CLI from the usage history: {claude: {fiveHour: {opened, avgPeak, hitLimit} this week, weekly: {used, projected, unused, resetsAt, msLeft} | null, byWeekday[7] (Mon first) and byHour[24]: rises in weekly use seen between turns under an hour apart, elsewhere: rises the app didn't see happen, sentences: [plain-English summary], nudge: {cli, unusedPct, resetsAt, timeOfDay, sentence, templates: [{name, prompt}], suggestedRun} | null}}. The nudge appears when at least usageNudgeUnusedPct (30) of the weekly plan is projected unused with 12 h or more left, no enabled run on a zone of that CLI fires before the reset, and it was not dismissed this week; POST its suggestedRun (prompt swapped for a template if wanted) to /api/schedules to set it up. app_settings usageNudge (true) turns it off"),
+    r("GET", "/api/usage/trends", "Plan trends per CLI from the usage history: {claude: {fiveHour: {opened, avgPeak, hitLimit} this week, weekly: {used, projected, unused, resetsAt, msLeft} | null (fractions; projected is this week's straight-line pace), dailyAvgPct: % of the weekly limit used a day, an average that adapts across days (recent days count most), projectedWeekPct: where the week ends if every day to the reset is average, headroomPct: the allowance left after that — the number to size background or scheduled work by, daily: [{day, pct, avgPct}] each day's rise and the average after it (last 28 days), byWeekday[7] (Mon first) and byHour[24]: rises in weekly use seen between turns under an hour apart, elsewhere: rises the app didn't see happen, sentences: [plain-English summary], nudge: {cli, unusedPct (the headroom), dailyAvgPct, projectedWeekPct, resetsAt, timeOfDay, sentence, templates: [{name, prompt}], suggestedRun} | null}}. The nudge appears when at least usageNudgeUnusedPct (30) of the weekly plan is projected unused with 12 h or more left, no enabled run on a zone of that CLI fires before the reset, and it was not dismissed this week; POST its suggestedRun (prompt swapped for a template if wanted) to /api/schedules to set it up. app_settings usageNudge (true) turns it off"),
+    r("GET", "/api/usage/review", "The prompt a usage review starts with, as text: the trends and limits per CLI (weekly use, projection, unused, resets; 5-hour windows; use by weekday and hour), tokens by model over 30 days, and each project with its recent chats, then the ask for an optimised plan"),
+    r("POST", "/api/usage/review", "Start a usage review: a new chat titled \"Usage review · <day month time>\" (in {zoneId} if given, else the Quick-chat zone) whose first message is GET /api/usage/review's prompt; the turn streams as usual → {chatId}. The Usage page's Review my usage button"),
     r("POST", "/api/usage/nudge/dismiss", "Hide a CLI's unused-plan nudge until its weekly reset: {cli} → {cli, snoozedUntil (s)}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
+    r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones, skills, MCP servers, global memories, preferences and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in; without it keys are left out and those values blanked, names kept"),
+    r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
+    r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
@@ -454,7 +468,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("plans::pending_plan", Route("GET /api/chats/:id/plans/pending")),
     ("plans::approve_plan", Route("POST /api/plans/:id/approve")),
     ("plans::reject_plan", Route("POST /api/plans/:id/reject")),
+    ("plans::discard_plan", Route("POST /api/plans/:id/discard")),
     ("plans::update_plan_steps", Route("POST /api/plans/:id/steps")),
+    ("plans::skip_plan_step", Route("POST /api/plans/:id/steps/:stepId/skip")),
     ("plans::request_plan_stop", Route("POST /api/plans/:id/stop")),
     ("plans::plan_tree", Route("GET /api/chats/:id/plan-tree")),
     ("plans::list_session_events", Route("GET /api/chats/:id/events")),
@@ -502,6 +518,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("research::start_research", Route("POST /api/chats/:id/research")),
     ("research::list_research", Route("GET /api/chats/:id/research")),
     ("research::stop_research", Route("POST /api/research/:id/stop")),
+    ("compete::start_compete", Route("POST /api/chats/:id/compete")),
+    ("compete::list_compete", Route("GET /api/chats/:id/compete")),
+    ("compete::get_compete", Route("GET /api/compete/:id")),
+    ("compete::compete_diff", Route("GET /api/compete/:id/candidates/:k/diff")),
+    ("compete::stop_compete", Route("POST /api/compete/:id/stop")),
+    ("compete::pick_compete", Route("POST /api/compete/:id/pick")),
     ("reviews::list_reviews", Route("GET /api/chats/:id/reviews")),
     ("reviews::get_review", Route("GET /api/reviews/:id")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
@@ -595,6 +617,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("usage_history::usage_history", Route("GET /api/usage/history")),
     ("usage_history::usage_trends", Route("GET /api/usage/trends")),
     ("usage_history::usage_nudge_dismiss", Route("POST /api/usage/nudge/dismiss")),
+    ("usage_review::usage_review", Route("POST /api/usage/review -> chatId")),
     ("zone_snapshot::get_zone_snapshot", Route("GET /api/chats/:id/zone-snapshot")),
     ("zone_snapshot::refresh_zone_snapshot", Route("POST /api/chats/:id/zone-snapshot/refresh")),
     ("usage::session_context_usage", Route("GET /api/chats/:id/usage")),
@@ -603,6 +626,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings::get_setting", Route("GET /api/settings/:key -> value")),
     ("settings::set_setting", Route("PUT /api/settings/:key")),
     ("settings::patch_setting", Route("PATCH /api/settings/:key -> value")),
+    ("settings_bundle::export_settings", Route("POST /api/settings/export")),
+    ("settings_bundle::plan_settings_import", Route("POST /api/settings/import/plan")),
+    ("settings_bundle::import_settings", Route("POST /api/settings/import")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
@@ -1269,6 +1295,26 @@ pub async fn reject_plan(
 ) -> ApiResult<StatusCode> {
     commands::plans::reject_plan(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn discard_plan(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::plans::discard_plan(app_state(&st), id).await?).into_response())
+}
+
+pub async fn skip_plan_step(
+    State(st): State<ApiState>,
+    Path((id, step_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    // Absent means skip; anything but a bool is refused, so {"skip": "no"} can't skip.
+    let skip = match body.get("skip") {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| ApiError(crate::error::AppError::Invalid("skip must be true or false".into())))?,
+    };
+    Ok(Json(commands::plans::skip_plan_step(app_state(&st), id, step_id, skip).await?).into_response())
 }
 
 pub async fn update_plan_steps(
@@ -2069,7 +2115,7 @@ pub async fn upsert_mcp_server(
     State(st): State<ApiState>,
     Json(body): Json<commands::mcp::McpServerInput>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::mcp::upsert_mcp_server(app_state(&st), body).await?).into_response())
+    Ok(Json(commands::mcp::upsert_mcp_server(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
 pub async fn delete_mcp_server(
@@ -2164,7 +2210,7 @@ pub async fn install_connector(
     State(st): State<ApiState>,
     Json(body): Json<commands::connectors::InstallConnectorInput>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::connectors::install_connector(app_state(&st), body).await?).into_response())
+    Ok(Json(commands::connectors::install_connector(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
 pub async fn import_connectors(
@@ -2362,6 +2408,36 @@ pub async fn get_research(State(st): State<ApiState>, Path(id): Path<String>) ->
     Ok(Json(crate::research::get_open(&st.db, &id).await?).into_response())
 }
 
+pub async fn list_compete(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {
+    let runs: Vec<Value> = crate::compete::run::list(&st.db, &chat_id).await?.iter().map(crate::compete::run::view).collect();
+    Ok(Json(runs).into_response())
+}
+
+pub async fn get_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::compete::run::view(&crate::compete::run::get(&st.db, &id).await?)).into_response())
+}
+
+pub async fn compete_diff(State(st): State<ApiState>, Path((id, k)): Path<(String, usize)>) -> ApiResult<Response> {
+    let run = crate::compete::run::get(&st.db, &id).await?;
+    let diff = run.candidates.into_iter().find(|c| c.k == k).map(|c| c.diff).ok_or_else(|| crate::error::AppError::NotFound(format!("candidate {k}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/x-diff; charset=utf-8")], diff).into_response())
+}
+
+pub async fn stop_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let run = crate::compete::run::stop(&st.db, &id).await?;
+    crate::compete::run::announce(&st.app, &run);
+    Ok(Json(crate::compete::run::view(&run)).into_response())
+}
+
+pub async fn pick_compete(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let k = body.get("candidate").and_then(Value::as_u64).ok_or_else(|| crate::error::AppError::Invalid("give `candidate`, a candidate's number".into()))?;
+    let chat_id = crate::compete::run::get(&st.db, &id).await?.chat_id;
+    let live = st.active_streams.read().await.contains_key(&chat_id);
+    let run = crate::compete::run::repick(&st.db, &id, k as usize, body.get("reason").and_then(Value::as_str), live).await?;
+    crate::compete::run::announce(&st.app, &run);
+    Ok(Json(crate::compete::run::view(&run)).into_response())
+}
+
 pub async fn list_reviews(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {
     Ok(Json(crate::reviewer::list(&st.db, &chat_id).await?).into_response())
 }
@@ -2486,6 +2562,18 @@ pub async fn usage_trends(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::usage_history::trends(&st.db).await?).into_response())
 }
 
+/// `POST /api/usage/review {zoneId?}`: start a "Usage review" chat and answer `{chatId}`.
+pub async fn usage_review(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let zone_id = body.and_then(|Json(b)| b["zoneId"].as_str().map(str::to_string));
+    let chat_id = crate::usage_review::start(&st.app, zone_id).await?;
+    Ok(Json(json!({ "chatId": chat_id })).into_response())
+}
+
+/// `GET /api/usage/review`: the prompt that chat would start with, as text.
+pub async fn usage_review_prompt(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(crate::usage_review::prompt(&st.db).await?.into_response())
+}
+
 pub async fn usage_nudge_dismiss(State(st): State<ApiState>, Json(b): Json<Value>) -> ApiResult<Response> {
     let cli = b["cli"].as_str().unwrap_or("claude");
     Ok(Json(crate::usage_history::dismiss(&st.db, cli).await?).into_response())
@@ -2579,6 +2667,71 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
 fn same_rules(a: Option<&str>, b: Option<&str>) -> bool {
     let parse = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| !v.is_null());
     parse(a) == parse(b)
+}
+
+/// `GET /api/settings/export?includeKeys=`: the whole setup, keys only when asked.
+pub async fn export_settings(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let include_secrets = q.get("includeKeys").is_some_and(|v| v == "true" || v == "1");
+    let sel = commands::settings_bundle::ExportSelection { include_secrets, ..Default::default() };
+    let app = &st.app;
+    Ok(Json(commands::settings_bundle::build(&st.db, &sel, Some(app.package_info().version.to_string())).await?).into_response())
+}
+
+/// `POST /api/settings/export {selection}`: the window's export, by its selection.
+pub async fn export_settings_selected(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let sel = match body.get("selection").filter(|s| !s.is_null()) {
+        Some(s) => serde_json::from_value(s.clone()).map_err(|e| ApiError(crate::error::AppError::Invalid(e.to_string())))?,
+        None => Default::default(),
+    };
+    let app = &st.app;
+    Ok(Json(commands::settings_bundle::build(&st.db, &sel, Some(app.package_info().version.to_string())).await?).into_response())
+}
+
+/// `{bundle: …}` as the window sends it, or the export file itself.
+fn bundle_of(body: Value) -> Result<Value, ApiError> {
+    let raw = match body {
+        Value::Object(mut m) if !m.contains_key("kind") && m.contains_key("bundle") => m.remove("bundle").unwrap_or_default(),
+        other => other,
+    };
+    Ok(commands::settings_bundle::parse(raw)?)
+}
+
+pub async fn plan_settings_import(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let bundle = bundle_of(body)?;
+    let local = commands::settings_bundle::read_local(&st.db).await?;
+    Ok(Json(commands::settings_bundle::plan_against(&bundle, &local)).into_response())
+}
+
+pub async fn import_settings(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let bundle = bundle_of(body)?;
+    if agent.is_some() {
+        // The same rules as a PATCH of app_settings and a zone write from app_control.
+        let prefs = bundle["appSettings"].as_object().cloned().unwrap_or_default();
+        if let Some(v) = prefs.get(crate::chat_lock::IDLE_KEY) {
+            agent_idle_check(Some(v))?;
+        }
+        agent_settings_check(&st, &prefs).await?;
+        let plan = commands::settings_bundle::plan_against(&bundle, &commands::settings_bundle::read_local(&st.db).await?);
+        for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
+            let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
+                .bind(&row.target_id)
+                .fetch_optional(&st.db)
+                .await
+                .map_err(|e| ApiError(e.into()))?
+                .flatten();
+            if !same_rules(row.item.get("approvals").and_then(Value::as_str), existing.as_deref()) {
+                return Err(agent_rules_refused("A zone's approval rules"));
+            }
+        }
+    }
+    Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
 }
 
 /// Merge fields into a JSON settings row — the one-call form of "change this

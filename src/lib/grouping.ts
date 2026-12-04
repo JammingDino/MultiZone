@@ -9,6 +9,8 @@ export interface ThinkingStep {
   text: string;
   /** True while reasoning content is actively streaming. */
   streaming: boolean;
+  /** Set for a research draft that was sent back: the rail's label in place of "Thinking". */
+  label?: string;
 }
 
 export interface ToolStep {
@@ -80,6 +82,27 @@ function extractText(json: string): string {
       .join("\n\n");
   } catch {
     return json;
+  }
+}
+
+/** The line a sent-back research draft is stored under (`draft_marker` in research.rs). */
+/** The rail's label while a draft that will be sent back streams. */
+export const DRAFT_LIVE_LABEL = "Writing a draft: more research needed";
+
+const DRAFT_MARKER = /^\[(Draft answer sent back at [^\]\n]*)\]\n\n/;
+
+/**
+ * A research draft the run sent back for more research (4 Dec review), read off
+ * its stored hidden text: the label and the draft, or null for any other message.
+ */
+export function researchDraft(json: string): { label: string; text: string } | null {
+  try {
+    const arr = JSON.parse(json) as ContentPart[];
+    const part = Array.isArray(arr) ? arr.find((p) => p.type === "hidden_text") : undefined;
+    const m = part && part.type === "hidden_text" ? DRAFT_MARKER.exec(part.text) : null;
+    return m && part?.type === "hidden_text" ? { label: m[1], text: part.text.slice(m[0].length) } : null;
+  } catch {
+    return null;
   }
 }
 
@@ -155,6 +178,14 @@ function buildBlocks(msgs: Message[]): { blocks: TurnBlock[]; messageIds: string
       // two activity rails around an empty gap — so only real prose counts.
       const text = extractText(m.content);
       if (text.trim()) blocks.push({ kind: "text", text });
+      // A draft the research run sent back is a step, folded with the others, not a second answer.
+      const draft = researchDraft(m.content);
+      if (draft) {
+        blocks.push({
+          kind: "step",
+          step: { kind: "thinking", key: `${m.id}:draft`, text: draft.text, streaming: false, label: draft.label },
+        });
+      }
       for (const tc of parseToolCalls(m.toolCalls)) {
         blocks.push({
           kind: "step",
@@ -200,7 +231,13 @@ function appendStreamingBlocks(blocks: TurnBlock[], streaming: StreamingState): 
       },
     });
   }
-  if (streaming.content.trim()) {
+  if (streaming.content.trim() && streaming.draft) {
+    // Keyed as the saved draft will be, so the step stays put when it folds.
+    blocks.push({
+      kind: "step",
+      step: { kind: "thinking", key: `${streaming.messageId}:draft`, text: streaming.content, streaming: true, label: DRAFT_LIVE_LABEL },
+    });
+  } else if (streaming.content.trim()) {
     blocks.push({ kind: "text", text: streaming.content, streaming: true });
   }
   for (const pt of streaming.pendingTools) {
@@ -351,4 +388,28 @@ export function groupMessages(
   }
 
   return units;
+}
+
+/** Tool results attached so far: a result arrives as a tool message, which is not in `messageIds`. */
+const resultCount = (blocks: TurnBlock[]) =>
+  blocks.reduce((n, b) => n + (b.kind === "step" && b.step.kind === "tool" && b.step.toolResult ? 1 : 0), 0);
+
+/**
+ * Whether a turn can skip re-rendering (BotTurnView's memo). `groupMessages`
+ * rebuilds every `BotTurn` on each call, so reference equality never holds;
+ * compare what changes instead: the assistant message ids, the `streaming`
+ * reference (new every token, only on the turn generating), and the tool results
+ * attached. Without the last, a window that joined mid-turn — no stream state of
+ * its own, e.g. reloaded while a turn resumed after an approval ran on — kept a
+ * step spinning on "Proposing a plan" after its result arrived (4 Dec).
+ */
+export function sameBotTurn(a: BotTurn, b: BotTurn): boolean {
+  if (a.streaming !== b.streaming || a.zoneId !== b.zoneId) return false;
+  if (a.messageIds.length !== b.messageIds.length || a.messageIds.some((id, i) => id !== b.messageIds[i])) return false;
+  if (resultCount(a.blocks) !== resultCount(b.blocks)) return false;
+  if (a.perspectives.length !== b.perspectives.length) return false;
+  return a.perspectives.every((pa, i) => {
+    const pb = b.perspectives[i];
+    return pa.lane === pb.lane && pa.messageId === pb.messageId && pa.streaming === pb.streaming && resultCount(pa.blocks) === resultCount(pb.blocks);
+  });
 }

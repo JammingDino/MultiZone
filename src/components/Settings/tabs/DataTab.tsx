@@ -6,7 +6,6 @@ import * as api from "@/lib/tauri";
 import { UpdateSection } from "@/components/Settings/UpdateSection";
 import { ToggleRow } from "@/components/common/Toggle";
 import { PrivacyStatementLink } from "@/components/common/PrivacyStatement";
-import { getVersion } from "@tauri-apps/api/app";
 import { saveTextFile } from "@/lib/saveFile";
 import { DEFAULT_EXPORT_SELECTION, type ExportSelection, buildSettingsBundle, bundleCounts, describeCounts, serializeSettingsBundle } from "@/lib/settingsBundle";
 import { pickBundleFile } from "@/lib/importSettings";
@@ -497,8 +496,6 @@ function CheckpointStorageSection() {
  * it's still cancellable.
  */
 function SettingsTransferSection() {
-  const appSettings = useApp((s) => s.appSettings);
-  const theme = useApp((s) => s.theme);
   const providers = useApp((s) => s.providers);
   const zones = useApp((s) => s.zones);
   const skills = useApp((s) => s.skills);
@@ -536,9 +533,7 @@ function SettingsTransferSection() {
     setBusy(true);
     setMsg(null);
     try {
-      let version: string | undefined;
-      try { version = await getVersion(); } catch { /* not in the Tauri shell */ }
-      const bundle = await buildSettingsBundle(appSettings, theme, sel, version);
+      const bundle = await buildSettingsBundle(sel);
       const stamp = new Date().toISOString().slice(0, 10);
       const saved = await saveTextFile(
         `multizone-settings-${stamp}.json`,
@@ -587,11 +582,11 @@ function SettingsTransferSection() {
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">Providers, zones, skills, MCP servers, memories and preferences as one file. Chats are not included.</p>
 
       <ToggleRow
-        label="Include provider API keys"
+        label="Include API keys and tokens"
         description={
           sel.includeSecrets
-            ? "The exported file will contain your API keys in plain text — keep it somewhere safe."
-            : "Keys are left out; you'll re-enter them on the other machine."
+            ? "The exported file will contain your provider keys and MCP tokens in plain text — keep it somewhere safe."
+            : "Provider keys and MCP server values are left out; you'll re-enter them on the other machine."
         }
         checked={sel.includeSecrets}
         onChange={(v) => setSel((s) => ({ ...s, includeSecrets: v }))}

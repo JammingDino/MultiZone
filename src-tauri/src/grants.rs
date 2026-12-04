@@ -499,6 +499,11 @@ mod tests {
         sqlx::query("UPDATE chats SET project_id = 'p' WHERE id = 'top'").execute(&db).await.unwrap();
         let wd = crate::commands::messages::resolve_working_dir(&db, "top").await.unwrap();
         assert_eq!(wd.as_deref(), Some(s(proj.path()).as_str()));
+
+        // A compete candidate's own copy comes before both.
+        sqlx::query("UPDATE chats SET work_dir = '/copies/1' WHERE id = 'top'").execute(&db).await.unwrap();
+        let wd = crate::commands::messages::resolve_working_dir(&db, "top").await.unwrap();
+        assert_eq!(wd.as_deref(), Some("/copies/1"));
     }
 
     #[tokio::test]

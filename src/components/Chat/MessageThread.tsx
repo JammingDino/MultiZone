@@ -9,7 +9,7 @@ import { SpendLimitNotice } from "./SpendLimitNotice";
 import { groupMessages } from "@/lib/grouping";
 import { systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
-import { afterRelease, afterScroll, afterUpIntent, showJump, type ScrollGeom } from "@/lib/stickToBottom";
+import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { mountStart, slideWhileFollowing, startToReach, THREAD_PAGE } from "@/lib/threadWindow";
 
 const geomOf = (c: HTMLElement): ScrollGeom => ({
@@ -268,13 +268,15 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // first callback puts it at the bottom.
   const last = messages[messages.length - 1];
   const lastUserId = last?.role === "user" ? last.id : null;
+  // One from elsewhere (API, phone, schedule) doesn't pull a reader who has
+  // scrolled up down to the bottom; the jump button offers the way down.
   useEffect(() => {
     const c = containerRef.current;
     if (!lastUserId || !c) return;
-    pinnedRef.current = true;
-    if (c.clientHeight > 0) c.scrollTop = c.scrollHeight;
+    pinnedRef.current = followNewUserMessage(pinnedRef.current, takeLocalSend(chatId), lastGeomRef.current);
+    if (pinnedRef.current && c.clientHeight > 0) c.scrollTop = c.scrollHeight;
     sync();
-  }, [lastUserId, sync]);
+  }, [lastUserId, sync, chatId]);
 
   // Cross-chat search lands here (0.15.0): scroll the hit into view and flash
   // it, so arriving in a 200-message chat shows *where* the match was rather

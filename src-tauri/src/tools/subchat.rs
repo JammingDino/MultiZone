@@ -94,7 +94,7 @@ fn agent_turn() -> TurnOverride {
 /// never reached its end and its chat stayed "running" until a restart, so a
 /// send to it queued for good and vacuum refused. Dropped, the wait instead
 /// stops the sub-agent as Stop stops a chat, and its task ends the turn itself.
-async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
+pub(crate) async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
     struct StopOnDrop(Option<(EngineCtx, tauri::AppHandle, String)>);
     impl Drop for StopOnDrop {
         fn drop(&mut self) {
@@ -201,7 +201,8 @@ fn send_definition() -> Tool {
             description:
                 "Send a follow-up to a subchat you already have and return the reply. Cheaper and \
                  better informed than a fresh spawn — the subagent keeps its own context. \
-                 `background: true` returns at once; collect with `collect_subagents`."
+                 `background: true` returns at once; collect with `collect_subagents`. A subagent \
+                 still working gets the message at its next step."
                     .into(),
             parameters: json!({
                 "type": "object",
@@ -489,14 +490,17 @@ pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     if !is_subchat(&ctx.db, &subchat_id).await? {
         return Ok(err(&format!("'{subchat_id}' is not a subchat.")));
     }
-    // A second message while the subagent is still writing would interleave two
-    // turns in one transcript, and the reply read back afterwards could belong to
-    // either. Make the leader collect first.
-    if is_running(&subchat_id) {
-        return Ok(err(&format!(
-            "subagent '{subchat_id}' is still working. Call collect_subagents for its reply first, \
-             then send the follow-up."
-        )));
+    // A sub-agent still working gets it as the user's mid-turn note does: at its
+    // next step, or as a follow-up turn if it finishes first. Starting a second
+    // turn would interleave two in one transcript.
+    if steer_if_running(&subchat_id, &message) {
+        return Ok(json!({
+            "status": "running",
+            "subchat_id": subchat_id,
+            "note": "Delivered to the running sub-agent: it reads this at its next step. \
+                     Call collect_subagents for its reply, which will cover it.",
+        })
+        .to_string());
     }
 
     let background = bool_arg(args, "background");
@@ -758,21 +762,52 @@ fn start_background(
     let sink = sink.clone();
     let chat_id = subchat_id.to_string();
     tokio::spawn(async move {
-        let result = run_turn_owned(ctx, sink.clone(), chat_id.clone(), parts).await;
-        let state = match result {
-            Ok(()) => RunState::Done,
-            Err(e) => {
-                tracing::warn!("background subagent {chat_id} failed: {e}");
-                RunState::Failed(e.to_string())
+        let mut parts = parts;
+        loop {
+            let result = run_turn_owned(ctx.clone(), sink.clone(), chat_id.clone(), parts).await;
+            let state = match result {
+                Ok(()) => RunState::Done,
+                Err(e) => {
+                    tracing::warn!("background subagent {chat_id} failed: {e}");
+                    RunState::Failed(e.to_string())
+                }
+            };
+            match settle(&chat_id, state, &tx) {
+                Some(next) => parts = next,
+                None => break,
             }
-        };
-        // A dropped receiver (nobody collected) is fine — the transcript is on
-        // disk either way.
-        let _ = tx.send(state);
+        }
         // The sidebar shows subchat activity; a background run finishing is the
         // one state change no open chat's stream would otherwise announce.
         sink.notify_chats_changed();
     });
+}
+
+/// Queue `message` for a background run still in flight, under the registry's
+/// lock so it cannot slip in after [`settle`] has looked. False when the
+/// sub-agent is not running.
+fn steer_if_running(subchat_id: &str, message: &str) -> bool {
+    let map = pending().lock().unwrap();
+    let running = map.get(subchat_id).map_or(false, |p| matches!(*p.state.borrow(), RunState::Running));
+    if running {
+        crate::commands::pending::push(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer);
+    }
+    running
+}
+
+/// A background turn has ended: a message the lead sent too late for its last
+/// step is the next turn's input; otherwise the run's end is published. A
+/// failed run drops what was queued, as a stopped chat does.
+fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<Vec<InputPart>> {
+    let _map = pending().lock().unwrap();
+    let left = crate::commands::pending::take_all(chat_id);
+    if left.is_empty() || state != RunState::Done {
+        // A dropped receiver (nobody collected) is fine — the transcript is on
+        // disk either way.
+        let _ = tx.send(state);
+        return None;
+    }
+    Some(crate::commands::pending::as_parts(&left))
 }
 
 /// True when a background run for this subchat is still in flight.
@@ -1250,6 +1285,48 @@ mod tests {
                     json!({"background": 0}), json!({"background": null})] {
             assert!(!bool_arg(&raw, "background"), "{raw}");
         }
+    }
+
+    fn register(id: &str) -> watch::Sender<RunState> {
+        let (tx, rx) = watch::channel(RunState::Running);
+        pending().lock().unwrap().insert(id.into(), Pending {
+            parent_chat_id: "lead".into(), zone_name: "z".into(), task: "t".into(), started_at: now_ts(), state: rx,
+        });
+        tx
+    }
+
+    /// 4 Dec: a lead's message to a sub-agent still working reaches it, instead of
+    /// being refused until it is collected.
+    #[test]
+    fn a_message_to_a_running_sub_agent_reaches_it() {
+        let tx = register("steer-running");
+        assert!(steer_if_running("steer-running", "also sum them"));
+        let queued = crate::commands::pending::take_steers("steer-running");
+        assert_eq!(queued.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["also sum them"]);
+        // Not running: nothing is queued, and the caller starts a turn as before.
+        tx.send(RunState::Done).unwrap();
+        assert!(!steer_if_running("steer-running", "late"));
+        assert!(!steer_if_running("steer-unknown", "x"));
+        assert!(crate::commands::pending::take_all("steer-running").is_empty());
+        assert!(crate::commands::pending::take_all("steer-unknown").is_empty());
+    }
+
+    /// One that arrives after the turn's last step becomes the next turn; the run
+    /// only reads as finished once nothing is left.
+    #[test]
+    fn a_late_message_keeps_the_run_going() {
+        let tx = register("steer-late");
+        assert!(steer_if_running("steer-late", "one more thing"));
+        let next = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
+        assert!(matches!(&next[0], InputPart::Text { text } if text == "one more thing"));
+        assert!(is_running("steer-late"));
+        assert!(settle("steer-late", RunState::Done, &tx).is_none());
+        assert!(!is_running("steer-late"));
+        // A failed run drops what was queued.
+        let tx = register("steer-failed");
+        assert!(steer_if_running("steer-failed", "x"));
+        assert!(settle("steer-failed", RunState::Failed("boom".into()), &tx).is_none());
+        assert!(crate::commands::pending::take_all("steer-failed").is_empty());
     }
 
     /// The task blurb is cut on a char boundary — a multi-byte brief must not
