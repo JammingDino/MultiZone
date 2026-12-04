@@ -496,6 +496,12 @@ pub async fn index_project(
             // since the walk is pruned rather than left searchable as it was.
             let text = match read_document_text(&abs) {
                 Some(t) => t,
+                // A binary file named like text is noise; a PDF with no text was added to be searched.
+                None if ext_lower(&abs).as_deref() == Some("pdf") => {
+                    summary.failed += 1;
+                    summary.errors.push(format!("{rel}: no text could be read (a scanned or damaged PDF)"));
+                    continue;
+                }
                 None => continue,
             };
             seen_paths.insert(rel.clone());
@@ -880,8 +886,13 @@ mod index_tests {
         std::fs::write(f("b.txt"), b"cr\xe8me br\xfbl\xe9e").unwrap();
         std::fs::write(f("c.md"), b"looks like text\0\x01\x02").unwrap();
 
-        index_project(&db, &http, "p").await.unwrap();
+        std::fs::write(f("scan.pdf"), "%PDF-1.4 no text here").unwrap();
+
+        let s = index_project(&db, &http, "p").await.unwrap();
         assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
+        assert_eq!(s.failed, 1, "a PDF with no text is reported, the binary .md is not: {:?}", s.errors);
+        assert!(s.errors[0].starts_with("scan.pdf: no text could be read"), "{:?}", s.errors);
+        std::fs::remove_file(f("scan.pdf")).unwrap();
         let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();
         assert_eq!(latin, "crème brûlée");
 
