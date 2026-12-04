@@ -4,6 +4,7 @@ import { X, Plus, Trash2, RefreshCw, Loader2, Wifi, WifiOff, Library, ChevronRig
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { useAutosave } from "@/lib/useAutosave";
 import type { ConnectorCatalog, ConnectorEntry, ConnectorField, McpDiagnosis, McpServerView, McpTool } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -731,22 +732,17 @@ function McpServerEditor({
 
   // An existing server saves itself. A half-typed JSON blob is simply not
   // written — the reason says so and the last good version stays on disk.
-  useEffect(() => {
-    if (!server?.id) return;
-    const problem = invalid();
-    setError(problem ?? "");
-    if (problem) return;
-    const timer = setTimeout(async () => {
-      setSaving(true);
-      try {
-        await api.upsertMcpServer(payload());
-        await refreshMcpServers();
-      } catch (e) {
-        setError(String(e));
-      } finally { setSaving(false); }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [server?.id, name, transport, command, url, env, headers, enabled]);
+  const problem = server?.id ? invalid() : null;
+  useEffect(() => { if (server?.id) setError(problem ?? ""); }, [server?.id, problem]);
+  useAutosave(server?.id, server?.id && !problem ? async () => {
+    setSaving(true);
+    try {
+      await api.upsertMcpServer(payload());
+      await refreshMcpServers();
+    } catch (e) {
+      setError(String(e));
+    } finally { setSaving(false); }
+  } : null, [name, transport, command, url, env, headers, enabled]);
 
   return (
     <div className="flex flex-col gap-3">

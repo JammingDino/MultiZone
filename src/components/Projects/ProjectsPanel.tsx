@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
+import { useAutosave } from "@/lib/useAutosave";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import type { ApprovalPolicy, IndexSummary, KbDocument, KnowledgeStatus, Project, ReviewSetting, Tag, Zone } from "@/lib/types";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
@@ -355,22 +356,17 @@ function ProjectForm({
 
   // An existing project saves itself, like the zone and provider editors. The
   // debounce is what makes switching projects safe — see ZoneForm.
-  useEffect(() => {
-    if (!project?.id || !name.trim()) return;
-    const timer = setTimeout(async () => {
-      setSaving(true);
-      try {
-        ownSaveAt.current = (await api.upsertProject(payload())).updatedAt;
-        await refreshProjects();
-        setSaveError(null);
-      } catch (e) {
-        console.error("project autosave failed", e);
-        setSaveError(e);
-      } finally { setSaving(false); }
-    }, 600);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project?.id, name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review]);
+  useAutosave(project?.id, project?.id && name.trim() ? async () => {
+    setSaving(true);
+    try {
+      ownSaveAt.current = (await api.upsertProject(payload())).updatedAt;
+      await refreshProjects();
+      setSaveError(null);
+    } catch (e) {
+      console.error("project autosave failed", e);
+      setSaveError(e);
+    } finally { setSaving(false); }
+  } : null, [name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review]);
 
   async function onDelete() {
     if (!project) return;

@@ -240,14 +240,19 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
     });
     return saves.current;
   }
+  const latestSave = useRef(save);
+  latestSave.current = save;
   useEffect(() => {
     if (!name.trim() || !baseUrl.trim()) return;
-    timer.current = setTimeout(save, 500);
+    timer.current = setTimeout(() => { timer.current = undefined; void save(); }, 500);
     return () => clearTimeout(timer.current);
   }, [name, baseUrl, apiKey, defaultModel]);
+  // Done within the debounce would otherwise drop the last edit with the timer.
+  useEffect(() => () => { if (timer.current) void latestSave.current(); }, []);
 
   async function onDelete() {
     clearTimeout(timer.current);
+    timer.current = undefined;
     const id = await saves.current;
     if (id) await api.deleteProvider(id);
     onDeleted();
@@ -257,6 +262,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
     if (!name.trim() || !baseUrl.trim()) { setTestResult("Fill in a name and base URL first."); return; }
     // Test what is in the form now, not what the last autosave wrote.
     clearTimeout(timer.current);
+    timer.current = undefined;
     setTesting(true);
     setTestResult(null);
     try {

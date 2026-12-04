@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
+import { useAutosave } from "@/lib/useAutosave";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { MediaInputs } from "@/components/common/VisionOverrideSelect";
 import { IconPicker } from "@/components/common/IconPicker";
@@ -597,26 +598,20 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
    * write then would copy them onto the new zone. The reset effect refills them
    * in the same commit cycle, which cancels that timer long before it fires.
    */
-  useEffect(() => {
-    if (!zone?.id) return;
-    if (!name.trim()) return;
-    const timer = setTimeout(async () => {
-      setSaving(true);
-      try {
-        await api.upsertZone(buildPayload());
-        await refreshZones();
-        setSaveError(null);
-      } catch (e) {
-        console.error("zone autosave failed", e);
-        setSaveError(e);
-      } finally {
-        setSaving(false);
-      }
-    }, 600);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    zone?.id, name, providerId, model, systemPrompt, temperature, maxTokens, topP,
+  useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
+    setSaving(true);
+    try {
+      await api.upsertZone(buildPayload());
+      await refreshZones();
+      setSaveError(null);
+    } catch (e) {
+      console.error("zone autosave failed", e);
+      setSaveError(e);
+    } finally {
+      setSaving(false);
+    }
+  } : null, [
+    name, providerId, model, systemPrompt, temperature, maxTokens, topP,
     tools, toolConfig, descOverrides, ttsVoice, thinkingEnabled, thinkingEffort,
     includeThinkingInContext, isLeader, fallbackZoneId, approvals, icon, accentColor,
   ]);
