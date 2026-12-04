@@ -127,7 +127,8 @@ export default function App() {
   usePdfReadBridge();
   // `multizone <path>` and Explorer's "Open in MultiZone" (0.19.3). Desktop
   // only, and only once the settings it reads the default zone from are in.
-  useLaunchPath(!remote.session && appSettingsLoaded && providersLoaded);
+  // Never on a phone: after a revoke it has no session, and still no launch path.
+  useLaunchPath(!remote.session && !remote.shell && appSettingsLoaded && providersLoaded);
   // Guard against concurrent invocations of the one-time seeders.
   const libRef = useRef(false);
   const zonesRef = useRef(false);
