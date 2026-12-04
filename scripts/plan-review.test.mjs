@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approveLabel, previousVersion, stepChanges } from "../src/lib/planReview.ts";
+import { approveLabel, planCardStatus, previousVersion, stepChanges } from "../src/lib/planReview.ts";
 
 test("one approve label: Approve, or Approve my version once the user has edited the plan", () => {
   assert.equal(approveLabel(false), "Approve");
@@ -42,4 +42,11 @@ test("the previous version is the chat's plan just before, if it was replaced or
   assert.equal(previousVersion([p("done", 20, "done"), cur], cur), null);
   assert.equal(previousVersion([p("sub", 20, "superseded", { parentPlanId: "x" }), cur], cur), null);
   assert.equal(previousVersion(undefined, cur), null);
+});
+
+test("a plan's status says how many steps were skipped", () => {
+  assert.deepEqual(planCardStatus("done", 2, 4, 2), { label: "Finished, 2 skipped", live: false });
+  assert.deepEqual(planCardStatus("executing", 1, 4, 1), { label: "Running 1/4, 1 skipped", live: true });
+  assert.deepEqual(planCardStatus("done", 4, 4), { label: "Finished", live: false });
+  assert.equal(planCardStatus("draft", 0, 4, 2).label, "Waiting for you");
 });

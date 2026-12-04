@@ -100,9 +100,9 @@ pub async fn approve_plan(
         plan.zone_id.as_deref(),
         "plan_approved",
         if edited {
-            format!("You approved an edited version of “{}”", plan.title)
+            format!("You approved an edited version of “{}”{}", plan.title, plans::skipped_note(&plan))
         } else {
-            format!("You approved “{}”", plan.title)
+            format!("You approved “{}”{}", plan.title, plans::skipped_note(&plan))
         },
         Some(plan.to_json()),
     )

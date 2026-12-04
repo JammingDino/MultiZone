@@ -909,6 +909,23 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     get(db, id).await
 }
 
+/// The skipped steps, for the run's record: "; steps 3 and 4 skipped", or
+/// nothing when none are (BU 1).
+pub fn skipped_note(plan: &Plan) -> String {
+    let n: Vec<String> = plan
+        .parsed_steps()
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.status == "skipped")
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    match n.as_slice() {
+        [] => String::new(),
+        [one] => format!("; step {one} skipped"),
+        [rest @ .., last] => format!("; steps {} and {last} skipped", rest.join(", ")),
+    }
+}
+
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
 /// immediately: the turn is mid-tool-call, and interrupting there is the
 /// cancellation this exists to avoid.
@@ -1928,6 +1945,22 @@ mod tests {
         assert!(!in_plan_mode(&db, "c1").await);
         assert!(pending_draft(&db, "c1").await.is_none());
         assert!(discard(&db, &plan.id).await.is_err());
+    }
+
+    /// The record of an approval names the steps left out.
+    #[tokio::test]
+    async fn the_skipped_note_names_the_skipped_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb"), step("c", "cc"), step("d", "dd")])
+            .await
+            .unwrap();
+        assert_eq!(skipped_note(&plan), "");
+        let ids: Vec<String> = plan.parsed_steps().iter().map(|s| s.id.clone()).collect();
+        let one = set_step_skipped(&db, &plan.id, &ids[2], true).await.unwrap();
+        assert_eq!(skipped_note(&one), "; step 3 skipped");
+        set_step_skipped(&db, &plan.id, &ids[0], true).await.unwrap();
+        let three = set_step_skipped(&db, &plan.id, &ids[3], true).await.unwrap();
+        assert_eq!(skipped_note(&three), "; steps 1, 3 and 4 skipped");
     }
 
     /// Approving writes back what the *user* agreed to and leaves plan mode.
