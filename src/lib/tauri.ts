@@ -737,6 +737,7 @@ export const pathContext = (path: string) => invoke<PathContext>("path_context",
 export const recentFolders = (limit?: number) => invoke<string[]>("recent_folders", { limit });
 /** The path this window was launched on (0.19.3), taken once. Desktop only. */
 export const takePendingLaunch = () => invoke<string | null>("take_pending_launch");
+export const clearWindowEffects = () => invoke<void>("clear_window_effects");
 /** A second launch parked a path; call `takePendingLaunch`. */
 export const onOpenPath = (fn: () => void): Promise<UnlistenFn> => listen("open-path", () => fn());
 export const onChatPathsChanged = (fn: (chatId: string | null) => void): Promise<UnlistenFn> =>
