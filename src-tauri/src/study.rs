@@ -24,6 +24,7 @@
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
 use crate::llm::types::Tool;
+use crate::tools::{ToolContext, ToolId};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -75,15 +76,24 @@ pub async fn study_project_for_chat(db: &SqlitePool, chat_id: &str) -> Option<St
 /// the chat ticked "use knowledge", because in a study project the sources are
 /// the point; and the study tools are added. Called beside `apply_plan_mode`
 /// at every place the toolset is rebuilt.
-pub async fn apply(db: &SqlitePool, chat_id: &str, tools: &mut Vec<Tool>) -> bool {
+pub async fn apply(db: &SqlitePool, chat_id: &str, ctx: &ToolContext, tools: &mut Vec<Tool>) -> bool {
     let Some(project_id) = study_project_for_chat(db, chat_id).await else {
         return false;
     };
     tools.retain(|t| !withholds(&t.function.name));
-    if crate::knowledge::has_index(db, &project_id).await
-        && !tools.iter().any(|t| t.function.name == "search_local_files")
-    {
-        tools.push(crate::tools::knowledge::definition());
+    if crate::knowledge::has_index(db, &project_id).await {
+        if !tools.iter().any(|t| t.function.name == "search_local_files") {
+            tools.push(crate::tools::knowledge::definition());
+        }
+    } else if ctx.project_dir.is_some() {
+        // Not indexed (a fresh install has no embedding model): the sources can
+        // still be read, so the zone gets the read-only file tools it lacks.
+        for d in [ToolId::FileSystem, ToolId::FileSearch].iter().flat_map(|t| t.definitions(ctx)) {
+            let name = &d.function.name;
+            if crate::tools::presets::read_only_allows(name) && !tools.iter().any(|t| &t.function.name == name) {
+                tools.push(d);
+            }
+        }
     }
     tools.extend(crate::tools::study::definitions());
     true
@@ -112,8 +122,8 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
     } else {
         "This project's sources are not indexed yet, so you cannot search them. Say so, and \
          tell the user to set up Knowledge in the project's settings (a directory and an \
-         embedding model, then Index). Until then you may read files in the project directory \
-         if you have a tool for it; you may not answer from memory."
+         embedding model, then Index). Until then read the files in the project directory \
+         (`glob`, `grep`, `read`) when you have those tools; you may not answer from memory."
     };
     let mind_map = if has_diagrams {
         "\n- A mind map or concept map: `draw_diagram` with a Mermaid `mindmap`, built from \
@@ -1832,6 +1842,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unindexed_sources_can_still_be_read_but_not_written() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 't', 'p', 0, 0)")
+            .execute(&db).await.unwrap();
+        let names = |tools: &[Tool]| tools.iter().map(|t| t.function.name.clone()).collect::<Vec<_>>();
+        let with_dir = ToolContext { project_dir: Some("/tmp/notes".into()), ..Default::default() };
+
+        let mut tools = Vec::new();
+        assert!(apply(&db, "c", &with_dir, &mut tools).await);
+        let got = names(&tools);
+        for n in ["read", "glob", "grep"] {
+            assert!(got.iter().any(|g| g == n), "{n} offered: {got:?}");
+        }
+        assert!(!got.iter().any(|g| g == "write" || g == "edit"), "nothing that writes: {got:?}");
+
+        let mut tools = Vec::new();
+        apply(&db, "c", &ToolContext::default(), &mut tools).await;
+        assert!(!names(&tools).iter().any(|g| g == "read"), "no directory, nothing to read");
+
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('d1', 'p', 'notes.md', 'notes.md', 'h', 0)")
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES ('k1', 'p', 'd1', 0, 'x', x'00', 0)")
+            .execute(&db).await.unwrap();
+        let mut tools = Vec::new();
+        apply(&db, "c", &with_dir, &mut tools).await;
+        let got = names(&tools);
+        assert!(got.iter().any(|g| g == "search_local_files") && !got.iter().any(|g| g == "read"), "indexed: search, as before: {got:?}");
+    }
+
+    #[tokio::test]
     async fn a_locked_chats_study_sets_cards_and_citations_stay_out_until_it_is_opened() {
         let db = pool().await;
         let chat = "study-locked-chat";
@@ -2126,7 +2166,7 @@ mod tests {
             .await
             .unwrap();
         let mut tools = vec![crate::tools::smart_search::definition(), crate::tools::datetime::definition()];
-        assert!(apply(&db, "c", &mut tools).await);
+        assert!(apply(&db, "c", &ToolContext::default(), &mut tools).await);
         let names: Vec<_> = tools.iter().map(|t| t.function.name.as_str()).collect();
         assert!(!names.contains(&"smart_search"));
         assert!(names.contains(&"get_current_datetime"));
