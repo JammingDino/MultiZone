@@ -50,6 +50,8 @@ pub enum SnippetKind {
     /// What read text may and may not do, and what a refused call means
     /// (0.18.1).
     Trust,
+    /// A compete run is open: hand the fix to the candidates, then pick (0.23.3).
+    Compete,
 }
 
 impl SnippetKind {
@@ -74,6 +76,7 @@ impl SnippetKind {
             Self::PlanMode => "Plan mode",
             Self::PlanOffer => "Planning available",
             Self::Trust => "Trust and refusals",
+            Self::Compete => "Compete run",
         }
     }
 
@@ -382,6 +385,13 @@ pub async fn build_system_snippets(
         let indexed = crate::knowledge::has_index(db, pid).await;
         let has_diagrams = zone_tool_ids.iter().any(|t| t == "render_graph");
         snippets.push((SnippetKind::Study, crate::study::preamble(indexed, has_diagrams)));
+    }
+
+    // A compete run is the chat's state, like plan mode: never switched off.
+    if !is_perspective {
+        if let Some(note) = crate::compete::run::open(db, chat_id).await.and_then(|r| crate::compete::run::preamble(&r.status)) {
+            snippets.push((SnippetKind::Compete, note.to_string()));
+        }
     }
 
     // Plan mode and its aftermath (0.12.0), directly after the loop preamble
@@ -1969,6 +1979,22 @@ mod section_tests {
 
         let explicit_on = with_switches(zone(), r#"{"memory": true, "env": true}"#);
         assert_eq!(prompt(&pool, &explicit_on).await, prompt(&pool, &zone()).await);
+    }
+
+    /// An open compete run tells the lead to hand the fix over, not to write
+    /// it by the shell (Claude Code did, 4 Dec); a closed one says nothing.
+    #[tokio::test]
+    async fn an_open_compete_run_is_in_the_prompt() {
+        let pool = pool().await;
+        assert!(!kinds(&pool, &zone()).await.contains(&SnippetKind::Compete));
+        let run = crate::compete::run::arm(&pool, "c1", "fix it").await.unwrap();
+        let s = build_system_snippets(&pool, "c1", &zone(), None, false).await.unwrap();
+        let note = &s.iter().find(|(k, _)| *k == SnippetKind::Compete).expect("armed").1;
+        assert!(note.contains("call `compete`") && note.contains("shell"));
+        let perspective = build_system_snippets(&pool, "c1", &zone(), None, true).await.unwrap();
+        assert!(!perspective.iter().any(|(k, _)| *k == SnippetKind::Compete));
+        crate::compete::run::stop(&pool, &run.id).await.unwrap();
+        assert!(!kinds(&pool, &zone()).await.contains(&SnippetKind::Compete));
     }
 
     /// The app default applies to every zone; a zone's own switch beats it.

@@ -334,6 +334,26 @@ pub async fn apply(db: &SqlitePool, chat_id: &str, tools: &mut Vec<Tool>) {
     }
 }
 
+/// What the lead is told while its run is open. The shell is named because a
+/// lead with no file tools reached for it (Claude Code, 4 Dec).
+pub fn preamble(status: &str) -> Option<&'static str> {
+    match status {
+        "armed" => Some(
+            "A compete run is armed for this task (the user asked for `/agents compete`). You do not write the fix. \
+             Read the issue and the code, reproduce the bug if you can, then call `compete` with one diagnosis per \
+             candidate and the test command. The candidates each fix it in their own copy of the project, and you \
+             then pick one with `compete_pick`. Until then the file tools are held, and changing the project's files \
+             any other way (a shell command, a script) spoils the comparison, so don't.",
+        ),
+        "ranked" => Some(
+            "The compete run is ranked and waits for your pick. Read the comparison, look at a candidate's copy if \
+             you need to, then call `compete_pick`. Don't change the project's files yourself, with the file tools or \
+             the shell: the picked candidate's change is applied for you.",
+        ),
+        _ => None,
+    }
+}
+
 /// Why a held tool was not run, when a run holds it.
 pub async fn refusal(db: &SqlitePool, chat_id: &str, name: &str) -> Option<String> {
     if !HELD.contains(&name) {
