@@ -431,6 +431,16 @@ impl Policy {
         // an edit outside every allowed path is the exact case the user drew the
         // boundary for, so it is asked about even where the category says auto.
         if category == Category::Edit && own == Category::Edit {
+            // compete_pick names no path: it applies the picked change to the project, so the
+            // project is its path. Its files aren't known here, so under a deny list it still asks.
+            let pick;
+            let arguments = match project_dir {
+                Some(d) if tool == crate::compete::run::PICK && self.edit_deny.is_empty() => {
+                    pick = serde_json::json!({ "path": d }).to_string();
+                    pick.as_str()
+                }
+                _ => arguments,
+            };
             match self.path_verdict(arguments, project_dir) {
                 PathRule::Allowed => return Decision::Auto,
                 PathRule::Denied(path) => {
@@ -1292,6 +1302,23 @@ mod tests {
         p.edit_deny = vec!["{project}/secrets".into()];
         assert!(matches!(p.decide("write", &write("secrets/k"), 1, Some(copy)), Decision::Deny { .. }));
         assert_eq!(p.decide("bash", &json!({ "command": "rm -rf x" }).to_string(), 2, Some(copy)), Decision::Ask, "shell keeps its policy");
+    }
+
+    /// A compete pick writes into the project: under a `{project}` boundary it runs like any
+    /// edit there, instead of asking because it names no path (the 1205k bench lead waited
+    /// 5 minutes on it and lost its pick). Under a deny list it still asks.
+    #[test]
+    fn a_compete_pick_is_an_edit_in_the_project() {
+        let pick = json!({ "candidate": 1, "reason": "smallest" }).to_string();
+        let proj = abs("proj");
+        let p = path_policy(&[("edit", true)], &["{project}"], &[]);
+        assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Auto);
+        let p = path_policy(&[("edit", true)], &["{project}"], &["{project}/secrets"]);
+        assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Ask, "its files could be denied ones");
+        let p = path_policy(&[("edit", false)], &[], &[]);
+        assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Ask, "no boundary: the category decides");
+        let p = path_policy(&[("edit", true)], &[&abs("other")], &[]);
+        assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Ask, "project outside the boundary");
     }
 
     /// "Ask first" prompts even when every category is auto-approved, and
