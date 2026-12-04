@@ -2184,6 +2184,22 @@ fn step_tools(tools: &[Tool], final_step: bool, plan_endgame: bool, cli: bool) -
     }
 }
 
+/// A call to a tool this turn never offered: one the zone has switched off, an
+/// MCP server's that is turned off, or a name from an earlier turn. It is not
+/// run. (A CLI runs its own tools and refuses unknown names itself.)
+fn not_offered(name: &str, tools: &[Tool]) -> Option<String> {
+    if tools.iter().any(|t| t.function.name == name) {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "error": format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given."),
+            "error_kind": "not_offered",
+        })
+        .to_string(),
+    )
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -3596,6 +3612,8 @@ async fn run_participant_turn_inner(
                 && !crate::tools::presets::read_only_allows(&tc.function.name)
             {
                 Some(crate::tools::presets::read_only_refusal(&tc.function.name))
+            } else if !cli {
+                not_offered(&tc.function.name, &tools)
             } else {
                 None
             };
@@ -4816,6 +4834,18 @@ mod tests {
 
     fn names(tools: &[Tool]) -> Vec<&str> {
         tools.iter().map(|t| t.function.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_tool_the_turn_never_offered_is_refused() {
+        let tools = vec![tool_named("get_current_datetime"), tool_named("mcp__abcd1234__echo")];
+        assert_eq!(not_offered("get_current_datetime", &tools), None);
+        assert_eq!(not_offered("mcp__abcd1234__echo", &tools), None);
+        for name in ["bash", "mcp__abcd1234__write", "mcp__ffff0000__echo"] {
+            let why = not_offered(name, &tools).expect(name);
+            assert!(why.contains("not_offered") && why.contains(name), "{why}");
+        }
+        assert!(not_offered("read", &[]).is_some(), "no tools offered, none run");
     }
 
     #[test]
