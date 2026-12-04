@@ -235,13 +235,13 @@ function planRises(plans: UsageHistory["plans"], periodOf: (day: string) => stri
   return out;
 }
 
-/** All time, from every chat's running total: the cache writes start at 0.21, so older chats aren't in them. */
+/** All time, from every chat's running total: the cache writes start at 0.23.2, so older chats aren't in them. */
 function AllTime({ lifetime: l }: { lifetime: LifetimeUsage }) {
   const writes = l.cacheWriteTokens === null ? "—" : formatTokens(l.cacheWriteTokens);
   return (
     <p data-usage-all-time className="mt-3 text-xs text-[var(--color-text-muted)]">
       All time: {formatTokens(l.spent.inputTokens)} input, {formatTokens(l.spent.cachedInputTokens)} cached,{" "}
-      <span title="Counted for chats since 0.21; earlier chats' writes weren't kept">
+      <span title="Counted for chats since 0.23.2; earlier chats' writes weren't kept">
         {writes} cache writes{l.cacheWrite1hTokens ? ` (${formatTokens(l.cacheWrite1hTokens)} kept an hour)` : ""}
       </span>
       , {formatTokens(l.spent.outputTokens)} output, across {l.chats} chat{l.chats === 1 ? "" : "s"}.
