@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  X, Download, Check, Loader2, Sparkles, Bookmark, ChevronLeft, ChevronRight,
+  X, Download, Check, AlertTriangle, Loader2, Sparkles, Bookmark, ChevronLeft, ChevronRight,
   ChevronDown, Plus, Upload, Settings as SettingsIcon, MessageSquare, Trash2, Star, Crown,
   Users,
 } from "lucide-react";
@@ -93,6 +93,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   const [savePicker, setSavePicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
+  const [toastOk, setToastOk] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   // Opened over the library, so Escape closes the menu first and the library second.
@@ -104,8 +105,10 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   const quickProvider = resolveBaseProvider(providers, zones, baseZoneId);
   const canInstall = !!quickProvider;
 
-  function flash(msg: string) {
+  /** `ok` false: a failure, shown with a warning mark rather than the tick. */
+  function flash(msg: string, ok = true) {
     setToast(msg);
+    setToastOk(ok);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 2400);
   }
@@ -208,7 +211,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       flash(`Installed “${e.name}”`);
     } catch (err) {
       console.error(err);
-      flash(`Couldn't install “${e.name}”: ${(err as Error).message ?? err}`);
+      flash(`Couldn't install “${e.name}”: ${(err as Error).message ?? err}`, false);
     } finally {
       setBusy(false);
     }
@@ -227,10 +230,10 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         parts.push(`${res.failures.length} failed: ${res.failures.map((f) => f.name).join(", ")}`);
         console.error("team install failures", res.failures);
       }
-      flash(parts.join(" · "));
+      flash(parts.join(" · "), res.failures.length === 0);
     } catch (err) {
       console.error(err);
-      flash(`Couldn't install “${team.name}”: ${(err as Error).message ?? err}`);
+      flash(`Couldn't install “${team.name}”: ${(err as Error).message ?? err}`, false);
     } finally {
       setBusy(false);
     }
@@ -279,7 +282,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       flash(`Updated “${z.name}” from the library`);
     } catch (err) {
       console.error(err);
-      flash(`Couldn't update “${e.name}”: ${(err as Error).message ?? err}`);
+      flash(`Couldn't update “${e.name}”: ${(err as Error).message ?? err}`, false);
     } finally {
       setBusy(false);
     }
@@ -332,7 +335,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       setAddOpen(false);
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Import failed: ${(err as Error).message}`);
+      flash(`Import failed: ${(err as Error).message}`, false);
     }
   }
 
@@ -343,7 +346,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       const res = await fetch(url).catch(() => null);
       // A 404 page used to be read as the zone and fail as "Not valid JSON";
       // a file that was fetched but isn't a zone said the link couldn't be fetched.
-      if (!res?.ok) return flash(`Couldn't fetch that link${res ? ` (HTTP ${res.status})` : ""}`);
+      if (!res?.ok) return flash(`Couldn't fetch that link${res ? ` (HTTP ${res.status})` : ""}`, false);
       const text = await res.text();
       const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported Zone";
       const e = await importEntryFromJson(text, name);
@@ -352,7 +355,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       setUrlValue("");
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Import failed: ${(err as Error).message}`);
+      flash(`Import failed: ${(err as Error).message}`, false);
     }
   }
 
@@ -483,7 +486,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
         {toast && (
           <div className="absolute bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg bg-[var(--color-text)] px-4 py-2 text-[12.5px] font-medium text-[var(--color-bg)] shadow-xl">
-            <Check size={14} className="text-green-400" />
+            {toastOk ? <Check size={14} className="text-green-400" /> : <AlertTriangle size={14} className="text-amber-400" />}
             {toast}
           </div>
         )}
