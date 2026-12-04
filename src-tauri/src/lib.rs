@@ -119,6 +119,8 @@ mod transcode;
 mod background;
 #[cfg(desktop)]
 mod tray;
+#[cfg(target_os = "macos")]
+mod app_menu;
 #[cfg(desktop)]
 mod quick;
 #[cfg(desktop)]
@@ -289,6 +291,12 @@ pub fn run() {
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
             dropbridge::init(&handle);
+            // ⌘M, ⌃⌘F and the Window menu, for a window with no title bar.
+            #[cfg(target_os = "macos")]
+            {
+                app.set_menu(app_menu::build(&handle)?)?;
+                app.on_menu_event(app_menu::on_event);
+            }
             // The OS screen locking relocks chats unlocked at this machine.
             screen_lock::init(&handle);
             // Children the last run left behind when it crashed rather than quit.

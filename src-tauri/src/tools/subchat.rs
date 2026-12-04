@@ -70,6 +70,11 @@ struct Pending {
     task: String,
     started_at: i64,
     state: watch::Receiver<RunState>,
+    /// Queue ids of the lead's own messages, so a user's can be told apart.
+    lead_sent: Vec<String>,
+    /// For each follow-up turn a user's message started: the reply so far, and
+    /// what the user asked. `collect_subagents` reports both (5 Dec).
+    earlier: Vec<(String, String)>,
 }
 
 /// Live background runs, keyed by subchat id. Entries are dropped once
@@ -633,12 +638,12 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
                 }));
             }
             RunState::Done => {
-                pending().lock().unwrap().remove(id);
+                let earlier = pending().lock().unwrap().remove(id).map(|p| p.earlier).unwrap_or_default();
                 let out = json!({
                     "subchat_id": id,
                     "zone": zone_name,
                     "status": "ok",
-                    "response": last_response(db, id).await?,
+                    "response": with_earlier(&earlier, last_response(db, id).await?),
                 });
                 results.push(with_outcome(db, id, out).await);
             }
@@ -754,6 +759,8 @@ fn start_background(
                 task: truncate(task, 200),
                 started_at: now_ts(),
                 state: rx,
+                lead_sent: Vec::new(),
+                earlier: Vec::new(),
             },
         );
     }
@@ -773,7 +780,10 @@ fn start_background(
                 }
             };
             match settle(&chat_id, state, &tx) {
-                Some(next) => parts = next,
+                Some((next, asked)) => {
+                    keep_reply(&ctx.db, &chat_id, asked).await;
+                    parts = next;
+                }
                 None => break,
             }
         }
@@ -787,19 +797,20 @@ fn start_background(
 /// lock so it cannot slip in after [`settle`] has looked. False when the
 /// sub-agent is not running.
 fn steer_if_running(subchat_id: &str, message: &str) -> bool {
-    let map = pending().lock().unwrap();
-    let running = map.get(subchat_id).map_or(false, |p| matches!(*p.state.borrow(), RunState::Running));
-    if running {
-        crate::commands::pending::push(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer);
-    }
-    running
+    let mut map = pending().lock().unwrap();
+    let Some(p) = map.get_mut(subchat_id).filter(|p| matches!(*p.state.borrow(), RunState::Running)) else {
+        return false;
+    };
+    p.lead_sent.push(crate::commands::pending::push(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer));
+    true
 }
 
-/// A background turn has ended: a message the lead sent too late for its last
-/// step is the next turn's input; otherwise the run's end is published. A
-/// failed run drops what was queued, as a stopped chat does.
-fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<Vec<InputPart>> {
-    let _map = pending().lock().unwrap();
+/// A background turn has ended: a message sent too late for its last step is
+/// the next turn's input, with the texts of those a user (not the lead) sent;
+/// otherwise the run's end is published. A failed run drops what was queued,
+/// as a stopped chat does.
+fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>)> {
+    let map = pending().lock().unwrap();
     let left = crate::commands::pending::take_all(chat_id);
     if left.is_empty() || state != RunState::Done {
         // A dropped receiver (nobody collected) is fine — the transcript is on
@@ -807,7 +818,46 @@ fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Optio
         let _ = tx.send(state);
         return None;
     }
-    Some(crate::commands::pending::as_parts(&left))
+    let lead = map.get(chat_id).map(|p| p.lead_sent.as_slice()).unwrap_or_default();
+    let asked = left.iter().filter(|q| !lead.contains(&q.id)).map(|q| q.text.clone()).collect();
+    Some((crate::commands::pending::as_parts(&left), asked))
+}
+
+/// A follow-up turn is about to start in `chat_id`: when it is a background
+/// sub-agent's and a user's message (not the lead's) starts it, keep the reply
+/// so far for `collect_subagents`. The send loop drains a user's queued message
+/// itself, so it calls this too.
+pub async fn keep_follow_up(db: &SqlitePool, chat_id: &str, queued: &[crate::commands::pending::Pending]) {
+    let asked = {
+        let map = pending().lock().unwrap();
+        let Some(p) = map.get(chat_id) else { return };
+        queued.iter().filter(|q| !p.lead_sent.contains(&q.id)).map(|q| q.text.clone()).collect()
+    };
+    keep_reply(db, chat_id, asked).await;
+}
+
+async fn keep_reply(db: &SqlitePool, chat_id: &str, asked: Vec<String>) {
+    if asked.is_empty() {
+        return;
+    }
+    let reply = last_response(db, chat_id).await.unwrap_or_default();
+    if let Some(p) = pending().lock().unwrap().get_mut(chat_id) {
+        p.earlier.push((reply, asked.join("\n\n")));
+    }
+}
+
+/// A background run's reply for the lead. When a user's message started a
+/// further turn, the reply to the task comes first and each exchange after it
+/// is labelled, so the lead neither loses its answer nor mistakes the user's
+/// question for its own.
+fn with_earlier(earlier: &[(String, String)], last: String) -> String {
+    let Some((first, _)) = earlier.first() else { return last };
+    let mut out = format!("Reply to your task:\n{first}");
+    for (i, (_, asked)) in earlier.iter().enumerate() {
+        let reply = earlier.get(i + 1).map_or(last.as_str(), |(r, _)| r.as_str());
+        out.push_str(&format!("\n\nThen the user asked: \"{asked}\"\nand it replied:\n{reply}"));
+    }
+    out
 }
 
 /// True when a background run for this subchat is still in flight.
@@ -1291,6 +1341,7 @@ mod tests {
         let (tx, rx) = watch::channel(RunState::Running);
         pending().lock().unwrap().insert(id.into(), Pending {
             parent_chat_id: "lead".into(), zone_name: "z".into(), task: "t".into(), started_at: now_ts(), state: rx,
+            lead_sent: vec![], earlier: vec![],
         });
         tx
     }
@@ -1317,8 +1368,9 @@ mod tests {
     fn a_late_message_keeps_the_run_going() {
         let tx = register("steer-late");
         assert!(steer_if_running("steer-late", "one more thing"));
-        let next = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
+        let (next, asked) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
         assert!(matches!(&next[0], InputPart::Text { text } if text == "one more thing"));
+        assert!(asked.is_empty(), "the lead's own message is not the user's");
         assert!(is_running("steer-late"));
         assert!(settle("steer-late", RunState::Done, &tx).is_none());
         assert!(!is_running("steer-late"));
@@ -1327,6 +1379,27 @@ mod tests {
         assert!(steer_if_running("steer-failed", "x"));
         assert!(settle("steer-failed", RunState::Failed("boom".into()), &tx).is_none());
         assert!(crate::commands::pending::take_all("steer-failed").is_empty());
+    }
+
+    /// 5 Dec: a user's message to a running background sub-agent starts a
+    /// further turn; the lead still gets the reply to its task, and the
+    /// exchange after it, labelled.
+    #[test]
+    fn a_users_follow_up_keeps_the_reply_to_the_task() {
+        let tx = register("user-late");
+        crate::commands::pending::push("user-late", None, "mind the tabs".into(), vec![], crate::commands::pending::Mode::Next);
+        assert!(steer_if_running("user-late", "and b.txt"));
+        let (_, asked) = settle("user-late", RunState::Done, &tx).expect("a follow-up turn");
+        assert_eq!(asked, ["mind the tabs"]);
+
+        assert_eq!(with_earlier(&[], "done".into()), "done");
+        let one = with_earlier(&[("fixed the parser".into(), "mind the tabs".into())], "tabs are fine".into());
+        assert_eq!(
+            one,
+            "Reply to your task:\nfixed the parser\n\nThen the user asked: \"mind the tabs\"\nand it replied:\ntabs are fine"
+        );
+        let two = with_earlier(&[("A".into(), "q1".into()), ("B".into(), "q2".into())], "C".into());
+        assert!(two.starts_with("Reply to your task:\nA") && two.contains("\"q1\"\nand it replied:\nB") && two.ends_with("\"q2\"\nand it replied:\nC"));
     }
 
     /// The task blurb is cut on a char boundary — a multi-byte brief must not

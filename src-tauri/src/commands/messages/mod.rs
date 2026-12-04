@@ -1199,6 +1199,7 @@ pub async fn run_send_entry(
             return result;
         }
 
+        crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
         ov = TurnOverride::default();
     }
