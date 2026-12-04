@@ -231,7 +231,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
           <div className="mt-3">
             <ToggleRow
               label="Announce on the network"
-              description="Lets devices find this computer without its address."
+              description={readOnly ? "Change this on the computer itself." : "Lets devices find this computer without its address."}
               checked={appSettings.apiDiscovery}
               onChange={(v) => {
                 if (readOnly) return;

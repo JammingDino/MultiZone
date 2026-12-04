@@ -32,6 +32,7 @@ import * as api from "./lib/tauri";
 import { installPerfHandle, mark, markInteractive } from "./lib/perf";
 import { useBackDismiss } from "./lib/useBackDismiss";
 import { useLaunchPath } from "./lib/useLaunchPath";
+import { useAppData } from "./lib/useAppData";
 
 /**
  * The sidebar on a phone (a wide window docks it as a pane in Tiles): an
@@ -39,6 +40,12 @@ import { useLaunchPath } from "./lib/useLaunchPath";
  * tapping away closes it — the gesture people already expect from every drawer
  * on a phone.
  */
+/** The app's lists and settings, loaded only once there is a backend to ask. */
+function AppData() {
+  useAppData();
+  return null;
+}
+
 function SidebarSlot() {
   const narrow = useIsNarrow();
   const sidebarOpen = useApp((s) => s.sidebarOpen);
@@ -50,8 +57,7 @@ function SidebarSlot() {
 
   // No collapsed rail on a phone (0.21): the menu button in the tab strip
   // opens the drawer, and a 48px strip is an eighth of the screen. Closed, it
-  // stays mounted off-screen — the sidebar is what loads the chat list,
-  // settings and theme, and keeps them current.
+  // stays mounted off-screen.
   return (
     <>
       {sidebarOpen && (
@@ -278,6 +284,7 @@ export default function App() {
           selector (styles.css, "Boot splash"); z-index keeps it on top. It
           covers the window while the first frame settles. */}
       <BootSplash />
+      <AppData />
       <BackgroundEffect />
       <div className="relative z-10 flex h-full w-full flex-col">
         {/* The window chrome is the desktop's; a phone has the system's. */}

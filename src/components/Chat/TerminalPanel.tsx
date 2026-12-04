@@ -240,7 +240,11 @@ function TerminalView({
           if (r.output) {
             setText((prev) => {
               const next = prev + r.output;
-              return next.length > MAX_VIEW_CHARS ? next.slice(next.length - MAX_VIEW_CHARS) : next;
+              if (next.length <= MAX_VIEW_CHARS) return next;
+              const from = next.length - MAX_VIEW_CHARS;
+              // Start on a whole line, as the backend's window does.
+              const nl = next[from - 1] === "\n" ? from - 1 : next.indexOf("\n", from);
+              return nl < 0 ? next.slice(from) : next.slice(nl + 1);
             });
           }
           if (r.gap) setGap(true);

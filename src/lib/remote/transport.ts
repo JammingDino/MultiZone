@@ -39,7 +39,7 @@ import {
   STREAMING,
   unwrapValue,
 } from "./mapping";
-import { readWithin } from "./stall";
+import { readWithin, STALL_MS } from "./stall";
 import {
   activate,
   activeConnection,
@@ -633,9 +633,6 @@ async function runEventStream() {
     delay = Math.min(delay * 2, 10_000);
   }
 }
-
-/** Three missed keep-alives (the desktop sends one at least every 15 s): the stream is dead, reconnect. */
-const STALL_MS = 45_000;
 
 /** Parse the SSE framing: `event:` and `data:` lines, blank line ends a frame. */
 async function consumeEventStream(body: ReadableStream<Uint8Array>) {

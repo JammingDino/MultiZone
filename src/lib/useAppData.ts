@@ -1,0 +1,67 @@
+import { useEffect } from "react";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { loadUiRow } from "@/lib/uiState";
+
+/**
+ * Loads the app's lists and settings once, and keeps them current. It lives in
+ * the shell, not the sidebar: a hidden sidebar is unmounted on a wide window,
+ * and starting with it hidden left every zone chat unable to send.
+ */
+export function useAppData() {
+  useEffect(() => {
+    const s = useApp.getState();
+    s.refreshProviders();
+    s.refreshZones();
+    s.refreshChats();
+    // Runs a crash or an outage interrupted, marked in the list (0.22.0).
+    void s.loadInterruptedRuns();
+    s.refreshProjects();
+    s.refreshTags();
+    s.refreshSkills();
+    s.loadThemeFromBackend();
+    s.loadDefaultZone();
+    s.loadAppSettings();
+    void loadUiRow(api);
+    // Tool calls and the context panel name MCP servers, so the list is needed
+    // from the start rather than only once Settings → MCP has been opened.
+    s.refreshMcpServers().catch(() => {});
+  }, []);
+
+  // A preference can now be changed from outside this window — over the HTTP
+  // API, or by a model calling `app_control`. Re-read the key that changed so
+  // "switch to dark mode" is a thing that happens rather than a row in the
+  // database the window learns about on its next restart.
+  useEffect(() => {
+    const unlisten = api.onSettingsUpdated(({ key }) => {
+      if (api.isOwnSettingsEcho(key)) return;
+      const s = useApp.getState();
+      if (key === "theme") s.loadThemeFromBackend();
+      else if (key === "app_settings") s.loadAppSettings();
+      else if (key === "default_zone_id") s.loadDefaultZone();
+      else if (key === "ui") void loadUiRow(api);
+    });
+    return () => { unlisten.then((fn) => fn()); };
+  }, []);
+
+  // Same idea, one level up: any write through the API or `app_control` says
+  // which route made it, and the lists that route could have changed re-fetch.
+  // Settings rows are handled above, by key.
+  useEffect(() => {
+    const unlisten = api.onAppDataChanged(({ path }) => {
+      const s = useApp.getState();
+      if (path.startsWith("/api/zones") || path.startsWith("/api/zone-library")) s.refreshZones();
+      else if (path.startsWith("/api/providers")) s.refreshProviders();
+      else if (path.startsWith("/api/projects")) s.refreshProjects();
+      else if (path.startsWith("/api/tags")) s.refreshTags();
+      else if (path.startsWith("/api/skills")) s.refreshSkills();
+      else if (path.startsWith("/api/mcp")) s.refreshMcpServers().catch(() => {});
+      // A chat route can move a chat between projects or retag it, so the chat
+      // list and its tag links both have to come back.
+      else if (path.startsWith("/api/chats")) { s.refreshChats(); s.refreshTags(); }
+      // A settings import writes every kind at once.
+      else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
+    });
+    return () => { unlisten.then((fn) => fn()); };
+  }, []);
+}

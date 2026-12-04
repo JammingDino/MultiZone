@@ -1027,6 +1027,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Some things need the app window: unlocking locked chats, setting up local dictation, and the API and remote-access switches below.",
     "keywords": [
       "Your browser",
+      "Change this on the computer itself.",
       "Starts in the tray without the window and opens a tab in your default browser, signed in for this computer only. Takes effect the next time MultiZone starts. The tray icon can open the app window at any time.",
       "Open in browser now"
     ]

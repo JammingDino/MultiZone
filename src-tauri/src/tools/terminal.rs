@@ -272,13 +272,19 @@ impl Buffer {
         self.len_chars += s.chars().count();
         self.last_at = now_ms();
         if self.len_chars > BUFFER_CHARS + BUFFER_SLACK {
-            let excess = self.len_chars - BUFFER_CHARS;
-            let byte = self
+            let mut excess = self.len_chars - BUFFER_CHARS;
+            let mut byte = self
                 .text
                 .char_indices()
                 .nth(excess)
                 .map(|(i, _)| i)
                 .unwrap_or(self.text.len());
+            // Drop the rest of the line it cut into too, or the window opens on a
+            // fragment that reads as a line of its own ("29" before "271430").
+            if let Some(nl) = self.text[byte..].find('\n') {
+                excess += self.text[byte..byte + nl + 1].chars().count();
+                byte += nl + 1;
+            }
             self.text.drain(..byte);
             self.dropped += excess as u64;
             self.len_chars -= excess;
@@ -1482,6 +1488,18 @@ mod tests {
         let (text, lost) = b.since(b.total());
         assert!(!lost);
         assert_eq!(text, "", "reading from the head returns nothing new");
+    }
+
+    #[test]
+    fn the_window_opens_on_a_whole_line() {
+        let mut b = Buffer::new();
+        for i in 0..40_000 {
+            b.push(&format!("{i:06}\n"));
+        }
+        assert!(b.dropped > 0);
+        let (text, _) = b.since(0);
+        assert_eq!(text.lines().next().unwrap().len(), 6, "first line is whole: {:?}", &text[..20]);
+        assert_eq!(b.total(), 40_000 * 7, "the cursor still counts every character");
     }
 
     #[test]
