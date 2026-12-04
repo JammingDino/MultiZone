@@ -1188,6 +1188,26 @@ pub async fn create_quiz(
     insert_quiz(db, project_id, chat_id, "quiz", title, questions).await
 }
 
+/// A model often writes the right option first in every question, so its
+/// position gives each answer away. When three or more answers all sit in one
+/// place, each question's options are shuffled (and the answer index follows).
+fn spread_answers(kept: &mut [(&NewQuestion, Vec<String>, i64)]) {
+    use rand::seq::SliceRandom;
+    let same = |k: &[(&NewQuestion, Vec<String>, i64)]| k.len() >= 3 && k.iter().all(|q| q.2 == k[0].2);
+    let mut rng = rand::rng();
+    // A shuffle can land them in one place again; a few tries make that vanishingly rare.
+    for _ in 0..8 {
+        if !same(kept) {
+            return;
+        }
+        for (_, options, answer) in kept.iter_mut() {
+            let right = options[*answer as usize].clone();
+            options.shuffle(&mut rng);
+            *answer = options.iter().position(|o| *o == right).unwrap_or(0) as i64;
+        }
+    }
+}
+
 /// A level check: a quiz asked adaptively, every question naming its topic
 /// and a difficulty from 1 to 3. See [`probe_state`].
 pub async fn create_probe(
@@ -1287,6 +1307,7 @@ async fn insert_quiz_into(
     if kept.is_empty() {
         return Err(AppError::Invalid("a quiz needs at least one question with two or more options".into()));
     }
+    spread_answers(&mut kept);
     let mut tx = db.begin().await?;
     let (set_id, first) = match into {
         Some(id) => {
@@ -2137,6 +2158,32 @@ mod tests {
         write_scratchpad(&db, "p", None, "", "fresh page", true).await.unwrap();
         assert!(update_cheatsheet(&db, &pad.set.id, None, None, "short, edited", Some("short")).await.is_err());
         assert_eq!(scratchpad(&db, "p").await.unwrap().unwrap().body.as_deref(), Some("fresh page"));
+    }
+
+    #[tokio::test]
+    async fn answers_all_written_first_are_spread_out() {
+        let db = pool().await;
+        let q = |n: usize, answer_index| NewQuestion {
+            question: format!("Question {n}?"),
+            options: (0..4).map(|i| format!("q{n} option {i}")).collect(),
+            answer_index,
+            explanation: None,
+            source: None,
+            topic: None,
+            difficulty: None,
+        };
+        let firsts: Vec<_> = (0..6).map(|n| q(n, 0)).collect();
+        let quiz = create_quiz(&db, "p", None, "Q", &firsts).await.unwrap();
+        let at: Vec<_> = quiz.questions.iter().map(|g| g.answer_index).collect();
+        assert!(at.iter().any(|&i| i != at[0]), "not all in one place: {at:?}");
+        for (n, g) in quiz.questions.iter().enumerate() {
+            assert_eq!(g.options[g.answer_index as usize], format!("q{n} option 0"), "the answer follows its option");
+        }
+        // Answers already in different places are left as written.
+        let mixed: Vec<_> = (0..4).map(|n| q(n, n as i64)).collect();
+        let quiz = create_quiz(&db, "p", None, "Q", &mixed).await.unwrap();
+        assert_eq!(quiz.questions.iter().map(|g| g.answer_index).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        assert_eq!(quiz.questions[1].options[0], "q1 option 0");
     }
 
     #[tokio::test]
