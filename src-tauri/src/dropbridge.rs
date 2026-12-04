@@ -26,8 +26,10 @@
 use serde::Serialize;
 
 /// Event the frontend waits on, carrying the token it posted.
+#[cfg(windows)]
 pub const EVENT: &str = "mz-drop-paths";
 /// Prefix of the web message a drop posts; the rest is the drop's token.
+#[cfg(any(windows, test))]
 const PREFIX: &str = "mz-drop:";
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +41,7 @@ pub struct DroppedPath {
     pub is_dir: bool,
 }
 
+#[cfg(windows)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DropPaths {
@@ -47,6 +50,7 @@ struct DropPaths {
 }
 
 /// The token a message carries when it is one of ours.
+#[cfg(any(windows, test))]
 fn token_of(message: &str) -> Option<&str> {
     message.strip_prefix(PREFIX).filter(|t| !t.is_empty() && t.len() <= 64)
 }

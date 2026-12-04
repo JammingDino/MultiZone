@@ -209,6 +209,9 @@ pub fn run() {
     // and crashes to files in the temp dir instead, so a failed launch on
     // another machine is diagnosable: look for `multizone.log` and
     // `multizone_crash.txt` in %TEMP%.
+    // Only release builds log to a file; this keeps cargo from calling the crate unused in debug ones.
+    #[cfg(debug_assertions)]
+    use tracing_appender as _;
     #[cfg(not(debug_assertions))]
     let _log_guard = {
         let log_dir = std::env::temp_dir();

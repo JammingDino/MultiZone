@@ -83,6 +83,7 @@ pub async fn run(args: &Value, zone_config: &Value) -> AppResult<String> {
     };
 
     // On unless a zone says otherwise (0.24): the console flash is never wanted.
+    #[cfg(windows)]
     let headless = cfg
         .get("headless")
         .and_then(|v| v.as_bool())
