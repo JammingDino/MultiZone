@@ -22,10 +22,15 @@ export function ApiTab() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // A browser tab or a remote can't read the bind (window-only); a remote is on the API's own address.
+  // A browser tab or a remote can't read the bind (window-only), so it reads the
+  // same facts from the remote status; a remote is on the API's own address anyway.
   const inBrowser = isLocalBrowser() || isRemoteShell();
   const refreshBind = () =>
-    inBrowser ? Promise.resolve() : api.apiBindState().then(setBind).catch(reportError("Couldn't read the API server state"));
+    inBrowser
+      ? api.remoteStatus()
+          .then((r) => setBind({ ok: r.bound, port: r.port, address: r.address, error: r.bindError, at: 0 }))
+          .catch(() => {})
+      : api.apiBindState().then(setBind).catch(reportError("Couldn't read the API server state"));
   useEffect(() => { void refreshBind(); }, []);
 
   // The address it is *actually* bound to, not the one it used to always be.
