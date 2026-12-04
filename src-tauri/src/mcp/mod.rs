@@ -157,6 +157,14 @@ impl Connection {
             Connection::Http(c) => c.notify(method, params).await,
         }
     }
+
+    /// A stdio server whose process has exited; an HTTP one has no process here.
+    async fn exited(&self) -> bool {
+        match self {
+            Connection::Stdio(c) => matches!(c.child.lock().await.try_wait(), Ok(Some(_))),
+            Connection::Http(_) => false,
+        }
+    }
 }
 
 type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Value>>>>;
@@ -175,7 +183,7 @@ struct StdioConn {
     stderr: StderrLog,
     // Kept alive so the child isn't reaped; `kill_on_drop` tears it down when the
     // connection is dropped (server removed / reconnected).
-    _child: Mutex<Child>,
+    child: Mutex<Child>,
 }
 
 impl StdioConn {
@@ -292,7 +300,9 @@ impl HttpConn {
                 }
                 _ => "",
             };
-            return Err(AppError::Other(format!("MCP HTTP {status}{hint}: {body}")));
+            // The server's own words first, then what to do: "expired.: bad key" read as a typo.
+            let said = if body.trim().is_empty() { String::new() } else { format!(": {}", body.trim()) };
+            return Err(AppError::Other(format!("MCP HTTP {status}{said}{hint}")));
         }
         if !expect_response {
             return Ok(None);
@@ -403,6 +413,12 @@ impl Manager {
 
     /// Current cached status for a server (defaults to disconnected).
     pub async fn status(&self, server_id: &str) -> ServerStatus {
+        let conn = self.conns.lock().await.get(server_id).cloned();
+        if let Some(conn) = conn {
+            if conn.exited().await {
+                return ServerStatus::disconnected();
+            }
+        }
         self.status
             .lock()
             .await
@@ -648,7 +664,7 @@ impl Manager {
             pending,
             next_id: AtomicI64::new(1),
             stderr: stderr_log,
-            _child: Mutex::new(child),
+            child: Mutex::new(child),
         }))
     }
 
@@ -786,8 +802,13 @@ impl Manager {
 
     /// Return a live connection for a server, opening one if needed.
     async fn ensure_connected(&self, server: &McpServer) -> AppResult<Arc<Connection>> {
-        if let Some(conn) = self.conns.lock().await.get(&server.id).cloned() {
-            return Ok(conn);
+        let live = self.conns.lock().await.get(&server.id).cloned();
+        if let Some(conn) = live {
+            // A server that died (crashed mid-call, killed) is started again
+            // rather than written to forever as a broken pipe.
+            if !conn.exited().await {
+                return Ok(conn);
+            }
         }
         self.connect(server).await?;
         self.conns
@@ -979,6 +1000,15 @@ fn render_tool_result(result: &Value, can_see: bool) -> String {
     if is_error {
         text = format!("Tool reported an error: {text}");
     }
+    // The same cap as the shell's: a server returning megabytes would otherwise
+    // put all of it into the context.
+    if let (kept, Some(file)) = crate::tools::shell::spill(&text, "mcp") {
+        text = format!(
+            "{kept}\n\n[The result was longer than {} characters: only the tail is shown. \
+             The full text is saved to {file}; `read` it with offset/limit for the rest.]",
+            crate::tools::shell::MAX_RETURN_CHARS
+        );
+    }
     if images.is_empty() {
         return text;
     }
@@ -1161,6 +1191,62 @@ mod tests {
         let err = m.call("mcp__abcd1234__read", json!({}), false).await.unwrap_err().to_string();
         assert!(err.contains("turned off"), "{err}");
         assert!(m.conns.lock().await.is_empty());
+    }
+
+    /// A stdio server that answers the handshake, then exits: the next call
+    /// starts it again instead of writing to a dead pipe.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_that_exited_is_started_again() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let script = std::env::temp_dir().join(format!("mz-mcp-exit-{}.sh", std::process::id()));
+        std::fs::write(
+            &script,
+            "read l; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nread l; read l; echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}'\n",
+        )
+        .unwrap();
+        let server = McpServer {
+            id: "dead0000-0000".into(),
+            name: "exits".into(),
+            transport: "stdio".into(),
+            command: Some(format!("sh {}", script.display())),
+            url: None,
+            env: None,
+            headers: None,
+            catalog_id: None,
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let m = Manager {
+            db,
+            http: reqwest::Client::new(),
+            conns: Mutex::new(HashMap::new()),
+            status: Mutex::new(HashMap::new()),
+        };
+        m.connect(&server).await.unwrap();
+        let first = m.conns.lock().await.get(&server.id).cloned().unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(m.status(&server.id).await.state, "disconnected");
+        let again = m.ensure_connected(&server).await.unwrap();
+        assert!(!Arc::ptr_eq(&first, &again), "the dead connection was reused");
+        let _ = std::fs::remove_file(&script);
+    }
+
+    #[test]
+    fn a_huge_result_is_cut_and_parked_on_disk() {
+        let big = "x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3);
+        let out = render_tool_result(&json!({ "content": [{ "type": "text", "text": big }] }), false);
+        assert!(out.chars().count() < crate::tools::shell::MAX_RETURN_CHARS + 400, "{}", out.len());
+        let path = out.split("saved to ").nth(1).and_then(|r| r.split(';').next()).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), big);
+        let _ = std::fs::remove_file(path);
+        assert_eq!(render_tool_result(&json!({ "content": [{ "type": "text", "text": "small" }] }), false), "small");
     }
 
     #[test]

@@ -1687,7 +1687,7 @@ export interface AppSettings {
    * OpenAI-compatible transcription endpoint (OpenAI itself, or a local server
    * like LM Studio serving a whisper model) works the same way. There's no
    * fixed vendor list. Null = no dictation provider configured yet; the mic
-   * prompts the user to pick one in Settings → Voice.
+   * prompts the user to pick one in Settings → Dictation.
    */
   sttProviderId: string | null;
   /** Model name requested from sttProviderId (e.g. "whisper-1"). */

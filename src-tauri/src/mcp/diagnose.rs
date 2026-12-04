@@ -245,9 +245,9 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
             Diagnosis {
                 server_id: server.id.clone(),
                 ok: false,
-                // First line only: the rest is the server's own output, which the
-                // check carries in full.
-                summary: detail.lines().next().unwrap_or(&detail).to_string(),
+                // First line only, without the "Its output:" lead-in: the rest is
+                // the server's own output, which the check carries in full.
+                summary: detail.lines().next().unwrap_or(&detail).trim_end_matches(". Its output:").to_string(),
                 checks,
                 next_step: None,
                 docs_url,

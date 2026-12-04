@@ -68,12 +68,12 @@ async fn stt_config(state: &AppState) -> AppResult<(String, Option<String>, Stri
     let settings = read_stt_settings(state).await;
     let provider_id = settings.stt_provider_id.ok_or_else(|| {
         AppError::Invalid(
-            "no transcription provider configured — pick one in Settings → Voice".to_string(),
+            "no transcription provider configured — pick one in Settings → Dictation".to_string(),
         )
     })?;
     if settings.stt_model.is_empty() {
         return Err(AppError::Invalid(
-            "no transcription model selected for this provider — pick one in Settings → Voice"
+            "no transcription model selected for this provider — pick one in Settings → Dictation"
                 .to_string(),
         ));
     }
@@ -318,12 +318,12 @@ pub async fn synthesize_speech(
     let settings = read_tts_settings(&state).await;
     let provider_id = settings.tts_provider_id.ok_or_else(|| {
         AppError::Invalid(
-            "no speech provider configured — pick one in Settings → Voice".to_string(),
+            "no speech provider configured — pick one in Settings → Speech".to_string(),
         )
     })?;
     if settings.tts_model.is_empty() {
         return Err(AppError::Invalid(
-            "no speech model selected for this provider — pick one in Settings → Voice".to_string(),
+            "no speech model selected for this provider — pick one in Settings → Speech".to_string(),
         ));
     }
     let chosen_voice = voice
@@ -331,7 +331,7 @@ pub async fn synthesize_speech(
         .unwrap_or_else(|| settings.tts_voice.clone());
     if chosen_voice.is_empty() {
         return Err(AppError::Invalid(
-            "no voice selected for speech — pick one in Settings → Voice".to_string(),
+            "no voice selected for speech — pick one in Settings → Speech".to_string(),
         ));
     }
     let rate = if settings.tts_rate > 0.0 { settings.tts_rate } else { 1.0 };
@@ -374,7 +374,7 @@ pub async fn synthesize_speech(
 async fn tts_provider(state: &AppState) -> AppResult<(String, Option<String>)> {
     let settings = read_tts_settings(state).await;
     let provider_id = settings.tts_provider_id.ok_or_else(|| {
-        AppError::Invalid("no speech provider configured — pick one in Settings → Voice".to_string())
+        AppError::Invalid("no speech provider configured — pick one in Settings → Speech".to_string())
     })?;
     let provider: Option<(String, Option<String>)> =
         sqlx::query_as("SELECT base_url, api_key FROM providers WHERE id = ?1")

@@ -1181,7 +1181,7 @@ export interface Transcription {
  *
  * The bytes go as base64 because the webview holds a `File` (dropped, picked or
  * pasted) and not necessarily a path on disk. `language` overrides the global
- * Settings → Voice language for this one upload; null auto-detects.
+ * Settings → Dictation language for this one upload; null auto-detects.
  */
 // Local dictation (0.18)
 export const localSttStatus = () => invoke<import("./types").LocalSttStatus>("local_stt_status");
