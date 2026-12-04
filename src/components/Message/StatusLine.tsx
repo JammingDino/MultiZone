@@ -53,6 +53,10 @@ function ZoneStatusLine({
     // first token…" here sent people looking for a slow model.
     icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
     label = `Waiting for you to approve ${approving}`;
+  } else if (streaming.phase === "joined") {
+    // Opened mid-step: the turn runs, but which part of the step it is in comes with the next event.
+    icon = <Loader2 size={12} className="animate-spin" />;
+    label = "Working…";
   } else if (firstTokenAt === null) {
     icon = <Loader2 size={12} className="animate-spin" />;
     label = "Waiting for first token…";
