@@ -1164,6 +1164,20 @@ const PLAN_REQUEST_PHRASES: &[&str] = &[
     "outline the steps",
     "outline how",
     "think this through first",
+    // 4 Dec session prep: phrasings that still stopped at the approval card.
+    "can you plan",
+    "could you plan",
+    "would you plan",
+    "please plan",
+    "plan how to",
+    "plan how we",
+    "'d like a plan",
+    "would like a plan",
+    "before any changes",
+    "before making any changes",
+    "before changing anything",
+    "don't change anything yet",
+    "do not change anything yet",
 ];
 
 /// Does this message read as a request for a plan?
@@ -1537,6 +1551,12 @@ mod tests {
             "make a plan",
             "plan this out",
             "What's your plan for the database move?",
+            // Phrasings from the 4 Dec plan-mode run that still asked for approval.
+            "Can you plan how to add due dates to tasks? Don't change anything yet.",
+            "I'd like a plan before any changes: move storage to SQLite",
+            "could you plan the SQLite move",
+            "please plan how we split the parser",
+            "fix the typo in the readme, but don't change anything yet",
         ] {
             assert!(reads_as_plan_request(s), "should have matched: {s}");
         }
@@ -1557,6 +1577,10 @@ mod tests {
             "did your plan for the migration work?",
             "what's the plan status",
             "I planned this out yesterday",
+            "fix the parser and don't change anything else",
+            "the plan however still misses tests",
+            "did you plan for the weekend?",
+            "that looks like a plan worth trying",
             "approve",
             "",
             "   ",
