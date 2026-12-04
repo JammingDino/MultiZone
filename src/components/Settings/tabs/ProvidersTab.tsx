@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, RefreshCw, ChevronRight, Search } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -213,40 +213,55 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
     return () => { cancelled = true; };
   }, [value.id]);
 
-  // Autosave, debounced past a burst of typing. The first write is what creates
-  // a new provider, so `id` is adopted from what comes back.
-  useEffect(() => {
-    if (!name.trim() || !baseUrl.trim()) return;
-    const timer = setTimeout(async () => {
+  // Autosave, debounced past a burst of typing. Saves run one after another, each
+  // starting from the id the last one came back with, so the first write creates
+  // the provider and a Test pressed mid-debounce can't create a second one.
+  const saves = useRef<Promise<string | null>>(Promise.resolve(value.id ?? null));
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function save(): Promise<string | null> {
+    const fields = {
+      name: name.trim(),
+      baseUrl: baseUrl.trim(),
+      apiKey: apiKey.trim() || null,
+      defaultModel: defaultModel.trim() || null,
+    };
+    saves.current = saves.current.then(async (known) => {
       try {
-        const saved = await api.upsertProvider({
-          id: id ?? undefined,
-          name: name.trim(),
-          baseUrl: baseUrl.trim(),
-          apiKey: apiKey.trim() || null,
-          defaultModel: defaultModel.trim() || null,
-        });
-        if (!id) setId(saved.id);
+        const saved = await api.upsertProvider({ id: known ?? undefined, ...fields });
+        setId(saved.id);
         await refreshProviders();
         setSaveError(null);
+        return saved.id;
       } catch (e) {
         console.error("provider autosave failed", e);
         setSaveError(e);
+        return known;
       }
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [name, baseUrl, apiKey, defaultModel, id]);
+    });
+    return saves.current;
+  }
+  useEffect(() => {
+    if (!name.trim() || !baseUrl.trim()) return;
+    timer.current = setTimeout(save, 500);
+    return () => clearTimeout(timer.current);
+  }, [name, baseUrl, apiKey, defaultModel]);
 
   async function onDelete() {
+    clearTimeout(timer.current);
+    const id = await saves.current;
     if (id) await api.deleteProvider(id);
     onDeleted();
   }
 
   async function onTest() {
-    if (!id) { setTestResult("Fill in a name and base URL first."); return; }
+    if (!name.trim() || !baseUrl.trim()) { setTestResult("Fill in a name and base URL first."); return; }
+    // Test what is in the form now, not what the last autosave wrote.
+    clearTimeout(timer.current);
     setTesting(true);
     setTestResult(null);
     try {
+      const id = await save();
+      if (!id) return;
       const list = await api.fetchModels(id);
       setModels(list);
       setTestResult(`Found ${list.length} model${list.length === 1 ? "" : "s"}.`);
