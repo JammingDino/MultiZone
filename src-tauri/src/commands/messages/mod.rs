@@ -4587,6 +4587,16 @@ async fn load_tool_context(
 /// and used twice — to execute the file tools, and to tell the model in each
 /// tool's description which directory its paths resolve against.
 pub(crate) async fn resolve_working_dir(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    // A compete candidate works in its own copy of the project.
+    let own: Option<String> = sqlx::query_scalar("SELECT work_dir FROM chats WHERE id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?
+        .flatten();
+    if own.is_some() {
+        return Ok(own);
+    }
+
     let from_project: Option<String> = sqlx::query_scalar(
         "SELECT p.directory FROM projects p
          JOIN chats c ON c.project_id = p.id
