@@ -170,7 +170,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/subagents", "Replace the sub-agent roster"),
     r("GET", "/api/chats/:id/subchats", "The leader→sub-agent call tree"),
     r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this)"),
-    r("POST", "/api/chats/:id/regenerate", "Re-run the last turn; streams SSE unless ?wait=true"),
+    r("POST", "/api/chats/:id/regenerate", "Run a turn on the transcript as it stands: continues a stopped or unanswered turn, or answers the last message again. The last answer is kept, not replaced (DELETE /api/chats/:id/messages/from first to replace it); streams SSE unless ?wait=true"),
     r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), and its latest turn's loop-guard stops"),
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
