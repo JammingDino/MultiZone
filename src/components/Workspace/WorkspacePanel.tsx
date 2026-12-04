@@ -9,7 +9,7 @@ import { reportError } from "@/lib/reportError";
 import { Toggle } from "@/components/common/Toggle";
 import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
-import { approveAndRun } from "@/components/Chat/PlanStrip";
+import { approveAndRun, keepPlanning } from "@/components/Chat/PlanStrip";
 import { openBeside, planTab } from "@/lib/tabLayout";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
@@ -240,7 +240,6 @@ function PlanSection({ chatId }: { chatId: string }) {
   );
   const pendingPlan = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const plans = useApp((s) => s.planTreeByChat[chatId]);
-  const rejectPlan = useApp((s) => s.rejectPlan);
   const [planBusy, setPlanBusy] = useState(false);
   const updateTabLayout = useApp((s) => s.updateTabLayout);
   const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "stopped"].includes(p.status));
@@ -315,14 +314,7 @@ function PlanSection({ chatId }: { chatId: string }) {
               setPlanBusy(false);
             }
           }}
-          onReject={async () => {
-            setPlanBusy(true);
-            try {
-              await rejectPlan(chatId, pendingPlan.id);
-            } finally {
-              setPlanBusy(false);
-            }
-          }}
+          onKeepPlanning={() => keepPlanning(chatId)}
         />
       ) : null}
       {(pendingPlan || livePlans.length > 0) && (

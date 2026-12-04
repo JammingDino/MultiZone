@@ -8,6 +8,7 @@ import {
   CircleDot,
   ClipboardList,
   Maximize2,
+  MessageSquare,
   Minus,
   Pencil,
   Plus,
@@ -24,6 +25,7 @@ import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { RiskChip } from "./PlanReview";
+import { chatTab, openTab } from "@/lib/tabLayout";
 
 /** Approve a waiting plan and start the run — the button's path, shared with
  *  the Plan panel. The approval turn is a system line, not words in the
@@ -31,6 +33,15 @@ import { RiskChip } from "./PlanReview";
 export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[] | null, edited: boolean) {
   await useApp.getState().approvePlan(chatId, plan.id, steps, edited || plan.editedByUser);
   await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
+}
+
+/** "Keep planning": the plan stays waiting and the cursor goes to the chat's
+ *  composer, since a reply is what the model revises from. It used to decline
+ *  the plan, after which nothing happened (4 Dec plan-mode run). */
+export function keepPlanning(chatId: string) {
+  useApp.getState().updateTabLayout((l) => openTab(l, chatTab(chatId)));
+  // After the chat tab is on screen (on a phone the plan tab covered it).
+  setTimeout(() => useApp.getState().focusComposer(), 0);
 }
 
 /** The plan the strip shows: the one waiting on the user, else (with no side
@@ -71,7 +82,6 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
   const byMessage = useApp((s) => s.appSettings.planApproveByMessage);
   const setPlanSteps = useApp((s) => s.setPlanSteps);
-  const rejectPlan = useApp((s) => s.rejectPlan);
   const requestPlanStop = useApp((s) => s.requestPlanStop);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   const [open, setOpen] = useState(false);
@@ -299,11 +309,11 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             </button>
             {draft && (
               <button
-                onClick={() => act(() => rejectPlan(chatId, plan.id), "Couldn't turn the plan down")}
-                disabled={busy}
+                onClick={() => keepPlanning(chatId)}
+                title="Say what to change in the composer; the plan waits until you send"
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
               >
-                <X size={11} /> Keep planning
+                <MessageSquare size={11} /> Keep planning
               </button>
             )}
             <span className="ml-auto text-[11px] text-[var(--color-text-muted)]">

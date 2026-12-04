@@ -59,13 +59,13 @@ export function PlanReview({
   plan,
   busy,
   onApprove,
-  onReject,
+  onKeepPlanning,
   full,
 }: {
   plan: Plan;
   busy?: boolean;
   onApprove: (steps: PlanStep[], edited: boolean) => void;
-  onReject: () => void;
+  onKeepPlanning: () => void;
   /** In a tab of its own (BD 7): every step at once by default, and no ceiling. */
   full?: boolean;
 }) {
@@ -356,7 +356,8 @@ export function PlanReview({
           )}
           <div className="ml-auto flex items-center gap-2">
             <button
-              onClick={onReject}
+              onClick={onKeepPlanning}
+              title="Say what to change in the composer; the plan waits until you send"
               disabled={busy}
               className={`rounded border border-[var(--color-border)] px-2.5 py-1 text-xs ${CHROME_QUIET} disabled:opacity-50`}
             >

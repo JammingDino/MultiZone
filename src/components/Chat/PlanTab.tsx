@@ -3,7 +3,7 @@ import { useApp } from "@/store/app";
 import { planOf } from "@/lib/tabLayout";
 import { PlanReview } from "./PlanReview";
 import { TaskPanel } from "./TaskPanel";
-import { approveAndRun } from "./PlanStrip";
+import { approveAndRun, keepPlanning } from "./PlanStrip";
 
 /**
  * A chat's plan in a tab of its own (30 Nov review, BD 7): the waiting plan with
@@ -16,7 +16,6 @@ export function PlanTab({ tab }: { tab: string }) {
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
   const loadPendingPlan = useApp((s) => s.loadPendingPlan);
   const loadPlanTree = useApp((s) => s.loadPlanTree);
-  const rejectPlan = useApp((s) => s.rejectPlan);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void loadPendingPlan(chatId);
@@ -39,7 +38,7 @@ export function PlanTab({ tab }: { tab: string }) {
           plan={pending}
           busy={busy}
           onApprove={(steps, edited) => void run(() => approveAndRun(chatId, pending, steps, edited))()}
-          onReject={() => void run(() => rejectPlan(chatId, pending.id))()}
+          onKeepPlanning={() => keepPlanning(chatId)}
         />
       ) : (
         <TaskPanel chatId={chatId} streaming={streaming} full />
