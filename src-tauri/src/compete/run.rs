@@ -166,6 +166,30 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Run>> {
     Ok(rows.into_iter().map(from_row).collect())
 }
 
+/// What the window and the API see of a run: the candidates without their
+/// diff text, which `GET /api/compete/:id/candidates/:k/diff` serves.
+pub fn view(run: &Run) -> Value {
+    let mut v = serde_json::to_value(run).unwrap_or(Value::Null);
+    for c in v.get_mut("candidates").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(o) = c.as_object_mut() {
+            o.remove("diff");
+        }
+    }
+    v
+}
+
+/// Tell the window a run moved, on the channel the turn reports on.
+pub fn announce(app: &tauri::AppHandle, run: &Run) {
+    use tauri::Emitter;
+    let _ = app.emit("stream", json!({ "chatId": run.chat_id, "event": { "type": "compete", "run": view(run) } }));
+}
+
+async fn announce_id(app: &tauri::AppHandle, db: &SqlitePool, id: &str) {
+    if let Ok(run) = get(db, id).await {
+        announce(app, &run);
+    }
+}
+
 /// The chat's open run: armed, running, or ranked and waiting for a pick.
 pub async fn open(db: &SqlitePool, chat_id: &str) -> Option<Run> {
     let id: Option<String> = sqlx::query_scalar(
@@ -225,16 +249,18 @@ pub async fn begin(db: &SqlitePool, chat_id: &str, turn_id: &str) {
 /// The lead turn ended. A run it armed but never started ends with it (or the
 /// chat's edits would stay held); one still running was cut off by Stop. A
 /// ranked run stays open for the pick.
-pub async fn end_turn(db: &SqlitePool, turn_id: &str) {
+pub async fn end_turn(db: &SqlitePool, turn_id: &str) -> Vec<Run> {
     let ids: Vec<String> =
         sqlx::query_scalar("SELECT id FROM compete_runs WHERE turn_id = ?1 AND status IN ('armed', 'running')")
             .bind(turn_id)
             .fetch_all(db)
             .await
             .unwrap_or_default();
+    let mut out = Vec::new();
     for id in ids {
-        let _ = stop(db, &id).await;
+        out.extend(stop(db, &id).await.ok());
     }
+    out
 }
 
 /// Stop a run: it ends, and its copies go. Its candidates' diffs stay.
@@ -491,6 +517,7 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
         .bind(limit.as_secs() as i64)
         .execute(db)
         .await?;
+    announce_id(sink.app(), db, &run.id).await;
     match compete(ctx, sink, caller_zone_id, &run, &ds, n, &test_command, Path::new(&project), &root, limit).await {
         Ok(out) => Ok(out),
         Err(e) => {
@@ -502,6 +529,7 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
                 .await;
             if let Ok(r) = get(db, &run.id).await {
                 discard_copies(&r).await;
+                announce(sink.app(), &r);
             }
             refuse(&format!("The compete run failed: {e}. Fix it yourself, or ask the user to start another."))
         }
@@ -575,6 +603,7 @@ async fn compete(
         cands.push(Candidate { k, diagnosis: own.cloned(), subchat_id: sub, copy: Some(copy), status: "working".into(), ..Default::default() });
     }
     save(db, &run.id, &cands).await;
+    announce_id(sink.app(), db, &run.id).await;
     sink.notify_chats_changed();
 
     // Every candidate at once, and the baseline beside them.
@@ -585,12 +614,12 @@ async fn compete(
         async move {
             let parts = vec![InputPart::Text { text: format!("Fix this issue in your copy of the project:\n\n{task}") }];
             let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &sub, parts).await;
-            set(db, &run.id, &state, k, |c| c.status = "testing".into()).await;
+            set(sink.app(), db, &run.id, &state, k, |c| c.status = "testing".into()).await;
             let diff = super::diff(&copy).await.unwrap_or_default();
             let tests = super::run_tests(&copy.dir, test_command, limit).await;
             let reply = crate::tools::subchat::last_response(db, &sub).await.unwrap_or_default();
             let (tokens, cost) = usage_of(db, &sub).await;
-            set(db, &run.id, &state, k, |c| {
+            set(sink.app(), db, &run.id, &state, k, |c| {
                 c.diff_stat = super::diff_stat(&diff);
                 c.repro_files = test_files(&c.diff_stat);
                 c.diff = diff;
@@ -662,15 +691,18 @@ async fn compete(
         .bind(now_ts())
         .execute(db)
         .await?;
-    Ok(report(&get(db, &run.id).await?))
+    let ranked = get(db, &run.id).await?;
+    announce(sink.app(), &ranked);
+    Ok(report(&ranked))
 }
 
-async fn set(db: &SqlitePool, id: &str, state: &Mutex<Vec<Candidate>>, k: usize, f: impl FnOnce(&mut Candidate)) {
+async fn set(app: &tauri::AppHandle, db: &SqlitePool, id: &str, state: &Mutex<Vec<Candidate>>, k: usize, f: impl FnOnce(&mut Candidate)) {
     let mut all = state.lock().await;
     if let Some(c) = all.iter_mut().find(|c| c.k == k) {
         f(c);
     }
     save(db, id, &all).await;
+    announce_id(app, db, id).await;
 }
 
 /// The lead's view of a ranked run: the tool's result.
@@ -726,10 +758,8 @@ pub async fn copy_of(db: &SqlitePool, chat_id: &str) -> Option<String> {
 }
 
 /// Stop the chat's open run, if it has one: Stop on the chat releases the hold.
-pub async fn stop_open(db: &SqlitePool, chat_id: &str) {
-    if let Some(run) = open(db, chat_id).await {
-        let _ = stop(db, &run.id).await;
-    }
+pub async fn stop_open(db: &SqlitePool, chat_id: &str) -> Option<Run> {
+    stop(db, &open(db, chat_id).await?.id).await.ok()
 }
 
 pub fn pick_definition() -> Tool {
@@ -821,6 +851,7 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         .execute(db)
         .await?;
     discard_copies(&run).await;
+    announce_id(sink.app(), db, &run.id).await;
     Ok(json!({
         "applied": true,
         "candidate": k,
@@ -832,6 +863,49 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         "note": "Applied to the project as part of this turn. Your file tools are back.",
     })
     .to_string())
+}
+
+/// The window's or the API's pick: a ranked run's candidate applied as it
+/// stands (no fix round, no review), or an applied run's winner swapped for
+/// another (the applied change taken off, the new one put on; if the new one
+/// does not apply, the old one goes back). Each change is checkpointed, so
+/// Restore undoes it. `turn_live`: the lead's turn is going, and choosing.
+pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, turn_live: bool) -> AppResult<Run> {
+    let run = get(db, id).await?;
+    let pick = run.candidates.iter().find(|c| c.k == k).ok_or_else(|| AppError::Invalid(format!("the run has no candidate {k}")))?;
+    let project = run.project_dir.clone().ok_or_else(|| AppError::Invalid("the run never started".into()))?;
+    let turn = format!("compete-pick-{}", new_id());
+    match run.status.as_str() {
+        "ranked" if turn_live => return Err(AppError::Invalid("the lead is still choosing: wait for its pick, or stop its turn first".into())),
+        "ranked" => {
+            apply_diff(db, &run.chat_id, &turn, None, &project, &pick.diff, false).await?;
+            discard_copies(&run).await;
+        }
+        "applied" if run.winner == Some(k as i64) => return Ok(run),
+        "applied" => {
+            let old = run.winner.and_then(|w| run.candidates.iter().find(|c| c.k as i64 == w));
+            if let Some(old) = old {
+                apply_diff(db, &run.chat_id, &turn, None, &project, &old.diff, true).await.map_err(|e| {
+                    AppError::Invalid(format!("the applied change could not be taken off (its files changed since?): {e}"))
+                })?;
+            }
+            if let Err(e) = apply_diff(db, &run.chat_id, &turn, None, &project, &pick.diff, false).await {
+                if let Some(old) = old {
+                    let _ = apply_diff(db, &run.chat_id, &turn, None, &project, &old.diff, false).await;
+                }
+                return Err(AppError::Invalid(format!("candidate {k}'s change does not apply: {e}. The earlier pick is back")));
+            }
+        }
+        s => return Err(AppError::Invalid(format!("this run is {s}: only a ranked or applied run can be picked from"))),
+    }
+    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(id)
+        .bind(k as i64)
+        .bind(reason.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("picked by the user"))
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    get(db, id).await
 }
 
 /// One more turn for candidate `k` in its copy, then its diff and tests read again.
@@ -870,6 +944,7 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
         .bind(all.iter().filter_map(|c| c.cost_usd).reduce(|a, b| a + b))
         .execute(db)
         .await?;
+    announce_id(sink.app(), db, run_id).await;
     Ok(())
 }
 
@@ -1071,5 +1146,43 @@ mod tests {
         assert!(budget_left(&db, "lead").await, "750 of 1000 spent: a quarter left");
         sqlx::query("UPDATE chat_usage SET output_tokens = 151").execute(&db).await.unwrap();
         assert!(!budget_left(&db, "lead").await);
+    }
+    #[tokio::test]
+    async fn a_pick_from_the_window_applies_a_ranked_candidate_and_swaps_an_applied_one() {
+        let store: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        crate::checkpoints::set_store_root(store.path().join("store"));
+        let db = pool().await;
+        let project = tempfile::tempdir().unwrap();
+        let sh = |dir: &Path, script: &str| assert!(std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success());
+        sh(project.path(), "git init -q && printf 'a - b\n' > calc.py");
+        let root = tempfile::tempdir().unwrap();
+        let mut cands = Vec::new();
+        for (k, fix) in [(1, "a + b"), (2, "b + a")] {
+            let copy = super::super::isolate(project.path(), &root.path().join(k.to_string())).await.unwrap();
+            sh(&copy.dir, &format!("printf '{fix}\\n' > calc.py"));
+            let diff = super::super::diff(&copy).await.unwrap();
+            cands.push(Candidate { k, diff, status: "done".into(), copy: Some(copy), ..Default::default() });
+        }
+        let run = arm(&db, "lead", "fix add").await.unwrap();
+        sqlx::query("UPDATE compete_runs SET status = 'ranked', project_dir = ?2, candidates = ?3 WHERE id = ?1")
+            .bind(&run.id).bind(project.path().to_string_lossy().as_ref()).bind(serde_json::to_string(&cands).unwrap())
+            .execute(&db).await.unwrap();
+        let read = || std::fs::read_to_string(project.path().join("calc.py")).unwrap();
+
+        assert!(repick(&db, &run.id, 1, None, true).await.is_err(), "not while the lead is choosing");
+        assert!(repick(&db, &run.id, 9, None, false).await.is_err());
+        let r = repick(&db, &run.id, 1, None, false).await.unwrap();
+        assert_eq!((r.status.as_str(), r.winner, r.reason.as_deref(), read().as_str()), ("applied", Some(1), Some("picked by the user"), "a + b\n"));
+        assert!(!root.path().join("1").exists(), "the copies go with the pick");
+
+        let r = repick(&db, &run.id, 2, Some("reads better"), false).await.unwrap();
+        assert_eq!((r.winner, read().as_str()), (Some(2), "b + a\n"));
+        // The tree moved on: the swap refuses, and the applied change stays.
+        std::fs::write(project.path().join("calc.py"), "edited\n").unwrap();
+        assert!(repick(&db, &run.id, 1, None, false).await.is_err());
+        assert_eq!((get(&db, &run.id).await.unwrap().winner, read().as_str()), (Some(2), "edited\n"));
+
+        let v = view(&get(&db, &run.id).await.unwrap());
+        assert!(v["candidates"][0].get("diff").is_none() && v["candidates"][0]["k"] == 1, "the view leaves the diff text to its route");
     }
 }

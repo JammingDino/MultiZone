@@ -33,6 +33,7 @@ pub mod layout;
 pub mod window;
 pub mod quick;
 pub mod research;
+pub mod compete;
 pub mod reviews;
 pub mod settings_bundle;
 

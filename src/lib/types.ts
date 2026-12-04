@@ -990,6 +990,8 @@ export type StreamEvent =
   | { type: "files_changed"; count: number }
   /** A research run moved (0.22.x): taken, charged, noted, answered or stopped. */
   | { type: "research"; run: ResearchRun }
+  /** A compete run moved (0.23.3): armed, a candidate's progress, ranked, picked or stopped. */
+  | { type: "compete"; run: CompeteRun }
   /** A review of a response moved (0.24): started, or finished with its findings. */
   | { type: "review"; review: Review }
   | { type: "error"; message: string };
@@ -2070,6 +2072,48 @@ export interface Review {
 }
 
 /** Deep research with one agent (0.22.x): `GET /api/research/:id`. */
+/** One candidate of a compete run (0.23.3). Its diff text is `competeDiff`. */
+export interface CompeteCandidate {
+  k: number;
+  /** null: told to find a cause other than the listed ones. */
+  diagnosis: { title: string; hypothesis: string; where: string } | null;
+  subchatId: string;
+  copy: { dir: string; method: "clone" | "worktree" | "copy" } | null;
+  status: "working" | "testing" | "done" | "failed" | "stopped";
+  tokens: number;
+  costUsd: number | null;
+  tests: { regressions: string[]; fixed: string[]; passed: boolean } | null;
+  testTail: string;
+  reproCommand: string | null;
+  reproFiles: string[];
+  crossPassed: number;
+  ownRepro: boolean;
+  diffStat: { files: string[]; added: number; removed: number };
+  summary: string;
+  error: string | null;
+}
+
+/** A compete run (0.23.3): candidates fixing one issue in copies, ranked by tests, one picked. */
+export interface CompeteRun {
+  id: string;
+  chatId: string;
+  status: "armed" | "running" | "ranked" | "applied" | "stopped" | "failed";
+  task: string;
+  testCommand: string | null;
+  n: number | null;
+  candidates: CompeteCandidate[];
+  /** Candidate numbers, best first. */
+  ranking: number[];
+  winner: number | null;
+  reason: string | null;
+  review: { findings?: { severity: string; file?: string; line?: number; text: string }[]; fixed?: boolean; error?: string } | null;
+  tokens: number;
+  costUsd: number | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ResearchRun {
   id: string;
   chatId: string;
