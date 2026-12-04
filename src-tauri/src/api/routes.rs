@@ -143,7 +143,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
     r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn a plan down; the chat stays in plan mode"),
-    r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is declined and the chat leaves plan mode"),
+    r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is marked discarded, the chat leaves plan mode, and the next plan is not marked as a revision of it"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps})"),
     r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),

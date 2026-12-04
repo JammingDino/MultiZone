@@ -340,7 +340,7 @@ function PlanSection({ chatId }: { chatId: string }) {
   );
 }
 
-const PAST_LABEL: Record<string, string> = { done: "Finished", superseded: "Replaced", rejected: "Declined" };
+const PAST_LABEL: Record<string, string> = { done: "Finished", superseded: "Replaced", rejected: "Declined", discarded: "Discarded" };
 
 /** Finished, replaced and declined plans stay on view, greyed out, newest
  *  first, so a replacement can be compared with what it replaced (30 Nov

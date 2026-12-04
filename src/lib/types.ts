@@ -270,6 +270,8 @@ export interface Plan {
     | "done"
     | "stopped"
     | "rejected"
+    /** "Discard plan": the user's "never mind"; ends the revision chain. */
+    | "discarded"
     | "superseded";
   /** True when the user changed the steps before approving. */
   editedByUser: boolean;

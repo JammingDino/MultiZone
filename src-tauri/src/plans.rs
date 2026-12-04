@@ -916,7 +916,9 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     if plan.status != "draft" {
         return Err(crate::error::AppError::Invalid(format!("that plan is {}, so there is nothing to discard", plan.status)));
     }
-    set_status(db, id, "rejected").await?;
+    // Its own status, not "rejected": a discard ends the revision chain, so
+    // the next plan is not marked against it.
+    set_status(db, id, "discarded").await?;
     set_plan_mode(db, &plan.chat_id, false).await?;
     get(db, id).await
 }
@@ -953,6 +955,33 @@ pub async fn delete_for_chat(db: &SqlitePool, chat_id: &str) {
         }
     }
     let _ = sqlx::query("DELETE FROM plans WHERE chat_id = ?1").bind(chat_id).execute(db).await;
+}
+
+/// Plan documents whose plan is gone (migration 079 deleted the rows of
+/// plans whose chat no longer exists; SQL can't reach the files). A document
+/// is `<slug>--<plan id>.md` in the plans folder; one whose id matches no plan
+/// is removed. Anything else in the folder is left alone. Idempotent.
+pub async fn sweep_orphan_docs(db: &SqlitePool, root: &Path) -> usize {
+    let Ok(dir) = std::fs::read_dir(root) else { return 0 };
+    let mut removed = 0;
+    for path in dir.flatten().map(|e| e.path()) {
+        let Some(id) = path
+            .extension()
+            .filter(|x| *x == "md")
+            .and_then(|_| path.file_stem()?.to_str()?.rsplit_once("--").map(|(_, id)| id.to_string()))
+        else {
+            continue;
+        };
+        let known: Option<String> = sqlx::query_scalar("SELECT id FROM plans WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(db)
+            .await
+            .unwrap_or(Some(id.clone())); // a failed lookup keeps the file
+        if known.is_none() && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
@@ -1992,7 +2021,7 @@ mod tests {
         let db = pool().await;
         set_plan_mode(&db, "c1", true).await.unwrap();
         let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
-        assert_eq!(discard(&db, &plan.id).await.unwrap().status, "rejected");
+        assert_eq!(discard(&db, &plan.id).await.unwrap().status, "discarded");
         assert!(!in_plan_mode(&db, "c1").await);
         assert!(pending_draft(&db, "c1").await.is_none());
         assert!(discard(&db, &plan.id).await.is_err());
@@ -2038,6 +2067,31 @@ mod tests {
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "draft");
         set_step_skipped(&db, &plan.id, &id, false).await.unwrap();
         assert_eq!(approve(&db, &plan.id, None, false).await.unwrap().status, "approved");
+    }
+
+    /// Migration 079 deletes plans whose chat is gone, and only those, and can
+    /// run again; the startup sweep then removes their documents, and only theirs.
+    #[tokio::test]
+    async fn orphaned_plans_and_their_documents_are_swept() {
+        let db = pool().await;
+        let kept = save_draft(&db, "c1", None, "Kept", None, None, &[step("a", "aa")]).await.unwrap();
+        let orphan = save_draft(&db, "gone", None, "Orphan", None, None, &[step("b", "bb")]).await.unwrap();
+        let root = std::env::temp_dir().join(format!("mz-orphan-docs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        for name in [format!("kept--{}.md", kept.id), format!("orphan--{}.md", orphan.id), "notes.md".into(), "x--y.txt".into()] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+        for _ in 0..2 {
+            sqlx::raw_sql(include_str!("../migrations/079_orphan_plans.sql")).execute(&db).await.unwrap();
+        }
+        assert!(matches!(get(&db, &orphan.id).await, Err(crate::error::AppError::NotFound(_))));
+        assert_eq!(get(&db, &kept.id).await.unwrap().title, "Kept");
+        assert_eq!(sweep_orphan_docs(&db, &root).await, 1);
+        assert_eq!(sweep_orphan_docs(&db, &root).await, 0);
+        let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into()).collect();
+        left.sort();
+        assert_eq!(left, vec![format!("kept--{}.md", kept.id), "notes.md".to_string(), "x--y.txt".to_string()]);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// Deleting a chat deletes its plans, and only its plans.
