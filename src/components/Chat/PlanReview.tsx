@@ -26,6 +26,7 @@ import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
+import { CodeSpans } from "@/components/common/CodeSpans";
 
 /**
  * The plan the model filed, waiting on the user (0.12.0, rebuilt in 0.14.6).
@@ -185,9 +186,9 @@ export function PlanReview({
         <div className="flex items-start gap-2">
           <ClipboardList size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{plan.title || "Plan"}</div>
+            <div className="truncate text-sm font-medium"><CodeSpans text={plan.title || "Plan"} /></div>
             {plan.goal && (
-              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{plan.goal}</div>
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]"><CodeSpans text={plan.goal} /></div>
             )}
           </div>
           {plan.docPath && (
@@ -470,7 +471,7 @@ function StepPage({
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-[var(--color-text)]">
-            {step.step || <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+            {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
           </div>
           {step.intent && (
             <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{step.intent}</div>
@@ -560,7 +561,7 @@ function CompactRow({
       </span>
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
         <div className="truncate text-xs text-[var(--color-text)]">
-          {step.step || <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+          {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
         </div>
         <div className="truncate text-[10px] text-[var(--color-text-muted)]">
           {detailLen > 0 ? `${step.intent ? `${step.intent} · ` : ""}${detailLen} characters of detail` : "no detail"}

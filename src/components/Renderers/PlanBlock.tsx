@@ -13,6 +13,7 @@ import {
 import type { PlanStep as ArtifactStep } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
 import { useApp } from "@/store/app";
+import { CodeSpans } from "@/components/common/CodeSpans";
 import { openBeside, planTab } from "@/lib/tabLayout";
 import { Markdown } from "./Markdown";
 
@@ -125,7 +126,7 @@ export function PlanProposalBlock({
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-xs">
         <ClipboardList size={12} className="text-[var(--color-accent)]" />
-        <span className="font-medium text-[var(--color-text)]">{title || "Plan"}</span>
+        <span className="font-medium text-[var(--color-text)]"><CodeSpans text={title || "Plan"} /></span>
         <span className="text-[var(--color-text-muted)]">
           {steps.length} step{steps.length === 1 ? "" : "s"}
         </span>
@@ -135,7 +136,7 @@ export function PlanProposalBlock({
           </span>
         )}
       </div>
-      {goal && <div className="text-xs text-[var(--color-text-muted)]">{goal}</div>}
+      {goal && <div className="text-xs text-[var(--color-text-muted)]"><CodeSpans text={goal} /></div>}
       {context && <PlanFold label="Context and assumptions" body={context} />}
       <ol className="flex flex-col gap-1">
         {steps.map((s, i) => (
@@ -144,7 +145,7 @@ export function PlanProposalBlock({
               {i + 1}
             </span>
             <div className="min-w-0 flex-1">
-              <span className="text-[var(--color-text)]">{s.step}</span>
+              <span className="text-[var(--color-text)]"><CodeSpans text={s.step} /></span>
               {s.intent && (
                 <span className="text-[var(--color-text-muted)]"> — {s.intent}</span>
               )}
@@ -284,7 +285,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
     >
       <div className="flex items-center gap-2">
         <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-        <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text)]">{title}</span>
+        <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text)]"><CodeSpans text={title} /></span>
         <span
           className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
             live ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"
@@ -293,7 +294,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
           {label}
         </span>
       </div>
-      {goal && <div className="mt-0.5 pl-5 text-[var(--color-text-muted)]">{goal}</div>}
+      {goal && <div className="mt-0.5 pl-5 text-[var(--color-text-muted)]"><CodeSpans text={goal} /></div>}
       <div className="mt-2 flex items-center gap-3 pl-5">
         <div
           className="h-1 min-w-0 flex-1 overflow-hidden rounded bg-[var(--color-border)]"

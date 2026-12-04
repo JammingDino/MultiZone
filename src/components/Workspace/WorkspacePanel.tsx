@@ -10,6 +10,7 @@ import { Toggle } from "@/components/common/Toggle";
 import { TaskPanel } from "@/components/Chat/TaskPanel";
 import { PlanReview } from "@/components/Chat/PlanReview";
 import { approveAndRun, keepPlanning } from "@/components/Chat/PlanStrip";
+import { CodeSpans } from "@/components/common/CodeSpans";
 import { openBeside, planTab } from "@/lib/tabLayout";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
@@ -360,7 +361,7 @@ export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId:
             <li key={p.id}>
               <details open={openFirst && i === 0} className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
                 <summary className="cursor-pointer">
-                  <span>{p.title || "Untitled plan"}</span>
+                  <span><CodeSpans text={p.title || "Untitled plan"} /></span>
                   <span className="block pl-3 text-[var(--color-text-muted)]">
                     {PAST_LABEL[p.status]} · {done} of {steps.length} done · {new Date(p.updatedAt).toLocaleDateString()}
                   </span>
@@ -368,7 +369,7 @@ export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId:
                 <ol className="mt-1 list-decimal pl-5">
                   {steps.map((s) => (
                     <li key={s.id} className={s.status === "skipped" ? "line-through" : ""}>
-                      {s.step}
+                      <CodeSpans text={s.step} />
                     </li>
                   ))}
                 </ol>

@@ -25,6 +25,7 @@ import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { RiskChip } from "./PlanReview";
+import { CodeSpans } from "@/components/common/CodeSpans";
 import { chatTab, openTab } from "@/lib/tabLayout";
 
 /** Approve a waiting plan and start the run — the button's path, shared with
@@ -171,7 +172,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           className="flex min-w-0 flex-1 basis-full items-center gap-2 overflow-hidden text-left sm:basis-0"
         >
           <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none">{plan.title || "Plan"}</span>
+          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none"><CodeSpans text={plan.title || "Plan"} /></span>
           <span
             className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] sm:max-w-none sm:shrink ${
               draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
@@ -273,7 +274,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                           : "text-[var(--color-text)]"
                     }`}
                   >
-                    {s.step}
+                    <CodeSpans text={s.step} />
                   </span>
                 )}
                 <RiskChip risk={s.risk} />
