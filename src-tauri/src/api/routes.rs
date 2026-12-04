@@ -2223,7 +2223,12 @@ pub async fn set_mcp_tool_danger(
     if agent.is_some() {
         return Err(agent_rules_refused("A tool's danger level and the prompts it brings"));
     }
-    let level = body.get("dangerLevel").and_then(|v| v.as_i64()).unwrap_or(1);
+    // A missing or misspelt level used to land as "moderate" with a 204.
+    let level = body
+        .get("dangerLevel")
+        .and_then(|v| v.as_i64())
+        .filter(|l| (0..=2).contains(l))
+        .ok_or_else(|| ApiError(crate::error::AppError::Invalid("dangerLevel must be 0 (safe), 1 (moderate) or 2 (dangerous)".into())))?;
     commands::mcp::set_mcp_tool_danger(app_state(&st), tool_id, level).await?;
     Ok(NO_CONTENT)
 }
