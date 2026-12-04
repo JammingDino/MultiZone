@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import {
   AlertTriangle,
   Check,
@@ -527,6 +528,7 @@ function DeviceList({
 }) {
   const [pendingId, setPendingId] = useState<string | null>(null);
 
+  const [ask, setAsk] = useState<{ id: string; name: string; revoked: boolean } | null>(null);
   async function act(id: string, fn: () => Promise<unknown>) {
     setPendingId(id);
     onError(null);
@@ -542,6 +544,19 @@ function DeviceList({
 
   return (
     <section>
+      {ask && (
+        <ConfirmDelete
+          name={ask.name}
+          action={ask.revoked ? "Remove" : "Revoke"}
+          detail={ask.revoked ? "It is already signed out; this takes it off the list." : "It is signed out at once and has to be paired again to come back."}
+          onConfirm={() => {
+            const a = ask;
+            setAsk(null);
+            void act(a.id, () => (a.revoked ? api.forgetPairedDevice(a.id) : api.revokePairedDevice(a.id)));
+          }}
+          onCancel={() => setAsk(null)}
+        />
+      )}
       <h3 className="mb-1 text-sm font-medium">Paired devices</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">Revoking one signs out only that device.</p>
 
@@ -579,11 +594,7 @@ function DeviceList({
                   </div>
                 </div>
                 <button
-                  onClick={() =>
-                    act(d.id, () =>
-                      revoked ? api.forgetPairedDevice(d.id) : api.revokePairedDevice(d.id),
-                    )
-                  }
+                  onClick={() => setAsk({ id: d.id, name: d.name, revoked })}
                   disabled={pendingId === d.id}
                   className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
                 >

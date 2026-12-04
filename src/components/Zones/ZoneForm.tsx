@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
@@ -616,6 +617,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     includeThinkingInContext, isLeader, fallbackZoneId, approvals, icon, accentColor,
   ]);
 
+  const [askDelete, setAskDelete] = useState(false);
   async function handleDelete() {
     if (!zone) return;
     await api.deleteZone(zone.id);
@@ -1291,9 +1293,12 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}
+        {askDelete && zone && (
+          <ConfirmDelete name={zone.name} onConfirm={() => { setAskDelete(false); void handleDelete(); }} onCancel={() => setAskDelete(false)} />
+        )}
         {zone && (
           <button
-            onClick={handleDelete}
+            onClick={() => setAskDelete(true)}
             className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
           >
             <Trash2 size={12} /> Delete

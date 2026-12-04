@@ -13,7 +13,7 @@ import type { Project } from "@/lib/types";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useIsNarrow } from "@/lib/useIsNarrow";
-import { Modal, ModalTitle } from "@/components/common/Modal";
+import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
 
 /**
  * `docked`: drawn as a pane of the window's layout (0.21.0), which sizes it and
@@ -588,62 +588,3 @@ function RailButton({
   );
 }
 
-function DeleteProjectDialog({
-  project,
-  chatCount,
-  onKeepChats,
-  onDeleteChats,
-  onCancel,
-}: {
-  project: Project;
-  chatCount: number;
-  onKeepChats: () => void;
-  onDeleteChats: () => void;
-  onCancel: () => void;
-}) {
-  const chatLabel = `${chatCount} chat${chatCount === 1 ? "" : "s"}`;
-  return (
-    // The shared dialog (0.21), for Escape, focus kept inside it and given back.
-    <Modal onClose={onCancel} header={<ModalTitle>Delete “{project.name}”?</ModalTitle>} size="dialog" className="w-[380px]">
-      <div className="p-4">
-        <p className="mb-4 text-xs text-[var(--color-text-muted)]">
-          {chatCount === 0
-            ? "This project has no chats."
-            : `This project has ${chatLabel}. Choose what to do with them.`}
-        </p>
-        <div className="flex flex-col gap-2">
-          {chatCount > 0 && (
-            <button
-              onClick={onKeepChats}
-              className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"
-            >
-              <span className="text-sm">Keep {chatLabel}</span>
-              <span className="text-xs text-[var(--color-text-muted)]">Move them to Ungrouped</span>
-            </button>
-          )}
-          <button
-            onClick={onDeleteChats}
-            className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"
-          >
-            <span className="text-sm">
-              {chatCount > 0 ? `Delete project and ${chatLabel}` : "Delete project"}
-            </span>
-            {chatCount > 0 && (
-              <span className="text-xs opacity-80">Permanently removes the chats and their messages</span>
-            )}
-          </button>
-        </div>
-        <div className="mt-3 flex justify-end">
-          <button
-            onClick={onCancel}
-            // With nothing to keep, the first control is Delete: not where Enter should land.
-            autoFocus={chatCount === 0}
-            className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    </Modal>
-  );
-}

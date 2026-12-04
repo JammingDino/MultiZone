@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Play, Pencil, Trash2, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -53,6 +54,7 @@ function blank(): ScheduleInput {
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
   const [draft, setDraft] = useState<ScheduleInput | null>(null);
+  const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
@@ -100,6 +102,13 @@ export function SchedulesTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      {askDelete && (
+        <ConfirmDelete
+          name={askDelete.name}
+          onConfirm={() => { const r = askDelete; setAskDelete(null); void api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run")); }}
+          onCancel={() => setAskDelete(null)}
+        />
+      )}
       <SchedulesNudge />
       <section>
         <h3 className="mb-1 text-sm font-medium">Scheduled runs</h3>
@@ -264,7 +273,7 @@ export function SchedulesTab() {
                   <button title="Edit" onClick={() => edit(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Pencil size={14} />
                   </button>
-                  <button title="Delete" onClick={() => api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run"))} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
+                  <button title="Delete" onClick={() => setAskDelete(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Trash2 size={14} />
                   </button>
                 </div>
