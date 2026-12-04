@@ -278,12 +278,14 @@ pub async fn record_request_on(
         record_calibration(db, model, measure, u).await;
     }
 
+    let writes = reported.map(Usage::cache_write_tokens).unwrap_or_default();
     let now = chrono::Utc::now().timestamp();
     let res = sqlx::query(
         "INSERT INTO chat_usage (chat_id, requests, reported_requests, input_tokens,
                                  cached_input_tokens, output_tokens, last_input_tokens,
-                                 last_request_at, updated_at, reported_cost_micros)
-         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?3, ?6, ?6, ?7)
+                                 last_request_at, updated_at, reported_cost_micros,
+                                 cache_write_tokens, cache_write_1h_tokens)
+         VALUES (?1, 1, ?2, ?3, ?4, ?5, ?3, ?6, ?6, ?7, ?8, ?9)
          ON CONFLICT(chat_id) DO UPDATE SET
            reported_cost_micros = CASE WHEN ?7 IS NULL THEN reported_cost_micros
                                        ELSE COALESCE(reported_cost_micros, 0) + ?7 END,
@@ -293,6 +295,9 @@ pub async fn record_request_on(
            cached_input_tokens = cached_input_tokens + ?4,
            output_tokens       = output_tokens + ?5,
            last_input_tokens   = ?3,
+           -- A row from before 082 stays null: its earlier writes are unknown.
+           cache_write_tokens    = cache_write_tokens + ?8,
+           cache_write_1h_tokens = cache_write_1h_tokens + ?9,
            last_request_at     = ?6,
            updated_at          = ?6",
     )
@@ -303,6 +308,8 @@ pub async fn record_request_on(
     .bind(output)
     .bind(now)
     .bind(reported.and_then(|u| u.cost).map(|c| (c * 1e6).round() as i64))
+    .bind(writes.0)
+    .bind(writes.1)
     .execute(db)
     .await;
 
@@ -310,7 +317,6 @@ pub async fn record_request_on(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    let writes = reported.map(Usage::cache_write_tokens).unwrap_or_default();
     crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, writes, output, cost).await;
 }
 

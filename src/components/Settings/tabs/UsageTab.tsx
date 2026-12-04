@@ -7,7 +7,7 @@ import { NumberField } from "../controls";
 import { formatTokens } from "@/lib/format";
 import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import type { ChartData } from "@/lib/chart";
-import type { ModelPrice, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
+import type { LifetimeUsage, ModelPrice, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
 import { UsageNudgeCard } from "../UsageNudge";
 import { projection } from "@/lib/usagePace";
 import { reportError } from "@/lib/reportError";
@@ -235,6 +235,20 @@ function planRises(plans: UsageHistory["plans"], periodOf: (day: string) => stri
   return out;
 }
 
+/** All time, from every chat's running total: the cache writes start at 0.21, so older chats aren't in them. */
+function AllTime({ lifetime: l }: { lifetime: LifetimeUsage }) {
+  const writes = l.cacheWriteTokens === null ? "—" : formatTokens(l.cacheWriteTokens);
+  return (
+    <p data-usage-all-time className="mt-3 text-xs text-[var(--color-text-muted)]">
+      All time: {formatTokens(l.spent.inputTokens)} input, {formatTokens(l.spent.cachedInputTokens)} cached,{" "}
+      <span title="Counted for chats since 0.21; earlier chats' writes weren't kept">
+        {writes} cache writes{l.cacheWrite1hTokens ? ` (${formatTokens(l.cacheWrite1hTokens)} kept an hour)` : ""}
+      </span>
+      , {formatTokens(l.spent.outputTokens)} output, across {l.chats} chat{l.chats === 1 ? "" : "s"}.
+    </p>
+  );
+}
+
 interface Totals { requests: number; tokens: number; cost: number; unpriced: boolean }
 const costText = (t: Totals) => (t.unpriced && !t.cost ? "—" : `${money(t.cost)}${t.unpriced ? "+" : ""}`);
 
@@ -408,11 +422,13 @@ export function UsageTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   const [trends, setTrends] = useState<UsageTrends | null>(null);
   const [history, setHistory] = useState<UsageHistory | null>(null);
+  const [lifetime, setLifetime] = useState<LifetimeUsage | null>(null);
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     api.usageTrends().then(setTrends).catch(() => setTrends({}));
     api.usageHistory(30).then(setHistory).catch(() => setHistory({ since: null, plans: {}, daily: [] }));
+    api.lifetimeTokenUsage().then(setLifetime).catch(() => setLifetime(null));
   }, [nonce]);
   const spend = useMemo(() => (history?.daily.length ? tokensChart(history.daily) : null), [history]);
 
@@ -472,6 +488,7 @@ export function UsageTab() {
             <PeriodTable daily={history.daily} plans={history.plans} />
             <TotalsTable title="By zone" rows={days} keyOf={(d) => d.zoneName ?? (d.zoneId || "None")} />
             <TotalsTable title="By model" rows={days} keyOf={(d) => d.model} priced onPriced={() => setNonce((n) => n + 1)} />
+            {lifetime && <AllTime lifetime={lifetime} />}
           </>
         )}
       </section>

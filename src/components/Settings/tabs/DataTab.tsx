@@ -237,6 +237,9 @@ export function DataTab() {
               // overstates the cost — often by most of it on agentic turns.
               <span>{formatTokens(tokens.spent.cachedInputTokens)} of input served from cache</span>
             )}
+            <span title="Counted for chats since 0.21; earlier chats' writes weren't kept">
+              {tokens.cacheWriteTokens === null ? "—" : formatTokens(tokens.cacheWriteTokens)} written to cache
+            </span>
           </div>
         </section>
       )}
