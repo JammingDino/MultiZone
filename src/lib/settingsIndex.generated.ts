@@ -229,7 +229,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Team research",
       "Split each question into 2-4 parts, researched by sub-agents on shares of the same budget, then reconciled into one answer. Off: one agent. Either way, /research team asks for it once.",
       "Use the whole budget",
-      "A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it makes no progress, and says so. Off: the budget is a ceiling."
+      "A run makes every search and reads every page of its budget before it answers; an earlier answer is sent back with what is left. It stops early only when searches stop finding new pages or it answers again without searching, and says so. Off: the budget is a ceiling."
     ]
   },
   {

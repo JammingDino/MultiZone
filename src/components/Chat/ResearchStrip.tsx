@@ -2,32 +2,13 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Square, Telescope, X } from "lucide-react";
 import type { ResearchRun } from "@/lib/types";
 import { teamProgress } from "@/lib/teamProgress";
+import { budgetLine } from "@/lib/researchLine";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 
 const live = (r: ResearchRun) => r.status === "queued" || r.status === "running";
-const many = (n: number, one: string, other: string) => `${n} ${n === 1 ? one : other}`;
-
-/**
- * Live: "searches 3/8 · pages 2/6", the same line the run's tool results carry. Finished: what it used,
- * "used 2 searches · 5 pages" (3 Dec review): the budget is a cap, so 2/20 on a done run read as unfinished.
- */
-export const budgetLine = (r: ResearchRun) => {
-  const counts = `searches ${r.searches}/${r.maxSearches} · pages ${r.fetches}/${r.maxFetches}`;
-  if (live(r)) return counts;
-  const why = r.stopReason && VALVES[r.stopReason];
-  return why ? `stopped at ${counts}: ${why}` : `used ${many(r.searches, "search", "searches")} · ${many(r.fetches, "page", "pages")}`;
-};
-
-/** Why a run required to spend its budget answered early (`researchRequirement`, 4 Dec review). */
-const VALVES: Record<string, string> = {
-  dry: "searches stopped finding new pages",
-  stuck: "it stopped making progress",
-  nudges: "it kept answering after 8 reminders",
-  limit: "the turn ran out of steps",
-};
 
 /**
  * A chat's research runs, newest first, kept current from the `research`
