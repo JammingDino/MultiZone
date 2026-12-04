@@ -49,9 +49,10 @@ pub fn repair(name: &str, arguments: &str, tools: &[Tool]) -> Outcome {
         None => {
             return Outcome::Invalid(format!(
                 "The arguments for `{}` were not valid JSON and could not be repaired without guessing \
-                 (a cut-off string is never completed). Send one JSON object. {}",
+                 (a cut-off string is never completed). Send one JSON object. {}{}",
                 tool.function.name,
-                schema_hint(&tool.function.name, schema)
+                schema_hint(&tool.function.name, schema),
+                resend_hint(arguments, schema)
             ))
         }
     };
@@ -113,6 +114,29 @@ pub fn schema_hint(name: &str, schema: &Value) -> String {
         })
         .collect();
     format!("`{name}` expects {{{}}}.", fields.join(", "))
+}
+
+/// How to send it again, for the slip Haiku makes in `edit` (5 Dec, 31 of 32
+/// refused edits in w5's bench chats): `{"edits": [{"old_text">…raw text…,,0}`,
+/// a key closed with `">`, its text never quoted, and no `new_text` at all, so
+/// there is nothing to recover. The flat form never broke, so the hint asks for it.
+fn resend_hint(raw: &str, schema: &Value) -> String {
+    let mut out = String::new();
+    if let Some(at) = raw.find("\">") {
+        let key = raw[..at].rsplit('"').next().unwrap_or("");
+        if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            out.push_str(&format!(" It broke at `\"{key}\">`: write `\"{key}\": \"` and the text as a quoted string, newlines as \\n."));
+        }
+    }
+    let props = schema.get("properties");
+    let has = |k: &str| props.and_then(|p| p.get(k)).is_some();
+    if raw.contains("\"edits\"") && has("edits") && has("old_text") && has("new_text") {
+        out.push_str(
+            " Leave out `edits` and send one change per call, flat: \
+             {\"path\": \"pkg/mod.py\", \"old_text\": \"x = 1\\n\", \"new_text\": \"x = 2\\n\"}.",
+        );
+    }
+    out
 }
 
 /// The first `max` characters of `s`, for event details and nudges.
@@ -511,6 +535,30 @@ mod tests {
         let (_, v, f) = fixed("edit", r#"{"path": "a", "old_string": "x", "new_string": "y""#);
         assert_eq!(v["new_string"], "y");
         assert!(f[0].contains("missing closing brackets"), "{f:?}");
+    }
+
+    /// Real arguments Haiku sent to `edit` in w5's bench chats (1204h, 1204h2).
+    #[test]
+    fn a_garbled_edits_array_is_refused_with_the_flat_form_to_resend() {
+        let edit = vec![tool("edit", json!({"type": "object", "properties": {
+            "path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"},
+            "edits": {"type": "array"}, "replace_all": {"type": "boolean"}
+        }}))];
+        let sent = [
+            "{\"path\": \"sympy/stats/crv_types.py\", \"edits\": [{\"old_text\">    return rv(name, GammaDistribution, (k, 1/l)),,0}",
+            "{\"path\": \"django/db/models/constraints.py\", \"edits\": [{\"old_text\">        opclasses=(),\n        violation_error_message=None,\n    ):\n        if not name:,,0}",
+            r#"{"path": "django/db/models/deletion.py", "edits": [{"old_text">from collections import Counter\nfrom itertools import chain\nfrom operator import attrgetter\n\nfrom django.db import IntegrityError, connections, transaction\nfrom django.db.models import signals, sql}"#,
+        ];
+        for s in sent {
+            let out = repair("edit", s, &edit);
+            let Outcome::Invalid(msg) = out else { panic!("no new_text was sent, so nothing may be guessed: {out:?}") };
+            assert!(msg.contains(r#"It broke at `"old_text">`"#), "{msg}");
+            assert!(msg.contains(r#"Leave out `edits`"#) && msg.contains(r#"{"path": "pkg/mod.py", "old_text": "x = 1\n", "new_text": "x = 2\n"}"#), "{msg}");
+        }
+        // A cut-off string elsewhere gets neither hint.
+        let out = repair("edit", r#"{"path": "a", "old_text": "x", "new_text": "half a fi"#, &edit);
+        let Outcome::Invalid(msg) = out else { panic!("{out:?}") };
+        assert!(!msg.contains("broke at") && !msg.contains("Leave out"), "{msg}");
     }
 
     #[test]
