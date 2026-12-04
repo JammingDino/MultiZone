@@ -149,6 +149,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
     r("GET", "/api/chats/:id/plan-tree", "This chat's plans and every sub-agent's beneath it"),
     r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail)"),
+    r("GET", "/api/chats/:id/markdown", "The chat as Markdown (text/markdown): front matter (title, zone, model, project, tags, dates), then each user and assistant turn under a heading naming who spoke and when; tool steps and sub-agent chats are left out. The same text as the mirror folder's file"),
     r("POST", "/api/chats/:id/title", "Rename a chat"),
     r("POST", "/api/chats/:id/generate-title", "Have the model title the chat"),
     r("POST", "/api/chats/:id/rolling-context", "This chat's rolling context limit ({tokens}: a number, 0 for off, null to inherit the global default)"),
@@ -2442,6 +2443,12 @@ pub async fn compete_diff(State(st): State<ApiState>, Path((id, k)): Path<(Strin
     let run = crate::compete::run::get(&st.db, &id).await?;
     let diff = run.candidates.into_iter().find(|c| c.k == k).map(|c| c.diff).ok_or_else(|| crate::error::AppError::NotFound(format!("candidate {k}")))?;
     Ok(([(axum::http::header::CONTENT_TYPE, "text/x-diff; charset=utf-8")], diff).into_response())
+}
+
+/// A chat as Markdown, the file Export → Markdown and the mirror folder hold.
+pub async fn chat_markdown(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let md = commands::mirror::chat_markdown(&st.db, &id).await?.ok_or_else(|| crate::error::AppError::NotFound(format!("chat {id}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")], md).into_response())
 }
 
 pub async fn stop_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
