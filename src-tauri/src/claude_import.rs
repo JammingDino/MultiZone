@@ -56,10 +56,15 @@ pub struct ClaudeCodeSetup {
 
 #[tauri::command]
 pub async fn scan_claude_code(state: tauri::State<'_, crate::state::AppState>) -> AppResult<ClaudeCodeSetup> {
+    scan_for(&state.db).await
+}
+
+/// What `scan` finds in this machine's home folder and every project's directory.
+pub async fn scan_for(db: &sqlx::SqlitePool) -> AppResult<ClaudeCodeSetup> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
     let projects: Vec<(String, std::path::PathBuf)> =
         sqlx::query_as::<_, (String, String)>("SELECT name, directory FROM projects WHERE directory IS NOT NULL AND directory != ''")
-            .fetch_all(&state.db)
+            .fetch_all(db)
             .await?
             .into_iter()
             .map(|(n, d)| (n, d.into()))
@@ -71,6 +76,21 @@ pub async fn scan_claude_code(state: tauri::State<'_, crate::state::AppState>) -
     })
     .await
     .unwrap_or_else(|_| empty()))
+}
+
+/// The setup as the API hands it out: every MCP env and header value blanked,
+/// the names kept so whoever imports sees what is left to fill in.
+/// shortcut: a key passed on the command line or in a URL's query is not caught; parse those if servers start doing it.
+pub fn without_secrets(mut s: ClaudeCodeSetup) -> ClaudeCodeSetup {
+    let blank = |json: &str| match serde_json::from_str::<serde_json::Map<String, Value>>(json) {
+        Ok(m) => Value::Object(m.into_iter().map(|(k, _)| (k, Value::String(String::new()))).collect()).to_string(),
+        Err(_) => "{}".to_string(),
+    };
+    for m in &mut s.mcp_servers {
+        m.env = m.env.as_deref().map(blank);
+        m.headers = m.headers.as_deref().map(blank);
+    }
+    s
 }
 
 /// `dir`'s `*.md` agent files, labelled with `project`.
@@ -269,6 +289,26 @@ fn quote(part: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_api_copy_keeps_env_and_header_names_but_no_values() {
+        let s = without_secrets(ClaudeCodeSetup {
+            agents: vec![],
+            mcp_servers: vec![ImportMcp {
+                name: "gh".into(),
+                transport: "http".into(),
+                command: None,
+                url: Some("https://x".into()),
+                env: Some(r#"{"GITHUB_TOKEN":"ghp_secret"}"#.into()),
+                headers: Some(r#"{"Authorization":"Bearer sk-secret"}"#.into()),
+                scope: "user".into(),
+            }],
+        });
+        let m = &s.mcp_servers[0];
+        assert_eq!(m.env.as_deref(), Some(r#"{"GITHUB_TOKEN":""}"#));
+        assert_eq!(m.headers.as_deref(), Some(r#"{"Authorization":""}"#));
+        assert!(!serde_json::to_string(&s).unwrap().contains("secret"));
+    }
 
     #[test]
     fn an_agent_file_becomes_a_role() {

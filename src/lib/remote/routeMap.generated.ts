@@ -301,7 +301,7 @@ export const GUI_ONLY: Record<string, string> = {
   resolve_pdf_read: "answers a request the backend made *of the window*: it hands back page text the webview rasterized, so there is nobody on the other end of it remotely",
   reveal_path: "the window's own Reveal: from a paired phone it would act on the desktop's screen; an agent uses POST /api/fs/reveal, which keeps to known folders",
   save_pdf_attachment: "same, for a PDF the window has rasterized",
-  scan_claude_code: "reads Claude Code's files in this machine's home folder for a one-off import, credentials included; a paired device has no reason to",
+  scan_claude_code: "the window's scan carries credentials for its own import; an agent uses GET /api/claude-code/scan and POST /api/claude-code/import, which leave env and header values out",
   set_app_lock_password: "setting or changing a password is the user's; an agent that could set one could open every chat it covers",
   start_dictation: "captures from this machine's microphone",
   stop_dictation: "ends a capture that only the window could have started",

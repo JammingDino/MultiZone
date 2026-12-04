@@ -199,6 +199,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
+    r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
+    r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed}"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`)"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
@@ -669,7 +671,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     )),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
-    ("claude_import::scan_claude_code", GuiOnly("reads Claude Code's files in this machine's home folder for a one-off import, credentials included; a paired device has no reason to")),
+    ("claude_import::scan_claude_code", GuiOnly("the window's scan carries credentials for its own import; an agent uses GET /api/claude-code/scan and POST /api/claude-code/import, which leave env and header values out")),
     ("files::open_path", GuiOnly("opens a path in this machine's shell — nothing a remote caller can observe")),
     ("files::reveal_path", GuiOnly("the window's own Reveal: from a paired phone it would act on the desktop's screen; an agent uses POST /api/fs/reveal, which keeps to known folders")),
     ("preview::print_html", GuiOnly("opens a print window on this machine's screen; a remote client prints from its own browser")),
@@ -3126,6 +3128,106 @@ pub async fn transcribe_upload(
 /// does in the window: a file selected in its folder, a folder opened. Only
 /// inside a granted folder or file or a project's directory (403 otherwise);
 /// nothing is opened in an application, so a script is never run.
+pub async fn claude_code_scan(State(st): State<ApiState>) -> ApiResult<Response> {
+    let found = crate::claude_import::scan_for(&st.db).await?;
+    Ok(Json(crate::claude_import::without_secrets(found)).into_response())
+}
+
+/// What the window's Claude Code import does, with env and header values left
+/// blank. `agents` / `mcpServers` name what to bring; naming neither brings all.
+pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let found = crate::claude_import::without_secrets(crate::claude_import::scan_for(&st.db).await?);
+    let wanted = |key: &str, name: &str| match body.get(key).and_then(Value::as_array) {
+        Some(list) => list.iter().any(|v| v.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))),
+        None => body.get("agents").is_none() && body.get("mcpServers").is_none(),
+    };
+    let lower = |q: &'static str| sqlx::query_scalar::<_, String>(q).fetch_all(&st.db);
+    let zones: std::collections::HashSet<String> = lower("SELECT LOWER(name) FROM zones").await.map_err(|e| ApiError(e.into()))?.into_iter().collect();
+    let servers: std::collections::HashSet<String> = lower("SELECT LOWER(name) FROM mcp_servers").await.map_err(|e| ApiError(e.into()))?.into_iter().collect();
+    // A named Claude model is kept when Claude Code is a provider here, as in the window.
+    let claude: Option<String> = sqlx::query_scalar("SELECT id FROM providers WHERE base_url = 'cli://claude' LIMIT 1")
+        .fetch_optional(&st.db)
+        .await
+        .map_err(|e| ApiError(e.into()))?;
+    let (mut made_zones, mut made_servers, mut skipped, mut failed) = (vec![], vec![], vec![], vec![]);
+    let mut to_fill = serde_json::Map::new();
+    for a in found.agents.into_iter().filter(|a| wanted("agents", &a.name)) {
+        if zones.contains(&a.name.to_lowercase()) {
+            skipped.push(a.name);
+            continue;
+        }
+        let pin = claude.is_some() && !a.model.is_empty() && a.model != "inherit";
+        let zone = commands::zones::ZoneInput {
+            id: None,
+            name: a.name.clone(),
+            provider_id: if pin { claude.clone() } else { None },
+            model: if pin { a.model } else { String::new() },
+            system_prompt: Some(a.prompt).filter(|p| !p.is_empty()),
+            temperature: None,
+            max_tokens: None,
+            top_p: None,
+            tools_enabled: Some(json!(a.tools).to_string()),
+            tool_config: Some(if a.read_only { r#"{"read_only":true}"# } else { "{}" }.to_string()),
+            thinking_enabled: Some(true),
+            thinking_effort: Some("medium".into()),
+            include_thinking_in_context: Some(false),
+            icon: None,
+            accent_color: None,
+            is_leader: Some(false),
+            fallback_zone_id: None,
+            approvals: None,
+            library_entry_id: None,
+        };
+        match commands::zones::upsert_zone(app_state(&st), zone).await {
+            Ok(_) => made_zones.push(a.name),
+            Err(e) => failed.push(format!("{}: {e}", a.name)),
+        }
+    }
+    for s in found.mcp_servers.into_iter().filter(|s| wanted("mcpServers", &s.name)) {
+        if servers.contains(&s.name.to_lowercase()) {
+            skipped.push(s.name);
+            continue;
+        }
+        let blanks: Vec<String> = [&s.env, &s.headers]
+            .into_iter()
+            .flatten()
+            .filter_map(|j| serde_json::from_str::<serde_json::Map<String, Value>>(j).ok())
+            .flat_map(|m| m.into_iter().map(|(k, _)| k))
+            .collect();
+        let input = commands::mcp::McpServerInput {
+            id: None,
+            name: s.name.clone(),
+            transport: s.transport,
+            command: s.command,
+            url: s.url,
+            env: s.env,
+            headers: s.headers,
+            catalog_id: None,
+            enabled: Some(true),
+        };
+        match commands::mcp::upsert_mcp_server(st.app.clone(), app_state(&st), input).await {
+            Ok(saved) => {
+                // Best effort, as in the window; one still missing its values would only fail.
+                if blanks.is_empty() {
+                    let _ = commands::mcp::connect_mcp_server(app_state(&st), saved.id).await;
+                } else {
+                    to_fill.insert(s.name.clone(), json!(blanks));
+                }
+                made_servers.push(s.name);
+            }
+            Err(e) => failed.push(format!("{}: {e}", s.name)),
+        }
+    }
+    Ok(Json(json!({
+        "zones": made_zones,
+        "mcpServers": made_servers,
+        "skipped": skipped,
+        "toFill": to_fill,
+        "failed": failed,
+    }))
+    .into_response())
+}
+
 pub async fn reveal_path(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let raw = required(&body, "path")?;
     let (path, is_dir) = crate::grants::normalize(&raw).map_err(crate::error::AppError::Invalid)?;
