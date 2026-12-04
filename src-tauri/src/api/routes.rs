@@ -2072,7 +2072,7 @@ pub async fn upsert_mcp_server(
     State(st): State<ApiState>,
     Json(body): Json<commands::mcp::McpServerInput>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::mcp::upsert_mcp_server(app_state(&st), body).await?).into_response())
+    Ok(Json(commands::mcp::upsert_mcp_server(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
 pub async fn delete_mcp_server(
@@ -2167,7 +2167,7 @@ pub async fn install_connector(
     State(st): State<ApiState>,
     Json(body): Json<commands::connectors::InstallConnectorInput>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::connectors::install_connector(app_state(&st), body).await?).into_response())
+    Ok(Json(commands::connectors::install_connector(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
 pub async fn import_connectors(

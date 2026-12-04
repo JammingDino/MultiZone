@@ -77,7 +77,7 @@ pub fn is_mcp_tool(name: &str) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerStatus {
-    /// "connected" | "error" | "disconnected"
+    /// "connected" | "connecting" | "error" | "disconnected"
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -86,6 +86,9 @@ pub struct ServerStatus {
 impl ServerStatus {
     fn disconnected() -> Self {
         Self { state: "disconnected".into(), error: None }
+    }
+    fn connecting() -> Self {
+        Self { state: "connecting".into(), error: None }
     }
     fn connected() -> Self {
         Self { state: "connected".into(), error: None }
@@ -406,6 +409,11 @@ impl Manager {
             .get(server_id)
             .cloned()
             .unwrap_or_else(ServerStatus::disconnected)
+    }
+
+    /// Show a connect that has been started in the background.
+    pub async fn mark_connecting(&self, server_id: &str) {
+        self.set_status(server_id, ServerStatus::connecting()).await;
     }
 
     /// Drop a live connection (if any) and mark the server disconnected.
