@@ -4,6 +4,7 @@
 // below is unchanged — that was the point of there being a single seam.
 import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { noteLocalSend } from "@/lib/stickToBottom";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
   InterruptedRun,
@@ -644,13 +645,15 @@ export const sendMessage = (
   chatId: string,
   parts: InputPart[],
   override?: { zoneId?: string | null; model?: string | null },
-) =>
-  invoke<void>("send_message", {
+) => {
+  noteLocalSend(chatId);
+  return invoke<void>("send_message", {
     chatId,
     parts,
     overrideZoneId: override?.zoneId ?? null,
     overrideModel: override?.model ?? null,
   });
+};
 export const regenerateResponse = (chatId: string) =>
   invoke<void>("regenerate_response", { chatId });
 /** A chat's interrupted run, its loop-guard stops, and whether it is running (0.22.0). */

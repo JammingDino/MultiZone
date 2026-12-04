@@ -63,3 +63,16 @@ test("the button shows only when unpinned and far from the bottom", () => {
   assert.equal(showJump(false, at(BOTTOM - 20)), false);
   assert.equal(showJump(false, at(0)), true);
 });
+
+test("a user message from elsewhere follows only a reader at or near the bottom; one sent here always follows", async () => {
+  const { followNewUserMessage, noteLocalSend, takeLocalSend } = await import("../src/lib/stickToBottom.ts");
+  assert.equal(followNewUserMessage(false, false, at(0)), false, "reading the top: left there");
+  assert.equal(followNewUserMessage(false, false, at(BOTTOM - 40)), true, "near the bottom: follows");
+  assert.equal(followNewUserMessage(true, false, at(0)), true, "already following");
+  assert.equal(followNewUserMessage(false, true, at(0)), true, "sent from this window");
+  noteLocalSend("c", 1000);
+  assert.equal(takeLocalSend("c", 2000), true);
+  assert.equal(takeLocalSend("c", 2000), false, "consumed");
+  noteLocalSend("c", 1000);
+  assert.equal(takeLocalSend("c", 70_000), false, "a note over a minute old is not this send");
+});
