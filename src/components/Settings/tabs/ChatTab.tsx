@@ -220,13 +220,19 @@ export function ChatTab() {
         />
       </section>
       <section>
-        <h3 className="mb-1 text-sm font-medium">Closing the window</h3>
+        <h3 className="mb-1 text-sm font-medium">The window</h3>
 
         <ToggleRow
           label="Close to the tray"
           description="Agents keep running. Quit from the tray icon."
           checked={appSettings.closeToTray}
           onChange={(v) => setAppSettings({ closeToTray: v })}
+        />
+        <ToggleRow
+          label="Reopen where it was"
+          description="The window comes back at its last size and place."
+          checked={appSettings.restoreWindow}
+          onChange={(v) => setAppSettings({ restoreWindow: v })}
         />
       </section>
       <section>

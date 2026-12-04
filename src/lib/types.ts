@@ -1317,6 +1317,11 @@ export interface AppSettings {
    */
   closeToTray: boolean;
   /**
+   * The main window opens at the size and place it had when it last closed,
+   * never full screen or minimized. Read by the backend at launch.
+   */
+  restoreWindow: boolean;
+  /**
    * Where MultiZone opens at launch (0.21): its own window, or a tab in the
    * default browser with the window hidden and the tray icon left. Read by the
    * backend at startup, so a change applies on the next launch.
@@ -1848,6 +1853,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   streamAnimation: "fade",
   streamAnimationMs: 250,
   closeToTray: true,
+  restoreWindow: true,
   openIn: "window",
   chatLockIdleMinutes: 15,
   maxToolSteps: 30,

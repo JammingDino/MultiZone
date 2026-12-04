@@ -124,6 +124,8 @@ mod app_menu;
 #[cfg(desktop)]
 mod quick;
 #[cfg(desktop)]
+mod window_bounds;
+#[cfg(desktop)]
 mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
@@ -283,6 +285,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // The quick assistant's system-wide shortcut (0.22.2) — see `quick`.
         .plugin(quick::plugin())
+        // The main window's size and place across restarts — see `window_bounds`.
+        .plugin(window_bounds::plugin())
         // Local files by URL, for the workspace viewer's HTML preview (0.17.9)
         // — see `preview`.
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, request| preview::serve(request))
@@ -327,6 +331,8 @@ pub fn run() {
                         false
                     }
                 };
+                let restore = limit_resume::app_setting(&handle.state::<AppState>().db, "restoreWindow").await;
+                window_bounds::restore(&handle, restore.as_bool().unwrap_or(true));
                 // The window is created hidden (tauri.conf.json) so that browser
                 // mode (0.21) never flashes it. Without a tray icon there would be
                 // no way back to the window, so then it shows regardless.
@@ -416,6 +422,7 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::hide_on_close() {
                     api.prevent_close();
+                    window_bounds::save(window.app_handle());
                     let _ = window.hide();
                     background::set_hidden(window.app_handle(), true);
                     chat_lock::window_hidden(window.app_handle());

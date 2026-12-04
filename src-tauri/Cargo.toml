@@ -159,6 +159,9 @@ tauri-plugin-single-instance = "2"
 # the base zone, even while the main window is hidden in the tray.
 # ~2.3: 2.4 requires tauri 2.12, which fails the release build against @tauri-apps/api 2.11.
 tauri-plugin-global-shortcut = "~2.3"
+# The main window's size and place across restarts (`windowRestore`, on).
+# ~2.4: 2.5 requires tauri 2.12, the same wall as global-shortcut above.
+tauri-plugin-window-state = "~2.4"
 similar = { version = "3.1.2", default-features = false, features = ["text"] }
 
 # Remote access (0.17.0) — a phone as a second window onto this desktop.
