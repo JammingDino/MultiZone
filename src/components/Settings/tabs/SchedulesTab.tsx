@@ -80,7 +80,7 @@ export function SchedulesTab() {
       intervalMinutes: r.intervalMinutes ?? 60,
       timeOfDay: r.timeOfDay ?? "12:00",
       weekdays: r.weekdays ? JSON.parse(r.weekdays) : [1, 2, 3, 4, 5],
-      runAt: r.nextRunAt ?? Date.now() + 60 * 60_000,
+      runAt: r.runAt ?? r.nextRunAt ?? Date.now() + 60 * 60_000,
       enabled: r.enabled,
     });
   }
@@ -244,10 +244,9 @@ export function SchedulesTab() {
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">
                       {r.name}
-                      {!r.enabled && <span className="ml-2 text-[11px] font-normal text-[var(--color-text-muted)]">(off)</span>}
                     </div>
                     <div className="text-[11px] text-[var(--color-text-muted)]">
-                      {describe(r)} · next {when(r.nextRunAt)} ·{" "}
+                      {describe(r)} · {r.enabled ? `next ${when(r.nextRunAt)}` : "Off"} ·{" "}
                       {r.target === "chat" ? `adds to “${chatTitle(r.chatId)}”` : "new chat"}
                       {r.watchChatId && ` · reports on “${chatTitle(r.watchChatId)}”`}
                     </div>

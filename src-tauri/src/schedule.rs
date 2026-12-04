@@ -38,6 +38,11 @@ pub struct ScheduledRun {
     /// JSON array of weekdays, 0 = Sunday.
     pub weekdays: Option<String>,
     pub next_run_at: Option<i64>,
+    /// A one-time run's time, as given. Its own field because a switched-off run
+    /// answers `nextRunAt: null` (it won't run) but the editor still needs the time.
+    #[sqlx(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_at: Option<i64>,
     pub enabled: bool,
     pub last_run_at: Option<i64>,
     pub last_chat_id: Option<String>,
@@ -215,6 +220,19 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<ScheduledRun>> {
     ))
     .fetch_all(db)
     .await?)
+}
+
+impl ScheduledRun {
+    /// As callers see it: a switched-off run has no next run (sweep 15 call).
+    pub fn presented(mut self) -> Self {
+        if self.repeat == "once" {
+            self.run_at = self.next_run_at;
+        }
+        if !self.enabled {
+            self.next_run_at = None;
+        }
+        self
+    }
 }
 
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
@@ -437,6 +455,22 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_switched_off_run_has_no_next_run_but_keeps_its_one_time() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO scheduled_runs (id, name, prompt, target, repeat, time_of_day, next_run_at, enabled, created_at, updated_at)
+                     VALUES ('d', 'd', 'p', 'new_chat', 'daily', '09:00', 500, 0, 1, 1), ('o', 'o', 'p', 'new_chat', 'once', NULL, 700, 0, 1, 1),
+                            ('on', 'on', 'p', 'new_chat', 'daily', '09:00', 900, 1, 1, 1)")
+            .execute(&db).await.unwrap();
+        let got = |id: &str| { let id = id.to_string(); let db = db.clone(); async move { get(&db, &id).await.unwrap().unwrap().presented() } };
+        let d = got("d").await;
+        assert_eq!((d.next_run_at, d.run_at), (None, None));
+        let o = got("o").await;
+        assert_eq!((o.next_run_at, o.run_at), (None, Some(700)));
+        assert_eq!(got("on").await.next_run_at, Some(900));
+    }
 
     fn local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, mo, d, h, mi, 0).earliest().unwrap()

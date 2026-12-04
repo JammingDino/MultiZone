@@ -142,6 +142,8 @@ export interface ScheduledRun {
   /** JSON array, 0 = Sunday. */
   weekdays: string | null;
   nextRunAt: number | null;
+  /** A one-time run's time, kept while it is switched off (`nextRunAt` is then null). */
+  runAt?: number | null;
   enabled: boolean;
   lastRunAt: number | null;
   lastChatId: string | null;
