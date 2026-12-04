@@ -121,6 +121,13 @@ pub fn build_prompt(
                         if unused > 0.0 { format!("about {} would go unused", pct(unused)) } else { "it would run out before the reset".into() },
                         if hours_in < 24 { " (a projection this early in the week is rough)" } else { "" },
                     );
+                    if let (Some(a), Some(p), Some(h)) = (t["dailyAvgPct"].as_f64(), t["projectedWeekPct"].as_f64(), t["headroomPct"].as_f64()) {
+                        out += &format!(
+                            "- Daily average (adapts across days, recent days count most): {a}% of the weekly limit a day. If every day to the reset is like that, the week ends near {}%, leaving {}% headroom: the allowance to spend on background or scheduled work.\n",
+                            p.round(),
+                            h.round(),
+                        );
+                    }
                 } else {
                     out += "- Weekly limit: no reading in the current week yet.\n";
                 }
@@ -342,6 +349,7 @@ mod tests {
         let now = 1_796_180_000_000;
         let trends = json!({"claude": {
             "weekly": {"used": 0.47, "projected": 0.65, "unused": 0.35, "resetsAt": 1_796_324_400, "msLeft": 1},
+            "dailyAvgPct": 9.5, "projectedWeekPct": 72.0, "headroomPct": 28.0,
             "fiveHour": {"opened": 9, "avgPeak": 0.4, "hitLimit": 2},
             "byWeekday": [0.2, 0.15, 0.1, 0.0, 0.0, 0.0, 0.02],
             "byHour": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.12],
@@ -368,6 +376,7 @@ mod tests {
 
         assert!(p.contains("## Plan: Claude Code"), "{p}");
         assert!(p.contains("Weekly limit: 47% used, 167 hours into the week; resets t40. Projected at the reset at this pace: 65%, so about 35% would go unused."), "{p}");
+        assert!(p.contains("Daily average (adapts across days, recent days count most): 9.5% of the weekly limit a day. If every day to the reset is like that, the week ends near 72%, leaving 28% headroom"), "{p}");
         assert!(p.contains("Current 5-hour window: 30% used, resets t0."), "{p}");
         assert!(p.contains("9 opened, average peak 40%, 2 hit the limit"), "{p}");
         assert!(p.contains("by weekday, all history kept: Mon 20%, Tue 15%, Wed 10%, Sun 2%."), "{p}");
