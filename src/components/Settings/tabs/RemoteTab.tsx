@@ -91,14 +91,16 @@ function OpenIn() {
   const openIn = useApp((s) => s.appSettings.openIn);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const inBrowser = isLocalBrowser();
+  // A paired device: how the computer starts is the computer's to change.
+  const readOnly = isRemote() && !inBrowser;
   return (
     <section>
       <h3 className="mb-1 text-sm font-medium">Open MultiZone in</h3>
       <ToggleRow
         label="Your browser"
-        description="Starts in the tray without the window and opens a tab in your default browser, signed in for this computer only. Takes effect the next time MultiZone starts. The tray icon can open the app window at any time."
+        description={readOnly ? "Change this on the computer itself." : "Starts in the tray without the window and opens a tab in your default browser, signed in for this computer only. Takes effect the next time MultiZone starts. The tray icon can open the app window at any time."}
         checked={openIn === "browser"}
-        onChange={(v) => void setAppSettings({ openIn: v ? "browser" : "window" })}
+        onChange={(v) => { if (!readOnly) void setAppSettings({ openIn: v ? "browser" : "window" }); }}
       />
       {/* A paired device can't ask for it: the sign-in link is window-only (GuiOnly). */}
       {!isRemote() && (
