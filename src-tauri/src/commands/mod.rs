@@ -34,6 +34,7 @@ pub mod window;
 pub mod quick;
 pub mod research;
 pub mod reviews;
+pub mod settings_bundle;
 
 pub fn now_ts() -> i64 {
     chrono::Utc::now().timestamp_millis()

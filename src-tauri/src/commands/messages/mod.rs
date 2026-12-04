@@ -2202,6 +2202,16 @@ fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
     Some(serde_json::json!({ "error": error, "error_kind": "not_offered" }).to_string())
 }
 
+/// [`not_offered`], except that a study project's withheld web tool keeps its
+/// own reason (answer from the sources, or say they don't cover it).
+async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
+    let why = not_offered(name, step, turn)?;
+    if crate::study::withholds(name) && crate::study::study_project_for_chat(db, chat_id).await.is_some() {
+        return Some(crate::study::refusal(name));
+    }
+    Some(why)
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -3620,7 +3630,7 @@ async fn run_participant_turn_inner(
             } else if !cli {
                 // What this step offered, not the turn's whole set: a last step or a plan's
                 // endgame withholds tools, and a name the model sends anyway is not run.
-                not_offered(&tc.function.name, req.tools.as_deref().unwrap_or_default(), &tools)
+                unoffered_refusal(&ctx.db, chat_id, &tc.function.name, req.tools.as_deref().unwrap_or_default(), &tools).await
             } else {
                 None
             };
@@ -4827,6 +4837,25 @@ mod tests {
     }
 
     // ── Reaching plan mode at all (0.14.6) ───────────────────────────────────
+
+    #[tokio::test]
+    async fn a_withheld_web_tool_in_a_study_project_says_why() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO projects (id, name, study_mode, created_at, updated_at) VALUES ('p', 'Biology', 1, 0, 0)",
+            "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 't', 'p', 0, 0)",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('d', 't', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let tools = vec![tool_named("scratchpad_write")];
+        assert_eq!(unoffered_refusal(&db, "c", "scratchpad_write", &tools, &tools).await, None);
+        let web = crate::study::WITHHELD[0];
+        assert_eq!(unoffered_refusal(&db, "c", web, &tools, &tools).await, Some(crate::study::refusal(web)));
+        assert_eq!(unoffered_refusal(&db, "d", web, &tools, &tools).await, not_offered(web, &tools, &tools));
+        assert_eq!(unoffered_refusal(&db, "c", "bash", &tools, &tools).await, not_offered("bash", &tools, &tools));
+    }
 
     fn tool_named(name: &str) -> Tool {
         Tool {

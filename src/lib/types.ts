@@ -769,8 +769,7 @@ export interface McpTool {
 
 /** Runtime connection status for an MCP server (not persisted). */
 export interface McpServerStatus {
-  /** "connected" | "error" | "disconnected" */
-  state: "connected" | "error" | "disconnected";
+  state: "connected" | "connecting" | "error" | "disconnected";
   error?: string;
 }
 

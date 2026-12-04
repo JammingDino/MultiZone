@@ -880,6 +880,13 @@ export function onAppDataChanged(
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
 /** VACUUM + PRAGMA optimize; refused while any chat is running. */
 export const vacuumDatabase = () => invoke<VacuumResult>("vacuum_database");
+// Settings export / import, built in Rust so the window and the API share it.
+export const exportSettings = (selection: import("./settingsBundle").ExportSelection) =>
+  invoke<import("./settingsBundle").SettingsBundle>("export_settings", { selection });
+export const planSettingsImport = (bundle: import("./settingsBundle").SettingsBundle) =>
+  invoke<import("./settingsBundle").ImportPlan>("plan_settings_import", { bundle });
+export const importSettings = (bundle: import("./settingsBundle").SettingsBundle) =>
+  invoke<import("./settingsBundle").ImportResult>("import_settings", { bundle });
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");

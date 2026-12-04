@@ -65,6 +65,7 @@ pub struct McpServerInput {
 
 #[tauri::command]
 pub async fn upsert_mcp_server(
+    app: AppHandle,
     state: State<'_, AppState>,
     server: McpServerInput,
 ) -> AppResult<McpServer> {
@@ -108,6 +109,12 @@ pub async fn upsert_mcp_server(
     .bind(&id)
     .fetch_one(&state.db)
     .await?;
+    // An enabled server connects again with the new settings, as it would at
+    // launch, rather than sitting at "Disconnected" until something uses it.
+    if row.enabled {
+        mcp::manager().mark_connecting(&id).await;
+        connect_in_background(app, state.db.clone(), row.clone());
+    }
     Ok(row)
 }
 
@@ -259,31 +266,63 @@ pub async fn start_enabled(app: &AppHandle) {
     tracing::info!("MCP autostart: connecting {} enabled server(s)", servers.len());
 
     for server in servers {
-        let db = db.clone();
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        connect_in_background(app.clone(), db.clone(), server);
+    }
+}
+
+/// Connect one server in its own task, save its tool list, and tell Settings
+/// when it has settled. Launch autostart and a saved edit both use it.
+fn connect_in_background(app: AppHandle, db: SqlitePool, server: McpServer) {
+    tauri::async_runtime::spawn(async move {
+        let mut server = server;
+        loop {
             let name = server.name.clone();
             match mcp::manager().connect(&server).await {
                 Ok(discovered) => {
                     let count = discovered.len();
                     match sync_tools(&db, &server.id, &discovered).await {
-                        Ok(()) => tracing::info!("MCP autostart: {name} connected, {count} tool(s)"),
+                        Ok(()) => tracing::info!("MCP: {name} connected, {count} tool(s)"),
                         // Connected but the rows did not land: the live connection
                         // is still good, so leave it up rather than tearing it
                         // down over a database write.
                         Err(e) => tracing::warn!(
-                            "MCP autostart: {name} connected but its tool list could not be saved: {e}"
+                            "MCP: {name} connected but its tool list could not be saved: {e}"
                         ),
                     }
                 }
-                Err(e) => tracing::warn!("MCP autostart: {name} failed to connect: {e}"),
+                Err(e) => tracing::warn!("MCP: {name} failed to connect: {e}"),
             }
-            let _ = app.emit(
-                MCP_STATUS_EVENT,
-                serde_json::json!({ "serverId": server.id }),
-            );
-        });
-    }
+            // Edits save as they are typed, so a slower connect for an earlier
+            // save can finish after a later one's: go again until the
+            // connection matches what is stored now.
+            let now: Option<McpServer> = sqlx::query_as(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
+                .bind(&server.id)
+                .fetch_optional(&db)
+                .await
+                .unwrap_or(None);
+            match now {
+                Some(row) if !row.enabled => {
+                    mcp::manager().disconnect(&row.id).await;
+                    break;
+                }
+                Some(row) if !same_connection(&row, &server) => server = row,
+                Some(_) => break,
+                None => {
+                    mcp::manager().disconnect(&server.id).await;
+                    break;
+                }
+            }
+        }
+        let _ = app.emit(
+            MCP_STATUS_EVENT,
+            serde_json::json!({ "serverId": server.id }),
+        );
+    });
+}
+
+/// Whether two rows of one server connect the same way.
+fn same_connection(a: &McpServer, b: &McpServer) -> bool {
+    (&a.transport, &a.command, &a.url, &a.env, &a.headers) == (&b.transport, &b.command, &b.url, &b.env, &b.headers)
 }
 
 #[tauri::command]
@@ -323,6 +362,21 @@ mod tests {
         .await
         .unwrap();
         db
+    }
+
+    #[tokio::test]
+    async fn a_connect_for_an_older_save_is_not_taken_for_the_stored_one() {
+        let db = fixture().await;
+        let row: McpServer = sqlx::query_as(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = 's1'"))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let renamed = McpServer { name: "renamed".into(), enabled: false, ..row.clone() };
+        assert!(same_connection(&row, &renamed), "a rename reconnects nothing");
+        let typed_on = McpServer { command: Some("npx -y @scope/files --root /x".into()), ..row.clone() };
+        assert!(!same_connection(&row, &typed_on));
+        let new_header = McpServer { headers: Some("{\"Authorization\":\"Bearer t\"}".into()), ..row };
+        assert!(!same_connection(&typed_on, &new_header));
     }
 
     fn tool(name: &str, description: &str) -> DiscoveredTool {

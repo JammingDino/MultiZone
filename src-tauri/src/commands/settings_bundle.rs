@@ -1,0 +1,677 @@
+//! Settings export / import (moved from the window to here in 0.23.3, so the
+//! API and the window share one implementation).
+//!
+//! One JSON file carries a setup — providers, zones, skills, MCP servers,
+//! global memories, preferences and theme. The rules, unchanged from the
+//! window's version:
+//!
+//! - A row matching one here *by id* is an update; *by name*, it is skipped and
+//!   the local one wins; otherwise it is created.
+//! - Provider references (zones, the voice providers, the base zone) are
+//!   rewritten through the plan's id maps, or dropped and reported.
+//! - Machine-local settings ([`LOCAL_ONLY_SETTINGS`]) never travel.
+//! - Without keys, provider keys are left out and MCP env and header values
+//!   blanked (names kept); importing such a file over rows that exist here
+//!   keeps their keys.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Manager, State};
+
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+pub const BUNDLE_KIND: &str = "multizone.settings";
+/// v2 added `memories`, `providerNames` and per-section export selection.
+pub const BUNDLE_VERSION: i64 = 2;
+
+/// App-settings keys an export never writes and an import never takes. Kept
+/// equal to `LOCAL_ONLY_SETTINGS` in src/lib/settingsBundleFile.ts by a script test.
+pub const LOCAL_ONLY_SETTINGS: [&str; 11] = [
+    "defaultDirectory",
+    "markdownMirrorDir",
+    "sttInputDevice",
+    "seededStarterZones",
+    "seededLibrary",
+    "seededSkills",
+    "seededSkillsVersion",
+    "libraryCuratedVersion",
+    "onboardingSkipped",
+    "onboardingStarted",
+    "updateCheckOnLaunch",
+];
+
+/// What to put in the file. Ids select rows; `None` means all of that kind.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExportSelection {
+    pub preferences: bool,
+    pub theme: bool,
+    pub memories: bool,
+    pub include_secrets: bool,
+    pub provider_ids: Option<Vec<String>>,
+    pub zone_ids: Option<Vec<String>>,
+    pub skill_ids: Option<Vec<String>>,
+    pub mcp_server_ids: Option<Vec<String>>,
+}
+
+impl Default for ExportSelection {
+    fn default() -> Self {
+        Self {
+            preferences: true,
+            theme: true,
+            memories: true,
+            include_secrets: false,
+            provider_ids: None,
+            zone_ids: None,
+            skill_ids: None,
+            mcp_server_ids: None,
+        }
+    }
+}
+
+fn without_local(v: Option<&Value>) -> Map<String, Value> {
+    let mut m = v.and_then(Value::as_object).cloned().unwrap_or_default();
+    for k in LOCAL_ONLY_SETTINGS {
+        m.remove(k);
+    }
+    m
+}
+
+fn obj(v: Option<String>) -> Option<Map<String, Value>> {
+    serde_json::from_str::<Value>(&v?).ok()?.as_object().cloned()
+}
+
+/// An MCP server's env or headers without its secrets: names kept, values blanked.
+pub fn blank_values(json: Option<&str>) -> Option<String> {
+    let o = obj(json.map(str::to_string))?;
+    Some(Value::Object(o.into_iter().map(|(k, _)| (k, json!(""))).collect()).to_string())
+}
+
+/// A blanked value from a keyless file takes this install's own.
+pub fn keep_local_values(incoming: Option<&str>, local: Option<&str>) -> Option<String> {
+    let (Some(mut inc), Some(loc)) = (obj(incoming.map(str::to_string)), obj(local.map(str::to_string))) else {
+        return incoming.map(str::to_string);
+    };
+    for (k, v) in inc.iter_mut() {
+        if v.as_str() == Some("") {
+            if let Some(l @ Value::String(_)) = loc.get(k) {
+                *v = l.clone();
+            }
+        }
+    }
+    Some(Value::Object(inc).to_string())
+}
+
+fn picked(id: &str, ids: &Option<Vec<String>>) -> bool {
+    ids.as_ref().map_or(true, |ids| ids.iter().any(|i| i == id))
+}
+
+async fn setting(db: &SqlitePool, key: &str) -> AppResult<Option<Value>> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(key).fetch_optional(db).await?;
+    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+}
+
+/// Build the file's contents from what is stored now.
+pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<String>) -> AppResult<Value> {
+    let providers: Vec<(String, String, String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, name, base_url, api_key, default_model FROM providers ORDER BY name").fetch_all(db).await?;
+    let zones: Vec<crate::db::models::Zone> =
+        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+    let skills: Vec<(String, String, Option<String>, Option<String>, bool)> =
+        sqlx::query_as("SELECT id, name, description, content, enabled FROM skills ORDER BY name").fetch_all(db).await?;
+    let servers: Vec<crate::db::models::McpServer> =
+        sqlx::query_as(&format!("SELECT {} FROM mcp_servers ORDER BY name", crate::mcp::SERVER_COLS)).fetch_all(db).await?;
+
+    let settings = setting(db, "app_settings").await?;
+    let names: HashMap<&str, &str> = providers.iter().map(|p| (p.0.as_str(), p.1.as_str())).collect();
+    let mut provider_names = Map::new();
+    let mut note = |id: Option<&str>| {
+        if let Some((id, name)) = id.and_then(|id| names.get_key_value(id)) {
+            provider_names.insert(id.to_string(), json!(name));
+        }
+    };
+
+    let providers: Vec<Value> = providers
+        .iter()
+        .filter(|p| picked(&p.0, &sel.provider_ids))
+        .map(|(id, name, base_url, key, model)| {
+            json!({ "id": id, "name": name, "baseUrl": base_url,
+                    "apiKey": if sel.include_secrets { json!(key) } else { Value::Null }, "defaultModel": model })
+        })
+        .collect();
+    for p in &providers {
+        note(p["id"].as_str());
+    }
+    let zones: Vec<Value> = zones
+        .into_iter()
+        .filter(|z| picked(&z.id, &sel.zone_ids))
+        .map(|z| {
+            note(z.provider_id.as_deref());
+            let mut v = serde_json::to_value(z).unwrap_or_default();
+            if let Some(m) = v.as_object_mut() {
+                m.remove("createdAt");
+                m.remove("updatedAt");
+            }
+            v
+        })
+        .collect();
+    let app_settings = if sel.preferences {
+        let s = settings.as_ref();
+        note(s.and_then(|s| s.get("sttProviderId")).and_then(Value::as_str));
+        note(s.and_then(|s| s.get("ttsProviderId")).and_then(Value::as_str));
+        let mut m = without_local(s);
+        // The API token is a key too; an import without it keeps this install's.
+        if !sel.include_secrets {
+            m.remove("apiToken");
+        }
+        m
+    } else {
+        Map::new()
+    };
+    let memories: Vec<Value> = if sel.memories {
+        // Facts only, flat: a topic is structure, not something to know. Locked chats' stay hidden.
+        crate::commands::memory::list(db, None)
+            .await?
+            .into_iter()
+            .filter(|m| m.scope == "global" && m.title.is_none())
+            .map(|m| json!({ "id": m.id, "content": m.content }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let servers: Vec<Value> = servers
+        .into_iter()
+        .filter(|s| picked(&s.id, &sel.mcp_server_ids))
+        .map(|s| {
+            let (env, headers) = if sel.include_secrets {
+                (s.env, s.headers)
+            } else {
+                (blank_values(s.env.as_deref()), blank_values(s.headers.as_deref()))
+            };
+            json!({ "id": s.id, "name": s.name, "transport": s.transport, "command": s.command, "url": s.url,
+                    "env": env, "headers": headers, "catalogId": s.catalog_id, "enabled": s.enabled })
+        })
+        .collect();
+    let skills: Vec<Value> = skills
+        .into_iter()
+        .filter(|s| picked(&s.0, &sel.skill_ids))
+        .map(|(id, name, description, content, enabled)| {
+            json!({ "id": id, "name": name, "description": description, "content": content, "enabled": enabled })
+        })
+        .collect();
+    let theme = if sel.theme { setting(db, "theme").await?.filter(Value::is_object).unwrap_or(json!({})) } else { json!({}) };
+
+    Ok(json!({
+        "kind": BUNDLE_KIND,
+        "version": BUNDLE_VERSION,
+        "exportedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "appVersion": app_version,
+        "includesSecrets": sel.include_secrets && (!providers.is_empty() || !servers.is_empty()),
+        "appSettings": app_settings,
+        "theme": theme,
+        "providers": providers,
+        "zones": zones,
+        "skills": skills,
+        "mcpServers": servers,
+        "memories": memories,
+        "providerNames": provider_names,
+    }))
+}
+
+/// A file someone may have written by hand: refuse what is not an export, take
+/// only what an export writes.
+pub fn parse(raw: Value) -> AppResult<Value> {
+    let bad = |m: &str| AppError::Invalid(m.to_string());
+    let Value::Object(b) = raw else { return Err(bad("That file isn't a settings export.")) };
+    if b.get("kind").and_then(Value::as_str) != Some(BUNDLE_KIND) {
+        return Err(bad("That file isn't a MultiZone settings export."));
+    }
+    let version = b.get("version").and_then(Value::as_i64).unwrap_or(i64::MAX);
+    if version > BUNDLE_VERSION {
+        return Err(bad(&format!("That export was written by a newer MultiZone (format v{version}). Update this install first.")));
+    }
+    let list = |k: &str| b.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    // A file from before migration 074 has no libraryEntryId: its zones match the library by name.
+    let zones: Vec<Value> = list("zones")
+        .into_iter()
+        .map(|mut z| {
+            if let Some(m) = z.as_object_mut().filter(|m| !m.contains_key("libraryEntryId")) {
+                m.insert("libraryEntryId".into(), json!("by-name"));
+            }
+            z
+        })
+        .collect();
+    Ok(json!({
+        "kind": BUNDLE_KIND,
+        "version": version,
+        "includesSecrets": b.get("includesSecrets") == Some(&json!(true)),
+        "appSettings": without_local(b.get("appSettings")),
+        "theme": b.get("theme").filter(|t| t.is_object()).cloned().unwrap_or(json!({})),
+        "providers": list("providers"),
+        "zones": zones,
+        "skills": list("skills"),
+        "mcpServers": list("mcpServers"),
+        "memories": list("memories"),
+        "providerNames": b.get("providerNames").filter(|t| t.is_object()).cloned().unwrap_or(json!({})),
+    }))
+}
+
+/// The rows an import is reconciled against: `(id, name)` per section, and the
+/// content of the global facts.
+#[derive(Default)]
+pub struct Local {
+    pub providers: Vec<(String, String)>,
+    pub zones: Vec<(String, String)>,
+    pub skills: Vec<(String, String)>,
+    pub mcp_servers: Vec<(String, String)>,
+    pub memories: Vec<String>,
+}
+
+pub(crate) async fn read_local(db: &SqlitePool) -> AppResult<Local> {
+    let pairs = |sql: &'static str| async move { sqlx::query_as::<_, (String, String)>(sql).fetch_all(db).await };
+    Ok(Local {
+        providers: pairs("SELECT id, name FROM providers").await?,
+        zones: pairs("SELECT id, name FROM zones").await?,
+        skills: pairs("SELECT id, name FROM skills").await?,
+        mcp_servers: pairs("SELECT id, name FROM mcp_servers").await?,
+        memories: crate::commands::memory::list(db, None)
+            .await?
+            .into_iter()
+            .filter(|m| m.scope == "global")
+            .map(|m| m.content)
+            .collect(),
+    })
+}
+
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanRow {
+    pub item: Value,
+    /// "create" | "update" | "skip"
+    pub disposition: &'static str,
+    pub target_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict_with: Option<String>,
+}
+
+/// What an import would do, written nowhere: the dialog shows it, `apply` follows it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPlan {
+    pub providers: Vec<PlanRow>,
+    pub zones: Vec<PlanRow>,
+    pub skills: Vec<PlanRow>,
+    pub mcp_servers: Vec<PlanRow>,
+    pub memories: Vec<PlanRow>,
+    pub provider_id_map: HashMap<String, String>,
+    pub zone_id_map: HashMap<String, String>,
+    pub unresolved_provider_zones: Vec<String>,
+    pub include_preferences: bool,
+    pub include_theme: bool,
+}
+
+fn id_of(v: &Value) -> String {
+    v.get("id").and_then(Value::as_str).unwrap_or_default().to_string()
+}
+fn name_of(v: &Value) -> String {
+    v.get("name").and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// Same id: update. Same name: skip, the local one wins. Else create.
+fn plan_section(incoming: &[Value], local: &[(String, String)]) -> (Vec<PlanRow>, HashMap<String, String>) {
+    let by_id: HashSet<&str> = local.iter().map(|(id, _)| id.as_str()).collect();
+    let mut by_name: HashMap<String, (String, String)> =
+        local.iter().map(|(id, name)| (norm(name), (id.clone(), name.clone()))).collect();
+    let (mut rows, mut map) = (Vec::new(), HashMap::new());
+    for item in incoming {
+        let id = id_of(item);
+        if by_id.contains(id.as_str()) {
+            map.insert(id.clone(), id.clone());
+            rows.push(PlanRow { item: item.clone(), disposition: "update", target_id: id, conflict_with: None });
+        } else if let Some((lid, lname)) = by_name.get(&norm(&name_of(item))).cloned() {
+            map.insert(id, lid.clone());
+            rows.push(PlanRow { item: item.clone(), disposition: "skip", target_id: lid, conflict_with: Some(lname) });
+        } else {
+            map.insert(id.clone(), id.clone());
+            // A second incoming row of the same name folds onto this one.
+            by_name.insert(norm(&name_of(item)), (id.clone(), name_of(item)));
+            rows.push(PlanRow { item: item.clone(), disposition: "create", target_id: id, conflict_with: None });
+        }
+    }
+    (rows, map)
+}
+
+pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
+    let list = |k: &str| bundle.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let (providers, provider_map) = plan_section(&list("providers"), &local.providers);
+    let (zones, zone_id_map) = plan_section(&list("zones"), &local.zones);
+    let (skills, _) = plan_section(&list("skills"), &local.skills);
+    let (mcp_servers, _) = plan_section(&list("mcpServers"), &local.mcp_servers);
+
+    // Memories have no name, so content is the identity.
+    let mut seen: HashSet<String> = local.memories.iter().map(|c| norm(c)).collect();
+    let memories = list("memories")
+        .into_iter()
+        .map(|m| {
+            let content = norm(m.get("content").and_then(Value::as_str).unwrap_or_default());
+            let id = id_of(&m);
+            if seen.insert(content) {
+                PlanRow { item: m, disposition: "create", target_id: id, conflict_with: None }
+            } else {
+                PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an identical memory".into()) }
+            }
+        })
+        .collect();
+
+    // A provider reference resolves through the id map, else by the name the exporter recorded.
+    let mut provider_id_map = provider_map;
+    let known: HashSet<String> =
+        local.providers.iter().map(|p| p.0.clone()).chain(providers.iter().map(|r| r.target_id.clone())).collect();
+    let local_by_name: HashMap<String, String> = local.providers.iter().map(|(id, n)| (norm(n), id.clone())).collect();
+    let names = bundle.get("providerNames").cloned().unwrap_or(json!({}));
+    let mut resolve = |id: &str| -> bool {
+        if provider_id_map.get(id).is_some_and(|m| known.contains(m)) {
+            return true;
+        }
+        match names.get(id).and_then(Value::as_str).and_then(|n| local_by_name.get(&norm(n))) {
+            Some(local_id) => {
+                provider_id_map.insert(id.to_string(), local_id.clone());
+                true
+            }
+            None => false,
+        }
+    };
+    let mut unresolved_provider_zones = Vec::new();
+    for row in &zones {
+        if let Some(p) = row.item.get("providerId").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+            if !resolve(p) {
+                unresolved_provider_zones.push(name_of(&row.item));
+            }
+        }
+    }
+    let settings = bundle.get("appSettings").cloned().unwrap_or(json!({}));
+    for k in ["sttProviderId", "ttsProviderId"] {
+        if let Some(id) = settings.get(k).and_then(Value::as_str) {
+            resolve(id);
+        }
+    }
+    let non_empty = |k: &str| bundle.get(k).and_then(Value::as_object).is_some_and(|m| !m.is_empty());
+    ImportPlan {
+        providers,
+        zones,
+        skills,
+        mcp_servers,
+        memories,
+        provider_id_map,
+        zone_id_map,
+        unresolved_provider_zones,
+        include_preferences: non_empty("appSettings"),
+        include_theme: non_empty("theme"),
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub providers: usize,
+    pub zones: usize,
+    pub skills: usize,
+    pub mcp_servers: usize,
+    pub memories: usize,
+    pub skipped: usize,
+    pub failures: Vec<String>,
+    pub unresolved_providers: Vec<String>,
+}
+
+fn from<T: serde::de::DeserializeOwned>(v: Value) -> AppResult<T> {
+    serde_json::from_value(v).map_err(|e| AppError::Invalid(e.to_string()))
+}
+
+/// Write a parsed bundle. Providers first, so zones land on rows that exist;
+/// preferences last, so the base zone resolves. A row that fails is reported
+/// and the rest go on.
+pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
+    let state = app.state::<AppState>();
+    let db = state.db.clone();
+    let plan = plan_against(bundle, &read_local(&db).await?);
+    let keyless = bundle.get("includesSecrets") != Some(&json!(true));
+    let mut r = ImportResult {
+        skipped: [&plan.providers, &plan.zones, &plan.skills, &plan.mcp_servers, &plan.memories]
+            .iter()
+            .map(|rows| rows.iter().filter(|r| r.disposition == "skip").count())
+            .sum(),
+        unresolved_providers: plan.unresolved_provider_zones.clone(),
+        ..Default::default()
+    };
+    let label = |kind: &str, v: &Value| format!("{kind} \"{}\"", name_of(v));
+
+    // Providers that exist here after the provider pass: the ones zones may point at.
+    let mut live: HashSet<String> = sqlx::query_scalar("SELECT id FROM providers").fetch_all(&db).await?.into_iter().collect();
+    for row in &plan.providers {
+        if row.disposition == "skip" {
+            continue;
+        }
+        let mut p = row.item.clone();
+        if keyless && p.get("apiKey").map_or(true, Value::is_null) {
+            let key: Option<Option<String>> = sqlx::query_scalar("SELECT api_key FROM providers WHERE id = ?1")
+                .bind(id_of(&p))
+                .fetch_optional(&db)
+                .await?;
+            p["apiKey"] = json!(key.flatten());
+        }
+        let out = match from(p) {
+            Ok(input) => crate::commands::providers::upsert_provider(app.state(), input).await,
+            Err(e) => Err(e),
+        };
+        match out {
+            Ok(_) => {
+                live.insert(row.target_id.clone());
+                r.providers += 1;
+            }
+            Err(e) => r.failures.push(format!("{}: {e}", label("provider", &row.item))),
+        }
+    }
+    // A reference to a provider that is not here after that pass is dropped and reported.
+    let map_provider = |id: Option<&str>, what: String, r: &mut ImportResult| -> Option<String> {
+        let id = id.filter(|i| !i.is_empty())?;
+        let mapped = plan.provider_id_map.get(id).cloned().unwrap_or_else(|| id.to_string());
+        if live.contains(&mapped) {
+            return Some(mapped);
+        }
+        if !r.unresolved_providers.contains(&what) {
+            r.unresolved_providers.push(what);
+        }
+        None
+    };
+    for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
+        let mut z = row.item.clone();
+        z["providerId"] = json!(map_provider(z.get("providerId").and_then(Value::as_str), name_of(&z), &mut r));
+        match from::<crate::commands::zones::ZoneInput>(z) {
+            Ok(input) => match crate::commands::zones::upsert_zone_in(&db, input).await {
+                Ok(_) => r.zones += 1,
+                Err(e) => r.failures.push(format!("{}: {e}", label("zone", &row.item))),
+            },
+            Err(e) => r.failures.push(format!("{}: {e}", label("zone", &row.item))),
+        }
+    }
+    for row in plan.skills.iter().filter(|r| r.disposition != "skip") {
+        let out = match from(row.item.clone()) {
+            Ok(input) => crate::commands::skills::upsert_skill(app.state(), input).await.map(|_| ()),
+            Err(e) => Err(e),
+        };
+        match out {
+            Ok(()) => r.skills += 1,
+            Err(e) => r.failures.push(format!("{}: {e}", label("skill", &row.item))),
+        }
+    }
+    for row in plan.mcp_servers.iter().filter(|r| r.disposition != "skip") {
+        let mut s = row.item.clone();
+        if keyless && row.disposition == "update" {
+            let here: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT env, headers FROM mcp_servers WHERE id = ?1")
+                .bind(id_of(&s))
+                .fetch_optional(&db)
+                .await?;
+            if let Some((env, headers)) = here {
+                s["env"] = json!(keep_local_values(s.get("env").and_then(Value::as_str), env.as_deref()));
+                s["headers"] = json!(keep_local_values(s.get("headers").and_then(Value::as_str), headers.as_deref()));
+            }
+        }
+        let out = match from(s) {
+            Ok(input) => crate::commands::mcp::upsert_mcp_server(app.clone(), app.state(), input).await.map(|_| ()),
+            Err(e) => Err(e),
+        };
+        match out {
+            Ok(()) => r.mcp_servers += 1,
+            Err(e) => r.failures.push(format!("{}: {e}", label("MCP server", &row.item))),
+        }
+    }
+    for row in plan.memories.iter().filter(|r| r.disposition != "skip") {
+        let input = crate::commands::memory::MemoryInput {
+            id: Some(id_of(&row.item)).filter(|i| !i.is_empty()),
+            scope: "global".into(),
+            scope_id: None,
+            content: row.item.get("content").and_then(Value::as_str).unwrap_or_default().to_string(),
+            pinned: None,
+            source: None,
+            origin_chat_id: None,
+            parent_id: None,
+            title: None,
+            label: None,
+        };
+        match crate::commands::memory::upsert(&db, input).await {
+            Ok(_) => r.memories += 1,
+            Err(e) => r.failures.push(format!("memory: {e}")),
+        }
+    }
+    if plan.include_theme {
+        if let Some(t) = bundle.get("theme").and_then(Value::as_object) {
+            if let Err(e) = crate::commands::settings::patch_setting(app.clone(), app.state(), "theme".into(), t.clone()).await {
+                r.failures.push(format!("theme: {e}"));
+            }
+        }
+    }
+    if plan.include_preferences {
+        let mut s = without_local(bundle.get("appSettings"));
+        // A dangling base zone silently turns Quick chat off, so one that doesn't resolve is dropped.
+        if let Some(z) = s.get("baseZoneId").and_then(Value::as_str).map(str::to_string) {
+            let mapped = plan.zone_id_map.get(&z).cloned().unwrap_or(z);
+            let here = plan.zones.iter().any(|r| r.target_id == mapped);
+            s.insert("baseZoneId".into(), if here { json!(mapped) } else { Value::Null });
+        }
+        for (k, what) in [("sttProviderId", "dictation provider"), ("ttsProviderId", "speech provider")] {
+            if let Some(id) = s.get(k).and_then(Value::as_str).map(str::to_string) {
+                s.insert(k.into(), json!(map_provider(Some(&id), what.into(), &mut r)));
+            }
+        }
+        if let Err(e) = crate::commands::settings::patch_setting(app.clone(), app.state(), "app_settings".into(), s).await {
+            r.failures.push(format!("preferences: {e}"));
+        }
+    }
+    Ok(r)
+}
+
+#[tauri::command]
+pub async fn export_settings(app: AppHandle, state: State<'_, AppState>, selection: Option<ExportSelection>) -> AppResult<Value> {
+    build(&state.db, &selection.unwrap_or_default(), Some(app.package_info().version.to_string())).await
+}
+
+/// What importing `bundle` would do here, written nowhere.
+#[tauri::command]
+pub async fn plan_settings_import(state: State<'_, AppState>, bundle: Value) -> AppResult<ImportPlan> {
+    Ok(plan_against(&parse(bundle)?, &read_local(&state.db).await?))
+}
+
+#[tauri::command]
+pub async fn import_settings(app: AppHandle, bundle: Value) -> AppResult<ImportResult> {
+    apply(&app, &parse(bundle)?).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn db() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO providers (id, name, base_url, api_key, created_at) VALUES ('p1', 'OpenAI', 'https://x/v1', 'sk-secret', 0)",
+            "INSERT INTO mcp_servers (id, name, transport, url, headers, enabled, created_at, updated_at)
+               VALUES ('m1', 'Hosted', 'http', 'https://m', '{\"Authorization\":\"Bearer tok\"}', 1, 0, 0)",
+            "INSERT INTO settings (key, value) VALUES ('app_settings', '{\"fontSize\":15,\"defaultDirectory\":\"/Users/x\",\"sttProviderId\":\"p1\",\"apiToken\":\"tok-api\"}')
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    #[tokio::test]
+    async fn an_export_without_keys_carries_no_secrets_and_no_local_paths() {
+        let db = db().await;
+        let b = build(&db, &ExportSelection::default(), None).await.unwrap();
+        assert_eq!(b["kind"], BUNDLE_KIND);
+        assert_eq!(b["includesSecrets"], false);
+        assert_eq!(b["providers"][0]["apiKey"], Value::Null);
+        assert_eq!(b["mcpServers"][0]["headers"], "{\"Authorization\":\"\"}");
+        assert_eq!(b["appSettings"]["fontSize"], 15);
+        assert!(b["appSettings"].get("defaultDirectory").is_none());
+        assert_eq!(b["providerNames"]["p1"], "OpenAI");
+        assert!(!b.to_string().contains("sk-secret") && !b.to_string().contains("tok\"") && !b.to_string().contains("tok-api"));
+
+        let with = build(&db, &ExportSelection { include_secrets: true, ..Default::default() }, None).await.unwrap();
+        assert_eq!((with["includesSecrets"].clone(), with["providers"][0]["apiKey"].clone()), (json!(true), json!("sk-secret")));
+        assert_eq!(with["appSettings"]["apiToken"], "tok-api");
+    }
+
+    #[test]
+    fn the_plan_updates_by_id_skips_by_name_creates_the_rest_and_resolves_providers_by_name() {
+        let bundle = parse(json!({
+            "kind": BUNDLE_KIND, "version": 2,
+            "providers": [{ "id": "p1", "name": "OpenAI" }, { "id": "px", "name": "openai " }, { "id": "p9", "name": "New" }],
+            "zones": [{ "id": "z1", "name": "Coder", "providerId": "gone" }, { "id": "z2", "name": "Writer", "providerId": "elsewhere" }],
+            "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }],
+            "providerNames": { "elsewhere": "Local LLM" },
+            "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x" },
+        }))
+        .unwrap();
+        let local = Local {
+            providers: vec![("p1".into(), "OpenAI".into()), ("pl".into(), "Local LLM".into())],
+            memories: vec!["Likes tea".into()],
+            ..Default::default()
+        };
+        let plan = plan_against(&bundle, &local);
+        let d = |rows: &[PlanRow]| rows.iter().map(|r| r.disposition).collect::<Vec<_>>();
+        assert_eq!(d(&plan.providers), ["update", "skip", "create"]);
+        assert_eq!(plan.provider_id_map["px"], "p1");
+        assert_eq!(d(&plan.memories), ["skip", "skip"]);
+        assert_eq!(plan.unresolved_provider_zones, ["Coder"]);
+        assert_eq!(plan.provider_id_map["elsewhere"], "pl");
+        assert!(plan.include_preferences && !plan.include_theme);
+        assert!(bundle["appSettings"].get("markdownMirrorDir").is_none());
+        assert_eq!(bundle["zones"][0]["libraryEntryId"], "by-name");
+    }
+
+    #[test]
+    fn a_foreign_or_newer_file_is_refused() {
+        assert!(parse(json!({ "kind": "x" })).is_err());
+        assert!(parse(json!({ "kind": BUNDLE_KIND, "version": 99 })).is_err());
+        assert!(parse(json!([1])).is_err());
+    }
+
+    #[test]
+    fn blanked_values_come_back_from_this_install() {
+        let headers = r#"{"Authorization":"Bearer sk","X":"core"}"#;
+        assert_eq!(blank_values(Some(headers)).unwrap(), r#"{"Authorization":"","X":""}"#);
+        let merged = keep_local_values(Some(r#"{"Authorization":"","X":"ops","New":""}"#), Some(headers)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&merged).unwrap(), json!({ "Authorization": "Bearer sk", "X": "ops", "New": "" }));
+        assert_eq!(keep_local_values(None, Some(headers)), None);
+    }
+}

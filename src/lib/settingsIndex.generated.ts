@@ -927,7 +927,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "mcp",
     "tabLabel": "MCP",
     "heading": "Connector catalog",
-    "description": "Installing writes the server; nothing connects until you press Connect.",
+    "description": "Installing writes the server and connects it; one that needs a key shows an error until you add it under Edit.",
     "keywords": [
       "← Back",
       "Loading…",

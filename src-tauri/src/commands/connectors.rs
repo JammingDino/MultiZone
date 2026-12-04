@@ -71,6 +71,7 @@ pub struct InstallConnectorInput {
 /// because the failure surfaces later and somewhere else.
 #[tauri::command]
 pub async fn install_connector(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     input: InstallConnectorInput,
 ) -> AppResult<McpServer> {
@@ -134,6 +135,7 @@ pub async fn install_connector(
     };
 
     crate::commands::mcp::upsert_mcp_server(
+        app,
         state,
         McpServerInput {
             id: Some(existing.unwrap_or_else(new_id)),

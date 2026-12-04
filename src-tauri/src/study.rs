@@ -42,7 +42,7 @@ const MIN_EASE: f64 = 1.3;
 
 /// The web tools a study chat does not get. The sources are the project's;
 /// a search engine is somebody else's.
-const WITHHELD: &[&str] = &[
+pub(crate) const WITHHELD: &[&str] = &[
     "smart_search",
     "smart_fetch",
     "smart_crawl",
