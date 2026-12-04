@@ -1046,6 +1046,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Remote access",
     "description": "Drive this app from another device on your network. Everything still runs here.",
     "keywords": [
+      "Change this on the computer itself.",
       "Reachable from this network",
       "This machine has no network address right now, so nothing could reach it.",
       "The app listens on a network address instead of only this machine.",

@@ -130,12 +130,16 @@ export function ApiTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Local HTTP API</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">A REST + SSE API for everything the app does. Local only unless remote access is on.</p>
+        {/* Rebinding is window-only (it could cut off the tab asking), as on Phone & remote. */}
+        {inBrowser && (
+          <p className="mb-3 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
+        )}
         <div
-          onClick={() => !busy && apply({ apiEnabled: !appSettings.apiEnabled })}
+          onClick={() => !busy && !inBrowser && apply({ apiEnabled: !appSettings.apiEnabled })}
           className="flex cursor-pointer items-center justify-between rounded border border-[var(--color-border)] px-3 py-2.5 hover:border-[var(--color-accent)]"
         >
           <span className="text-sm">Enable API server</span>
-          <Toggle checked={appSettings.apiEnabled} onChange={(v) => apply({ apiEnabled: v })} label="Enable API server" />
+          <Toggle checked={appSettings.apiEnabled} onChange={(v) => { if (!inBrowser) void apply({ apiEnabled: v }); }} label="Enable API server" />
         </div>
         {status && (
           <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -172,7 +176,7 @@ export function ApiTab() {
               : "Takes effect while remote access is on (Settings → Phone & remote)."
           }
           checked={appSettings.apiServeUi}
-          onChange={(v) => void setAppSettings({ apiServeUi: v })}
+          onChange={(v) => { if (!inBrowser) void setAppSettings({ apiServeUi: v }); }}
         />
       </section>
 
@@ -181,6 +185,7 @@ export function ApiTab() {
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">Base URL: <span className="font-mono">{baseUrl}</span></p>
         <input
           value={portInput}
+          readOnly={inBrowser}
           onChange={(e) => setPortInput(e.target.value)}
           onBlur={commitPort}
           onKeyDown={(e) => { if (e.key === "Enter") commitPort(); }}
@@ -216,7 +221,7 @@ export function ApiTab() {
           </button>
           <button
             onClick={regenerateToken}
-            disabled={busy}
+            disabled={busy || inBrowser}
             className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >
             <RefreshCw size={12} className={busy ? "animate-spin" : ""} /> Regenerate
