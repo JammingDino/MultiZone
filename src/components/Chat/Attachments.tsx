@@ -182,10 +182,18 @@ export function useAttachments({
         } catch (e) {
           console.error(e);
           setPending((p) => p.filter((a) => a.id !== id));
+          // The chip used to vanish without a word (a damaged or locked PDF).
+          setAttachError(`Couldn't read ${file.name} as a PDF.`);
         }
       } else if (kind === "image") {
-        const dataUrl = await readFileAsDataUrl(file);
-        setPending((p) => [...p, { id, fileName: file.name, fileType: "image", payload: dataUrl }]);
+        // A file the browser can't decode used to throw out of the loop, so
+        // nothing said why, and the files after it in the same pick were dropped.
+        try {
+          const dataUrl = await readFileAsDataUrl(file);
+          setPending((p) => [...p, { id, fileName: file.name, fileType: "image", payload: dataUrl }]);
+        } catch {
+          setAttachError(`Couldn't open ${file.name} as an image.`);
+        }
       } else if (kind === "audio") {
         // Answer the one failure the user can't diagnose from a provider error
         // before spending an upload on it.
