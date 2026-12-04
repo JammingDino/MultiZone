@@ -1333,14 +1333,14 @@ function applyWindowBlur(theme: ThemePrefs) {
     .then(({ getCurrentWindow, Effect, EffectState }) => {
       const w = getCurrentWindow();
       // Acrylic and Mica are Windows-only; macOS takes its own vibrancy materials.
-      // shortcut: on macOS the call succeeds but shows no visible blur yet (0.22,
-      // pixel-identical to none in the real window), and Tauri's clearEffects is a
-      // no-op there; revisit with vibrancy applied from Rust.
+      // On macOS the blur does show (a window-only screenshot can't see it), but
+      // Tauri 2.11's clearEffects does nothing there, so the backend clears it.
       const effect = IS_MAC
         ? want === "mica" ? Effect.WindowBackground : Effect.UnderWindowBackground
         : want === "mica" ? Effect.Mica : Effect.Acrylic;
       // Active: macOS otherwise greys the material out whenever the window loses focus.
-      return want === "none" ? w.clearEffects() : w.setEffects({ effects: [effect], state: EffectState.Active });
+      if (want === "none") return IS_MAC ? api.clearWindowEffects() : w.clearEffects();
+      return w.setEffects({ effects: [effect], state: EffectState.Active });
     })
     .catch((e) => console.warn("window effect not applied", e));
 }

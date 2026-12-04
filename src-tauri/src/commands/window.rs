@@ -77,6 +77,25 @@ fn reachable((x, y, w, _): Rect, displays: &[Rect]) -> bool {
         })
 }
 
+/// Take the blur off a see-through window. Tauri 2.11's `clearEffects` does
+/// this on Windows only, so on macOS a blur turned off, or a window made solid
+/// again, kept its vibrancy view until restart (5 Dec).
+#[tauri::command]
+pub async fn clear_window_effects(app: AppHandle) -> AppResult<()> {
+    let window = main_window(&app)?;
+    #[cfg(target_os = "macos")]
+    {
+        let w = window.clone();
+        window.run_on_main_thread(move || {
+            let _ = window_vibrancy::clear_vibrancy(&w);
+        })
+        .map_err(|e| AppError::Other(e.to_string()))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.set_effects(None).map_err(|e| AppError::Other(e.to_string()))?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn get_window(app: AppHandle) -> AppResult<Value> {
     state(&main_window(&app)?)

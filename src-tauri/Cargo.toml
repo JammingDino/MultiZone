@@ -187,6 +187,8 @@ async-stream = "0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+# Already in the build through tauri: its 2.11 clears window effects on Windows only.
+window-vibrancy = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"

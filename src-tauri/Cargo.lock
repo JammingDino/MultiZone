@@ -3537,6 +3537,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "webview2-com",
+ "window-vibrancy",
  "windows-core 0.61.2",
  "wreq",
  "wreq-util",

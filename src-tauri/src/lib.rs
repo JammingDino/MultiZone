@@ -601,6 +601,7 @@ pub fn run() {
             commands::quick::quick_status,
             commands::quick::quick_window,
             commands::window::get_window,
+            commands::window::clear_window_effects,
             commands::window::set_window,
             commands::quick::quick_chat,
             commands::quick::quick_open_in_main,
