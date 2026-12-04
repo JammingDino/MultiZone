@@ -48,6 +48,8 @@ pub struct KbDocument {
 pub struct KnowledgeStatus {
     pub document_count: i64,
     pub chunk_count: i64,
+    /// An index run is going or queued: the counts are still growing.
+    pub indexing: bool,
 }
 
 async fn fetch_project(state: &AppState, id: &str) -> AppResult<Project> {
@@ -71,7 +73,27 @@ pub async fn set_project_kb_config(
 ) -> AppResult<Project> {
     apply_kb_config(&state, &project_id, provider_id, embedding_model).await?;
     knowledge::watcher::resync().await;
-    fetch_project(&state, &project_id).await
+    let p = fetch_project(&state, &project_id).await?;
+    let has_dir = p.directory.as_deref().is_some_and(|d| !d.trim().is_empty());
+    if has_dir {
+        rebuild(&state, &p);
+    }
+    Ok(p)
+}
+
+/// "Apply & rebuild": a model with an empty index is indexed at once, in the
+/// background; `indexing` in the status says when it is done.
+fn rebuild(state: &AppState, p: &Project) {
+    if p.kb_provider_id.is_none() || p.kb_embedding_model.is_none() || p.kb_indexed_at.is_some() {
+        return;
+    }
+    let (db, http, id) = (state.db.clone(), state.http.clone(), p.id.clone());
+    tokio::spawn(async move {
+        match knowledge::index_project(&db, &http, &id).await {
+            Ok(_) => knowledge::watcher::resync().await,
+            Err(e) => tracing::warn!("knowledge rebuild of {id} failed: {e}"),
+        }
+    });
 }
 
 /// Shared by per-project and global config. Changing the provider/model changes
@@ -142,7 +164,7 @@ pub async fn get_knowledge_status(
             .bind(&project_id)
             .fetch_one(&state.db)
             .await?;
-    Ok(KnowledgeStatus { document_count, chunk_count })
+    Ok(KnowledgeStatus { document_count, chunk_count, indexing: knowledge::is_indexing(&project_id) })
 }
 
 /// Documents in the index, most-recently-indexed first.
@@ -247,6 +269,7 @@ pub struct GlobalKbView {
     pub dimensions: Option<i64>,
     pub document_count: i64,
     pub chunk_count: i64,
+    pub indexing: bool,
 }
 
 #[tauri::command]
@@ -271,6 +294,7 @@ pub async fn get_global_kb(state: State<'_, AppState>) -> AppResult<GlobalKbView
         dimensions: project.kb_dimensions,
         document_count,
         chunk_count,
+        indexing: knowledge::is_indexing(GLOBAL_KB_ID),
     })
 }
 
@@ -284,15 +308,15 @@ pub async fn set_global_kb_config(
 ) -> AppResult<GlobalKbView> {
     knowledge::ensure_global_project(&state.db).await?;
     apply_kb_config(&state, GLOBAL_KB_ID, provider_id, embedding_model).await?;
+    if sync_global_directory(&state).await.is_ok() {
+        rebuild(&state, &fetch_project(&state, GLOBAL_KB_ID).await?);
+    }
     get_global_kb(state).await
 }
 
-/// (Re)index the app's default directory into the global knowledge base. The
-/// global KB's directory is synced from the default-directory setting first.
-#[tauri::command]
-pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<IndexSummary> {
-    knowledge::ensure_global_project(&state.db).await?;
-    let dir = default_directory(&state)
+/// The global KB indexes the default directory; copy it onto the hidden project first.
+async fn sync_global_directory(state: &AppState) -> AppResult<()> {
+    let dir = default_directory(state)
         .await
         .ok_or_else(|| AppError::Provider("no default directory set in Settings".into()))?;
     sqlx::query("UPDATE projects SET directory = ?1, updated_at = ?2 WHERE id = ?3")
@@ -301,6 +325,15 @@ pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<Ind
         .bind(GLOBAL_KB_ID)
         .execute(&state.db)
         .await?;
+    Ok(())
+}
+
+/// (Re)index the app's default directory into the global knowledge base. The
+/// global KB's directory is synced from the default-directory setting first.
+#[tauri::command]
+pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<IndexSummary> {
+    knowledge::ensure_global_project(&state.db).await?;
+    sync_global_directory(&state).await?;
     let summary = knowledge::index_project(&state.db, &state.http, GLOBAL_KB_ID).await?;
     knowledge::watcher::resync().await;
     Ok(summary)

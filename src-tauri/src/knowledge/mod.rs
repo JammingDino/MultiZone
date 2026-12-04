@@ -446,11 +446,31 @@ async fn still_current(conn: &mut sqlx::SqliteConnection, project: &Project) -> 
     Ok(())
 }
 
+/// Projects with an index run going or queued, for the status's `indexing`.
+static INDEXING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct Indexing(String);
+impl Drop for Indexing {
+    fn drop(&mut self) {
+        let mut v = INDEXING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = v.iter().position(|p| *p == self.0) {
+            v.remove(i);
+        }
+    }
+}
+
+/// Whether an index run of this project is going or waiting its turn.
+pub fn is_indexing(project_id: &str) -> bool {
+    INDEXING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == project_id)
+}
+
 pub async fn index_project(
     db: &SqlitePool,
     http: &reqwest::Client,
     project_id: &str,
 ) -> AppResult<IndexSummary> {
+    INDEXING.lock().unwrap_or_else(|e| e.into_inner()).push(project_id.to_string());
+    let _shown = Indexing(project_id.to_string());
     let _one_at_a_time = INDEX_RUN.lock().await;
     let project = load_project(db, project_id).await?;
     let dir = project
@@ -891,6 +911,7 @@ mod index_tests {
         let s = index_project(&db, &http, "p").await.unwrap();
         assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
         assert_eq!(s.failed, 1, "a PDF with no text is reported, the binary .md is not: {:?}", s.errors);
+        assert!(!is_indexing("p"), "a finished run no longer reads as indexing");
         assert!(s.errors[0].starts_with("scan.pdf: no text could be read"), "{:?}", s.errors);
         std::fs::remove_file(f("scan.pdf")).unwrap();
         let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();

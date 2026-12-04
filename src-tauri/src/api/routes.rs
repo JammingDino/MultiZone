@@ -259,13 +259,13 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Knowledge
     r("GET", "/api/knowledge", "Global knowledge base config and index status"),
-    r("POST", "/api/knowledge/config", "Set the default embedding provider and model"),
+    r("POST", "/api/knowledge/config", "Set the default embedding provider and model. A change discards the global index and, with both set, starts rebuilding it in the background (GET /api/knowledge shows its progress: `indexing` stays true until it is done)"),
     r("POST", "/api/knowledge/index", "Re-index the global knowledge base"),
     r("GET", "/api/knowledge/documents", "Documents in the global index"),
     r("DELETE", "/api/knowledge", "Clear the global index"),
     r("DELETE", "/api/knowledge/documents/:documentId", "Remove one document from its index"),
     r("GET", "/api/projects/:id/knowledge", "A project's index status"),
-    r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model"),
+    r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model. A change discards its index and, with both set and a directory, starts rebuilding it in the background (GET /api/projects/:id/knowledge shows its progress: `indexing` stays true until it is done)"),
     r("POST", "/api/projects/:id/knowledge/index", "Index the project's directory"),
     r("POST", "/api/projects/:id/knowledge/default", "Set whether new chats here start with knowledge on"),
     r("GET", "/api/projects/:id/knowledge/documents", "Documents in a project's index"),

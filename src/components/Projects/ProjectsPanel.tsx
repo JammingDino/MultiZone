@@ -701,6 +701,7 @@ function KnowledgeSection({ project }: { project: Project }) {
       ]);
       setStatus(st);
       setDocs(ds);
+      return st.indexing;
     } catch (e) {
       reportError("Couldn't load the knowledge base")(e);
     }
@@ -739,8 +740,18 @@ function KnowledgeSection({ project }: { project: Project }) {
       setSummary(null);
     } catch (e) {
       setError(String(e));
+      return;
     } finally {
       setSavingCfg(false);
+    }
+    // "Apply & rebuild": the app rebuilds the index in the background; follow it until it is done.
+    if (providerId && model.trim() && hasDir) {
+      setIndexing(true);
+      try {
+        while (await reload()) await new Promise((r) => setTimeout(r, 700));
+      } finally {
+        setIndexing(false); await refreshProjects();
+      }
     }
   }
 
@@ -820,7 +831,7 @@ function KnowledgeSection({ project }: { project: Project }) {
           <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-500" />
           <span>
             {indexed
-              ? "Applying this discards the current index — the vectors belong to the old model. Re-index afterwards."
+              ? "Applying this discards the current index — the vectors belong to the old model — and rebuilds it with the new one."
               : "Apply the embedding settings, then index the directory."}
           </span>
         </div>

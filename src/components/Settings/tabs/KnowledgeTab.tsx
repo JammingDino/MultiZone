@@ -41,6 +41,7 @@ export function KnowledgeTab() {
       setProviderId(view.providerId);
       setModel(view.embeddingModel ?? "");
       setDocs(await api.listGlobalKbDocuments());
+      return view.indexing;
     } catch (e) {
       setError(String(e));
     }
@@ -76,8 +77,18 @@ export function KnowledgeTab() {
       setSummary(null);
     } catch (e) {
       setError(String(e));
+      return;
     } finally {
       setSavingCfg(false);
+    }
+    // "Apply & rebuild": the app rebuilds the index in the background; follow it until it is done.
+    if (providerId && model.trim() && dir) {
+      setIndexing(true);
+      try {
+        while (await reload()) await new Promise((r) => setTimeout(r, 700));
+      } finally {
+        setIndexing(false);
+      }
     }
   }
 
@@ -138,7 +149,7 @@ export function KnowledgeTab() {
             {/* Not a save button: applying this *discards* the existing index,
                 because the vectors belong to the old model's space. It stays an
                 explicit press for the same reason a delete does. */}
-            <span>Applying this discards the global index — it has to be rebuilt.</span>
+            <span>Applying this discards the global index and rebuilds it with the new model.</span>
             <button onClick={saveConfig} disabled={savingCfg} className={`shrink-0 rounded px-2 py-1 ${PRIMARY_ACTION}`}>
               {savingCfg ? "Applying…" : "Apply & rebuild"}
             </button>

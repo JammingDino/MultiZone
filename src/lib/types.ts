@@ -514,6 +514,8 @@ export interface KbDocument {
 export interface KnowledgeStatus {
   documentCount: number;
   chunkCount: number;
+  /** An index run is going or queued: the counts are still growing. */
+  indexing?: boolean;
 }
 
 /** The default embedding config + global-KB index status (Settings → Knowledge). */
@@ -526,6 +528,7 @@ export interface GlobalKbView {
   dimensions: number | null;
   documentCount: number;
   chunkCount: number;
+  indexing?: boolean;
 }
 
 /** Result of (re)indexing a project's directory. */
