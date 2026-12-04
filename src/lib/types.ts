@@ -1088,7 +1088,7 @@ export interface LifetimeUsage {
   chats: number;
   spent: SpentUsage;
   /** Input written to the prompt cache, all time, and of it the part kept an hour.
-   *  Counts chats recorded since 0.21 (migration 082); null when none has any. */
+   *  Counts chats recorded since 0.23.2 (migration 082); null when none has any. */
   cacheWriteTokens: number | null;
   cacheWrite1hTokens: number | null;
 }
