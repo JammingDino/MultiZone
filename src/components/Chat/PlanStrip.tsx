@@ -27,6 +27,7 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { RiskChip, SkipToggle } from "./PlanReview";
 import { CodeSpans } from "@/components/common/CodeSpans";
 import { chatTab, openTab } from "@/lib/tabLayout";
+import { approveLabel } from "@/lib/planReview";
 
 /** Approve a waiting plan and start the run — the button's path, shared with
  *  the Plan panel. The approval turn is a system line, not words in the
@@ -224,7 +225,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 disabled={busy || streaming || steps.length === 0}
                 className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium ${PRIMARY_ACTION}`}
               >
-                <Check size={11} /> Approve
+                <Check size={11} /> {approveLabel(plan.editedByUser)}
               </button>
             </>
           ) : (

@@ -25,6 +25,7 @@ import { openPath } from "@/lib/tauri";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
+import { approveLabel } from "@/lib/planReview";
 import { useApp } from "@/store/app";
 import { CodeSpans } from "@/components/common/CodeSpans";
 
@@ -375,7 +376,7 @@ export function PlanReview({
               title={canApprove ? undefined : "Every step needs some text"}
               className={`flex items-center gap-1 rounded px-3 py-1 text-xs font-medium ${PRIMARY_ACTION}`}
             >
-              <Check size={12} /> {edited ? "Approve my version" : "Approve & run"}
+              <Check size={12} /> {approveLabel(edited)}
             </button>
           </div>
         </div>

@@ -887,6 +887,12 @@ pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, ski
     }
     step.status = if skip { "skipped" } else { "pending" }.into();
     write_steps(db, plan_id, &steps).await?;
+    // A skip in a waiting plan is the user's version of it, as an edit is:
+    // the approve button says "Approve my version" (BU 2).
+    sqlx::query("UPDATE plans SET edited_by_user = 1 WHERE id = ?1 AND status = 'draft'")
+        .bind(plan_id)
+        .execute(db)
+        .await?;
     get(db, plan_id).await
 }
 
@@ -1876,6 +1882,26 @@ mod tests {
         crate::events::record(&db, "c1", None, None, "plan_edit", "You added a step to the plan", None).await;
         assert!(user_edited_since(&db, "c1", 0).await);
         assert!(!user_edited_since(&db, "c1", now_ts() + 1).await);
+    }
+
+    /// A step skipped in a waiting plan is the user's version; one already
+    /// started can't be skipped (BU 1, 2).
+    #[tokio::test]
+    async fn skipping_a_step_marks_the_plan_as_the_users() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")])
+            .await
+            .unwrap();
+        let id = plan.parsed_steps()[1].id.clone();
+        let skipped = set_step_skipped(&db, &plan.id, &id, true).await.unwrap();
+        assert_eq!(skipped.parsed_steps()[1].status, "skipped");
+        assert!(skipped.edited_by_user);
+        assert_eq!(set_step_skipped(&db, &plan.id, &id, false).await.unwrap().parsed_steps()[1].status, "pending");
+        let mut steps = plan.parsed_steps();
+        steps[0].status = "done".into();
+        write_steps(&db, &plan.id, &steps).await.unwrap();
+        let first = steps[0].id.clone();
+        assert!(set_step_skipped(&db, &plan.id, &first, true).await.is_err());
     }
 
     /// Approving writes back what the *user* agreed to and leaves plan mode.
