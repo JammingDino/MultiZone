@@ -25,7 +25,7 @@ import { openPath } from "@/lib/tauri";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { usePersistentBool } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
-import { approveLabel } from "@/lib/planReview";
+import { approveLabel, previousVersion, stepChanges } from "@/lib/planReview";
 import { useApp } from "@/store/app";
 import { CodeSpans } from "@/components/common/CodeSpans";
 
@@ -124,6 +124,7 @@ export function PlanReview({
   );
   // Edited before this panel opened (the strip, a reload): the saved plan says so.
   const edited = changedHere || plan.editedByUser;
+  const revision = useRevision(plan);
 
   const index = Math.max(0, steps.findIndex((s) => s.id === cursorId));
   const current = steps[index] ?? null;
@@ -258,6 +259,7 @@ export function PlanReview({
                   <StepEditor step={s} index={i} onChange={(fields) => patch(s.id, fields)} onDone={() => setEditingId(null)} />
                 ) : (
                   <StepPage
+                    mark={revision?.marks[s.id]}
                     step={s}
                     index={i}
                     count={steps.length}
@@ -275,6 +277,7 @@ export function PlanReview({
             {steps.map((s, i) => (
               <li key={s.id}>
                 <CompactRow
+                  mark={revision?.marks[s.id]}
                   step={s}
                   index={i}
                   count={steps.length}
@@ -308,6 +311,7 @@ export function PlanReview({
             </div>
           ) : (
             <StepPage
+              mark={revision?.marks[current.id]}
               step={current}
               index={index}
               count={steps.length}
@@ -348,6 +352,7 @@ export function PlanReview({
           </div>
         )}
 
+        <RemovedSteps removed={revision?.removed} className="mb-1.5" />
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={add}
@@ -464,10 +469,12 @@ function StepPage({
   onMove,
   onRemove,
   onSkip,
+  mark,
 }: {
   step: PlanStep;
   index: number;
   count: number;
+  mark?: StepMark;
   onEdit: () => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
@@ -483,6 +490,7 @@ function StepPage({
         <div className="min-w-0 flex-1">
           <div className={`text-sm font-medium ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
             {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+            <ChangeTag mark={mark} />
           </div>
           {step.intent && (
             <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{step.intent}</div>
@@ -558,10 +566,12 @@ function CompactRow({
   onMove,
   onRemove,
   onSkip,
+  mark,
 }: {
   step: PlanStep;
   index: number;
   count: number;
+  mark?: StepMark;
   onOpen: () => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
@@ -576,6 +586,7 @@ function CompactRow({
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
         <div className={`truncate text-xs ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
           {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
+          <ChangeTag mark={mark} />
         </div>
         <div className="truncate text-[10px] text-[var(--color-text-muted)]">
           {detailLen > 0 ? `${step.intent ? `${step.intent} · ` : ""}${detailLen} characters of detail` : "no detail"}
@@ -723,6 +734,44 @@ export function DiscardPlan({ plan, className = "" }: { plan: Plan; className?: 
         Cancel
       </button>
     </span>
+  );
+}
+
+type StepMark = "new" | "changed";
+
+/** What a revised plan changed against the version before it, until it is
+ *  approved (BU 3). */
+export function useRevision(plan: Plan | null) {
+  const tree = useApp((s) => (plan ? s.planTreeByChat[plan.chatId] : undefined));
+  return useMemo(() => {
+    if (!plan || plan.status !== "draft") return null;
+    const prev = previousVersion(tree, plan);
+    return prev ? stepChanges(parsePlanSteps(prev), parsePlanSteps(plan)) : null;
+  }, [plan, tree]);
+}
+
+/** A small "new" or "changed" tag beside a revised step's title (BU 3). */
+export function ChangeTag({ mark }: { mark?: StepMark }) {
+  if (!mark) return null;
+  return (
+    <span
+      title={mark === "new" ? "Not in the version before this one" : "Different from the version before this one"}
+      className="ml-1.5 inline-block shrink-0 rounded bg-[var(--color-accent)]/15 px-1 align-middle text-[10px] font-normal not-italic text-[var(--color-accent)] no-underline"
+    >
+      {mark}
+    </span>
+  );
+}
+
+/** The steps a revision dropped, under its list (BU 3). */
+export function RemovedSteps({ removed, className = "" }: { removed?: string[]; className?: string }) {
+  if (!removed?.length) return null;
+  return (
+    <div className={`text-[11px] text-[var(--color-text-muted)] ${className}`}>
+      Removed since the last version: {removed.map((t, i) => (
+        <span key={i}>{i > 0 && "; "}<CodeSpans text={t} /></span>
+      ))}
+    </div>
   );
 }
 

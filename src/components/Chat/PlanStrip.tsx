@@ -24,7 +24,7 @@ import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
-import { DiscardPlan, RiskChip, SkipToggle } from "./PlanReview";
+import { ChangeTag, DiscardPlan, RemovedSteps, RiskChip, SkipToggle, useRevision } from "./PlanReview";
 import { CodeSpans } from "@/components/common/CodeSpans";
 import { chatTab, openTab } from "@/lib/tabLayout";
 import { approveLabel } from "@/lib/planReview";
@@ -97,6 +97,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const steps = useMemo(() => (plan ? parsePlanSteps(plan) : []), [plan]);
+  const revision = useRevision(plan);
 
   // A reply to a waiting plan that did not approve it went to the model as
   // feedback; say so, so "why didn't it start?" has its answer on screen.
@@ -288,6 +289,9 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                     <CodeSpans text={s.step} />
                   </span>
                 )}
+                {editing !== s.id && (
+                  <ChangeTag mark={revision?.marks[s.id]} />
+                )}
                 {(editable(s) || s.status === "skipped") && editing !== s.id && (
                   <SkipToggle
                     skipped={s.status === "skipped"}
@@ -316,6 +320,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
               </li>
             ))}
           </ol>
+          <RemovedSteps removed={revision?.removed} className="px-2.5 pb-1.5" />
           <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-border)] px-2.5 py-1.5">
             <button onClick={add} className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}>
               <Plus size={11} /> Add step

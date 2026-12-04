@@ -2,9 +2,44 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approveLabel } from "../src/lib/planReview.ts";
+import { approveLabel, previousVersion, stepChanges } from "../src/lib/planReview.ts";
 
 test("one approve label: Approve, or Approve my version once the user has edited the plan", () => {
   assert.equal(approveLabel(false), "Approve");
   assert.equal(approveLabel(true), "Approve my version");
+});
+
+const st = (id, step, detail = "") => ({ id, step, detail, files: [] });
+
+test("a revision marks new and changed steps and lists the dropped ones", () => {
+  const prev = [st("a", "Add the column"), st("b", "Parse ids", "in the command"), st("c", "Write docs"), st("d", "Ship")];
+  const next = [
+    st("1", "Add the column"),
+    st("2", "Parse ids", "in the store"),
+    st("3", "Write the docs page"),
+    st("4", "Add a test"),
+  ];
+  // A reworded step reads as new, its old title as removed: guessing which
+  // step became which is how a marker ends up wrong.
+  assert.deepEqual(stepChanges(prev, next), { marks: { 2: "changed", 3: "new", 4: "new" }, removed: ["Write docs", "Ship"] });
+});
+
+test("an unchanged revision marks nothing; an unrelated plan is not a revision", () => {
+  const prev = [st("a", "One"), st("b", "Two")];
+  assert.deepEqual(stepChanges(prev, [st("x", " one "), st("y", "Two")]), { marks: {}, removed: [] });
+  assert.equal(stepChanges(prev, [st("x", "Something else")]), null);
+});
+
+test("a moved step is not changed; an added one in the middle is new", () => {
+  const prev = [st("a", "One"), st("b", "Two")];
+  assert.deepEqual(stepChanges(prev, [st("x", "Two"), st("n", "New"), st("y", "One")]), { marks: { n: "new" }, removed: [] });
+});
+
+test("the previous version is the chat's plan just before, if it was replaced or turned down", () => {
+  const p = (id, createdAt, status, extra = {}) => ({ id, chatId: "c", parentPlanId: null, status, createdAt, ...extra });
+  const cur = p("cur", 30, "draft");
+  assert.equal(previousVersion([p("old", 10, "superseded"), p("mid", 20, "superseded"), cur], cur)?.id, "mid");
+  assert.equal(previousVersion([p("done", 20, "done"), cur], cur), null);
+  assert.equal(previousVersion([p("sub", 20, "superseded", { parentPlanId: "x" }), cur], cur), null);
+  assert.equal(previousVersion(undefined, cur), null);
 });
