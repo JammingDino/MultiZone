@@ -610,10 +610,12 @@ fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>)
         return (Some(m as f64 / 1e6), Some("reported"));
     }
     let p = &prices[&row.model];
-    let (Some(input), Some(output)) = (p["input"].as_f64(), p["output"].as_f64()) else { return (None, None) };
-    let cached_price = p["cachedInput"].as_f64().unwrap_or(input);
-    let write = p["cacheWrite"].as_f64().unwrap_or(input * 1.25);
-    let write_1h = p["cacheWrite1h"].as_f64().unwrap_or(input * 2.0);
+    // `modelPrices` is written as a whole by the API, unchecked: a negative price is no price.
+    let num = |k: &str| p[k].as_f64().filter(|n| *n >= 0.0);
+    let (Some(input), Some(output)) = (num("input"), num("output")) else { return (None, None) };
+    let cached_price = num("cachedInput").unwrap_or(input);
+    let write = num("cacheWrite").unwrap_or(input * 1.25);
+    let write_1h = num("cacheWrite1h").unwrap_or(input * 2.0);
     let writes_1h = row.cache_write_1h_tokens.max(0) as f64;
     let writes = (row.cache_write_tokens as f64 - writes_1h).max(0.0);
     let plain = (row.input_tokens - row.cached_input_tokens - row.cache_write_tokens).max(0) as f64;
@@ -1038,6 +1040,8 @@ mod tests {
         let prices = json!({"modelPrices": {
             "sonnet": {"input": 2, "cachedInput": 0.1, "output": 10},
             "priced": {"input": 2, "cachedInput": 0.1, "output": 10, "cacheWrite": 3, "cacheWrite1h": 5},
+            "negative": {"input": -1, "output": 10},
+            "bad-write": {"input": 2, "output": 10, "cacheWrite": -3},
         }});
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(prices.to_string()).execute(&db).await.unwrap();
         // The real result line in llm::cli's test: 6 in, 66,696 read, 18,367 written for an hour, 2,403 out.
@@ -1045,7 +1049,13 @@ mod tests {
         // 1,000 written for 5 minutes, beside 1,000 plain.
         record_daily(&db, "c", None, "cc5", "sonnet", 2000, 0, (1000, 0), 0, None).await;
         record_daily(&db, "c", None, "cc", "priced", 2000, 0, (1000, 400), 0, None).await;
+        record_daily(&db, "c", None, "cc", "negative", 2000, 0, (0, 0), 0, None).await;
+        record_daily(&db, "c", None, "cc", "bad-write", 2000, 0, (1000, 0), 0, None).await;
         let h = history(&db, 30).await.unwrap();
+        let row = |m: &str| h["daily"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap().clone();
+        // A price the API let through negative is no price: unpriced, or the default write rate.
+        assert!(row("negative")["cost"].is_null());
+        assert!((row("bad-write")["cost"].as_f64().unwrap() - 0.0045).abs() < 1e-9);
         let cost = |p: &str, m: &str| {
             h["daily"].as_array().unwrap().iter().find(|r| r["providerId"] == p && r["model"] == m).unwrap()["cost"].as_f64().unwrap()
         };
