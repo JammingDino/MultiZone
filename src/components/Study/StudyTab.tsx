@@ -572,7 +572,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
             </button>
           </div>
           <div className="flex items-center justify-center gap-3 text-[10px] text-[var(--color-text-muted)]">
-            <span>Space flips · ← → move · 1 Again · 2 Hard · 3 Good · 4 Easy</span>
+            <span className="coarse:hidden">Space flips · ← → move · 1 Again · 2 Hard · 3 Good · 4 Easy</span>
             <button
               type="button"
               onClick={() => ask(`About the flashcard "${card.front}" (answer: ${card.back}) — can you explain it further, from the sources?`)}

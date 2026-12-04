@@ -269,13 +269,15 @@ export function Flashcard({
               className={`rounded border border-[var(--color-border)] px-2 text-[11px] transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
             >
               {g.label}
-              {large && <span className="ml-1.5 text-[10px] text-[var(--color-text-muted)]">{g.key}</span>}
+              {large && <span className="ml-1.5 text-[10px] text-[var(--color-text-muted)] coarse:hidden">{g.key}</span>}
             </button>
           ))}
         </div>
       ) : !flipped ? (
         <div className="text-center text-[10px] text-[var(--color-text-muted)]">
-          {large ? "Click the card or press Space to see the answer" : "Click the card to see the answer"}
+          {/* A touchscreen has no Space key and nothing to click. */}
+          <span className="coarse:hidden">{large ? "Click the card or press Space to see the answer" : "Click the card to see the answer"}</span>
+          <span className="hidden coarse:inline">Tap the card to see the answer</span>
         </div>
       ) : null}
       {note && <div className="text-center text-[10px] text-[var(--color-text-muted)]">{note}</div>}

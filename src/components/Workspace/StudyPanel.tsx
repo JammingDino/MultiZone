@@ -638,7 +638,7 @@ export function ReviewSession({
             busy={busy}
             large={large}
           />
-          <div className="text-center text-[10px] text-[var(--color-text-muted)]">
+          <div className="text-center text-[10px] text-[var(--color-text-muted)] coarse:hidden">
             Space flips · 1 Again · 2 Hard · 3 Good · 4 Easy · Esc stops
           </div>
         </>
