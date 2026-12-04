@@ -1346,14 +1346,24 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
             _ => return None,
         }
     }
-    if !crate::plans::reads_as_approval(&text) {
+    let whole = crate::plans::reads_as_approval(&text);
+    // Before any query: most messages are neither.
+    if !whole && crate::plans::steps_from_reply(&text, 99).is_none() {
         return None;
     }
     if !app_flag(db, "planApproveByMessage", true).await {
         return None;
     }
     let plan = crate::plans::pending_draft(db, chat_id).await?;
-    let plan = crate::plans::approve(db, &plan.id, None, plan.edited_by_user).await.ok()?;
+    // "only do steps 1 and 2" (BU 1): those steps approved, the rest marked skipped, no second round.
+    let mut steps = plan.parsed_steps();
+    let keep = if whole { None } else { Some(crate::plans::steps_from_reply(&text, steps.len())?) };
+    if let Some(keep) = &keep {
+        for (i, s) in steps.iter_mut().enumerate() {
+            s.status = if keep.contains(&i) { "pending" } else { "skipped" }.into();
+        }
+    }
+    let plan = crate::plans::approve(db, &plan.id, keep.as_ref().map(|_| steps.as_slice()), plan.edited_by_user).await.ok()?;
     let _ = sqlx::query("UPDATE plans SET approved_via = 'message' WHERE id = ?1")
         .bind(&plan.id)
         .execute(db)
@@ -1368,7 +1378,18 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
         Some(plan.to_json()),
     )
     .await;
-    Some("[MultiZone] The user approved the plan with this message — carry out the plan.".into())
+    Some(match keep {
+        None => "[MultiZone] The user approved the plan with this message — carry out the plan.".into(),
+        Some(keep) => {
+            let n: Vec<String> = keep.iter().map(|i| (i + 1).to_string()).collect();
+            format!(
+                "[MultiZone] The user approved only step{} {} of the plan with this message; the other steps are \
+                 marked skipped. Carry out those steps and nothing else.",
+                if n.len() == 1 { "" } else { "s" },
+                n.join(", ")
+            )
+        }
+    })
 }
 
 async fn answer_check_from_reply(db: &SqlitePool, sink: &StreamSink, chat_id: &str, parts: &[InputPart]) {

@@ -171,6 +171,30 @@ pub async fn update_plan_steps(
     Ok(plan)
 }
 
+/// Skip a step of a plan, or bring it back ({skip}): shown as skipped and not run (BU 1).
+#[tauri::command]
+pub async fn skip_plan_step(
+    state: State<'_, AppState>,
+    plan_id: String,
+    step_id: String,
+    skip: bool,
+) -> AppResult<Plan> {
+    crate::chat_lock::ensure_open(&state.db, &plans::get(&state.db, &plan_id).await?.chat_id).await?;
+    let plan = plans::set_step_skipped(&state.db, &plan_id, &step_id, skip).await?;
+    let name = plan.parsed_steps().into_iter().find(|s| s.id == step_id).map(|s| s.step).unwrap_or_default();
+    crate::events::record(
+        &state.db,
+        &plan.chat_id,
+        None,
+        plan.zone_id.as_deref(),
+        "plan_edit",
+        if skip { format!("You skipped “{name}”") } else { format!("You brought back “{name}”") },
+        Some(plan.to_json()),
+    )
+    .await;
+    Ok(plan)
+}
+
 /// "Finish the step you are on, then stop" (0.12.1) — the control that sits
 /// between letting a run finish and cancelling it, which until now was the only
 /// option and threw away everything in flight.

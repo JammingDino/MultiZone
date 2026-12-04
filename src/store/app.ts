@@ -731,6 +731,8 @@ interface AppStore {
   planTreeByChat: Record<string, Plan[]>;
   loadPlanTree: (chatId: string) => Promise<void>;
   setPlanSteps: (chatId: string, planId: string, steps: PlanStep[]) => Promise<void>;
+  /** Skip a step of a plan, or bring it back: shown as skipped and not run (BU 1). */
+  skipPlanStep: (chatId: string, planId: string, stepId: string, skip: boolean) => Promise<void>;
   requestPlanStop: (chatId: string, planId: string) => Promise<void>;
   approvePlan: (chatId: string, planId: string, steps: PlanStep[] | null, edited: boolean) => Promise<void>;
   rejectPlan: (chatId: string, planId: string) => Promise<void>;
@@ -946,6 +948,18 @@ function freshStreaming(messageId: string): StreamingState {
 /** A turn this window joined part-way through (a reload mid-step): live, phase unknown until an event says. */
 function joinedStreaming(chatId: string): StreamingState {
   return { ...freshStreaming(`joined:${chatId}`), phase: "joined" };
+}
+
+/** A plan the strip or the panel just changed, put back in both of the chat's plan maps (0.22.1). */
+function withPlan(s: Pick<AppStore, "pendingPlanByChat" | "planTreeByChat">, chatId: string, updated: Plan) {
+  return {
+    pendingPlanByChat:
+      s.pendingPlanByChat[chatId]?.id === updated.id ? { ...s.pendingPlanByChat, [chatId]: updated } : s.pendingPlanByChat,
+    planTreeByChat: {
+      ...s.planTreeByChat,
+      [chatId]: (s.planTreeByChat[chatId] ?? []).map((p) => (p.id === updated.id ? updated : p)),
+    },
+  };
 }
 
 /** When each chat's last turn ended in this window, so a stale "running" turn-state can't revive it. */
@@ -2242,17 +2256,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async setPlanSteps(chatId, planId, steps) {
     const updated = await api.updatePlanSteps(planId, steps);
-    set((s) => ({
-      // The plan strip edits a waiting plan in place (0.22.1).
-      pendingPlanByChat:
-        s.pendingPlanByChat[chatId]?.id === planId
-          ? { ...s.pendingPlanByChat, [chatId]: updated }
-          : s.pendingPlanByChat,
-      planTreeByChat: {
-        ...s.planTreeByChat,
-        [chatId]: (s.planTreeByChat[chatId] ?? []).map((p) => (p.id === planId ? updated : p)),
-      },
-    }));
+    set((s) => withPlan(s, chatId, updated));
+  },
+  async skipPlanStep(chatId, planId, stepId, skip) {
+    const updated = await api.skipPlanStep(planId, stepId, skip);
+    set((s) => withPlan(s, chatId, updated));
   },
   async requestPlanStop(chatId, planId) {
     await api.requestPlanStop(planId);

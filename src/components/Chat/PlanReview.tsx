@@ -261,6 +261,7 @@ export function PlanReview({
                     onEdit={() => setEditingId(s.id)}
                     onMove={(d) => move(i, d)}
                     onRemove={() => remove(s.id)}
+                    onSkip={(on) => patch(s.id, { status: on ? "skipped" : "pending" })}
                   />
                 )}
               </div>
@@ -277,6 +278,7 @@ export function PlanReview({
                   onOpen={() => { setListView(false); go(i); }}
                   onMove={(d) => move(i, d)}
                   onRemove={() => remove(s.id)}
+                  onSkip={(on) => patch(s.id, { status: on ? "skipped" : "pending" })}
                 />
               </li>
             ))}
@@ -309,6 +311,7 @@ export function PlanReview({
               onEdit={() => setEditingId(current.id)}
               onMove={(d) => move(index, d)}
               onRemove={() => remove(current.id)}
+              onSkip={(on) => patch(current.id, { status: on ? "skipped" : "pending" })}
             />
           )
         ) : (
@@ -456,6 +459,7 @@ function StepPage({
   onEdit,
   onMove,
   onRemove,
+  onSkip,
 }: {
   step: PlanStep;
   index: number;
@@ -463,6 +467,7 @@ function StepPage({
   onEdit: () => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
+  onSkip: (on: boolean) => void;
 }) {
   const detail = step.detail?.trim() || "";
   return (
@@ -472,13 +477,14 @@ function StepPage({
           {index + 1}.
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-[var(--color-text)]">
+          <div className={`text-sm font-medium ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
             {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
           </div>
           {step.intent && (
             <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{step.intent}</div>
           )}
         </div>
+        <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
         <RiskChip risk={step.risk} />
         <div className="flex shrink-0 items-center gap-0.5">
           <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
@@ -547,6 +553,7 @@ function CompactRow({
   onOpen,
   onMove,
   onRemove,
+  onSkip,
 }: {
   step: PlanStep;
   index: number;
@@ -554,6 +561,7 @@ function CompactRow({
   onOpen: () => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
+  onSkip: (on: boolean) => void;
 }) {
   const detailLen = step.detail?.trim().length ?? 0;
   return (
@@ -562,13 +570,14 @@ function CompactRow({
         {index + 1}
       </span>
       <button onClick={onOpen} className="min-w-0 flex-1 text-left">
-        <div className="truncate text-xs text-[var(--color-text)]">
+        <div className={`truncate text-xs ${step.status === "skipped" ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"}`}>
           {step.step ? <CodeSpans text={step.step} /> : <span className="italic text-[var(--color-text-muted)]">empty step</span>}
         </div>
         <div className="truncate text-[10px] text-[var(--color-text-muted)]">
           {detailLen > 0 ? `${step.intent ? `${step.intent} · ` : ""}${detailLen} characters of detail` : "no detail"}
         </div>
       </button>
+      <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
       <RiskChip risk={step.risk} />
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
         <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
@@ -676,6 +685,23 @@ function StepEditor({
 }
 
 /** Risk is the column the user reads first, so it is a chip and not a word. */
+/** A step's Skip toggle (BU 1), in the strip and the panel: a skipped step is shown as skipped and not run. */
+export function SkipToggle({ skipped, index, onToggle, className = "" }: { skipped: boolean; index: number; onToggle: (on: boolean) => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(!skipped)}
+      aria-pressed={skipped}
+      title={skipped ? `Step ${index + 1} is skipped: click to run it after all` : `Skip step ${index + 1}: it won't be run`}
+      className={`shrink-0 rounded px-1.5 py-px text-[10px] ${
+        skipped ? "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]" : CHROME_QUIET
+      } ${className}`}
+    >
+      {skipped ? "Skipped" : "Skip"}
+    </button>
+  );
+}
+
 export function RiskChip({ risk }: { risk: PlanStep["risk"] }) {
   if (risk === "low") return null;
   const high = risk === "high";

@@ -873,6 +873,23 @@ pub async fn approve(
     get(db, id).await
 }
 
+/// Skip one step of a plan, or bring it back (BU 1). A skipped step is not run: the task list marks it
+/// `[-]` and the turn is told to leave it. Only a step not yet started or already skipped changes.
+pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, skip: bool) -> AppResult<Plan> {
+    let plan = get(db, plan_id).await?;
+    let mut steps = plan.parsed_steps();
+    let step = steps
+        .iter_mut()
+        .find(|s| s.id == step_id)
+        .ok_or_else(|| crate::error::AppError::NotFound(format!("step {step_id} in plan {plan_id}")))?;
+    if !matches!(step.status.as_str(), "pending" | "skipped") {
+        return Err(crate::error::AppError::Invalid(format!("that step is {}, so it can't be skipped now", step.status)));
+    }
+    step.status = if skip { "skipped" } else { "pending" }.into();
+    write_steps(db, plan_id, &steps).await?;
+    get(db, plan_id).await
+}
+
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
 /// immediately: the turn is mid-tool-call, and interrupting there is the
 /// cancellation this exists to avoid.
@@ -1025,6 +1042,7 @@ pub fn task_list_block(plan: &Plan) -> String {
         "\nKeep the plan's state current with `update_plan`: send every step, in this order, \
          with exactly one marked `in_progress`. Step text is fixed — only the statuses are \
          yours to change.\n\n\
+         Steps marked `[-]` are skipped: the user chose not to run them, so leave them as they are.\n\n\
          A step that fails does not have to end the run: mark it `failed` with a `note` saying \
          why, then decide — carry on with the steps that do not depend on it, or stop and \
          report. Say which you chose. The user may also strike a step or add one while you \
@@ -1263,6 +1281,103 @@ pub fn reads_as_approval(text: &str) -> bool {
     approved
 }
 
+/// Which steps a reply to a waiting plan approves (BU 1): "only do steps 1 and 2", "just the first two",
+/// "skip step 3", "go ahead but skip steps 3 and 4", "everything except step 2". The 0-based indexes to
+/// run, or `None` when the message is anything else. As narrow as [`reads_as_approval`]: every word outside
+/// the one step selection must be approval or filler, so "skip the tests in step 2", "only step 3 is
+/// unclear" and "why only steps 1 and 2?" are feedback, not a partial approval.
+pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
+    const NUMBERS: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    const EXTRA: &[&str] = &[
+        "only", "just", "do", "run", "for", "now", "the", "then", "but", "skip", "except", "without", "all",
+        "everything", "rest", "of", "and", "implement", "steps", "step",
+    ];
+    let lower = text.to_lowercase().replace(['\u{2019}', '\u{02BC}'], "'");
+    if total == 0 || lower.chars().count() > 80 || lower.contains('?') {
+        return None;
+    }
+    // "1-3" is a range: the dash spaced out so it reads as a word.
+    let cleaned: String = lower
+        .replace(['-', '\u{2013}', '\u{2014}'], " - ")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '\'' || c == '-' || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 16 {
+        return None;
+    }
+    let num = |w: &str| -> Option<usize> {
+        w.parse().ok().or_else(|| NUMBERS.iter().position(|n| *n == w).map(|i| i + 1))
+    };
+    // A list after "step(s)": "1 2 and 4", "1 to 3", "1 - 3".
+    let list = |mut j: usize| -> Option<(Vec<usize>, usize)> {
+        let mut out = vec![num(words.get(j)?)?];
+        j += 1;
+        loop {
+            let next = words.get(j + 1).and_then(|w| num(w));
+            match (words.get(j).copied(), next) {
+                (Some("and"), Some(n)) => {
+                    out.push(n);
+                    j += 2;
+                }
+                (Some("to" | "through" | "thru" | "-"), Some(n)) => {
+                    let from = *out.last()?;
+                    out.extend((from + 1)..=n);
+                    j += 2;
+                }
+                (Some(w), _) if num(w).is_some() => {
+                    out.push(num(w)?);
+                    j += 1;
+                }
+                _ => return Some((out, j)),
+            }
+        }
+    };
+    let mut picked: Option<(Vec<usize>, usize, usize)> = None;
+    let mut i = 0;
+    while i < words.len() {
+        let found = match words[i] {
+            "step" | "steps" => list(i + 1).map(|(l, end)| (l, i, end)),
+            // "the first two (steps)"
+            "first" => words.get(i + 1).and_then(|w| num(w)).map(|n| {
+                let end = if matches!(words.get(i + 2), Some(&("step" | "steps"))) { i + 3 } else { i + 2 };
+                ((1..=n).collect(), i, end)
+            }),
+            _ => None,
+        };
+        match found {
+            Some(f) if picked.is_none() => {
+                i = f.2;
+                picked = Some(f);
+            }
+            Some(_) => return None, // two selections: not a simple partial approval
+            None => i += 1,
+        }
+    }
+    let (nums, start, end) = picked?;
+    // Skip mode when "skip", "except", "without" or "all/everything but" leads into the selection.
+    let before: Vec<&str> = words[..start].iter().rev().copied().filter(|w| *w != "the").take(2).collect();
+    let skip = match before.as_slice() {
+        [w, ..] if matches!(*w, "skip" | "except" | "without") => true,
+        ["but", w, ..] if matches!(*w, "all" | "everything") => true,
+        _ => false,
+    };
+    if !skip && !words.iter().any(|w| matches!(*w, "only" | "just")) {
+        return None;
+    }
+    let allowed = |w: &str| {
+        EXTRA.contains(&w) || APPROVE_PHRASES.iter().chain(APPROVE_FILLER).any(|p| p.split(' ').any(|x| x == w))
+    };
+    if !words[..start].iter().chain(&words[end..]).all(|w| allowed(w)) {
+        return None;
+    }
+    if nums.iter().any(|n| *n == 0 || *n > total) {
+        return None;
+    }
+    let keep: Vec<usize> = (0..total).filter(|i| nums.contains(&(i + 1)) != skip).collect();
+    (!keep.is_empty()).then_some(keep)
+}
+
 /// Pushed into a turn when a plan is waiting and the user's message was not
 /// read as approving it: say what to do with a reply rather than leave the
 /// model to guess whether it may start.
@@ -1403,6 +1518,43 @@ mod tests {
         // An enum we don't recognise falls back rather than failing the call.
         assert_eq!(steps[2].risk, "low");
         assert_eq!(steps[2].status, "pending");
+    }
+
+    #[test]
+    fn a_reply_naming_steps_approves_those_and_skips_the_rest() {
+        let run = |t: &str| steps_from_reply(t, 4);
+        assert_eq!(run("Only do steps 1 and 2 for now"), Some(vec![0, 1]));
+        assert_eq!(run("only do steps 1 and 2 for now…"), Some(vec![0, 1]));
+        assert_eq!(run("just the first two"), Some(vec![0, 1]));
+        assert_eq!(run("Just do the first 3 steps please"), Some(vec![0, 1, 2]));
+        assert_eq!(run("only step 2"), Some(vec![1]));
+        assert_eq!(run("steps 1-3 only"), Some(vec![0, 1, 2]));
+        assert_eq!(run("just do steps 1, 2 and 4"), Some(vec![0, 1, 3]));
+        assert_eq!(run("only steps one to three"), Some(vec![0, 1, 2]));
+        assert_eq!(run("skip step 3"), Some(vec![0, 1, 3]));
+        assert_eq!(run("Looks good, go ahead but skip steps 3 and 4"), Some(vec![0, 1]));
+        assert_eq!(run("do everything except step 2"), Some(vec![0, 2, 3]));
+        assert_eq!(run("all but step 4"), Some(vec![0, 1, 2]));
+        assert_eq!(run("skip the first two"), Some(vec![2, 3]));
+        // Feedback, questions and anything else stay messages to the model.
+        for no in [
+            "change step 3 to use postgres",
+            "only step 3 is unclear",
+            "skip the tests in step 2",
+            "don't skip step 3",
+            "why only steps 1 and 2?",
+            "just do steps 1 and 2 but use postgres",
+            "merge steps 1 and 2",
+            "do steps 1 and 2",
+            "only do step 7",
+            "skip steps 1 to 4",
+            "only do step 1 and skip step 3",
+            "go ahead",
+            "",
+        ] {
+            assert_eq!(run(no), None, "{no}");
+        }
+        assert_eq!(steps_from_reply("only step 1", 0), None, "no steps, nothing to pick");
     }
 
     #[test]

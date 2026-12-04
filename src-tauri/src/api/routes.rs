@@ -144,6 +144,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn a plan down; the chat stays in plan mode"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps})"),
+    r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
     r("GET", "/api/chats/:id/plan-tree", "This chat's plans and every sub-agent's beneath it"),
     r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail)"),
@@ -461,6 +462,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("plans::approve_plan", Route("POST /api/plans/:id/approve")),
     ("plans::reject_plan", Route("POST /api/plans/:id/reject")),
     ("plans::update_plan_steps", Route("POST /api/plans/:id/steps")),
+    ("plans::skip_plan_step", Route("POST /api/plans/:id/steps/:stepId/skip")),
     ("plans::request_plan_stop", Route("POST /api/plans/:id/stop")),
     ("plans::plan_tree", Route("GET /api/chats/:id/plan-tree")),
     ("plans::list_session_events", Route("GET /api/chats/:id/events")),
@@ -1279,6 +1281,15 @@ pub async fn reject_plan(
 ) -> ApiResult<StatusCode> {
     commands::plans::reject_plan(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn skip_plan_step(
+    State(st): State<ApiState>,
+    Path((id, step_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let skip = body.get("skip").and_then(Value::as_bool).unwrap_or(true);
+    Ok(Json(commands::plans::skip_plan_step(app_state(&st), id, step_id, skip).await?).into_response())
 }
 
 pub async fn update_plan_steps(

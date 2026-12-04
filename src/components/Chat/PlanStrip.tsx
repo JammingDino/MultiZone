@@ -24,7 +24,7 @@ import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
-import { RiskChip } from "./PlanReview";
+import { RiskChip, SkipToggle } from "./PlanReview";
 import { CodeSpans } from "@/components/common/CodeSpans";
 import { chatTab, openTab } from "@/lib/tabLayout";
 
@@ -286,6 +286,14 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                   >
                     <CodeSpans text={s.step} />
                   </span>
+                )}
+                {(editable(s) || s.status === "skipped") && editing !== s.id && (
+                  <SkipToggle
+                    skipped={s.status === "skipped"}
+                    index={i}
+                    onToggle={(on) => useApp.getState().skipPlanStep(chatId, plan.id, s.id, on).catch(reportError("Couldn't skip the step"))}
+                    className={s.status === "skipped" ? "" : `transition group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${editMode ? "opacity-100" : "opacity-0"}`}
+                  />
                 )}
                 <RiskChip risk={s.risk} />
                 {editable(s) && editing !== s.id && (

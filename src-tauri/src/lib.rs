@@ -470,6 +470,7 @@ pub fn run() {
             commands::plans::approve_plan,
             commands::plans::reject_plan,
             commands::plans::update_plan_steps,
+            commands::plans::skip_plan_step,
             commands::plans::request_plan_stop,
             commands::plans::plan_tree,
             commands::plans::list_session_events,

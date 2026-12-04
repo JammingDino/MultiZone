@@ -217,6 +217,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   setup_new_project: { method: "POST", path: "/api/projects/:id/setup" },
   show_tab: { method: "POST", path: "/api/layout/show" },
   skill_packs_root: { method: "GET", path: "/api/skill-packs/root", unwrap: "root" },
+  skip_plan_step: { method: "POST", path: "/api/plans/:id/steps/:stepId/skip" },
   start_research: { method: "POST", path: "/api/chats/:id/research" },
   start_terminal: { method: "POST", path: "/api/chats/:id/terminals" },
   stat_path: { method: "GET", path: "/api/fs/stat" },
