@@ -51,3 +51,10 @@ test("the step cards are told which refusal was redone, and only that one", () =
   const steps = [conflict("src/a.ts"), conflict("src/b.ts"), ok("edit", { path: "src/a.ts" })];
   assert.deepEqual([...redoneKeys(steps)], [steps[0].key]);
 });
+
+test("a call the user's Stop ended is stopped, not failed", () => {
+  const stoppedCall = step("compete", { n: 2 }, { error: "The compete run was stopped before it was ranked", error_kind: "stopped" });
+  const s = summarizeRun([stoppedCall]);
+  assert.deepEqual([s.errors, s.warnings, s.stopped], [0, 0, 1]);
+  assert.equal(summarizeRun([stoppedCall, step("edit", { path: "a" }, { error: "bad" })]).errors, 1, "a real failure beside it still counts");
+});

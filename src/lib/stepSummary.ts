@@ -9,7 +9,8 @@ import type { ContentPart } from "@/lib/types";
  * cards agree on what a step is and how it went.
  */
 
-export type StepStatus = "pending" | "running" | "done" | "error" | "warning";
+/** `stopped`: the user pressed Stop while it ran (error_kind "stopped"), which is not a failure. */
+export type StepStatus = "pending" | "running" | "done" | "error" | "warning" | "stopped";
 
 /** Tools whose result renders as a visual the user actually asked for. */
 const VISUAL_TOOLS = new Set([
@@ -175,7 +176,7 @@ export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   let status: StepStatus;
   if (pending) status = "pending";
   else if (!toolResult) status = "running";
-  else if (isError) status = isSetupIssue ? "warning" : "error";
+  else if (isError) status = errorKind === "stopped" ? "stopped" : isSetupIssue ? "warning" : "error";
   else status = "done";
 
   const hasVisual =
@@ -254,6 +255,8 @@ export interface RunSummary {
   errors: number;
   /** Steps that hit a host/setup problem. */
   warnings: number;
+  /** Steps the user's Stop ended: neither failed nor a setup issue. */
+  stopped: number;
   /** Tools whose approval nobody answered in time, so they never ran. */
   unanswered: string[];
   /**
@@ -300,6 +303,7 @@ export function redoneKeys(steps: Step[]): Set<string> {
 export function summarizeRun(steps: Step[]): RunSummary {
   let errors = 0;
   let warnings = 0;
+  let stopped = 0;
   const unanswered: string[] = [];
   let toolCount = 0;
   let active = false;
@@ -319,6 +323,7 @@ export function summarizeRun(steps: Step[]): RunSummary {
     const a = analyses[i];
     if (a.status === "error" && !wasRedone(analyses, i)) errors++;
     else if (a.status === "warning") warnings++;
+    else if (a.status === "stopped") stopped++;
     if (a.errorKind === "unanswered") unanswered.push(a.name);
     if (a.status === "pending" || a.status === "running") {
       active = true;
@@ -341,5 +346,5 @@ export function summarizeRun(steps: Step[]): RunSummary {
           (s, i) => s.toolCall.function.name !== "update_plan" || i === lastPlanIdx,
         );
 
-  return { current, errors, warnings, unanswered, toolCount, active, visualSteps: deduped };
+  return { current, errors, warnings, stopped, unanswered, toolCount, active, visualSteps: deduped };
 }

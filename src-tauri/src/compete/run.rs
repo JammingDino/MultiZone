@@ -739,7 +739,12 @@ async fn compete(
     let ranking: Vec<usize> = super::rank(&scores).into_iter().map(|i| cands[i].k).collect();
     // Stopped while the candidates worked: their copies are gone, so what was measured here is not a result.
     if get(db, &run.id).await?.status != "running" {
-        return refuse("The compete run was stopped before it was ranked, so there is nothing to pick. Tell the user, and don't change the project's files.");
+        // Marked as a Stop, which the step summary shows as stopped, not failed.
+        return Ok(json!({
+            "error": "The compete run was stopped before it was ranked, so there is nothing to pick. Tell the user, and don't change the project's files.",
+            "error_kind": "stopped",
+        })
+        .to_string());
     }
     save(db, &run.id, &cands).await;
     sqlx::query("UPDATE compete_runs SET status = 'ranked', baseline = ?2, ranking = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'running'")

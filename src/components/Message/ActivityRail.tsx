@@ -27,7 +27,7 @@ export function ActivityRail({
   chatId: string;
 }) {
   const [open, setOpen] = useState(false);
-  const { current, errors, warnings, unanswered, toolCount, active, visualSteps } = useMemo(
+  const { current, errors, warnings, stopped, unanswered, toolCount, active, visualSteps } = useMemo(
     () => summarizeRun(steps),
     [steps],
   );
@@ -95,7 +95,8 @@ export function ActivityRail({
         )}
         {/* The issue count already names the total, so a second "N steps" here
             would just repeat it. */}
-        {issues === 0 && steps.length > 1 && (
+        {issues === 0 && stopped > 0 && <span className="flex-shrink-0">stopped</span>}
+        {issues === 0 && stopped === 0 && steps.length > 1 && (
           <span className="flex-shrink-0 tabular-nums">{steps.length} steps</span>
         )}
         <span className="flex-shrink-0">

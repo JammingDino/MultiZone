@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Send,
   Redo2,
+  Square,
 } from "lucide-react";
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
 import { analyzeToolStep } from "@/lib/stepSummary";
@@ -204,6 +205,8 @@ function ToolStepView({
       <AlertCircle size={12} className="text-[var(--color-danger)]" />
     ) : status === "warning" ? (
       <AlertTriangle size={12} className="text-amber-400" />
+    ) : status === "stopped" ? (
+      <Square size={11} className="text-[var(--color-text-muted)]" aria-label="Stopped" />
     ) : (
       <CheckCircle2 size={12} className="text-emerald-400" />
     );
@@ -295,7 +298,7 @@ function ToolStepView({
           resultText={resultText}
           parsedResult={parsedResult}
           isError={isError}
-          isSetupIssue={isSetupIssue}
+          isSetupIssue={isSetupIssue || status === "stopped"} /* a Stop reads as details, not a red error */
           /* Only a visual rendered *by this card* counts as already on screen.
              `hideVisual` must not be included: the activity rail sets it on
              every step, and the lifting it refers to only ever applies to the
