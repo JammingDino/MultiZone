@@ -34,8 +34,8 @@ test("provider errors", () => {
 
 test("plain messages pass through, minus the category prefix", () => {
   assert.equal(
-    headline("invalid input: no speech provider configured — pick one in Settings → Voice"),
-    "No speech provider configured — pick one in Settings → Voice",
+    headline("invalid input: no speech provider configured — pick one in Settings → Speech"),
+    "No speech provider configured — pick one in Settings → Speech",
   );
   assert.equal(headline(new Error("a catalog URL must start with https://")), "A catalog URL must start with https://");
 });

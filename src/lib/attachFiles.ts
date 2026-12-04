@@ -218,13 +218,13 @@ export async function checkAudioLimits(
   if (file.size > maxBytes) {
     const mb = (file.size / (1024 * 1024)).toFixed(1);
     throw new AudioRejectedError(
-      `${file.name} is ${mb} MB, over the ${limits.maxMb} MB limit for audio uploads (Settings → Voice).`,
+      `${file.name} is ${mb} MB, over the ${limits.maxMb} MB limit for audio uploads (Settings → Dictation).`,
     );
   }
   const durationSecs = await probeAudioDuration(file);
   if (limits.maxMinutes > 0 && durationSecs != null && durationSecs > limits.maxMinutes * 60) {
     throw new AudioRejectedError(
-      `${file.name} runs ${formatDuration(durationSecs)}, over the ${limits.maxMinutes}-minute limit for audio uploads (Settings → Voice).`,
+      `${file.name} runs ${formatDuration(durationSecs)}, over the ${limits.maxMinutes}-minute limit for audio uploads (Settings → Dictation).`,
     );
   }
   return { durationSecs };

@@ -202,7 +202,7 @@ export function useAttachments({
         // before spending an upload on it.
         if (!sttProviderId || !sttModel) {
           addError(
-            `${file.name} is audio, but no transcription provider is configured — set one up in Settings → Voice.`,
+            `${file.name} is audio, but no transcription provider is configured — set one up in Settings → Dictation.`,
           );
           continue;
         }
@@ -378,7 +378,7 @@ export function AttachmentRow({ tray, align = "start" }: { tray: AttachmentTray;
  * The quick / review switch for audio uploads (0.12.0), shown above a composer
  * only once a recording has actually been staged.
  *
- * It is a per-composer override of the Settings → Voice default rather than a
+ * It is a per-composer override of the Settings → Dictation default rather than a
  * second setting: which mode a given recording deserves is a property of that
  * recording — a voice note wants the words in the box, a client call wants
  * reading first — and answering that shouldn't mean leaving the conversation.
