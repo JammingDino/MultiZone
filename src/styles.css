@@ -283,6 +283,15 @@ summary:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
+/* A sidebar row whose button sits inside a box with its actions beside it: the
+   ring goes round the whole row, as it did when the row was the button. */
+[data-row-box]:has(> [data-row]:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+[data-row-box] > [data-row]:focus-visible {
+  outline: none;
+}
 
 /* Disabled state: dim and remove the pointer affordance. */
 button:disabled,

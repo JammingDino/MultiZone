@@ -490,24 +490,25 @@ function ProjectFolderHeader({
   // the project's swatch where a chat has nothing. `min-w-0` on the name so a
   // long one truncates instead of pushing the controls off the edge (#12).
   return (
+    // The box takes the pointer; the button inside is what the keyboard reaches,
+    // so "New chat in this project" sits beside it, not in it (5 Dec).
     <div
-      role="button"
-      tabIndex={-1}
-      data-row=""
-      aria-expanded={isOpen}
+      data-row-box=""
       onClick={onToggle}
       onContextMenu={onContextMenu}
       className={`${SIDEBAR_ROW} font-medium text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]`}
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded" style={{ background: color }}>
-        <ProjectIcon size={10} color="white" />
-      </span>
-      <span className="min-w-0 flex-1 truncate" title={project.name}>
-        {project.name}
-      </span>
-      {chatCount > 0 && (
-        <span className="shrink-0 text-[11px] font-normal text-[var(--color-text-muted)] group-hover:hidden group-focus-within:hidden">{chatCount}</span>
-      )}
+      <div role="button" tabIndex={-1} data-row="" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded" style={{ background: color }}>
+          <ProjectIcon size={10} color="white" />
+        </span>
+        <span className="min-w-0 flex-1 truncate" title={project.name}>
+          {project.name}
+        </span>
+        {chatCount > 0 && (
+          <span className="shrink-0 text-[11px] font-normal text-[var(--color-text-muted)] group-hover:hidden group-focus-within:hidden">{chatCount}</span>
+        )}
+      </div>
       <button
         onClick={(e) => { e.stopPropagation(); onNewChat(); }}
         title="New chat in this project"

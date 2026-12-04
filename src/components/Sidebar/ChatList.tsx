@@ -201,12 +201,10 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={(e) => { if (e.button === 1) void setActiveChat(chat.id, "tab"); }}
         onContextMenu={(e) => openMenu(e, chat.id)}
-        // Arrows, Enter and the menu key are the list's (Sidebar's listKeys).
-        role="button"
-        tabIndex={-1}
-        data-row=""
-        aria-current={active || undefined}
-        onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(chat); } }}
+        // The box takes the pointer; the button inside it is what the keyboard
+        // and a screen reader reach, so the branches toggle beside it is not
+        // nested in another control (5 Dec, axe nested-interactive).
+        data-row-box=""
         title={chat.initiatedByZoneId ? `Sub-agent${subchatZone ? ` · ${subchatZone.name}` : ""}` : undefined}
         className={`${SIDEBAR_ROW} select-none ${
           active
@@ -214,6 +212,16 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
             : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
         }`}
       >
+        <div
+          // Arrows, Enter and the menu key are the list's (Sidebar's listKeys); a
+          // click or a contextmenu event here bubbles to the box's handlers.
+          role={editing ? undefined : "button"}
+          tabIndex={-1}
+          data-row=""
+          aria-current={active || undefined}
+          onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(chat); } }}
+          className="flex min-w-0 flex-1 items-center gap-2 self-stretch"
+        >
         {editing ? (
           <input
             autoFocus
@@ -271,6 +279,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
             <PauseCircle size={13} className="text-amber-500" />
           </span>
         )}
+        </div>
         {kids.length > 0 && (
           <button
             onClick={(e) => { e.stopPropagation(); toggleBranches(chat.id); }}
