@@ -36,7 +36,8 @@
 //                  offer tools follow it, so titling and the like answer
 //                  normally; once a scripted turn's tools are withdrawn (the
 //                  loop guard), it answers "mock: tools withdrawn…". A
-//                  {"tools": true} step answers with the tool names offered.
+//                  {"tools": true} step answers with the tool names offered;
+//                  an {"anyway": true} step calls its tool even with none offered.
 //                  A step's "rawArgs": "..." is sent as the arguments verbatim
 //                  (a malformed call); "delay": ms waits before answering (time
 //                  to kill the app mid-turn); "status": 503 answers that HTTP
@@ -92,6 +93,9 @@ export function scriptStep(body) {
     // Tools withdrawn mid-script (the loop guard, a spent research budget) —
     // a {"final": "..."} step is the answer then; otherwise say so briefly.
     if (!offered) {
+      // {"anyway": true}: a model that names its tool although this round offered none.
+      const now = steps[messages.slice(i + 1).filter((x) => x?.role === "assistant").length];
+      if (now?.anyway) return { ...now, round: -1 };
       const fin = steps.find((s) => typeof s?.final === "string");
       return { text: fin ? fin.final : "mock: tools withdrawn, so the script stops here.", round: -1 };
     }

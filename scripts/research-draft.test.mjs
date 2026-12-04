@@ -42,3 +42,18 @@ test("after a reload the draft is a step and the answer the only text", () => {
   assert.equal(steps[1].label, "Draft answer sent back at searches 4/10 · pages 8/8: more research needed");
   assert.equal(steps[1].text, "It is 330 m [1].");
 });
+
+test("a draft the run will send back streams as a step under the key its fold keeps", () => {
+  const live = { messageId: "m4", content: "It is 330", reasoning: "", phase: "answering", pendingTools: [], runningTool: null, startedAt: 0, firstTokenAt: 1, draft: true };
+  const head = [msg("m1", "user", [{ type: "text", text: "How tall?" }])];
+  const bot = (u) => u.find((x) => x.type === "bot");
+  const streaming = bot(groupMessages(head, live));
+  assert.deepEqual(streaming.blocks.filter((b) => b.kind === "text"), [], "no answer text while it streams");
+  const step = streaming.blocks.find((b) => b.kind === "step").step;
+  assert.equal(step.text, "It is 330");
+  assert.equal(step.streaming, true);
+  const saved = bot(groupMessages([...head, msg("m4", "assistant", draft)], undefined));
+  assert.equal(saved.blocks.find((b) => b.kind === "step").step.key, step.key, "same key once stored");
+  // An ordinary step still streams as text.
+  assert.equal(bot(groupMessages(head, { ...live, draft: false })).blocks[0].kind, "text");
+});

@@ -22,6 +22,7 @@ import {
   parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
 } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
+import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
 const TAB_LAYOUT_KEY = "ui.tabLayout";
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -128,7 +129,9 @@ export type StreamPhase =
   | "thinking"
   | "answering"
   | "tool_calling"
-  | "tool_running";
+  | "tool_running"
+  /** A window that opened mid-step: the turn runs, but what the step is doing is not known yet. */
+  | "joined";
 
 export interface StreamingState {
   messageId: string;
@@ -146,6 +149,8 @@ export interface StreamingState {
    * `null` while still waiting on the provider. Used as the timer's origin so
    * the visible duration reflects generation time and not network latency. */
   firstTokenAt: number | null;
+  /** A research run would send an answer from this step back: its text streams as a draft step. */
+  draft?: boolean;
 }
 
 /** Stats kept per-message-id for the toolbar under each assistant bubble. */
@@ -937,6 +942,14 @@ function freshStreaming(messageId: string): StreamingState {
     firstTokenAt: null,
   };
 }
+
+/** A turn this window joined part-way through (a reload mid-step): live, phase unknown until an event says. */
+function joinedStreaming(chatId: string): StreamingState {
+  return { ...freshStreaming(`joined:${chatId}`), phase: "joined" };
+}
+
+/** When each chat's last turn ended in this window, so a stale "running" turn-state can't revive it. */
+const turnEndedAt: Record<string, number> = {};
 
 export type BackgroundEffect =
   | "none" | "particles" | "orbs" | "aurora" | "grid" | "stars" | "shooting"
@@ -1882,7 +1895,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const errorsByChat = { ...s.errorsByChat };
       const pendingByChat = { ...s.pendingByChat };
       const spendLimitByChat = { ...s.spendLimitByChat };
-      const current = streaming[chatId];
+      const current = streaming[chatId] ?? (joinsStep(event.type) ? joinedStreaming(chatId) : undefined);
 
       /** Drop queued-message chips the backend says are no longer pending. */
       const dropPending = (ids: string[]) => {
@@ -1923,7 +1936,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           break;
 
         case "assistant_start":
-          streaming[chatId] = freshStreaming(event.messageId);
+          streaming[chatId] = { ...freshStreaming(event.messageId), draft: event.draft === true };
           // Fall-back: if a regenerate flow kicked off without a preceding
           // user_message_saved event, seed the turn aggregate here so the
           // banner still has something to display.
@@ -2058,6 +2071,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             ...(errorsByChat[chatId] ?? []).filter((e) => e.zoneId !== undefined),
             { message: event.message, at: now },
           ];
+          turnEndedAt[chatId] = now;
           delete streaming[chatId];
           delete turnByChat[chatId];
           routingByChat[chatId] = null;
@@ -2090,6 +2104,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
         case "done":
         case "cancelled":
+          turnEndedAt[chatId] = now;
           delete streaming[chatId];
           delete turnByChat[chatId];
           // Only clear the primary's approval; perspective zones may still be
@@ -2323,9 +2338,16 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ interruptedByChat: Object.fromEntries(runs.map((r) => [r.chatId, r])) });
   },
   async refreshTurnState(chatId) {
+    const asked = Date.now();
     const st = await api.chatTurnState(chatId).catch(() => null);
     if (!st) return;
     set((s) => {
+      // Opened (or reloaded) while a turn runs: show it as live now, not from its next step.
+      // Not if this window saw the turn end since asking: the answer is older than that.
+      const joined =
+        joinsFromTurnState(st.running, !!s.streamingByChat[chatId], turnEndedAt[chatId], asked)
+          ? { streamingByChat: { ...s.streamingByChat, [chatId]: joinedStreaming(chatId) } }
+          : {};
       const interruptedByChat = { ...s.interruptedByChat };
       if (st.interrupted && !dismissedInterrupted.has(st.interrupted.turnId)) interruptedByChat[chatId] = st.interrupted;
       else delete interruptedByChat[chatId];
@@ -2337,8 +2359,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
       fresh.forEach((r) => seededRunaway.add(r.id));
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
-      if (st.running || shown || fresh.length === 0) return { interruptedByChat, limitResumeByChat };
+      if (st.running || shown || fresh.length === 0) return { interruptedByChat, limitResumeByChat, ...joined };
       return {
+        ...joined,
         interruptedByChat,
         limitResumeByChat,
         errorsByChat: {

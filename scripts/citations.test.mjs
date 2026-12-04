@@ -46,3 +46,14 @@ test("a team lead's split result makes its parts' pages sources under their numb
     [3, [3], "https://lead.example", "Lead"],
   ]);
 });
+
+test("a part's page title with a line break keeps its chip (sweep 7)", () => {
+  const text = "The 2 parts are back.\n## Pages\n[1] Heat pumps:\n  a guide — https://a.example/hp\n[2] Grants — https://b.example/g";
+  const list = collectCitations([
+    { kind: "step", step: { kind: "tool", toolCall: { function: { name: "research_split" } }, toolResult: { content: JSON.stringify([{ type: "text", text }]) } } },
+  ]);
+  assert.deepEqual(list.map((c) => [c.index, c.url, c.title]), [
+    [1, "https://a.example/hp", "Heat pumps: a guide"],
+    [2, "https://b.example/g", "Grants"],
+  ]);
+});
