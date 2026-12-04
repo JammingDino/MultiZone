@@ -184,7 +184,7 @@ export interface MessageStats {
 export interface TurnAggregate {
   /** Time the turn began (user's `send` event). */
   startedAt: number;
-  /** Time of the first content or thinking token in the whole turn. */
+  /** Time of the first content, thinking or tool-call token in the whole turn. */
   firstTokenAt: number | null;
   contentChars: number;
   reasoningChars: number;
@@ -288,12 +288,17 @@ function applyTurnEvent(
         recentChars: pushSample(turn.recentChars, now, event.delta.length),
         ...closePrefill(turn, now),
       };
+    case "tool_call_start":
+      // Output has started, even in a step that only calls tools (a window that
+      // joined mid-turn may see no text at all): not "waiting for first token".
+      return { ...turn, firstTokenAt: turn.firstTokenAt ?? now };
     case "tool_call_args_delta":
       // Tool arguments are generated tokens too — they cost the model time, so
       // they count toward the turn's output and throughput, and their first
       // delta ends the encode just as a content token would.
       return {
         ...turn,
+        firstTokenAt: turn.firstTokenAt ?? now,
         toolCallChars: turn.toolCallChars + event.delta.length,
         recentChars: pushSample(turn.recentChars, now, event.delta.length),
         ...closePrefill(turn, now),
