@@ -199,6 +199,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
+    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`)"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
     r("GET", "/api/chats/:id/usage", "Estimated context carried by this chat's session"),
@@ -670,7 +671,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("claude_import::scan_claude_code", GuiOnly("reads Claude Code's files in this machine's home folder for a one-off import, credentials included; a paired device has no reason to")),
     ("files::open_path", GuiOnly("opens a path in this machine's shell — nothing a remote caller can observe")),
-    ("files::reveal_path", GuiOnly("shows a path in this machine's file manager")),
+    ("files::reveal_path", GuiOnly("the window's own Reveal: from a paired phone it would act on the desktop's screen; an agent uses POST /api/fs/reveal, which keeps to known folders")),
     ("preview::print_html", GuiOnly("opens a print window on this machine's screen; a remote client prints from its own browser")),
     ("preview::allow_preview", GuiOnly("lets the window's own viewer load a file it opened; a remote client gets the file's text instead")),
     ("files::read_output_file", GuiOnly("feeds the in-window report preview; the file tools read files for callers")),
@@ -725,6 +726,11 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
 // Each is a thin adapter: pull the managed `AppState` back out of the app
 // handle and call the same function the GUI calls. Nothing here re-implements
 // behaviour, so a route and a button cannot drift apart.
+
+/// A 403 in the API's error shape.
+fn forbidden(error: String) -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": error }))).into_response()
+}
 
 fn app_state(st: &ApiState) -> tauri::State<'_, AppState> {
     st.app.state::<AppState>()
@@ -3115,6 +3121,21 @@ pub async fn transcribe_upload(
     Ok(Json(transcription).into_response())
 }
 
+
+/// Show a path in the OS file manager, as a citation's or a file's "Reveal"
+/// does in the window: a file selected in its folder, a folder opened. Only
+/// inside a granted folder or file or a project's directory (403 otherwise);
+/// nothing is opened in an application, so a script is never run.
+pub async fn reveal_path(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let raw = required(&body, "path")?;
+    let (path, is_dir) = crate::grants::normalize(&raw).map_err(crate::error::AppError::Invalid)?;
+    if !crate::grants::within_known_roots(&st.db, &path).await? {
+        return Ok(forbidden(format!("{} is outside every granted folder and project directory", path.display())));
+    }
+    let path = path.to_string_lossy().to_string();
+    if is_dir { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
+    Ok(NO_CONTENT.into_response())
+}
 
 // ── Speech and dictation settings (5 Dec) ────────────────────────────────────
 // What Settings → Speech and → Dictation do, for an agent: the voice pickers,

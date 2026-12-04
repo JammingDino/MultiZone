@@ -299,7 +299,7 @@ export const GUI_ONLY: Record<string, string> = {
   report_layout: "the window reporting its own layout; read it with GET /api/layout",
   reset_database: "deletes everything and exits the process; a two-step confirmation in front of a human is the whole safety mechanism",
   resolve_pdf_read: "answers a request the backend made *of the window*: it hands back page text the webview rasterized, so there is nobody on the other end of it remotely",
-  reveal_path: "shows a path in this machine's file manager",
+  reveal_path: "the window's own Reveal: from a paired phone it would act on the desktop's screen; an agent uses POST /api/fs/reveal, which keeps to known folders",
   save_pdf_attachment: "same, for a PDF the window has rasterized",
   scan_claude_code: "reads Claude Code's files in this machine's home folder for a one-off import, credentials included; a paired device has no reason to",
   set_app_lock_password: "setting or changing a password is the user's; an agent that could set one could open every chat it covers",
