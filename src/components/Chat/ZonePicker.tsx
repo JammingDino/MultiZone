@@ -127,7 +127,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         })()}
         {agentsNote && (
           <span
-            className={`mz-zone-note shrink-0 text-[10px] ${asked ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
+            className={`mz-zone-note min-w-0 truncate text-[10px] ${asked ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
             title={asked ? "Your last message asked for sub-agents, so this turn may start them" : "This zone starts sub-agents only when a message asks (/agents)"}
           >
             {agentsNote}

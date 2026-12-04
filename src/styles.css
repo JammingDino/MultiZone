@@ -1436,6 +1436,9 @@ body,
    its whole label (up to the tab's max width); the others shrink first. */
 .trellis [data-trellis-part="tab"][aria-selected="true"] {
   flex-shrink: 0;
+  /* Never wider than the strip, so a strip squeezed to its minimum still
+     shows the whole selected tab, ending in "…". */
+  max-width: min(var(--mz-tab-max, var(--trellis-tab-max-width)), 100%);
 }
 /* Alone in a pane too narrow for its title, it ends in "…" rather than being cut. */
 .trellis [data-trellis-part="tab"][aria-selected="true"]:only-child {
@@ -1479,7 +1482,8 @@ body,
    rather than stopping at 220 px and 160 px. */
 @container mz-tabbar (min-width: 1000px) {
   .trellis [data-trellis-part="tab"] {
-    max-width: clamp(220px, 25cqw, 360px);
+    --mz-tab-max: clamp(220px, 25cqw, 360px);
+    max-width: var(--mz-tab-max);
   }
   .mz-zone-label {
     max-width: 320px;
