@@ -17,10 +17,10 @@
  *   time with nothing to explain it. `planSettingsImport` builds an id map and
  *   `applySettingsBundle` rewrites `providerId`, `baseZoneId`, `sttProviderId`
  *   and `ttsProviderId` through it.
- * - **Machine-local values are left out.** Filesystem paths and the local API
- *   token mean nothing on another machine (and the paths may not exist), so the
- *   importing install keeps its own. Everything excluded is listed in
- *   `LOCAL_ONLY_SETTINGS` (settingsBundleFile.ts) with the reason, and an import drops them too.
+ * - **Machine-local values are left out.** Filesystem paths, the API's settings
+ *   (on/off, token, port, address), `openIn` and `restoreWindow` belong to this
+ *   machine, so the importing install keeps its own. The list is
+ *   `LOCAL_ONLY_SETTINGS` in commands/settings_bundle.rs; the plan names the ones a file carried.
  *
  * Every section is opt-in on export (`ExportSelection`) — sharing a couple of
  * providers with a colleague shouldn't also push your theme and your memories
@@ -189,6 +189,10 @@ export interface ImportPlan {
   unresolvedProviderZones: string[];
   includePreferences: boolean;
   includeTheme: boolean;
+  /** The preferences the import would write: no machine-local keys, and an older file's defaults dropped. */
+  appSettings: Partial<AppSettings>;
+  /** Machine-local settings the file carried, kept from this machine (the API's, openIn, restoreWindow, paths). */
+  keptLocal: string[];
 }
 
 /**

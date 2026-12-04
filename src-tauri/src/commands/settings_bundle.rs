@@ -9,7 +9,11 @@
 //!   the local one wins; otherwise it is created.
 //! - Provider references (zones, the voice providers, the base zone) are
 //!   rewritten through the plan's id maps, or dropped and reported.
-//! - Machine-local settings ([`LOCAL_ONLY_SETTINGS`]) never travel.
+//! - Machine-local settings ([`LOCAL_ONLY_SETTINGS`]) never travel; the plan
+//!   names the ones a file carried (`keptLocal`).
+//! - A file from an older version holds every setting, defaults included, so
+//!   an import drops its values that equal that version's defaults
+//!   ([`OLD_DEFAULTS`]) and the install keeps its own.
 //! - Without keys, provider keys are left out and MCP env and header values
 //!   blanked (names kept); importing such a file over rows that exist here
 //!   keeps their keys.
@@ -28,9 +32,19 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 /// v2 added `memories`, `providerNames` and per-section export selection.
 pub const BUNDLE_VERSION: i64 = 2;
 
-/// App-settings keys an export never writes and an import never takes. Kept
-/// equal to `LOCAL_ONLY_SETTINGS` in src/lib/settingsBundleFile.ts by a script test.
-pub const LOCAL_ONLY_SETTINGS: [&str; 11] = [
+/// App-settings keys an export never writes and an import never takes.
+pub const LOCAL_ONLY_SETTINGS: [&str; 20] = [
+    // How this machine is reached and opened (5 Dec): an import must not turn
+    // its API off, change its token or move it to another port or address.
+    "apiEnabled",
+    "apiToken",
+    "apiPort",
+    "apiBindAddress",
+    "apiLan",
+    "apiDiscovery",
+    "apiServeUi",
+    "openIn",
+    "restoreWindow",
     "defaultDirectory",
     "markdownMirrorDir",
     "sttInputDevice",
@@ -71,6 +85,16 @@ impl Default for ExportSelection {
             mcp_server_ids: None,
         }
     }
+}
+
+/// 0.23.1's defaults: the floor for any file older than this build, since we
+/// keep no table per version. Up to 0.23.1 an export wrote every setting.
+const OLD_DEFAULTS: &str = include_str!("settings_defaults_0_23_1.json");
+
+/// Whether a file's `appVersion` is older than this build; a file without one is.
+fn older_than_this(file: Option<&str>) -> bool {
+    let v = |s: &str| -> Vec<u64> { s.split('.').map(|p| p.trim().parse().unwrap_or(0)).collect() };
+    file.is_none_or(|f| v(f) < v(env!("CARGO_PKG_VERSION")))
 }
 
 fn without_local(v: Option<&Value>) -> Map<String, Value> {
@@ -164,10 +188,6 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         note(s.and_then(|s| s.get("sttProviderId")).and_then(Value::as_str));
         note(s.and_then(|s| s.get("ttsProviderId")).and_then(Value::as_str));
         let mut m = without_local(s);
-        // The API token is a key too; an import without it keeps this install's.
-        if !sel.include_secrets {
-            m.remove("apiToken");
-        }
         m
     } else {
         Map::new()
@@ -235,6 +255,15 @@ pub fn parse(raw: Value) -> AppResult<Value> {
         return Err(bad(&format!("That export was written by a newer MultiZone (format v{version}). Update this install first.")));
     }
     let list = |k: &str| b.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let app_version = b.get("appVersion").and_then(Value::as_str);
+    let incoming = b.get("appSettings");
+    let kept_local: Vec<&str> =
+        LOCAL_ONLY_SETTINGS.into_iter().filter(|k| incoming.and_then(|s| s.get(k)).is_some()).collect();
+    let mut app_settings = without_local(incoming);
+    if older_than_this(app_version) {
+        let floor: Map<String, Value> = serde_json::from_str(OLD_DEFAULTS).unwrap_or_default();
+        app_settings.retain(|k, v| floor.get(k) != Some(v));
+    }
     // A file from before migration 074 has no libraryEntryId: its zones match the library by name.
     let zones: Vec<Value> = list("zones")
         .into_iter()
@@ -248,8 +277,10 @@ pub fn parse(raw: Value) -> AppResult<Value> {
     Ok(json!({
         "kind": BUNDLE_KIND,
         "version": version,
+        "appVersion": app_version,
         "includesSecrets": b.get("includesSecrets") == Some(&json!(true)),
-        "appSettings": without_local(b.get("appSettings")),
+        "appSettings": app_settings,
+        "keptLocal": kept_local,
         "theme": b.get("theme").filter(|t| t.is_object()).cloned().unwrap_or(json!({})),
         "providers": list("providers"),
         "zones": zones,
@@ -316,6 +347,10 @@ pub struct ImportPlan {
     pub unresolved_provider_zones: Vec<String>,
     pub include_preferences: bool,
     pub include_theme: bool,
+    /// The preferences the import would write (what a dialog checks for risk).
+    pub app_settings: Value,
+    /// Machine-local settings the file carried, kept from this machine instead.
+    pub kept_local: Vec<String>,
 }
 
 fn id_of(v: &Value) -> String {
@@ -415,6 +450,8 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         unresolved_provider_zones,
         include_preferences: non_empty("appSettings"),
         include_theme: non_empty("theme"),
+        app_settings: settings,
+        kept_local: bundle.get("keptLocal").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
     }
 }
 
@@ -636,7 +673,31 @@ mod tests {
 
         let with = build(&db, &ExportSelection { include_secrets: true, ..Default::default() }, None).await.unwrap();
         assert_eq!((with["includesSecrets"].clone(), with["providers"][0]["apiKey"].clone()), (json!(true), json!("sk-secret")));
-        assert_eq!(with["appSettings"]["apiToken"], "tok-api");
+        // The API token is this machine's, keys or not.
+        assert!(with["appSettings"].get("apiToken").is_none());
+    }
+
+    #[test]
+    fn an_import_keeps_this_machines_api_and_window_and_says_so() {
+        let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": env!("CARGO_PKG_VERSION"),
+            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15 } }))
+        .unwrap();
+        let plan = plan_against(&b, &Local::default());
+        assert_eq!(plan.app_settings, json!({ "fontSize": 15 }));
+        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn"]);
+    }
+
+    #[test]
+    fn an_older_files_defaults_are_dropped_and_its_choices_kept() {
+        let settings = json!({ "autoApproveLevel": "all", "fontSize": 14, "maxToolSteps": 50, "agentsDefault": "on_request",
+            "approvals": { "editDeny": [], "editAllow": [], "shellDeny": [], "shellAllow": [], "categories": {} } });
+        let file = |v: Option<&str>| parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": v, "appSettings": settings })).unwrap();
+        let want = json!({ "maxToolSteps": 50, "agentsDefault": "on_request" });
+        assert_eq!(file(Some("0.23.1"))["appSettings"], want);
+        assert_eq!(file(None)["appSettings"], want, "no version: as old as can be");
+        // A file from this build wrote only what was set, so a value equal to an old default is a choice.
+        assert_eq!(file(Some(env!("CARGO_PKG_VERSION")))["appSettings"], settings);
+        assert!(older_than_this(Some("0.9.12")) && !older_than_this(Some("99.0.0")));
     }
 
     #[test]
@@ -647,7 +708,7 @@ mod tests {
             "zones": [{ "id": "z1", "name": "Coder", "providerId": "gone" }, { "id": "z2", "name": "Writer", "providerId": "elsewhere" }],
             "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }],
             "providerNames": { "elsewhere": "Local LLM" },
-            "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x" },
+            "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x", "fontSize": 99 },
         }))
         .unwrap();
         let local = Local {

@@ -11,10 +11,9 @@ import {
   type ImportResult,
   type PlanRow,
 } from "@/lib/settingsBundle";
-import { changesApi, riskyImportChanges } from "@/lib/settingsBundleFile";
+import { riskyImportChanges } from "@/lib/settingsBundleFile";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
-import * as api from "@/lib/tauri";
 
 /**
  * Confirmation step for a settings import, wherever it was raised from —
@@ -31,7 +30,6 @@ import * as api from "@/lib/tauri";
 export function ImportSettingsDialog() {
   const pending = useApp((s) => s.pendingImport);
   const clearImport = useApp((s) => s.clearImport);
-  const setAppSettings = useApp((s) => s.setAppSettings);
   const refreshProviders = useApp((s) => s.refreshProviders);
   const refreshZones = useApp((s) => s.refreshZones);
   const refreshSkills = useApp((s) => s.refreshSkills);
@@ -69,8 +67,9 @@ export function ImportSettingsDialog() {
 
   const summary = useMemo(() => (plan ? summarizePlan(plan) : null), [plan]);
   const risky = useMemo(
-    () => (pending ? riskyImportChanges(pending.bundle.appSettings, appSettings) : { network: [], approvals: [] }),
-    [pending, appSettings],
+    // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
+    () => (plan ? riskyImportChanges(plan.appSettings, appSettings) : { approvals: [] }),
+    [plan, appSettings],
   );
 
   if (!pending) return null;
@@ -79,23 +78,7 @@ export function ImportSettingsDialog() {
     if (!plan || !pending) return;
     setBusy(true);
     try {
-      const before = useApp.getState().appSettings;
       const r = await applySettingsBundle(pending.bundle);
-      // The server holds the token and bind it started with; restart it on
-      // the imported ones so the saved settings and the running API agree.
-      if (plan.includePreferences && changesApi(pending.bundle.appSettings, before)) {
-        const s = useApp.getState().appSettings;
-        try {
-          let token = s.apiToken;
-          if (s.apiEnabled && !token) {
-            token = await api.generateApiToken();
-            await setAppSettings({ apiToken: token });
-          }
-          await api.applyApiSettings(s.apiEnabled, s.apiPort, token, s.apiLan, s.apiBindAddress, s.apiDiscovery);
-        } catch (e) {
-          r.failures.push(`API server: ${errorText(e)}. The imported API settings apply after a restart.`);
-        }
-      }
       await Promise.all([
         refreshProviders(),
         refreshZones(),
@@ -185,28 +168,6 @@ export function ImportSettingsDialog() {
               </div>
             )}
 
-            {plan.includePreferences && typeof pending.bundle.appSettings.apiToken === "string" && (
-              <div className="mt-3 flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
-                <AlertTriangle size={14} className="mt-px shrink-0 text-amber-500" />
-                <div>
-                  <div className="font-medium">This file sets your API token</div>
-                  <div className="mt-0.5 text-[var(--color-text-muted)]">
-                    Whoever wrote it knows the token, so they can use your API if they can reach it.
-                    The running API switches to it as soon as you import. You can make a new one
-                    afterwards in Settings → API → Regenerate.
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {plan.includePreferences && risky.network.length > 0 && (
-              <RiskBox
-                title="This file changes who can reach the app"
-                lines={risky.network}
-                after="These take effect as soon as you import."
-              />
-            )}
-
             {plan.includePreferences && risky.approvals.length > 0 && (
               <RiskBox
                 title="This file lets more run without asking you"
@@ -224,6 +185,7 @@ export function ImportSettingsDialog() {
                 ? "The theme is applied too. "
                 : ""}
               Your chats, projects and local paths are untouched.
+              {plan.keptLocal.length > 0 && ` Kept from this machine: ${keptWords(plan.keptLocal)}.`}
               {!pending.bundle.includesSecrets &&
                 " This export carries no API keys — you'll need to add them after."}
             </p>
@@ -380,4 +342,11 @@ function ImportOutcome({ result }: { result: ImportResult }) {
       )}
     </div>
   );
+}
+
+/** The machine-local keys a file carried, as a person would name them. */
+function keptWords(keys: string[]): string {
+  const word = (k: string) =>
+    k.startsWith("api") ? "its API settings" : k === "openIn" || k === "restoreWindow" ? "how the app opens" : k;
+  return [...new Set(keys.map(word))].join(", ");
 }
