@@ -2474,8 +2474,7 @@ pub async fn chat_markdown(State(st): State<ApiState>, Path(id): Path<String>) -
 }
 
 pub async fn stop_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    let run = crate::compete::run::stop(&st.db, &id).await?;
-    crate::compete::run::announce(&st.app, &run);
+    let run = crate::compete::run::stop_by_user(&st.app, &id).await?;
     Ok(Json(crate::compete::run::view(&run)).into_response())
 }
 

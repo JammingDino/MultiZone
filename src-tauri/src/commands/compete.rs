@@ -42,10 +42,8 @@ pub async fn compete_diff(state: State<'_, AppState>, id: String, k: usize) -> A
 
 /// Stop a run: it ends, its copies go, and the lead's edits are released.
 #[tauri::command]
-pub async fn stop_compete(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<Value> {
-    let r = run::stop(&state.db, &id).await?;
-    run::announce(&app, &r);
-    Ok(run::view(&r))
+pub async fn stop_compete(app: AppHandle, id: String) -> AppResult<Value> {
+    Ok(run::view(&run::stop_by_user(&app, &id).await?))
 }
 
 /// Pick a candidate: apply a ranked run's, or swap an applied run's winner.

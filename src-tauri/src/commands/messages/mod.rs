@@ -555,6 +555,13 @@ pub async fn cancel_chat(
         targets.extend(next.iter().cloned());
         frontier = next;
     }
+    // Stop ends the chat's compete run too, and with it the hold on its edits (0.23.3). Its candidates
+    // run as their own chats, not as background sub-agents, so they are stopped here by name.
+    let db = tauri::Manager::state::<AppState>(app).db.clone();
+    if let Some(run) = crate::compete::run::stop_open(&db, chat_id).await {
+        targets.extend(run.candidates.iter().map(|c| c.subchat_id.clone()));
+        crate::compete::run::announce(app, &run);
+    }
 
     {
         let map = active_streams.read().await;
@@ -585,12 +592,7 @@ pub async fn cancel_chat(
     // (keyed by chat id) and any perspective zones (keyed `chat_id::zone_id`) —
     // so no participant's loop is left blocked waiting on the user.
     // Stop also ends a wait for the usage limit to reset (0.23.0).
-    let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
-    // Stop ends the chat's compete run too, and with it the hold on its edits (0.23.3).
-    if let Some(run) = crate::compete::run::stop_open(&db, chat_id).await {
-        crate::compete::run::announce(app, &run);
-    }
     // Once the turn has unwound and written its ending, the window offers
     // Continue (0.23.3).
     let app2 = app.clone();

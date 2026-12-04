@@ -277,6 +277,17 @@ pub async fn stop(db: &SqlitePool, id: &str) -> AppResult<Run> {
     get(db, id).await
 }
 
+/// Stop from the window or the API: the run ends and candidates still at work are stopped.
+pub async fn stop_by_user(app: &tauri::AppHandle, id: &str) -> AppResult<Run> {
+    let st = tauri::Manager::state::<crate::state::AppState>(app);
+    let run = stop(&st.db, id).await?;
+    for c in &run.candidates {
+        crate::commands::messages::cancel_chat(app, &st.active_streams, &st.tool_approvals, &c.subchat_id).await;
+    }
+    announce(app, &run);
+    Ok(run)
+}
+
 /// Copies no open run owns: a run whose chat was deleted, or one a quit cut off.
 async fn sweep_orphans(db: &SqlitePool, all: &Path) {
     let Ok(entries) = std::fs::read_dir(all) else { return };
@@ -702,8 +713,12 @@ async fn compete(
     let ranking: Vec<usize> = super::rank(&scores).into_iter().map(|i| cands[i].k).collect();
     let tokens: i64 = cands.iter().map(|c| c.tokens).sum();
     let cost: Option<f64> = cands.iter().filter_map(|c| c.cost_usd).reduce(|a, b| a + b);
+    // Stopped while the candidates worked: their copies are gone, so what was measured here is not a result.
+    if get(db, &run.id).await?.status != "running" {
+        return refuse("The compete run was stopped before it was ranked, so there is nothing to pick. Tell the user, and don't change the project's files.");
+    }
     save(db, &run.id, &cands).await;
-    sqlx::query("UPDATE compete_runs SET status = 'ranked', baseline = ?2, ranking = ?3, tokens = ?4, cost_usd = ?5, updated_at = ?6 WHERE id = ?1")
+    sqlx::query("UPDATE compete_runs SET status = 'ranked', baseline = ?2, ranking = ?3, tokens = ?4, cost_usd = ?5, updated_at = ?6 WHERE id = ?1 AND status = 'running'")
         .bind(&run.id)
         .bind(serde_json::to_string(&baseline)?)
         .bind(serde_json::to_string(&ranking)?)
