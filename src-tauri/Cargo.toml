@@ -159,6 +159,9 @@ tauri-plugin-single-instance = "2"
 # the base zone, even while the main window is hidden in the tray.
 # ~2.3: 2.4 requires tauri 2.12, which fails the release build against @tauri-apps/api 2.11.
 tauri-plugin-global-shortcut = "~2.3"
+# The main window's size and place across restarts (`windowRestore`, on).
+# ~2.4: 2.5 requires tauri 2.12, the same wall as global-shortcut above.
+tauri-plugin-window-state = "~2.4"
 similar = { version = "3.1.2", default-features = false, features = ["text"] }
 
 # Remote access (0.17.0) — a phone as a second window onto this desktop.
@@ -179,6 +182,12 @@ async-stream = "0.3"
 # minimises the window but never the webview, so a page in the tray kept
 # painting at full rate. Both crates are already in the tree under wry at these
 # versions — this compiles nothing new. Keep them in step with wry's.
+# The drop bridge's macOS half reads the drag pasteboard (see `dropbridge`).
+# Already in the build through wry; listed for the features it needs.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
 windows-core = "0.61"

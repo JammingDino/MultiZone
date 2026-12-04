@@ -313,11 +313,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "chat",
     "tabLabel": "Chat",
-    "heading": "Closing the window",
+    "heading": "The window",
     "description": "",
     "keywords": [
       "Close to the tray",
-      "Agents keep running. Quit from the tray icon."
+      "Agents keep running. Quit from the tray icon.",
+      "Reopen where it was"
     ]
   },
   {

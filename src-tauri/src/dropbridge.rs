@@ -138,9 +138,61 @@ pub fn init<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     });
 }
 
-/// Elsewhere drops report no paths and the frontend falls back to the picker.
+/// Elsewhere there is no message bridge to register.
 #[cfg(not(windows))]
 pub fn init<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {}
+
+/// The macOS half: WebKit hands the page names and contents but no paths,
+/// while the drop's own pasteboard (the system drag pasteboard, which keeps
+/// the last drag until the next one starts) has them. The page asks during its
+/// drop handler with the names it was given, and only paths with those names
+/// are answered, so a call outside a drop learns nothing it didn't name.
+/// Tauri's own drag-drop event has the paths too, but turning it on takes
+/// every drop away from WebKit, HTML5 drag-and-drop included. Elsewhere this
+/// answers nothing and the frontend falls back to the picker.
+#[tauri::command]
+pub fn drop_paths(names: Vec<String>) -> Vec<DroppedPath> {
+    #[cfg(target_os = "macos")]
+    return named(drag_pasteboard_paths(), &names);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = names;
+        Vec::new()
+    }
+}
+
+/// The pasteboard's paths whose file name is one of the drop's, once each.
+fn named(paths: Vec<String>, names: &[String]) -> Vec<DroppedPath> {
+    let mut out: Vec<DroppedPath> = Vec::new();
+    for path in paths {
+        let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned());
+        if !name.is_some_and(|n| names.contains(&n)) {
+            continue;
+        }
+        if let Some(d) = describe(path) {
+            if !out.iter().any(|x| x.path == d.path) {
+                out.push(d);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn drag_pasteboard_paths() -> Vec<String> {
+    #[allow(deprecated)] // NSFilenamesPboardType: what wry reads drops with too
+    use objc2_app_kit::{NSFilenamesPboardType, NSPasteboard, NSPasteboardNameDrag};
+    use objc2_foundation::{NSArray, NSString};
+    // SAFETY: AppKit's documented pasteboard calls on its own constants; a
+    // missing or odd-shaped list reads as no paths.
+    unsafe {
+        let pb = NSPasteboard::pasteboardWithName(NSPasteboardNameDrag);
+        #[allow(deprecated)]
+        let Some(list) = pb.propertyListForType(NSFilenamesPboardType) else { return Vec::new() };
+        let Ok(list) = list.downcast::<NSArray>() else { return Vec::new() };
+        list.iter().filter_map(|o| o.downcast::<NSString>().ok().map(|s| s.to_string())).collect()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -152,6 +204,20 @@ mod tests {
         assert_eq!(token_of("mz-drop:"), None);
         assert_eq!(token_of("{\"cmd\":\"x\"}"), None);
         assert_eq!(token_of(&format!("mz-drop:{}", "x".repeat(65))), None);
+    }
+
+    #[test]
+    fn only_paths_the_drop_named_are_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("notes");
+        std::fs::create_dir(&folder).unwrap();
+        let other = dir.path().join("secret.txt");
+        std::fs::write(&other, "x").unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().to_string();
+        let got = named(vec![s(&folder), s(&other), s(&folder)], &["notes".into()]);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].is_dir && got[0].path == s(&folder));
+        assert!(named(vec![s(&other)], &[]).is_empty());
     }
 
     #[test]

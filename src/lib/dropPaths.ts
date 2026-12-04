@@ -1,5 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isRemote } from "@/lib/remote/transport";
+import { IS_MAC } from "@/lib/shortcuts";
 
 /**
  * The real filesystem paths behind a drop (0.19.3) — the page half of
@@ -15,7 +17,7 @@ import { isRemote } from "@/lib/remote/transport";
  * second route. The host de-duplicates.
  *
  * Every failure resolves to fewer paths, never to a hang or a throw: on a remote,
- * off Windows, on a runtime without the API, or past the timeout, the drop
+ * off Windows and macOS, on a runtime without the API, or past the timeout, the drop
  * simply reports what it got. `folderCount` is how many dropped entries the DOM
  * thought were folders, so a caller can tell "no folders" from "folders whose
  * location we couldn't read" and point at the picker instead.
@@ -53,7 +55,7 @@ function bridge(): WebViewBridge | null {
 
 /** Whether a drop could carry folders at all — for the overlay's wording. */
 export function canReadDropPaths(): boolean {
-  return !isRemote() && bridge() !== null;
+  return !isRemote() && (bridge() !== null || IS_MAC);
 }
 
 /**
@@ -68,11 +70,14 @@ export function splitDrop(dt: DataTransfer): DropSplit {
   // runtime without `webkitGetAsEntry` attaches exactly what it always did.
   let described = items.length > 0;
   const plain: File[] = [];
+  // What macOS matches the drag pasteboard's paths against (see `drop_paths`).
+  const names = new Set(all.map((f) => f.name));
   let folderCount = 0;
   for (const it of items) {
     try {
       const entry = it.webkitGetAsEntry?.();
       if (!entry) { described = false; continue; }
+      names.add(entry.name);
       if (entry.isDirectory) folderCount += 1;
       else {
         const f = it.getAsFile();
@@ -84,7 +89,7 @@ export function splitDrop(dt: DataTransfer): DropSplit {
   }
   return {
     files: described ? plain : all,
-    paths: readPaths(items, all, folderCount),
+    paths: readPaths(items, all, folderCount, [...names]),
   };
 }
 
@@ -97,8 +102,16 @@ function readPaths(
   items: DataTransferItem[],
   files: File[],
   folderCount: number,
+  names: string[],
 ): Promise<DropPathResult> {
   const wv = isRemote() ? null : bridge();
+  // macOS: the host reads the drop's pasteboard (dropbridge.rs `drop_paths`).
+  if (!wv && !isRemote() && IS_MAC && names.length > 0) {
+    return invoke<DroppedPath[]>("drop_paths", { names }).then(
+      (paths) => ({ paths, folderCount }),
+      () => ({ paths: [], folderCount }),
+    );
+  }
   if (!wv || (files.length === 0 && items.length === 0)) {
     return Promise.resolve({ paths: [], folderCount });
   }
