@@ -310,7 +310,8 @@ pub async fn record_request_on(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, output, cost).await;
+    let writes = reported.map(Usage::cache_write_tokens).unwrap_or_default();
+    crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, writes, output, cost).await;
 }
 
 /// Everything recorded for one chat. Absent rows read as zero — a chat that has
@@ -586,7 +587,7 @@ mod tests {
 
         let openai = Usage {
             prompt_tokens: 1000,
-            prompt_tokens_details: Some(PromptTokensDetails { cached_tokens: Some(768) }),
+            prompt_tokens_details: Some(PromptTokensDetails { cached_tokens: Some(768), ..Default::default() }),
             ..Default::default()
         };
         assert_eq!(openai.cached_prompt_tokens(), 768);

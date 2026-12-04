@@ -175,9 +175,10 @@ function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) 
   async function save() {
     const [input, cachedInput, output] = draft!.map((v) => (v.trim() === "" ? undefined : Number(v)));
     const valid = input !== undefined && output !== undefined && [input, output, cachedInput ?? 0].every((n) => Number.isFinite(n) && n >= 0);
-    const { [model]: _old, ...others } = prices;
+    const { [model]: old, ...others } = prices;
+    // Cache-write prices aren't edited here; an edit keeps any the API set (an undefined field isn't saved).
     const next: Record<string, ModelPrice> = valid
-      ? { ...others, [model]: { input: input!, output: output!, ...(cachedInput === undefined ? {} : { cachedInput }) } }
+      ? { ...others, [model]: { ...old, input: input!, output: output!, cachedInput } }
       : others;
     await setAppSettings({ modelPrices: next });
     setDraft(null);

@@ -2769,6 +2769,9 @@ export interface UsageDay {
   requests: number;
   inputTokens: number;
   cachedInputTokens: number;
+  /** Of inputTokens, those written to the cache, and of those the ones kept for an hour. */
+  cacheWriteTokens: number;
+  cacheWrite1hTokens: number;
   outputTokens: number;
   /** Dollars: what the provider reported, else priced from `modelPrices`; null when neither. */
   cost: number | null;
@@ -2779,6 +2782,9 @@ export interface UsageDay {
 export interface ModelPrice {
   input: number;
   cachedInput?: number;
+  /** A cache write, 5-minute or unknown (default 1.25× input), and one kept an hour (2×). Set through the API. */
+  cacheWrite?: number;
+  cacheWrite1h?: number;
   output: number;
 }
 

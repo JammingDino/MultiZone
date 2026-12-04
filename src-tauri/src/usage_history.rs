@@ -46,6 +46,8 @@ pub async fn record_daily(
     model: &str,
     input: i64,
     cached: i64,
+    // Cache writes, and of them the ones kept for an hour.
+    (writes, writes_1h): (i64, i64),
     output: i64,
     cost: Option<f64>,
 ) {
@@ -54,12 +56,15 @@ pub async fn record_daily(
     }
     // `WHERE true`: SQLite needs it to read ON CONFLICT after INSERT … SELECT.
     let res = sqlx::query(
-        "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros)
-         SELECT ?1, ?2, COALESCE(?9, (SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8 WHERE true
+        "INSERT INTO usage_daily (day, provider_id, zone_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros,
+                                  cache_write_tokens, cache_write_1h_tokens)
+         SELECT ?1, ?2, COALESCE(?9, (SELECT zone_id FROM chats WHERE id = ?3), ''), ?4, 1, ?5, ?6, ?7, ?8, ?10, ?11 WHERE true
          ON CONFLICT(day, provider_id, zone_id, model) DO UPDATE SET
            requests = requests + 1,
            input_tokens = input_tokens + excluded.input_tokens,
            cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
+           cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+           cache_write_1h_tokens = cache_write_1h_tokens + excluded.cache_write_1h_tokens,
            output_tokens = output_tokens + excluded.output_tokens,
            reported_cost_micros = CASE WHEN excluded.reported_cost_micros IS NULL THEN reported_cost_micros
                                        ELSE COALESCE(reported_cost_micros, 0) + excluded.reported_cost_micros END",
@@ -73,6 +78,8 @@ pub async fn record_daily(
     .bind(output)
     .bind(cost.map(|c| (c * 1e6).round() as i64))
     .bind(zone_id)
+    .bind(writes)
+    .bind(writes_1h)
     .execute(db)
     .await;
     if let Err(e) = res {
@@ -580,6 +587,9 @@ pub struct DailyRow {
     pub input_tokens: i64,
     pub cached_input_tokens: i64,
     pub output_tokens: i64,
+    /// Of `input_tokens`, those written to the cache, and of those the ones kept for an hour.
+    pub cache_write_tokens: i64,
+    pub cache_write_1h_tokens: i64,
     #[serde(skip)]
     pub reported_cost_micros: Option<i64>,
     /// Dollars: what the provider reported, else priced from `modelPrices`.
@@ -591,8 +601,10 @@ pub struct DailyRow {
 }
 
 /// A row's cost: the provider's own figure wins; else `modelPrices[model]`
-/// (dollars per million tokens: input, cachedInput, output) prices the tokens,
-/// so fixing a price re-prices history. Cached tokens are part of the input.
+/// (dollars per million tokens: input, cachedInput, cacheWrite, cacheWrite1h,
+/// output) prices the tokens, so fixing a price re-prices history. Cached reads
+/// and cache writes are part of the input. A write without its own price costs
+/// what Anthropic charges: 1.25× input for 5 minutes, 2× for an hour.
 fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>) {
     if let Some(m) = row.reported_cost_micros {
         return (Some(m as f64 / 1e6), Some("reported"));
@@ -600,8 +612,17 @@ fn priced(row: &DailyRow, prices: &Value) -> (Option<f64>, Option<&'static str>)
     let p = &prices[&row.model];
     let (Some(input), Some(output)) = (p["input"].as_f64(), p["output"].as_f64()) else { return (None, None) };
     let cached_price = p["cachedInput"].as_f64().unwrap_or(input);
-    let uncached = (row.input_tokens - row.cached_input_tokens).max(0) as f64;
-    let cost = (uncached * input + row.cached_input_tokens as f64 * cached_price + row.output_tokens as f64 * output) / 1e6;
+    let write = p["cacheWrite"].as_f64().unwrap_or(input * 1.25);
+    let write_1h = p["cacheWrite1h"].as_f64().unwrap_or(input * 2.0);
+    let writes_1h = row.cache_write_1h_tokens.max(0) as f64;
+    let writes = (row.cache_write_tokens as f64 - writes_1h).max(0.0);
+    let plain = (row.input_tokens - row.cached_input_tokens - row.cache_write_tokens).max(0) as f64;
+    let cost = (plain * input
+        + row.cached_input_tokens as f64 * cached_price
+        + writes * write
+        + writes_1h * write_1h
+        + row.output_tokens as f64 * output)
+        / 1e6;
     (Some(cost), Some("price"))
 }
 
@@ -616,7 +637,8 @@ pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
     }
     let mut daily: Vec<DailyRow> = sqlx::query_as(
         "SELECT d.day, d.provider_id, p.name AS provider_name, d.zone_id, z.name AS zone_name, d.model,
-                d.requests, d.input_tokens, d.cached_input_tokens, d.output_tokens, d.reported_cost_micros
+                d.requests, d.input_tokens, d.cached_input_tokens, d.output_tokens, d.reported_cost_micros,
+                d.cache_write_tokens, d.cache_write_1h_tokens
            FROM usage_daily d
            LEFT JOIN providers p ON p.id = d.provider_id
            LEFT JOIN zones z ON z.id = d.zone_id
@@ -702,7 +724,7 @@ mod tests {
             .await
             .unwrap();
         sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
-        record_daily(&db, "c1", None, "p1", "m", 100, 10, 5, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 100, 10, (0, 0), 5, None).await;
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
         assert_eq!(daily, 0);
@@ -744,9 +766,9 @@ mod tests {
     async fn daily_rows_add_up_per_day_zone_and_model() {
         let db = db().await;
         sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p1', 'Mock', 'http://x', 0)").execute(&db).await.unwrap();
-        record_daily(&db, "c1", None, "p1", "m", 100, 10, 5, None).await;
-        record_daily(&db, "c1", None, "p1", "m", 50, 0, 5, None).await;
-        record_daily(&db, "c1", None, "p1", "other", 1, 0, 1, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 100, 10, (0, 0), 5, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 50, 0, (0, 0), 5, None).await;
+        record_daily(&db, "c1", None, "p1", "other", 1, 0, (0, 0), 1, None).await;
         let h = history(&db, 30).await.unwrap();
         let daily = h["daily"].as_array().unwrap();
         assert_eq!(daily.len(), 2);
@@ -767,8 +789,8 @@ mod tests {
         let db = db().await;
         sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('primary', 'P', 'm', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c1', 't', 'primary', 0, 0)").execute(&db).await.unwrap();
-        record_daily(&db, "c1", None, "p1", "m", 1, 0, 1, None).await;
-        record_daily(&db, "c1", Some("persp"), "p1", "m", 1, 0, 1, None).await;
+        record_daily(&db, "c1", None, "p1", "m", 1, 0, (0, 0), 1, None).await;
+        record_daily(&db, "c1", Some("persp"), "p1", "m", 1, 0, (0, 0), 1, None).await;
         let zones: Vec<String> = sqlx::query_scalar("SELECT zone_id FROM usage_daily ORDER BY zone_id").fetch_all(&db).await.unwrap();
         assert_eq!(zones, vec!["persp", "primary"]);
     }
@@ -992,11 +1014,11 @@ mod tests {
             .await
             .unwrap();
         // Two reported costs add up; a request that reports none leaves the sum alone.
-        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0012)).await;
-        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, Some(0.0003)).await;
-        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, 100, None).await;
-        record_daily(&db, "c", None, "ds", "deepseek-chat", 2_000_000, 1_000_000, 1_000_000, None).await;
-        record_daily(&db, "c", None, "ds", "unknown-model", 10, 0, 10, None).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, (0, 0), 100, Some(0.0012)).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, (0, 0), 100, Some(0.0003)).await;
+        record_daily(&db, "c", None, "or", "deepseek/deepseek-chat", 1000, 0, (0, 0), 100, None).await;
+        record_daily(&db, "c", None, "ds", "deepseek-chat", 2_000_000, 1_000_000, (0, 0), 1_000_000, None).await;
+        record_daily(&db, "c", None, "ds", "unknown-model", 10, 0, (0, 0), 10, None).await;
         let h = history(&db, 30).await.unwrap();
         let row = |m: &str| h["daily"].as_array().unwrap().iter().find(|r| r["model"] == m).unwrap().clone();
         assert_eq!(row("deepseek/deepseek-chat")["costSource"], "reported");
@@ -1007,6 +1029,32 @@ mod tests {
         assert_eq!(row("unknown-model")["cost"], Value::Null);
         assert_eq!(row("unknown-model")["costSource"], Value::Null);
         assert!(row("deepseek-chat").get("reportedCostMicros").is_none());
+    }
+
+    #[tokio::test]
+    async fn cache_writes_cost_more_than_input_by_their_ttl_unless_priced() {
+        let db = db().await;
+        // Claude Code's Sonnet rates, as its own result lines charge them.
+        let prices = json!({"modelPrices": {
+            "sonnet": {"input": 2, "cachedInput": 0.1, "output": 10},
+            "priced": {"input": 2, "cachedInput": 0.1, "output": 10, "cacheWrite": 3, "cacheWrite1h": 5},
+        }});
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(prices.to_string()).execute(&db).await.unwrap();
+        // The real result line in llm::cli's test: 6 in, 66,696 read, 18,367 written for an hour, 2,403 out.
+        record_daily(&db, "c", None, "cc", "sonnet", 85069, 66696, (18367, 18367), 2403, None).await;
+        // 1,000 written for 5 minutes, beside 1,000 plain.
+        record_daily(&db, "c", None, "cc5", "sonnet", 2000, 0, (1000, 0), 0, None).await;
+        record_daily(&db, "c", None, "cc", "priced", 2000, 0, (1000, 400), 0, None).await;
+        let h = history(&db, 30).await.unwrap();
+        let cost = |p: &str, m: &str| {
+            h["daily"].as_array().unwrap().iter().find(|r| r["providerId"] == p && r["model"] == m).unwrap()["cost"].as_f64().unwrap()
+        };
+        // Exactly what Claude Code charged: the hour's writes at 2× input.
+        assert!((cost("cc", "sonnet") - 0.1041796).abs() < 1e-9, "{}", cost("cc", "sonnet"));
+        // 1,000 × 2 + 1,000 × 2.5 (1.25×).
+        assert!((cost("cc5", "sonnet") - 0.0045).abs() < 1e-9);
+        // A row's own write prices win: 1,000 × 2 + 600 × 3 + 400 × 5.
+        assert!((cost("cc", "priced") - 0.0058).abs() < 1e-9);
     }
 
     #[test]

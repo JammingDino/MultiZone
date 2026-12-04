@@ -309,6 +309,22 @@ impl Translator {
     fn line(&mut self, cli: Cli, v: &Value) -> Result<Vec<Value>, String> {
         let delta = |field: &str, s: &str| json!({ "choices": [{ "index": 0, "delta": { field: s } }] });
         let finish = || json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }] });
+        let n = |u: &Value, k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
+        // Claude's usage for one message, in the OpenAI shape the app reads, with
+        // its cache writes kept apart: they are priced above plain input.
+        let claude_usage = |u: &Value| {
+            let cached = n(u, "cache_read_input_tokens");
+            let written = n(u, "cache_creation_input_tokens");
+            json!({ "choices": [], "usage": {
+                "prompt_tokens": n(u, "input_tokens") + written + cached,
+                "completion_tokens": n(u, "output_tokens"),
+                "prompt_tokens_details": {
+                    "cached_tokens": cached,
+                    "cache_write_tokens": written,
+                    "cache_write_1h_tokens": n(&u["cache_creation"], "ephemeral_1h_input_tokens"),
+                },
+            }})
+        };
         let usage = |prompt: i64, cached: i64, completion: i64| {
             json!({ "choices": [], "usage": {
                 "prompt_tokens": prompt,
@@ -316,7 +332,6 @@ impl Translator {
                 "prompt_tokens_details": { "cached_tokens": cached },
             }})
         };
-        let n = |u: &Value, k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
         let call = |index: usize, id: Option<&str>, name: Option<&str>, args: &str| {
             let mut f = json!({ "arguments": args });
             if let Some(name) = name {
@@ -402,9 +417,7 @@ impl Translator {
                                 tool_finish()
                             }];
                             if let Some(u) = &self.usage {
-                                let cached = n(u, "cache_read_input_tokens");
-                                let prompt = n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + cached;
-                                out.push(usage(prompt, cached, n(u, "output_tokens")));
+                                out.push(claude_usage(u));
                             }
                             Ok(out)
                         }
@@ -426,10 +439,7 @@ impl Translator {
                     // `result`'s usage totals every API call since the last
                     // user message, and the steps before this one were already
                     // booked from their own messages: book only this one.
-                    let u = self.usage.as_ref().unwrap_or(&v["usage"]);
-                    let cached = n(u, "cache_read_input_tokens");
-                    let prompt = n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + cached;
-                    Ok(vec![finish(), usage(prompt, cached, n(u, "output_tokens"))])
+                    Ok(vec![finish(), claude_usage(self.usage.as_ref().unwrap_or(&v["usage"]))])
                 }
                 _ => Ok(vec![]),
             },
@@ -1423,6 +1433,28 @@ mod tests {
 
         let err = json!({"type":"result","is_error":true,"result":"Not logged in"});
         assert_eq!(Translator::default().line(Cli::Claude, &err).unwrap_err(), "Not logged in");
+    }
+
+    #[test]
+    fn claude_cache_writes_are_kept_apart_with_their_ttl() {
+        // A real result line (bench round 1205c, Sonnet), its cost $0.1041796.
+        let real = json!({"type": "result", "is_error": false, "total_cost_usd": 0.1041796, "usage": {"input_tokens": 6,
+            "cache_creation_input_tokens": 18367, "cache_read_input_tokens": 66696, "output_tokens": 2403,
+            "cache_creation": {"ephemeral_1h_input_tokens": 18367, "ephemeral_5m_input_tokens": 0}, "service_tier": "standard"}});
+        let out = Translator::default().line(Cli::Claude, &real).unwrap();
+        let u = serde_json::from_value::<StreamChunk>(out[1].clone()).unwrap().usage.unwrap();
+        assert_eq!((u.prompt_tokens, u.cached_prompt_tokens(), u.completion_tokens), (85069, 66696, 2403));
+        assert_eq!(u.cache_write_tokens(), (18367, 18367));
+        // A tool-calling message's own usage: a 5-minute write.
+        let mut t = Translator::default();
+        let ev = |e: Value| json!({ "type": "stream_event", "event": e });
+        t.line(Cli::Claude, &ev(json!({"type":"message_start","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":100,
+            "cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":40,"ephemeral_1h_input_tokens":0},"output_tokens":1}}}))).unwrap();
+        t.line(Cli::Claude, &ev(json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"mcp__multizone__read"}}))).unwrap();
+        t.line(Cli::Claude, &ev(json!({"type":"message_delta","usage":{"output_tokens":9}}))).unwrap();
+        let out = t.line(Cli::Claude, &ev(json!({"type":"message_stop"}))).unwrap();
+        let u = serde_json::from_value::<StreamChunk>(out[1].clone()).unwrap().usage.unwrap();
+        assert_eq!((u.prompt_tokens, u.cache_write_tokens()), (142, (40, 0)));
     }
 
     #[test]

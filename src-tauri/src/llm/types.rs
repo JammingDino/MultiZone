@@ -174,6 +174,13 @@ pub struct Usage {
 pub struct PromptTokensDetails {
     #[serde(default)]
     pub cached_tokens: Option<i64>,
+    /// Prompt tokens written to the cache, which cost more than plain input
+    /// (Claude Code's `cache_creation_input_tokens`); `cache_write_1h_tokens`
+    /// of them were written for an hour, which costs more again.
+    #[serde(default)]
+    pub cache_write_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_write_1h_tokens: Option<i64>,
 }
 
 impl Usage {
@@ -186,6 +193,13 @@ impl Usage {
             .or_else(|| self.prompt_tokens_details.as_ref().and_then(|d| d.cached_tokens))
             .unwrap_or(0)
             .clamp(0, self.prompt_tokens)
+    }
+
+    /// Prompt tokens written to the cache, and of those the ones kept for an hour.
+    pub fn cache_write_tokens(&self) -> (i64, i64) {
+        let d = self.prompt_tokens_details.as_ref();
+        let all = d.and_then(|d| d.cache_write_tokens).unwrap_or(0).clamp(0, self.prompt_tokens);
+        (all, d.and_then(|d| d.cache_write_1h_tokens).unwrap_or(0).clamp(0, all))
     }
 
     /// A usage block that says nothing is not worth recording over our own
