@@ -39,6 +39,7 @@ import {
   STREAMING,
   unwrapValue,
 } from "./mapping";
+import { readWithin } from "./stall";
 import {
   activate,
   activeConnection,
@@ -633,6 +634,9 @@ async function runEventStream() {
   }
 }
 
+/** Three missed keep-alives (the desktop sends one at least every 15 s): the stream is dead, reconnect. */
+const STALL_MS = 45_000;
+
 /** Parse the SSE framing: `event:` and `data:` lines, blank line ends a frame. */
 async function consumeEventStream(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
@@ -640,7 +644,7 @@ async function consumeEventStream(body: ReadableStream<Uint8Array>) {
   let buffer = "";
 
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readWithin(reader, STALL_MS);
     if (done) return;
     buffer += decoder.decode(value, { stream: true });
 

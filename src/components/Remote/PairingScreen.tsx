@@ -83,6 +83,8 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
   const [saved, setSaved] = useState<SavedConnection[]>(() => listConnections());
   const [step, setStep] = useState<Step>("computers");
   const [baseUrl, setBaseUrl] = useState("");
+  // The code a pasted pairing link carried: the desktop is already showing it.
+  const [linkCode, setLinkCode] = useState<string | null>(null);
   const [name, setName] = useState(defaultDeviceName);
   const [error, setError] = useState<string | null>(null);
 
@@ -147,6 +149,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
         <FindComputer
           baseUrl={baseUrl}
           setBaseUrl={setBaseUrl}
+          onLinkCode={setLinkCode}
           onError={setError}
           onBack={saved.length > 0 ? () => setAdding(false) : undefined}
           onNext={() => {
@@ -159,6 +162,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
       {step === "code" && (
         <EnterCode
           baseUrl={baseUrl}
+          linkCode={linkCode}
           name={name}
           onError={setError}
           onBack={() => setStep("computers")}
@@ -370,12 +374,14 @@ function ComputerList({
 function FindComputer({
   baseUrl,
   setBaseUrl,
+  onLinkCode,
   onError,
   onBack,
   onNext,
 }: {
   baseUrl: string;
   setBaseUrl: (v: string) => void;
+  onLinkCode: (code: string | null) => void;
   onError: (e: string | null) => void;
   onBack?: () => void;
   onNext: () => void;
@@ -413,6 +419,7 @@ function FindComputer({
 
   function commitManual(value: string) {
     const link = parsePairingLink(value);
+    onLinkCode(link?.code ?? null);
     if (link) {
       setManual(link.baseUrl);
       setBaseUrl(link.baseUrl);
@@ -528,6 +535,7 @@ function FindComputer({
  */
 function EnterCode({
   baseUrl,
+  linkCode,
   name,
   onError,
   onBack,
@@ -535,6 +543,8 @@ function EnterCode({
   unarmed,
 }: {
   baseUrl: string;
+  /** From a pairing link: the code is on the desktop already, so it is used rather than asked for. */
+  linkCode?: string | null;
   name: string;
   onError: (e: string | null) => void;
   onBack: () => void;
@@ -562,15 +572,21 @@ function EnterCode({
   }, [baseUrl, name, onError]);
 
   useEffect(() => {
-    void ask();
+    if (linkCode && /^\d{6}$/.test(linkCode)) {
+      setCode(linkCode);
+      setAsking(false);
+      setAsked(true);
+      void submit(linkCode);
+    } else void ask();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per address; submit reads the code it is given
   }, [ask]);
 
-  async function submit() {
-    if (code.length < 6 || busy) return;
+  async function submit(typed = code) {
+    if (typed.length < 6 || busy) return;
     setBusy(true);
     onError(null);
     try {
-      await pair({ baseUrl, code, name, platform: platform() });
+      await pair({ baseUrl, code: typed, name, platform: platform() });
       onPaired();
     } catch (e: any) {
       onError(e?.message || String(e));
@@ -626,7 +642,7 @@ function EnterCode({
         </button>
         {asked ? (
           <button
-            onClick={submit}
+            onClick={() => void submit()}
             disabled={code.length < 6 || busy}
             className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent)] px-4 py-3.5 text-base font-medium text-white disabled:opacity-40"
           >

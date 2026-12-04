@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { downloadDir } from "@tauri-apps/api/path";
 import { Sidebar } from "./components/Sidebar/Sidebar";
 import { ChatPanel } from "./components/Chat/ChatPanel";
@@ -80,6 +80,16 @@ export default function App() {
   // has not been paired can do exactly one thing, so it is checked before
   // anything else mounts — every hook below assumes a backend to talk to.
   const remote = useRemote();
+  // Pairing ends on its own screen (naming the device, then a reload): the
+  // session lands a step earlier, and without this the app took over there.
+  const [pairingOpen, setPairingOpen] = useState(false);
+  useEffect(() => {
+    if (remote.needsPairing) setPairingOpen(true);
+  }, [remote.needsPairing]);
+  // Each time a remote's stream comes (back) up, catch up on what it missed.
+  useEffect(() => {
+    if (remote.session && remote.connection === "live") void useApp.getState().resyncAfterReconnect();
+  }, [remote.session, remote.connection]);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const providers = useApp((s) => s.providers);
   const setAppSettings = useApp((s) => s.setAppSettings);
@@ -117,7 +127,8 @@ export default function App() {
   usePdfReadBridge();
   // `multizone <path>` and Explorer's "Open in MultiZone" (0.19.3). Desktop
   // only, and only once the settings it reads the default zone from are in.
-  useLaunchPath(!remote.session && appSettingsLoaded && providersLoaded);
+  // Never on a phone: after a revoke it has no session, and still no launch path.
+  useLaunchPath(!remote.session && !remote.shell && appSettingsLoaded && providersLoaded);
   // Guard against concurrent invocations of the one-time seeders.
   const libRef = useRef(false);
   const zonesRef = useRef(false);
@@ -250,7 +261,7 @@ export default function App() {
     );
   }
 
-  if (remote.needsPairing) {
+  if (remote.needsPairing || pairingOpen) {
     return (
       <div className="h-full w-full overflow-hidden text-[var(--color-text)]">
         <BackgroundEffect />

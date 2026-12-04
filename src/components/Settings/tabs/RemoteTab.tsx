@@ -5,7 +5,7 @@ import * as api from "@/lib/tauri";
 import { RemoteAccess } from "@/components/Settings/RemoteAccess";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { ToggleRow } from "@/components/common/Toggle";
-import { isLocalBrowser } from "@/lib/remote/transport";
+import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 
 /**
@@ -100,7 +100,8 @@ function OpenIn() {
         checked={openIn === "browser"}
         onChange={(v) => void setAppSettings({ openIn: v ? "browser" : "window" })}
       />
-      {!inBrowser && (
+      {/* A paired device can't ask for it: the sign-in link is window-only (GuiOnly). */}
+      {!isRemote() && (
         <button
           onClick={() => void api.browserLoginUrl().catch(reportError("Couldn't open the browser"))}
           className="mz-tap mt-2 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"

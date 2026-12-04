@@ -662,7 +662,7 @@ function LibraryView(props: {
             No curated zones.
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-3 gap-3.5 narrow:grid-cols-1">
             {p.pageAvailable.map((e) => (
               <ZoneCard key={e.id} entry={e} installed={p.isInstalled(e)} updateAvailable={p.hasUpdate(e)} canInstall={p.canInstall} busy={p.busy}
                 onOpen={() => p.onOpen(e)} onInstall={() => p.onInstall(e)} onConfigure={() => p.onConfigure(e)} />
@@ -676,7 +676,7 @@ function LibraryView(props: {
             Nothing saved yet.
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-3 gap-3.5 narrow:grid-cols-1">
             {p.yours.map((e) => (
               <ZoneCard key={e.id} entry={e} installed={p.isInstalled(e)} updateAvailable={p.hasUpdate(e)} canInstall={p.canInstall} busy={p.busy} compact
                 onOpen={() => p.onOpen(e)} onInstall={() => p.onInstall(e)} onConfigure={() => p.onConfigure(e)}
@@ -763,7 +763,7 @@ function TeamCard({
           <Users size={20} color="white" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="mz-zone-ink truncate text-[14px] font-semibold tracking-tight" style={nameInk(accent)}>{team.name}</span>
             <span className="flex-shrink-0 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]">
               {total} zones · {installedCount} installed

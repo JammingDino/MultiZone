@@ -361,7 +361,7 @@ function UserMessageImpl({ message }: { message: Message }) {
           {text && !editorial && (
             <div className={`mz-user-stack ${runs.length ? "has-runs" : ""}`}>
               <div className="mz-user-bubble">
-                <div className="whitespace-pre-wrap break-words">
+                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
                   <SentPrompt text={text} ran={runs.map((r) => r.name)} editorial={false} />
                 </div>
               </div>
