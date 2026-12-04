@@ -184,6 +184,10 @@ pub struct LifetimeUsage {
     /// Chats that have ever sent a request, including deleted ones.
     pub chats: i64,
     pub spent: SpentUsage,
+    /// Input tokens written to the prompt cache, and of those the ones kept an
+    /// hour (082). Chats recorded before 082 are not in them; null when no chat has one.
+    pub cache_write_tokens: Option<i64>,
+    pub cache_write_1h_tokens: Option<i64>,
 }
 
 /// Every chat in one sub-agent family, plus the totals across them.
@@ -375,13 +379,15 @@ pub async fn lifetime_token_usage(state: State<'_, AppState>) -> AppResult<Lifet
 pub async fn lifetime_usage(db: &SqlitePool) -> AppResult<LifetimeUsage> {
     // COALESCE because SUM over no rows is NULL, and a fresh install has spent
     // nothing rather than an unknown amount.
-    let row: (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+    let row: (i64, i64, i64, i64, i64, i64, Option<i64>, Option<i64>) = sqlx::query_as(
         "SELECT COUNT(*),
                 COALESCE(SUM(requests), 0),
                 COALESCE(SUM(reported_requests), 0),
                 COALESCE(SUM(input_tokens), 0),
                 COALESCE(SUM(cached_input_tokens), 0),
-                COALESCE(SUM(output_tokens), 0)
+                COALESCE(SUM(output_tokens), 0),
+                SUM(cache_write_tokens),
+                SUM(cache_write_1h_tokens)
            FROM chat_usage",
     )
     .fetch_one(db)
@@ -398,6 +404,8 @@ pub async fn lifetime_usage(db: &SqlitePool) -> AppResult<LifetimeUsage> {
             total_tokens: row.3 + row.5,
             last_input_tokens: 0,
         },
+        cache_write_tokens: row.6,
+        cache_write_1h_tokens: row.7,
     })
 }
 
@@ -899,6 +907,37 @@ mod tests {
         let all = lifetime_usage(&db).await.unwrap();
         assert_eq!(all.spent.requests, 2);
         assert_eq!(all.spent.input_tokens, 14_000);
+    }
+
+    /// Cache writes add up per chat since 082; a chat from before stays unknown
+    /// rather than counting only its newer writes.
+    #[tokio::test]
+    async fn all_time_cache_writes_count_new_chats_and_leave_old_ones_unknown() {
+        let db = fixture().await;
+        let all = lifetime_usage(&db).await.unwrap();
+        assert_eq!(all.cache_write_tokens, None, "nothing recorded reads as unknown");
+
+        sqlx::query("INSERT INTO chat_usage (chat_id, requests, input_tokens, updated_at) VALUES ('old', 1, 500, 0)")
+            .execute(&db).await.unwrap();
+        let usage = crate::llm::types::Usage {
+            prompt_tokens: 1_000,
+            completion_tokens: 10,
+            prompt_tokens_details: Some(crate::llm::types::PromptTokensDetails {
+                cache_write_tokens: Some(400),
+                cache_write_1h_tokens: Some(100),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let measure = crate::llm::tokens::RequestMeasure::default();
+        for chat in ["c1", "c1", "old"] {
+            crate::llm::tokens::record_request(&db, chat, "p1", "test-model", &measure, Some(&usage)).await;
+        }
+        let all = lifetime_usage(&db).await.unwrap();
+        assert_eq!((all.cache_write_tokens, all.cache_write_1h_tokens), (Some(800), Some(200)));
+        let old: Option<i64> = sqlx::query_scalar("SELECT cache_write_tokens FROM chat_usage WHERE chat_id = 'old'")
+            .fetch_one(&db).await.unwrap();
+        assert_eq!(old, None);
     }
 
     /// A fresh install has spent nothing — SUM over no rows is NULL, and NULL

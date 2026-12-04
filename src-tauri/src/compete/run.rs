@@ -483,11 +483,14 @@ pub fn test_files(stat: &DiffStat) -> Vec<String> {
     stat.files.iter().filter(|f| f.to_ascii_lowercase().contains("test")).cloned().collect()
 }
 
+/// The candidates and what they spent together, so a stopped run's header counts it too.
 async fn save(db: &SqlitePool, id: &str, cands: &[Candidate]) {
-    let _ = sqlx::query("UPDATE compete_runs SET candidates = ?2, updated_at = ?3 WHERE id = ?1")
+    let _ = sqlx::query("UPDATE compete_runs SET candidates = ?2, updated_at = ?3, tokens = ?4, cost_usd = ?5 WHERE id = ?1")
         .bind(id)
         .bind(serde_json::to_string(cands).unwrap_or_else(|_| "[]".into()))
         .bind(now_ts())
+        .bind(cands.iter().map(|c| c.tokens).sum::<i64>())
+        .bind(cands.iter().filter_map(|c| c.cost_usd).reduce(|a, b| a + b))
         .execute(db)
         .await;
 }
@@ -712,19 +715,15 @@ async fn compete(
         })
         .collect();
     let ranking: Vec<usize> = super::rank(&scores).into_iter().map(|i| cands[i].k).collect();
-    let tokens: i64 = cands.iter().map(|c| c.tokens).sum();
-    let cost: Option<f64> = cands.iter().filter_map(|c| c.cost_usd).reduce(|a, b| a + b);
     // Stopped while the candidates worked: their copies are gone, so what was measured here is not a result.
     if get(db, &run.id).await?.status != "running" {
         return refuse("The compete run was stopped before it was ranked, so there is nothing to pick. Tell the user, and don't change the project's files.");
     }
     save(db, &run.id, &cands).await;
-    sqlx::query("UPDATE compete_runs SET status = 'ranked', baseline = ?2, ranking = ?3, tokens = ?4, cost_usd = ?5, updated_at = ?6 WHERE id = ?1 AND status = 'running'")
+    sqlx::query("UPDATE compete_runs SET status = 'ranked', baseline = ?2, ranking = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'running'")
         .bind(&run.id)
         .bind(serde_json::to_string(&baseline)?)
         .bind(serde_json::to_string(&ranking)?)
-        .bind(tokens)
-        .bind(cost)
         .bind(now_ts())
         .execute(db)
         .await?;
@@ -981,12 +980,6 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
         *slot = c;
     }
     save(db, run_id, &all).await;
-    sqlx::query("UPDATE compete_runs SET tokens = ?2, cost_usd = ?3 WHERE id = ?1")
-        .bind(run_id)
-        .bind(all.iter().map(|c| c.tokens).sum::<i64>())
-        .bind(all.iter().filter_map(|c| c.cost_usd).reduce(|a, b| a + b))
-        .execute(db)
-        .await?;
     announce_id(sink.app(), db, run_id).await;
     Ok(())
 }
@@ -1181,6 +1174,16 @@ mod tests {
         apply(&db, "lead", &mut tools).await;
         assert_eq!(names(&tools), ["read", "edit"], "the hold is released");
         stop_open(&db, "lead").await; // nothing open: no-op
+    }
+    #[tokio::test]
+    async fn a_stopped_run_still_counts_what_its_candidates_spent() {
+        let db = pool().await;
+        let run = arm(&db, "lead", "x").await.unwrap();
+        stop_open(&db, "lead").await;
+        let cands = [1, 2].map(|k| Candidate { k, tokens: 100 * k as i64, cost_usd: Some(0.5), ..Default::default() });
+        save(&db, &run.id, &cands).await; // a candidate's turn ends after the Stop
+        let after = get(&db, &run.id).await.unwrap();
+        assert_eq!((after.status.as_str(), after.tokens, after.cost_usd), ("stopped", 300, Some(1.0)));
     }
     #[tokio::test]
     async fn the_review_runs_while_a_quarter_of_the_spend_limit_is_left() {

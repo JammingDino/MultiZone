@@ -1087,6 +1087,10 @@ export interface LifetimeUsage {
   /** Chats that have ever sent a request, including since-deleted ones. */
   chats: number;
   spent: SpentUsage;
+  /** Input written to the prompt cache, all time, and of it the part kept an hour.
+   *  Counts chats recorded since 0.21 (migration 082); null when none has any. */
+  cacheWriteTokens: number | null;
+  cacheWrite1hTokens: number | null;
 }
 
 /** Context carried by every chat in one sub-agent family. */
