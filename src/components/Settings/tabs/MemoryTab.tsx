@@ -292,18 +292,18 @@ export function MemoryTab() {
           onChange={(v) => setAppSettings({ memoryMap: v })}
         />
         <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
-          <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2">
             <span className="text-[var(--color-text-muted)]">Token budget per message</span>
             <NumberField value={budget} min={0} max={20000} onCommit={(v) => setAppSettings({ memoryBudgetTokens: v })} />
-          </div>
-          <div className="flex items-center gap-2">
+          </label>
+          <label className="flex items-center gap-2">
             <span className="text-[var(--color-text-muted)]">Max entries per scope</span>
             <NumberField value={limit} min={1} onCommit={(v) => setAppSettings({ memoryScopeLimit: v })} />
-          </div>
-          <div className="flex items-center gap-2">
+          </label>
+          <label className="flex items-center gap-2">
             <span className="text-[var(--color-text-muted)]">Max topics per scope</span>
             <NumberField value={topicLimit} min={1} onCommit={(v) => setAppSettings({ memoryTopicLimit: v })} />
-          </div>
+          </label>
         </div>
         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
           Pinned memories count against the budget first. Past the entry cap, the oldest unpinned facts go; topics

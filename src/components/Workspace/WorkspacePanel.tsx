@@ -279,7 +279,7 @@ function PlanSection({ chatId }: { chatId: string }) {
                 : "off · or type /plan"}
           </span>
         </span>
-        <Toggle checked={planMode} onChange={(on) => setChatPlanMode(chatId, on).catch(reportError("Couldn't switch plan mode"))} />
+        <Toggle label="Plan mode" checked={planMode} onChange={(on) => setChatPlanMode(chatId, on).catch(reportError("Couldn't switch plan mode"))} />
       </div>
       {/* This chat's own answer to "may the model start planning by itself"
           (0.22.1); Settings → Runs → Plan mode is the default. */}

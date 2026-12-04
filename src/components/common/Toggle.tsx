@@ -1,3 +1,4 @@
+import { useId } from "react";
 /**
  * The settings switch, and the labelled row it usually sits in.
  *
@@ -19,12 +20,20 @@
  * `role="switch"` and `aria-checked` because the visual state is entirely
  * colour and position, which is nothing to a screen reader.
  */
-export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ checked, onChange, label, labelledBy }: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  /** Its name for a screen reader, when no label element or `labelledBy` gives one. */
+  label?: string;
+  labelledBy?: string;
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
+      aria-labelledby={labelledBy}
       onClick={(e) => { e.stopPropagation(); onChange(!checked); }}
       className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors coarse:h-7 coarse:w-12 ${checked ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
     >
@@ -43,6 +52,7 @@ export function ToggleRow({
   checked: boolean;
   onChange: (v: boolean) => void;
 }) {
+  const id = useId();
   return (
     // A row, not a card (0.18.3): a page of settings was a stack of bordered
     // boxes. The hover wash reaches past the text so the row still reads as
@@ -52,10 +62,10 @@ export function ToggleRow({
       className="-mx-2 flex cursor-pointer items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-[var(--color-panel-hover)]"
     >
       <div className="min-w-0">
-        <div className="text-sm">{label}</div>
+        <div id={id} className="text-sm">{label}</div>
         {description && <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{description}</div>}
       </div>
-      <Toggle checked={checked} onChange={onChange} />
+      <Toggle checked={checked} onChange={onChange} labelledBy={id} />
     </div>
   );
 }

@@ -29,6 +29,7 @@ export function ChatTab() {
         <h3 className="mb-1 text-sm font-medium">Base zone</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Answers Quick Chat.</p>
         <SettingSelect
+          label="Base zone"
           value={appSettings.baseZoneId ?? ""}
           onChange={(v) => setAppSettings({ baseZoneId: v || null })}
         >
@@ -266,6 +267,7 @@ export function ChatTab() {
               <span className="truncate font-mono text-xs" title={appSettings.defaultDirectory}>{appSettings.defaultDirectory}</span>
               <button
                 onClick={() => setAppSettings({ defaultDirectory: "" })}
+                aria-label="Clear the default folder"
                 className="ml-auto shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               >
                 <X size={12} />
@@ -388,6 +390,7 @@ export function AgentsTab() {
         <div className="flex items-center gap-3">
           <input
             type="number"
+            aria-label="Max task length"
             min={4}
             max={200}
             value={appSettings.maxToolSteps}
@@ -451,6 +454,7 @@ export function AgentsTab() {
         <div className="flex items-center gap-3">
           <input
             type="number"
+            aria-label="Rolling context"
             min={0}
             step={4000}
             value={appSettings.rollingContextTokens}
@@ -521,6 +525,7 @@ export function AgentsTab() {
         <div className="flex items-center gap-3">
           <input
             type="number"
+            aria-label="Session token limit"
             min={0}
             step={100000}
             value={appSettings.maxSessionTokens}

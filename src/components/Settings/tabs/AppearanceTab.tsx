@@ -171,7 +171,7 @@ export function AppearanceTab() {
         </p>
         <BackdropPicker />
         <div className="mt-4 grid grid-cols-2 narrow:grid-cols-1 gap-4">
-          <div>
+          <label className="block">
             <div className="mb-1 text-xs text-[var(--color-text-muted)]">Animation</div>
             <SettingSelect
               value={theme.backgroundEffect}
@@ -181,7 +181,7 @@ export function AppearanceTab() {
                 <option key={val} value={val}>{label}</option>
               ))}
             </SettingSelect>
-          </div>
+          </label>
           {theme.backgroundEffect !== "none" && <EffectControls />}
         </div>
       </section>

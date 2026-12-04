@@ -481,7 +481,7 @@ export function UsageTab() {
             checked={appSettings.usageHistory}
             onChange={(v) => setAppSettings({ usageHistory: v })}
           />
-          <div className="flex items-center gap-3">
+          <label className="flex items-center gap-3">
             <NumberField
               value={appSettings.usageRetentionDays}
               min={1}
@@ -489,14 +489,14 @@ export function UsageTab() {
               onCommit={(usageRetentionDays) => setAppSettings({ usageRetentionDays })}
             />
             <span className="text-xs text-[var(--color-text-muted)]">days kept</span>
-          </div>
+          </label>
           <ToggleRow
             label="Say when the plan is going unused"
             description="On this page and atop Schedules only, with a one-click night run. Never a notification."
             checked={appSettings.usageNudge}
             onChange={(v) => setAppSettings({ usageNudge: v })}
           />
-          <div className="flex items-center gap-3">
+          <label className="flex items-center gap-3">
             <NumberField
               value={appSettings.usageNudgeUnusedPct}
               min={1}
@@ -504,7 +504,7 @@ export function UsageTab() {
               onCommit={(usageNudgeUnusedPct) => setAppSettings({ usageNudgeUnusedPct })}
             />
             <span className="text-xs text-[var(--color-text-muted)]">% of the weekly plan projected unused before it says so</span>
-          </div>
+          </label>
         </div>
       </section>
     </div>

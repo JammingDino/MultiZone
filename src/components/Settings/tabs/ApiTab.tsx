@@ -130,7 +130,7 @@ export function ApiTab() {
           className="flex cursor-pointer items-center justify-between rounded border border-[var(--color-border)] px-3 py-2.5 hover:border-[var(--color-accent)]"
         >
           <span className="text-sm">Enable API server</span>
-          <Toggle checked={appSettings.apiEnabled} onChange={(v) => apply({ apiEnabled: v })} />
+          <Toggle checked={appSettings.apiEnabled} onChange={(v) => apply({ apiEnabled: v })} label="Enable API server" />
         </div>
         {status && (
           <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -198,6 +198,7 @@ export function ApiTab() {
         <div className="flex items-center gap-2">
           <input
             readOnly
+            aria-label="Bearer token"
             value={appSettings.apiToken || "— none generated —"}
             className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-xs outline-none"
           />

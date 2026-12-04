@@ -76,9 +76,11 @@ function Section({ title, help, children }: { title: string; help?: React.ReactN
 
 /** Styled <select> matching the app's input chrome — replaces bare native selects. */
 export function SettingSelect({
-  value, onChange, children, className = "", disabled,
+  value, onChange, children, className = "", disabled, label,
 }: {
   value: string;
+  /** Its name, when no label element wraps it. */
+  label?: string;
   onChange: (v: string) => void;
   children: React.ReactNode;
   className?: string;
@@ -88,6 +90,7 @@ export function SettingSelect({
     <div className={`relative ${className}`}>
       <select
         value={value}
+        aria-label={label}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
         className="w-full appearance-none rounded border border-[var(--color-border)] bg-[var(--color-panel)] py-2 pl-3 pr-8 text-sm outline-none focus:border-[var(--color-accent)] disabled:opacity-50"
