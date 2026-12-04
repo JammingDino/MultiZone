@@ -128,6 +128,10 @@ pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Me
             return Err(AppError::Invalid("move a topic to another scope with POST /api/memories/:id/move".into()));
         }
     }
+    // A topic's text is an optional summary; a fact with none is a blank line in every prompt.
+    if title.is_none() && !existing.as_ref().is_some_and(is_topic) && memory.content.trim().is_empty() {
+        return Err(AppError::Invalid("a memory needs some text; delete it instead".into()));
+    }
     let parent = memory.parent_id.as_deref().map(str::trim);
     if let Some(p) = parent.filter(|p| !p.is_empty()) {
         let topic = title.is_some() || existing.as_ref().is_some_and(is_topic);
@@ -609,5 +613,28 @@ mod tests {
         assert_eq!(upsert(&db, input(Some(m.id.clone()), Some(""))).await.unwrap().label, None);
         let listed = list(&db, None).await.unwrap();
         assert_eq!(listed[0].auto_label.as_deref(), Some("Release builds signed"));
+    }
+
+    #[tokio::test]
+    async fn a_fact_cannot_be_saved_blank_but_a_topic_can() {
+        let db = pool().await;
+        let input = |id: Option<String>, content: &str, title: Option<&str>| MemoryInput {
+            id,
+            scope: "app".into(),
+            scope_id: None,
+            content: content.into(),
+            pinned: None,
+            source: None,
+            origin_chat_id: None,
+            parent_id: None,
+            title: title.map(String::from),
+            label: None,
+        };
+        assert!(upsert(&db, input(None, "  ", None)).await.is_err(), "a new blank fact");
+        let fact = upsert(&db, input(None, "The cat is called Miso", None)).await.unwrap();
+        assert!(upsert(&db, input(Some(fact.id.clone()), "", None)).await.is_err(), "nor an edit that empties one");
+        assert_eq!(row(&db, &fact.id).await.content, "The cat is called Miso");
+        let topic = upsert(&db, input(None, "", Some("Pets"))).await.unwrap();
+        upsert(&db, input(Some(topic.id.clone()), "", None)).await.expect("a topic's summary may stay empty");
     }
 }
