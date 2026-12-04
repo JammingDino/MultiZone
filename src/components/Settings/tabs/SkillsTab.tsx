@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Toggle } from "@/components/common/Toggle";
 import { Plus, Trash2, RefreshCw, Folder, FolderOpen, Copy, Check, FileUp, FileDown } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -138,13 +139,7 @@ export function SkillsTab() {
                   {s.description && <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{s.description}</div>}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    onClick={() => toggle(s)}
-                    title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"}
-                    className={`relative h-5 w-9 rounded-full transition-colors ${s.enabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-                  >
-                    <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${s.enabled ? "translate-x-4" : ""}`} />
-                  </button>
+                  <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   <button onClick={() => remove(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
                     <Trash2 size={12} />
@@ -340,13 +335,7 @@ function SkillPacksSection() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    onClick={() => togglePack(pack)}
-                    title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"}
-                    className={`relative h-5 w-9 rounded-full transition-colors ${pack.enabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-                  >
-                    <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${pack.enabled ? "translate-x-4" : ""}`} />
-                  </button>
+                  <span title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} /></span>
                   <button
                     onClick={() => api.openPath(pack.dir).catch(reportError("Couldn't open the folder"))}
                     className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
@@ -461,12 +450,7 @@ function SkillEditor({
       </label>
 
       <label className="flex cursor-pointer items-center gap-2 text-sm">
-        <button
-          onClick={() => setEnabled((v) => !v)}
-          className={`relative h-5 w-9 rounded-full transition-colors ${enabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-        >
-          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${enabled ? "translate-x-4" : ""}`} />
-        </button>
+        <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} />
         <span>Enabled — offered to agents in the skills catalog</span>
       </label>
 

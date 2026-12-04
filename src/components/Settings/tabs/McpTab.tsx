@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Toggle } from "@/components/common/Toggle";
 import { X, Plus, Trash2, RefreshCw, Loader2, Wifi, WifiOff, Library, ChevronRight, Stethoscope, ExternalLink, Download } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -796,12 +797,7 @@ function McpServerEditor({
       )}
 
       <label className="flex cursor-pointer items-center gap-2 text-sm">
-        <button
-          onClick={() => setEnabled((v) => !v)}
-          className={`relative h-5 w-9 rounded-full transition-colors ${enabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-        >
-          <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${enabled ? "translate-x-4" : ""}`} />
-        </button>
+        <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} />
         <span>Enabled — its tools are available to zones</span>
       </label>
 
