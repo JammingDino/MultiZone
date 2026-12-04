@@ -2379,8 +2379,10 @@ mod tests {
         let st = probe_state(&db, &probe.set.id).await.unwrap();
         let first = st.next.unwrap();
         assert_eq!(first.difficulty, 2);
-        answer_question(&db, &first.id, 1).await.unwrap();
-        answer_question(&db, &first.id, 0).await.unwrap(); // a retry does not change what the check found
+        // Options may be shuffled on save (65d159d), so pick by text, not position.
+        let at = |text: &str| first.options.iter().position(|o| o == text).unwrap() as i64;
+        answer_question(&db, &first.id, at("wrong")).await.unwrap();
+        answer_question(&db, &first.id, at("right")).await.unwrap(); // a retry does not change what the check found
         let st = probe_state(&db, &probe.set.id).await.unwrap();
         assert_eq!(st.next.unwrap().difficulty, 1, "wrong first time: a level down");
         assert_eq!(st.topics[0].status, "unknown");
