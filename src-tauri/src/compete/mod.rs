@@ -131,6 +131,19 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
             "copy"
         }
     };
+    // A clone of a linked worktree (or a submodule) copies only its `.git` file, which points at the
+    // original's git dir: a candidate's commit would move the user's branch, and every copy would share
+    // one index. Give the copy a worktree of its own, at the same HEAD, keeping the cloned files.
+    if method == "clone" && dest.join(".git").is_file() {
+        let tmp = dest.with_extension("wt");
+        git(src, &["worktree", "add", "--detach", "--no-checkout", "-q", &tmp.to_string_lossy(), "HEAD"]).await?;
+        std::fs::remove_file(dest.join(".git"))?;
+        std::fs::rename(tmp.join(".git"), dest.join(".git"))?;
+        std::fs::remove_dir(&tmp)?;
+        git(dest, &["worktree", "repair"]).await?;
+        git(dest, &["reset", "-q"]).await?;
+        worktree_of = Some(src.to_path_buf());
+    }
     if !is_repo(dest).await {
         git(dest, &["init", "-q"]).await?;
     }
@@ -412,6 +425,25 @@ mod tests {
         check_copy(src.path(), &copy).await;
         remove(&copy).await;
         assert!(!copy.dir.exists());
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_a_linked_worktree_does_not_move_its_branch() {
+        let src = repo();
+        let root = tempfile::tempdir().unwrap();
+        let wt = root.path().join("wt");
+        sh(src.path(), &format!("git worktree add -q -b side {} && printf 'dirty\\n' >> {}/calc.py", wt.display(), wt.display()));
+        let head = || std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&wt).output().unwrap().stdout;
+        let before = head();
+        let copy = isolate(&wt, &root.path().join("1")).await.unwrap();
+        assert!(std::fs::read_to_string(copy.dir.join("calc.py")).unwrap().ends_with("dirty\n"), "the uncommitted work comes along");
+        assert_eq!(diff(&copy).await.unwrap(), "");
+        sh(&copy.dir, "printf 'x\\n' > new.txt && git add -A && git -c user.email=t@t -c user.name=t commit -qm candidate");
+        assert_eq!(head(), before, "the user's branch stays where it was");
+        assert_eq!(diff_stat(&diff(&copy).await.unwrap()).files, ["new.txt"]);
+        remove(&copy).await;
+        assert!(!copy.dir.exists());
+        sh(&wt, "git worktree list --porcelain | grep -c '^worktree' | grep -qx 2");
     }
 
     #[tokio::test]
