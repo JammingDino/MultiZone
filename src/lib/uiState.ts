@@ -1,37 +1,130 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 /**
- * View-state persistence for ephemeral UI toggles (which project folders are
- * collapsed, which branches are folded, which subchats are expanded). These are
- * pure presentation preferences, not domain data, so they live in localStorage
- * — synchronous, per-install, and surviving app restarts without a backend
- * round-trip. Keys are namespaced under `ui.` to keep them grouped.
+ * View-state for UI toggles: which project folders are collapsed, which
+ * branches are folded, the Study views, the panel widths. Since 0.21 the keys
+ * in [`UI_KEYS`] live in the `ui` settings row, so `GET/PATCH
+ * /api/settings/ui` reads and sets them and the window follows a change made
+ * there. localStorage (`ui.<key>`) stays as the window's cache, read
+ * synchronously at start so nothing flickers, and is what the first sync moves
+ * into the row. Other keys (a message's own folds, one per message for ever)
+ * stay in this window's storage only.
  */
 
 const PREFIX = "ui.";
 
-function read(key: string): string[] {
+/** What the `ui` row holds. A key not in the row is at its default. */
+export const UI_KEYS = [
+  "collapsedProjects", // project ids folded in the sidebar
+  "collapsedBranches", // chat ids whose branches are folded
+  "sidebarWidth", // px, default 288
+  "workspaceWidth", // px, default 360
+  "workspace.tab", // the workspace panel's section
+  "terminalPanel.collapsed",
+  "planReviewList", // a plan shown as a list
+  "forkScope", // "visible" | …
+  "forkStandalone",
+  "study.quizMode", // "focus" | "list"
+  "study.deckMode", // "study" | "browse"
+  "study.padCols", // "1" | "2" | …
+  "study.sheetCols",
+  "study.sheetDensity", // "comfortable" | "compact"
+] as const;
+const synced = new Set<string>(UI_KEYS);
+
+type Row = Record<string, unknown>;
+
+function cached(key: string): unknown {
   try {
     const raw = localStorage.getItem(PREFIX + key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    if (raw === null) return undefined;
+    // Older builds stored a choice bare ("focus"), not as JSON.
+    try { return JSON.parse(raw); } catch { return raw; }
   } catch {
-    return [];
+    return undefined;
   }
 }
 
-function write(key: string, ids: string[]) {
+function cache(key: string, v: unknown) {
   try {
-    localStorage.setItem(PREFIX + key, JSON.stringify(ids));
+    if (v === undefined || v === null) localStorage.removeItem(PREFIX + key);
+    else localStorage.setItem(PREFIX + key, JSON.stringify(v));
   } catch {
     /* storage full / disabled — degrade to in-memory only */
   }
 }
 
+let values: Row = Object.fromEntries(UI_KEYS.map((k) => [k, cached(k)]).filter(([, v]) => v !== undefined));
+const listeners = new Set<() => void>();
+let save: ((patch: Row) => void) | null = null;
+// Once a row has been seen or written, a missing one means deleted (back to
+// defaults), not "not moved up yet".
+let moved = cached("rowMoved") === true;
+
+const emit = () => listeners.forEach((l) => l());
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => { listeners.delete(l); };
+};
+
+export function getUi(key: string): unknown {
+  if (!(key in values) && !synced.has(key)) values[key] = cached(key);
+  return values[key];
+}
+
+export function setUi(key: string, v: unknown) {
+  values = { ...values, [key]: v };
+  cache(key, v);
+  if (synced.has(key)) save?.({ [key]: v });
+  emit();
+}
+
 /**
- * A `Set<string>` of ids whose membership persists across sessions under
- * `ui.<key>`. Returns the live set plus `toggle`/`has` helpers. Use it to track
+ * Takes the `ui` row as stored. With no row yet, returns what this window has
+ * so the caller can write it up (the move from localStorage); otherwise the
+ * row wins, a key it lacks going back to its default, and returns null.
+ */
+export function applyUiRow(stored: Row | null): Row | null {
+  if (stored === null) return Object.fromEntries(UI_KEYS.filter((k) => values[k] !== undefined).map((k) => [k, values[k]]));
+  const next = { ...values };
+  for (const k of UI_KEYS) {
+    const v = stored[k] ?? undefined;
+    next[k] = v;
+    cache(k, v);
+  }
+  values = next;
+  emit();
+  return null;
+}
+
+type SettingsApi = {
+  getSetting: (key: string) => Promise<string | null>;
+  patchSetting: (key: string, patch: Row) => Promise<unknown>;
+};
+
+/** Reads the row (again, after a write from elsewhere) and applies it. */
+export async function loadUiRow(api: SettingsApi) {
+  save = (patch) => { api.patchSetting("ui", patch).catch(() => {}); };
+  let raw: string | null;
+  try { raw = await api.getSetting("ui"); } catch { return; } // unreachable: keep the cache
+  let stored: Row | null = null;
+  try {
+    const p = raw ? JSON.parse(raw) : null;
+    if (p && typeof p === "object" && !Array.isArray(p)) stored = p;
+  } catch { /* unreadable: rewritten from the cache */ }
+  if (stored === null && moved && raw === null) stored = {};
+  const up = applyUiRow(stored);
+  if (up) save(up);
+  moved = true;
+  cache("rowMoved", true);
+}
+
+function useUi(key: string): unknown {
+  return useSyncExternalStore(subscribe, () => getUi(key));
+}
+
+/**
+ * A `Set<string>` of ids whose membership persists under `key`. Use it to track
  * which items are in a non-default view state (e.g. collapsed / expanded).
  */
 export function usePersistentSet(key: string): {
@@ -39,88 +132,55 @@ export function usePersistentSet(key: string): {
   toggle: (id: string) => void;
   set: (id: string, present: boolean) => void;
 } {
-  const [ids, setIds] = useState<Set<string>>(() => new Set(read(key)));
-
-  const persist = useCallback(
-    (next: Set<string>) => {
-      setIds(next);
-      write(key, [...next]);
-    },
-    [key],
+  const raw = useUi(key);
+  const ids = useMemo(
+    () => new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []),
+    [raw],
   );
-
   const has = useCallback((id: string) => ids.has(id), [ids]);
-
-  const toggle = useCallback(
-    (id: string) => {
-      const next = new Set(ids);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      persist(next);
-    },
-    [ids, persist],
-  );
-
   const set = useCallback(
     (id: string, present: boolean) => {
       const next = new Set(ids);
       if (present) next.add(id);
       else next.delete(id);
-      persist(next);
+      setUi(key, [...next]);
     },
-    [ids, persist],
+    [ids, key],
   );
-
+  const toggle = useCallback((id: string) => set(id, !ids.has(id)), [ids, set]);
   return { has, toggle, set };
 }
 
-/** A single boolean persisted under `ui.<key>` (default-aware). */
+/** A single boolean persisted under `key` (default-aware). */
 export function usePersistentBool(key: string, defaultValue: boolean): [boolean, (v: boolean) => void] {
-  const [value, setValue] = useState<boolean>(() => {
-    try {
-      const raw = localStorage.getItem(PREFIX + key);
-      return raw === null ? defaultValue : raw === "true";
-    } catch {
-      return defaultValue;
-    }
-  });
-  const update = useCallback(
-    (v: boolean) => {
-      setValue(v);
-      try { localStorage.setItem(PREFIX + key, String(v)); } catch { /* ignore */ }
-    },
-    [key],
-  );
+  const raw = useUi(key);
+  const value = raw === undefined ? defaultValue : raw === true || raw === "true";
+  const update = useCallback((v: boolean) => setUi(key, v), [key]);
   return [value, update];
 }
 
 /**
- * A single string persisted under `ui.<key>`, constrained to a known set.
+ * A single string persisted under `key`, constrained to a known set.
  *
- * The `allowed` list is what makes this safe to read back: localStorage is
- * user-writable and survives across versions, so a value that was legal in an
- * older build (or typed in by hand) must not be able to reach code that assumes
- * it is one of today's options.
+ * The `allowed` list is what makes this safe to read back: the stored value is
+ * writable from outside (the API, an older build), and must not be able to
+ * reach code that assumes it is one of today's options.
  */
 export function usePersistentChoice<T extends string>(
   key: string,
   defaultValue: T,
   allowed: readonly T[],
 ): [T, (v: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(PREFIX + key) as T | null;
-      return raw !== null && allowed.includes(raw) ? raw : defaultValue;
-    } catch {
-      return defaultValue;
-    }
-  });
-  const update = useCallback(
-    (v: T) => {
-      setValue(v);
-      try { localStorage.setItem(PREFIX + key, v); } catch { /* ignore */ }
-    },
-    [key],
-  );
+  const raw = useUi(key);
+  const s = raw === undefined || raw === null ? null : (String(raw) as T);
+  const value = s !== null && allowed.includes(s) ? s : defaultValue;
+  const update = useCallback((v: T) => setUi(key, v), [key]);
   return [value, update];
+}
+
+/** A stored number (a panel's width), or undefined. */
+export function usePersistentNumber(key: string): number | undefined {
+  const raw = useUi(key);
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  return Number.isFinite(n) ? n : undefined;
 }
