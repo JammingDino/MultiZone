@@ -443,10 +443,13 @@ pub async fn delete_project(
             crate::commands::chats::after_delete(&state.db, &chat).await;
         }
     }
-    sqlx::query("DELETE FROM projects WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("project {id}")));
+    }
     crate::knowledge::watcher::resync().await;
     Ok(())
 }
@@ -563,10 +566,13 @@ pub async fn upsert_tag(state: State<'_, AppState>, tag: TagInput) -> AppResult<
 
 #[tauri::command]
 pub async fn delete_tag(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    sqlx::query("DELETE FROM tags WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM tags WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("tag {id}")));
+    }
     Ok(())
 }
 

@@ -63,10 +63,13 @@ pub async fn upsert_provider(
 
 #[tauri::command]
 pub async fn delete_provider(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    sqlx::query("DELETE FROM providers WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM providers WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("provider {id}")));
+    }
     Ok(())
 }
 

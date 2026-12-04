@@ -1,5 +1,5 @@
 use crate::commands::{new_id, now_ts};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -147,9 +147,10 @@ pub async fn upsert_library_entry(
 #[tauri::command]
 pub async fn delete_library_entry(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let path = entry_path(&library_dir(&state), &id)?;
-    if path.exists() {
-        std::fs::remove_file(&path)?;
+    if !path.exists() {
+        return Err(AppError::NotFound(format!("library entry {id}")));
     }
+    std::fs::remove_file(&path)?;
     Ok(())
 }
 

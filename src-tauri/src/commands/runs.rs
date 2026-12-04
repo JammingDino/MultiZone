@@ -71,10 +71,13 @@ pub async fn upsert_saved_run(
 
 #[tauri::command]
 pub async fn delete_saved_run(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    sqlx::query("DELETE FROM saved_runs WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM saved_runs WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("saved run {id}")));
+    }
     Ok(())
 }
 

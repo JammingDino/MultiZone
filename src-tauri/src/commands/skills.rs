@@ -1,6 +1,6 @@
 use crate::commands::now_ts;
 use crate::db::models::Skill;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::Deserialize;
 use tauri::State;
@@ -154,10 +154,13 @@ pub async fn set_skill_enabled(
 
 #[tauri::command]
 pub async fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    sqlx::query("DELETE FROM skills WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM skills WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("skill {id}")));
+    }
     Ok(())
 }
 

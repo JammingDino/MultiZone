@@ -37,6 +37,10 @@ pub async fn apply_staged_edit(
 
 #[tauri::command]
 pub async fn discard_staged_edit(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM staged_edits WHERE id = ?1)").bind(&id).fetch_one(&state.db).await?;
+    if !found {
+        return Err(crate::error::AppError::NotFound(format!("staged edit {id}")));
+    }
     review::discard(&state.db, &id).await
 }
 
@@ -64,6 +68,7 @@ pub async fn discard_all_staged_edits(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<()> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     for id in review::ids_for_chat(&state.db, &chat_id).await? {
         review::discard(&state.db, &id).await?;
     }

@@ -1,6 +1,6 @@
 use crate::commands::now_ts;
 use crate::db::models::Zone;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::Deserialize;
 use tauri::State;
@@ -143,10 +143,13 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
 
 #[tauri::command]
 pub async fn delete_zone(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    sqlx::query("DELETE FROM zones WHERE id = ?1")
+    let gone = sqlx::query("DELETE FROM zones WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
         .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("zone {id}")));
+    }
     Ok(())
 }
 
