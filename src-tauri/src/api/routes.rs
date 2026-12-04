@@ -652,6 +652,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("pdf_bridge::resolve_pdf_read", GuiOnly(
         "answers a request the backend made *of the window*: it hands back page text the webview rasterized, so there is nobody on the other end of it remotely",
     )),
+    ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("claude_import::scan_claude_code", GuiOnly("reads Claude Code's files in this machine's home folder for a one-off import, credentials included; a paired device has no reason to")),
     ("files::open_path", GuiOnly("opens a path in this machine's shell — nothing a remote caller can observe")),

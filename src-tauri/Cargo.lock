@@ -3500,6 +3500,8 @@ dependencies = [
  "mdns-sd",
  "notify",
  "notify-debouncer-mini",
+ "objc2-app-kit",
+ "objc2-foundation",
  "ocrs",
  "opener",
  "pdf-extract",

@@ -662,6 +662,7 @@ pub fn run() {
             commands::workspace::write_workspace_file,
             commands::messages::respond_tool_approval,
             pdf_bridge::resolve_pdf_read,
+            dropbridge::drop_paths,
             commands::messages::update_message,
             commands::settings::get_setting,
             commands::settings::set_setting,
