@@ -187,8 +187,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         let s = settings.as_ref();
         note(s.and_then(|s| s.get("sttProviderId")).and_then(Value::as_str));
         note(s.and_then(|s| s.get("ttsProviderId")).and_then(Value::as_str));
-        let mut m = without_local(s);
-        m
+        without_local(s)
     } else {
         Map::new()
     };
