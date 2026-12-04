@@ -86,6 +86,9 @@ function extractText(json: string): string {
 }
 
 /** The line a sent-back research draft is stored under (`draft_marker` in research.rs). */
+/** The rail's label while a draft that will be sent back streams. */
+export const DRAFT_LIVE_LABEL = "Writing a draft: more research needed";
+
 const DRAFT_MARKER = /^\[(Draft answer sent back at [^\]\n]*)\]\n\n/;
 
 /**
@@ -228,7 +231,13 @@ function appendStreamingBlocks(blocks: TurnBlock[], streaming: StreamingState): 
       },
     });
   }
-  if (streaming.content.trim()) {
+  if (streaming.content.trim() && streaming.draft) {
+    // Keyed as the saved draft will be, so the step stays put when it folds.
+    blocks.push({
+      kind: "step",
+      step: { kind: "thinking", key: `${streaming.messageId}:draft`, text: streaming.content, streaming: true, label: DRAFT_LIVE_LABEL },
+    });
+  } else if (streaming.content.trim()) {
     blocks.push({ kind: "text", text: streaming.content, streaming: true });
   }
   for (const pt of streaming.pendingTools) {

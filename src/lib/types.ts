@@ -954,7 +954,7 @@ export interface ZoneFallback {
 /** Stream event payloads emitted by the backend over the `stream` event. */
 export type StreamEvent =
   | { type: "user_message_saved"; message: Message }
-  | { type: "assistant_start"; messageId: string }
+  | { type: "assistant_start"; messageId: string; draft?: boolean }
   | { type: "token"; delta: string }
   | { type: "thinking_token"; delta: string }
   | { type: "tool_call_start"; index: number; id: string; name: string }

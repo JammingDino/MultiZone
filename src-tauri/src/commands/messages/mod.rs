@@ -266,7 +266,9 @@ pub enum InputPart {
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum StreamPayload<'a> {
     UserMessageSaved { message: &'a Message },
-    AssistantStart { message_id: String },
+    /// `draft`: a research run would send an answer from this step back, so the
+    /// window streams its text as a draft step, not as the answer.
+    AssistantStart { message_id: String, draft: bool },
     Token { delta: String },
     ThinkingToken { delta: String },
     ToolCallStart { index: usize, id: String, name: String },
@@ -2866,11 +2868,14 @@ async fn run_participant_turn_inner(
         }
 
         let assistant_msg_id = new_id();
+        let draft = researching
+            && crate::research::would_send_back(&ctx.db, chat_id, research_nudges, research_spent_then, final_step).await;
         sink.emit_for(
             chat_id,
             persp,
             StreamPayload::AssistantStart {
                 message_id: assistant_msg_id.clone(),
+                draft,
             },
         );
 

@@ -146,6 +146,8 @@ export interface StreamingState {
    * `null` while still waiting on the provider. Used as the timer's origin so
    * the visible duration reflects generation time and not network latency. */
   firstTokenAt: number | null;
+  /** A research run would send an answer from this step back: its text streams as a draft step. */
+  draft?: boolean;
 }
 
 /** Stats kept per-message-id for the toolbar under each assistant bubble. */
@@ -1923,7 +1925,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           break;
 
         case "assistant_start":
-          streaming[chatId] = freshStreaming(event.messageId);
+          streaming[chatId] = { ...freshStreaming(event.messageId), draft: event.draft === true };
           // Fall-back: if a regenerate flow kicked off without a preceding
           // user_message_saved event, seed the turn aggregate here so the
           // banner still has something to display.
