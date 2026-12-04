@@ -115,25 +115,28 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
   priced?: boolean;
   onPriced?: () => void;
 }) {
-  const groups = new Map<string, { requests: number; input: number; cached: number; output: number; cost: number; unpriced: number }>();
+  const groups = new Map<string, { requests: number; input: number; cached: number; writes: number; writes1h: number; output: number; cost: number; unpriced: number }>();
   for (const d of rows) {
-    const g = groups.get(keyOf(d)) ?? { requests: 0, input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 };
+    const g = groups.get(keyOf(d)) ?? { requests: 0, input: 0, cached: 0, writes: 0, writes1h: 0, output: 0, cost: 0, unpriced: 0 };
     g.requests += d.requests;
     g.input += d.inputTokens;
     g.cached += d.cachedInputTokens;
+    // cacheWriteTokens counts both lengths; the hour's are also in cacheWrite1hTokens.
+    g.writes += d.cacheWriteTokens ?? 0;
+    g.writes1h += d.cacheWrite1hTokens ?? 0;
     g.output += d.outputTokens;
     if (d.cost === null) g.unpriced++;
     else g.cost += d.cost;
     groups.set(keyOf(d), g);
   }
   const sorted = [...groups].sort((a, b) => b[1].input + b[1].output - (a[1].input + a[1].output));
-  const heads = [title.replace("By ", "").replace(/^./, (c) => c.toUpperCase()), "Requests", "Input", "Cached", "Output", "Cost", ...(priced ? ["Price, $ per 1M tokens"] : [])];
+  const heads = [title.replace("By ", "").replace(/^./, (c) => c.toUpperCase()), "Requests", "Input", "Cached", "Cache writes", "Output", "Cost", ...(priced ? ["Price, $ per 1M tokens"] : [])];
   return (
     <div className="mt-4 overflow-x-auto">
       <div className="mb-1 text-xs font-medium">{title}</div>
       <table className="w-full text-xs tabular-nums">
         <thead className="text-left text-[var(--color-text-muted)]">
-          <tr>{heads.map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 1 && i <= 5 ? "text-right" : ""}`}>{h}</th>)}</tr>
+          <tr>{heads.map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 1 && i <= 6 ? "text-right" : ""}`}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {sorted.map(([key, g]) => (
@@ -142,6 +145,9 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
               <td className="px-2 py-1 text-right">{g.requests}</td>
               <td className="px-2 py-1 text-right">{formatTokens(g.input)}</td>
               <td className="px-2 py-1 text-right">{formatTokens(g.cached)}</td>
+              <td className="px-2 py-1 text-right" title={`Kept 5 minutes: ${formatTokens(g.writes - g.writes1h)} · kept an hour: ${formatTokens(g.writes1h)}`}>
+                {formatTokens(g.writes)}
+              </td>
               <td className="px-2 py-1 text-right">{formatTokens(g.output)}</td>
               <td className="px-2 py-1 text-right" title={g.unpriced && g.cost ? "Some days have no price or reported cost" : undefined}>
                 {g.unpriced && !g.cost ? "—" : `${money(g.cost)}${g.unpriced ? "+" : ""}`}
