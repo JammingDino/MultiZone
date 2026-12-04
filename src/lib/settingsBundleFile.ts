@@ -11,34 +11,6 @@ export const BUNDLE_KIND = "multizone.settings";
 export const BUNDLE_VERSION = 2;
 
 /**
- * App-settings keys deliberately dropped on export. Paths are machine-local and
- * may not even exist on the other side, the seeding flags describe what *this*
- * install has already done for itself. The API token travels (the user's call,
- * 30 Nov: an import brings all of someone's settings); both dialogs say so.
- */
-export const LOCAL_ONLY_SETTINGS = [
-  "defaultDirectory",      // filesystem path — each install defaults it to Downloads
-  "markdownMirrorDir",     // filesystem path
-  "sttInputDevice",        // a microphone that exists on this machine
-  "seededStarterZones",    // one-time seeding bookkeeping
-  "seededLibrary",
-  "seededSkills",
-  "seededSkillsVersion",
-  "libraryCuratedVersion",
-  "onboardingSkipped",     // this install's own first-run state
-  "onboardingStarted",
-  "updateCheckOnLaunch",   // whether this install phones home for updates
-] as const satisfies readonly (keyof AppSettings)[];
-
-/** The settings blob without this install's own keys — what an export writes and all an import takes. */
-export function withoutLocalSettings(settings: unknown): Partial<AppSettings> {
-  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return {};
-  const out: Record<string, unknown> = { ...settings };
-  for (const k of LOCAL_ONLY_SETTINGS) delete out[k];
-  return out as Partial<AppSettings>;
-}
-
-/**
  * Parse and validate a bundle file. Throws with a readable message rather than
  * letting a wrong file (a zone export, say) half-apply.
  */
@@ -65,7 +37,8 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
     exportedAt: typeof b.exportedAt === "string" ? b.exportedAt : "",
     appVersion: typeof b.appVersion === "string" ? b.appVersion : undefined,
     includesSecrets: b.includesSecrets === true,
-    appSettings: withoutLocalSettings(b.appSettings),
+    // Machine-local keys and an old file's defaults are dropped by the backend, which the plan reports.
+    appSettings: b.appSettings && typeof b.appSettings === "object" && !Array.isArray(b.appSettings) ? b.appSettings : {},
     theme: (b.theme ?? {}) as Partial<ThemePrefs>,
     providers: Array.isArray(b.providers) ? b.providers : [],
     // A file written before migration 074 has no libraryEntryId on any zone: those zones match the
@@ -81,14 +54,6 @@ export function parseSettingsBundle(raw: string): SettingsBundle {
   };
 }
 
-/** The API settings an import can change; applied to the running server as soon as it lands. */
-export const API_SETTINGS = ["apiEnabled", "apiPort", "apiToken", "apiLan", "apiBindAddress", "apiDiscovery"] as const;
-
-/** Whether an import's preferences change any of `API_SETTINGS`. */
-export function changesApi(incoming: Partial<AppSettings>, current: Partial<AppSettings>): boolean {
-  return API_SETTINGS.some((k) => k in incoming && incoming[k] !== current[k]);
-}
-
 const LEVELS = ["none", "safe", "safe_moderate", "all"];
 const LEVEL_WORDS: Record<string, string> = {
   none: "ask about every tool",
@@ -98,28 +63,17 @@ const LEVEL_WORDS: Record<string, string> = {
 };
 
 /**
- * What an import would change about who can reach the app and what runs
- * without asking, in plain words, compared with this install's settings now.
+ * What an import would change about what runs without asking, in plain words,
+ * compared with this install's settings now. (Who can reach the app is this
+ * machine's: the API settings never import.)
  * The import still takes all of it (the user's call, 30 Nov); this is so the
  * dialog can say so first.
  */
 export function riskyImportChanges(
   incoming: Partial<AppSettings>,
   current: Partial<AppSettings>,
-): { network: string[]; approvals: string[] } {
-  const network: string[] = [];
+): { approvals: string[] } {
   const has = (k: keyof AppSettings) => k in incoming;
-  if (has("apiEnabled") && incoming.apiEnabled && !current.apiEnabled) network.push("Turns on the app's API.");
-  if (has("apiLan") && incoming.apiLan && !current.apiLan) {
-    network.push("Puts the API on your network, so other devices can try to reach it.");
-  }
-  const lan = has("apiLan") ? incoming.apiLan : current.apiLan;
-  if (lan && has("apiBindAddress") && incoming.apiBindAddress && incoming.apiBindAddress !== current.apiBindAddress) {
-    network.push(`Listens on ${incoming.apiBindAddress} (now: ${current.apiBindAddress || "picked automatically"}).`);
-  }
-  if (has("apiDiscovery") && incoming.apiDiscovery && !current.apiDiscovery) {
-    network.push("Announces the app on your network so devices can find it.");
-  }
 
   const approvals: string[] = [];
   if (has("autoApproveLevel")) {
@@ -157,7 +111,7 @@ export function riskyImportChanges(
   if (has("planEntry") && incoming.planEntry === "auto" && current.planEntry !== "auto") {
     approvals.push("Lets the model start plan mode without asking.");
   }
-  return { network, approvals };
+  return { approvals };
 }
 
 function jsonObject(json: string | null | undefined): Record<string, unknown> | null {
