@@ -420,11 +420,18 @@ pub async fn build_knowledge_block(db: &SqlitePool, project_id: &str) -> Option<
 /// (Re)index a project's directory. Unchanged files (same content hash) are
 /// skipped; changed/new files are re-embedded; files gone from disk are pruned.
 /// Per-file failures are recorded without aborting the whole run.
+/// One index run at a time. Two over the same files (Index pressed while the
+/// watcher re-indexes) each created the new documents, and one failed on the
+/// other's rows with a foreign-key or "database is locked" error.
+/// shortcut: one lock for every scope, so a long index holds up another project's; key it by project if that bites.
+static INDEX_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn index_project(
     db: &SqlitePool,
     http: &reqwest::Client,
     project_id: &str,
 ) -> AppResult<IndexSummary> {
+    let _one_at_a_time = INDEX_RUN.lock().await;
     let project = load_project(db, project_id).await?;
     let dir = project
         .directory
@@ -826,6 +833,38 @@ mod index_tests {
         width.store(16, Ordering::SeqCst);
         let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
         assert!(e.contains("re-index"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn two_index_runs_at_once_both_finish_and_index_each_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = embedder(Arc::new(AtomicUsize::new(4))).await;
+        // A file database with several connections, as the app has: in memory there is no race.
+        let opts = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("t.db"))
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .busy_timeout(std::time::Duration::from_secs(10))
+            .foreign_keys(true);
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(8).connect_with(opts).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let files = dir.path().join("kb");
+        std::fs::create_dir(&files).unwrap();
+        for i in 0..30 {
+            std::fs::write(files.join(format!("d{i}.md")), format!("Document {i}.")).unwrap();
+        }
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(files.to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        let http = reqwest::Client::new();
+        let (a, b) = tokio::join!(index_project(&db, &http, "p"), index_project(&db, &http, "p"));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.indexed + b.indexed, 30, "each file embedded once");
+        let chunks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_chunks").fetch_one(&db).await.unwrap();
+        assert_eq!((docs(&db).await.len(), chunks), (30, 30));
     }
 }
 
