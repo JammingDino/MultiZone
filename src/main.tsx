@@ -11,6 +11,17 @@ import { imeEnter } from "./lib/keyboard";
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
 
+// A covered or hidden window's animations don't advance (WebKit pauses them), so an entrance
+// started then sat on its first, transparent frame: a chat opened behind another window was
+// blank until uncovered. While hidden, entrances are off; the ones mounted meanwhile don't replay.
+const entrances = () => {
+  const root = document.documentElement;
+  if (!document.hidden) root.querySelectorAll(".mz-view-in, .mz-drop-in, .mz-fade-in").forEach((e) => e.setAttribute("data-entered", ""));
+  root.toggleAttribute("data-page-hidden", document.hidden);
+};
+document.addEventListener("visibilitychange", entrances);
+entrances();
+
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");
 

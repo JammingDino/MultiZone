@@ -1182,6 +1182,9 @@ html.shadows .mz-chrome-cluster {
 @media (prefers-reduced-motion: reduce) {
   .mz-view-in, .mz-drop-in, .mz-fade-in { animation: none; }
 }
+/* Not while the page is hidden, and not again for those mounted then (main.tsx). */
+:root[data-page-hidden] :is(.mz-view-in, .mz-drop-in, .mz-fade-in),
+:is(.mz-view-in, .mz-drop-in, .mz-fade-in)[data-entered] { animation: none; }
 
 /* ===== Boot splash =====
    The window paints before the store has read the theme, so a light-mode install
