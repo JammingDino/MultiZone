@@ -2186,20 +2186,20 @@ fn step_tools(tools: &[Tool], final_step: bool, plan_endgame: bool, cli: bool) -
     }
 }
 
-/// A call to a tool this turn never offered: one the zone has switched off, an
-/// MCP server's that is turned off, or a name from an earlier turn. It is not
-/// run. (A CLI runs its own tools and refuses unknown names itself.)
-fn not_offered(name: &str, tools: &[Tool]) -> Option<String> {
-    if tools.iter().any(|t| t.function.name == name) {
+/// A call to a tool this step did not offer: one the zone has switched off, an
+/// MCP server's that is turned off, a name from an earlier turn, or any tool on a
+/// step that withholds them (the last step, a plan's endgame). It is not run. (A CLI runs its own tools and refuses unknown names itself.)
+fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
+    if step.iter().any(|t| t.function.name == name) {
         return None;
     }
-    Some(
-        serde_json::json!({
-            "error": format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given."),
-            "error_kind": "not_offered",
-        })
-        .to_string(),
-    )
+    // The zone has it, this step held it back: say so, or a continued turn steers clear of a tool it has.
+    let error = if turn.iter().any(|t| t.function.name == name) {
+        format!("`{name}` is not offered on this step (the last of the turn), so it was not run. Answer with what you have.")
+    } else {
+        format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given.")
+    };
+    Some(serde_json::json!({ "error": error, "error_kind": "not_offered" }).to_string())
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
@@ -3618,7 +3618,9 @@ async fn run_participant_turn_inner(
             {
                 Some(crate::tools::presets::read_only_refusal(&tc.function.name))
             } else if !cli {
-                not_offered(&tc.function.name, &tools)
+                // What this step offered, not the turn's whole set: a last step or a plan's
+                // endgame withholds tools, and a name the model sends anyway is not run.
+                not_offered(&tc.function.name, req.tools.as_deref().unwrap_or_default(), &tools)
             } else {
                 None
             };
@@ -4844,13 +4846,17 @@ mod tests {
     #[test]
     fn a_tool_the_turn_never_offered_is_refused() {
         let tools = vec![tool_named("get_current_datetime"), tool_named("mcp__abcd1234__echo")];
-        assert_eq!(not_offered("get_current_datetime", &tools), None);
-        assert_eq!(not_offered("mcp__abcd1234__echo", &tools), None);
+        assert_eq!(not_offered("get_current_datetime", &tools, &tools), None);
+        assert_eq!(not_offered("mcp__abcd1234__echo", &tools, &tools), None);
         for name in ["bash", "mcp__abcd1234__write", "mcp__ffff0000__echo"] {
-            let why = not_offered(name, &tools).expect(name);
+            let why = not_offered(name, &tools, &tools).expect(name);
             assert!(why.contains("not_offered") && why.contains(name), "{why}");
         }
-        assert!(not_offered("read", &[]).is_some(), "no tools offered, none run");
+        assert!(not_offered("read", &[], &[]).is_some(), "no tools offered, none run");
+        // A last step offers no tools to an API model: one it names anyway is not run.
+        let last = step_tools(&tools, true, false, false);
+        let why = not_offered("get_current_datetime", last.as_deref().unwrap_or_default(), &tools).unwrap();
+        assert!(why.contains("this step") && !why.contains("zone offers"), "{why}");
     }
 
     #[test]

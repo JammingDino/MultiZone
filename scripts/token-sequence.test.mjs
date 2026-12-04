@@ -271,6 +271,12 @@ test("a {tools: true} step answers with the tool names this round offers", () =>
   assert.equal(scriptStep(body).text, "tools: read,write");
 });
 
+test("an {anyway: true} step calls its tool although the round offers none (sweep 8)", () => {
+  const msgs = [{ role: "user", content: 'go script=[{"tool":"read","args":{}},{"tool":"read","args":{},"anyway":true},{"final":"x"}]' }, { role: "assistant", content: "" }, { role: "tool", content: "ok" }];
+  assert.equal(scriptStep({ messages: msgs }).tool, "read");
+  assert.equal(scriptStep({ messages: msgs.slice(0, 1).concat(msgs.slice(1), msgs.slice(1)) }).text, "x", "a plain step still gives way");
+});
+
 test("a scripted outage fails its first `count` requests, then plays the step", () => {
   const step = { status: 503, count: 2, text: "back" };
   assert.deepEqual([1, 2, 3, 4].map(() => stepFails(step, "k")), [true, true, false, false]);
