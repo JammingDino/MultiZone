@@ -769,7 +769,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             disabled={disabled}
           />
           </div>
-          <div className="mt-1 flex items-center gap-0.5">
+          <div className="mt-1 flex flex-wrap items-center justify-end gap-0.5">
           <button
             onClick={() => fileRef.current?.click()}
             className={`rounded p-1.5 ${CHROME_QUIET}`}
