@@ -234,8 +234,20 @@ pub fn reads_as_request(text: &str) -> bool {
 /// A `/skill` the composer loaded (its hidden part starts "The user ran the
 /// /…") whose instructions use sub-agents.
 pub fn skill_uses_agents(hidden: &str) -> bool {
-    hidden.starts_with("The user ran the /")
-        && (hidden.contains("spawn_subagent") || normalise(hidden).contains("sub-agent"))
+    hidden.starts_with("The user ran the /") && uses_agents(hidden)
+}
+
+fn uses_agents(instructions: &str) -> bool {
+    instructions.contains("spawn_subagent") || normalise(instructions).contains("sub-agent")
+}
+
+/// A skill the model loaded itself (`load_skill`'s result) that relies on
+/// sub-agents asks for them, as `/skill` does: for the rest of the turn, while
+/// the returned ask lives. None when the turn already asked or it doesn't.
+pub fn ask_for_loaded_skill(chat_id: &str, result: &str) -> Option<Asked> {
+    let skill: serde_json::Value = serde_json::from_str(result).ok()?;
+    let instructions = skill.get("instructions")?.as_str()?;
+    (!asked(chat_id) && uses_agents(instructions)).then(|| ask(chat_id))
 }
 
 /// The message without `/agents`, when it holds the command. Left as typed
@@ -255,6 +267,19 @@ pub fn take_command(text: &mut String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loaded_skill_that_relies_on_sub_agents_asks_for_them_for_the_turn() {
+        let fan_out = serde_json::json!({ "name": "fan-out", "instructions": "Start a sub-agent per file." }).to_string();
+        let plain = serde_json::json!({ "name": "json-output", "instructions": "Return strict JSON." }).to_string();
+        assert!(ask_for_loaded_skill("ls1", &plain).is_none());
+        assert!(ask_for_loaded_skill("ls1", r#"{"error":"no skill named x"}"#).is_none());
+        let held = ask_for_loaded_skill("ls1", &fan_out).expect("asks");
+        assert!(asked("ls1"));
+        assert!(ask_for_loaded_skill("ls1", &fan_out).is_none(), "already asked this turn");
+        drop(held);
+        assert!(!asked("ls1"), "the ask ends with the turn");
+    }
     use crate::llm::types::ToolFunction;
 
     async fn pool() -> SqlitePool {

@@ -2554,6 +2554,9 @@ async fn run_participant_turn_inner(
     };
     // Plan mode (0.12.0). Re-evaluated after every tool batch below, because the
     // model can move the chat in or out of it mid-turn.
+    // Held for the rest of the turn once a loaded skill asks for agents.
+    let mut skill_ask: Option<crate::agent_gate::Asked> = None;
+    let mut skill_asked_now = false;
     let (mut tools, mut planning) =
         turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
     // This turn is a research run (0.22.x); `turn_toolset` has already cut
@@ -3939,6 +3942,11 @@ async fn run_participant_turn_inner(
                 None => result,
             };
             let failed = crate::commands::tool_usage::result_is_error(&result);
+            // A skill that relies on sub-agents asks for them, as `/skill` does.
+            if approved && !failed && tc.function.name == "load_skill" && skill_ask.is_none() {
+                skill_ask = crate::agent_gate::ask_for_loaded_skill(chat_id, &result);
+                skill_asked_now |= skill_ask.is_some();
+            }
             if approved && failed {
                 step_failures.push((tc.function.name.clone(), result.clone()));
             }
@@ -4221,7 +4229,7 @@ async fn run_participant_turn_inner(
         // what makes the mode take effect from the *next* step rather than only
         // on the next turn.
         let planning_now = crate::plans::in_plan_mode(&ctx.db, chat_id).await;
-        if planning_now != planning {
+        if planning_now != planning || std::mem::take(&mut skill_asked_now) {
             (tools, planning) =
                 turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
         }
