@@ -1907,3 +1907,10 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   .mz-plan-foot-short { display: inline; }
   .mz-plan-foot-row, .mz-plan-foot-row > div { gap: 0.25rem; }
 }
+
+/* The thread's plan card on a phone: the step count gives way so the title
+   isn't cut to a word (the strip and the panel both show the count). */
+.mz-plan-card { container: mz-plan-card / inline-size; }
+@container mz-plan-card (max-width: 24rem) {
+  .mz-plan-card-steps { display: none; }
+}

@@ -136,6 +136,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
   const { label, live } = planCardStatus(row?.status ?? result.status, done, steps.length, skipped);
   const title = row?.title || proposal.title || "Plan";
   return (
+    <div className="mz-plan-card">
     <div
       data-plan-card
       className={`flex items-center gap-2 rounded-lg border bg-[var(--color-panel)] px-3 py-1.5 text-xs ${
@@ -144,7 +145,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
     >
       <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
       <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text)]"><CodeSpans text={title} /></span>
-      <span className="shrink-0 text-[var(--color-text-muted)]">
+      <span className="mz-plan-card-steps shrink-0 text-[var(--color-text-muted)]">
         {steps.length} step{steps.length === 1 ? "" : "s"}
       </span>
       <span
@@ -161,6 +162,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
       >
         Open plan
       </button>
+    </div>
     </div>
   );
 }
