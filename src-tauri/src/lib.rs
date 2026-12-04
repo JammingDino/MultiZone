@@ -335,6 +335,10 @@ pub fn run() {
                         Ok(log) => log.iter().for_each(|l| tracing::info!("{l}")),
                         Err(e) => tracing::warn!("starter zone cleanup: {e}"),
                     }
+                    for id in compete::run::delete_orphaned_chats(&st.db).await {
+                        commands::chats::after_delete(&st.db, &id).await;
+                        tracing::info!("removed compete chat {id}: its lead chat was deleted");
+                    }
                 }
                 let browser = remote::local::read_mode(&handle.state::<AppState>().db).await;
                 let tray_ok = match tray::init(&handle) {

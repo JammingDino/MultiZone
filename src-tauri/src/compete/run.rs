@@ -288,6 +288,28 @@ pub async fn stop_by_user(app: &tauri::AppHandle, id: &str) -> AppResult<Run> {
     Ok(run)
 }
 
+/// A lead's compete chats (candidates and the reviewer: the sub-chats that worked in a copy),
+/// deleted with it; they are disposable. Ordinary sub-agents have no `work_dir` and stay.
+pub async fn delete_chats_of(db: &SqlitePool, lead: &str) -> Vec<String> {
+    sqlx::query_scalar("DELETE FROM chats WHERE parent_chat_id = ?1 AND work_dir IS NOT NULL RETURNING id")
+        .bind(lead)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default()
+}
+
+/// At start: compete chats whose lead was deleted before `delete_chats_of` (the lead's
+/// delete set their parent to null), found by the copy they worked in and their title.
+pub async fn delete_orphaned_chats(db: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar(
+        "DELETE FROM chats WHERE parent_chat_id IS NULL AND work_dir IS NOT NULL
+           AND (title LIKE '↳ Candidate %' OR title = '↳ Reviewer (compete)') RETURNING id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+}
+
 /// Copies no open run owns: a run whose chat was deleted, or one a quit cut off.
 async fn sweep_orphans(db: &SqlitePool, all: &Path) {
     let Ok(entries) = std::fs::read_dir(all) else { return };
@@ -1174,6 +1196,28 @@ mod tests {
         apply(&db, "lead", &mut tools).await;
         assert_eq!(names(&tools), ["read", "edit"], "the hold is released");
         stop_open(&db, "lead").await; // nothing open: no-op
+    }
+    #[tokio::test]
+    async fn a_leads_compete_chats_go_with_it_and_its_other_sub_agents_stay() {
+        let db = pool().await;
+        let add = |id: &'static str, parent: Option<&'static str>, title: &'static str, dir: Option<&'static str>| {
+            let db = db.clone();
+            async move {
+                sqlx::query("INSERT INTO chats (id, title, parent_chat_id, work_dir, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 0, 0)")
+                    .bind(id).bind(title).bind(parent).bind(dir).execute(&db).await.unwrap();
+            }
+        };
+        add("cand", Some("lead"), "↳ Candidate 1: x", Some("/c/1")).await;
+        add("rev", Some("lead"), "↳ Reviewer (compete)", Some("/c/1")).await;
+        add("agent", Some("lead"), "↳ Helper", None).await;
+        add("old", None, "↳ Candidate 2: y", Some("/c/2")).await; // its lead deleted before the fix
+        add("mine", None, "↳ Candidate 3: a chat the user named so", None).await;
+        let mut gone = delete_chats_of(&db, "lead").await;
+        gone.sort();
+        assert_eq!(gone, ["cand", "rev"]);
+        assert_eq!(delete_orphaned_chats(&db).await, ["old"]);
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM chats ORDER BY id").fetch_all(&db).await.unwrap();
+        assert!(left.contains(&"agent".into()) && left.contains(&"mine".into()) && left.contains(&"lead".into()));
     }
     #[tokio::test]
     async fn a_stopped_run_still_counts_what_its_candidates_spent() {

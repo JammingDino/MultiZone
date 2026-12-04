@@ -911,6 +911,10 @@ pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String,
     crate::chat_lock::hand_down(&state.db, &id).await?;
     // A running turn would otherwise keep waiting on an approval no window can show any more.
     crate::commands::messages::cancel_chat(&app, &state.active_streams, &state.tool_approvals, &id).await;
+    for sub in crate::compete::run::delete_chats_of(&state.db, &id).await {
+        crate::commands::messages::cancel_chat(&app, &state.active_streams, &state.tool_approvals, &sub).await;
+        after_delete(&state.db, &sub).await;
+    }
     let gone = sqlx::query("DELETE FROM chats WHERE id = ?1")
         .bind(&id)
         .execute(&state.db)
