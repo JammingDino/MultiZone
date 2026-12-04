@@ -1,3 +1,4 @@
+import { useCallback, useState, type ReactNode } from "react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import type { Project } from "@/lib/types";
 
@@ -102,4 +103,18 @@ export function DeleteProjectDialog({
       </div>
     </Modal>
   );
+}
+
+type Ask = { name: string; detail?: string; action?: string };
+
+/**
+ * `confirm()` in the page instead of the browser's: `await ask({name})` is true
+ * once the user confirms. Render `dialog` anywhere in the component.
+ */
+export function useConfirmDelete(): [(a: Ask) => Promise<boolean>, ReactNode] {
+  const [req, setReq] = useState<(Ask & { resolve: (ok: boolean) => void }) | null>(null);
+  const ask = useCallback((a: Ask) => new Promise<boolean>((resolve) => setReq({ ...a, resolve })), []);
+  const done = (ok: boolean) => { setReq(null); req?.resolve(ok); };
+  const dialog = req && <ConfirmDelete name={req.name} detail={req.detail} action={req.action} onConfirm={() => done(true)} onCancel={() => done(false)} />;
+  return [ask, dialog];
 }

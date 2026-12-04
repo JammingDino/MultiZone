@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { RefreshCw, Loader2, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -11,6 +12,7 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
 
 export function KnowledgeTab() {
+  const [ask, askDialog] = useConfirmDelete();
   const providers = useApp((s) => s.providers);
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
@@ -94,7 +96,7 @@ export function KnowledgeTab() {
   }
 
   async function clearAll() {
-    if (!confirm("Remove the entire global knowledge index? The embedding settings are kept.")) return;
+    if (!(await ask({ name: "Global knowledge index", action: "Clear", detail: "Every indexed document is removed; the embedding settings are kept." }))) return;
     await api.clearGlobalKnowledge();
     await reload();
     setSummary(null);
@@ -102,6 +104,7 @@ export function KnowledgeTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      {askDialog}
       <section>
         <h3 className="mb-1 text-sm font-medium">Knowledge</h3>
         <p className="text-xs text-[var(--color-text-muted)]">New projects use this model. For a local one, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
+import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { X, Plus, Trash2, Folder, FolderOpen, Database, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, GraduationCap, PenTool } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -671,6 +671,7 @@ function ProjectForm({
 // ─── Knowledge (RAG) section ───────────────────────────────────────────────────
 
 function KnowledgeSection({ project }: { project: Project }) {
+  const [ask, askDialog] = useConfirmDelete();
   const providers = useApp((s) => s.providers);
   const refreshProjects = useApp((s) => s.refreshProjects);
 
@@ -760,14 +761,15 @@ function KnowledgeSection({ project }: { project: Project }) {
   }
 
   async function clearAll() {
-    if (!confirm("Remove the entire knowledge index for this project? The embedding settings are kept.")) return;
+    if (!(await ask({ name: `${project.name}’s knowledge index`, action: "Clear", detail: "Every indexed document is removed; the embedding settings are kept." }))) return;
     await api.clearProjectKnowledge(project.id);
     await refreshProjects();
     await reload();
     setSummary(null);
   }
 
-  async function removeDoc(id: string) {
+  async function removeDoc(id: string, path: string) {
+    if (!(await ask({ name: path, action: "Remove", detail: "It leaves the index until the next Re-index finds it in the folder again." }))) return;
     await api.removeKnowledgeDocument(id);
     await refreshProjects();
     await reload();
@@ -777,6 +779,7 @@ function KnowledgeSection({ project }: { project: Project }) {
 
   return (
     <div className="mt-4 rounded-lg border border-[var(--color-border)] p-3">
+      {askDialog}
       <div className="mb-2 flex items-center gap-2">
         <Database size={14} className="text-[var(--color-accent)]" />
         <span className="text-sm font-medium">Knowledge (document search)</span>
@@ -918,7 +921,7 @@ function KnowledgeSection({ project }: { project: Project }) {
                     <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{d.chunkCount} ch.</span>
                   )}
                   <button
-                    onClick={() => removeDoc(d.id)}
+                    onClick={() => void removeDoc(d.id, d.path)}
                     className="shrink-0 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-danger)] group-hover:opacity-100"
                     title="Remove from index"
                   >

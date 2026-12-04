@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { X, Plus, Trash2, RefreshCw, Loader2, Wifi, WifiOff, Library, ChevronRight, Stethoscope, ExternalLink, Download } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -36,6 +37,7 @@ function StatusPill({ status }: { status: McpServerView["status"] }) {
 }
 
 export function McpTab() {
+  const [ask, askDialog] = useConfirmDelete();
   const mcpServers = useApp((s) => s.mcpServers);
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
   const [editing, setEditing] = useState<McpServerView | "new" | null>(null);
@@ -91,7 +93,7 @@ export function McpTab() {
   }
 
   async function remove(s: McpServerView) {
-    if (!confirm(`Remove MCP server "${s.name}"? Its tools will be unenrolled from every zone.`)) return;
+    if (!(await ask({ name: s.name, action: "Remove", detail: "Its tools will be unenrolled from every zone." }))) return;
     await api.deleteMcpServer(s.id);
     await refreshMcpServers();
   }
@@ -126,6 +128,7 @@ export function McpTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      {askDialog}
       <section>
         <h3 className="mb-1 text-sm font-medium">MCP servers</h3>
         <p className="text-xs text-[var(--color-text-muted)]">Local commands or remote endpoints. Enable their tools per zone.</p>
@@ -351,6 +354,7 @@ function DiagnosisPanel({ diagnosis, onDismiss }: { diagnosis: McpDiagnosis; onD
  * whole extensibility story and widening the set needs no release.
  */
 function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [ask, askDialog] = useConfirmDelete();
   const [catalog, setCatalog] = useState<ConnectorCatalog | null>(null);
   const [chosen, setChosen] = useState<ConnectorEntry | null>(null);
   const [importUrl, setImportUrl] = useState("");
@@ -385,7 +389,7 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
   }
 
   async function removeEntry(entry: ConnectorEntry) {
-    if (!confirm(`Remove the catalog entry "${entry.name}"? Servers already installed from it stay.`)) return;
+    if (!(await ask({ name: entry.name, action: "Remove", detail: "Servers already installed from it stay." }))) return;
     try {
       await api.deleteConnector(entry.id);
       await load();
@@ -413,6 +417,7 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
 
   return (
     <div className="flex flex-col gap-4">
+      {askDialog}
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Connector catalog</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
