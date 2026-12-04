@@ -220,6 +220,11 @@ pub async fn status(data_dir: &Path) -> Status {
 }
 
 static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a download is running now.
+pub fn installing() -> bool {
+    INSTALLING.load(Ordering::SeqCst)
+}
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 pub fn cancel_install() {

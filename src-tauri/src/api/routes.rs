@@ -272,6 +272,16 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/projects/:id/knowledge", "Clear a project's index"),
 
     // Tools, usage, settings, storage
+    r("GET", "/api/voice/voices", "The speech provider's voices, as Settings → Speech lists them (names); 400 with no speech provider set"),
+    r("GET", "/api/voice/cloned", "Cloned voices: [{name, refText}]"),
+    r("DELETE", "/api/voice/cloned/:name", "Delete a cloned voice and its reference clip"),
+    r("POST", "/api/voice/speech", "Read text aloud with the Speech settings' provider and voice ({text, voice?}) → {audio (base64), mime}; empty text gives empty audio"),
+    r("POST", "/api/voice/speech/summary", "What Read aloud says for a long answer: the text condensed for listening by the chat's zone ({chatId, text}) → {text}"),
+    r("GET", "/api/voice/local-stt", "Local dictation: {supported, engineInstalled, models: [{id, label, sizeBytes, multilingual, note, installed}], runningModel, installing, gpu, gpuEngineInstalled, gpuEngineSize, runningOnGpu}"),
+    r("POST", "/api/voice/local-stt/install", "Download local dictation's engine (once) and a model ({model, gpu?}). Answers 202 at once; GET /api/voice/local-stt shows installing until it ends. 400 for a model not in its list, or while another download runs"),
+    r("POST", "/api/voice/local-stt/cancel", "Stop a local dictation download"),
+    r("DELETE", "/api/voice/local-stt/models/:model", "Delete a local dictation model (stopping the server if it runs that model)"),
+    r("DELETE", "/api/voice/local-stt/gpu-engine", "Delete the GPU dictation engine; models are kept"),
     r("POST", "/api/transcribe", "Transcribe uploaded audio through the configured speech provider ({fileName, audioB64, withMetadata?, language?})"),
     r("GET", "/api/tools", "Every callable tool function, with its safety level"),
     r("GET", "/api/tools/presets", "The tool presets a zone or a one-off sub-agent can take (built-in tools only)"),
@@ -670,18 +680,18 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("voice::cancel_dictation", GuiOnly("ends a capture that only the window could have started")),
     ("voice::dictation_level", GuiOnly("live meter for the window's mic button")),
     ("voice::dictation_partial", GuiOnly("provisional transcript of a capture only the window could have started")),
-    ("voice::synthesize_speech", GuiOnly("returns audio for the window's player")),
-    ("voice::summarize_for_speech", GuiOnly("condenses an answer for the window's player")),
-    ("voice::list_tts_voices", GuiOnly("populates a picker in Settings")),
-    ("voice::list_cloned_voices", GuiOnly("populates a picker in Settings")),
+    ("voice::synthesize_speech", Route("POST /api/voice/speech")),
+    ("voice::summarize_for_speech", Route("POST /api/voice/speech/summary -> text")),
+    ("voice::list_tts_voices", Route("GET /api/voice/voices")),
+    ("voice::list_cloned_voices", Route("GET /api/voice/cloned")),
     ("voice::create_cloned_voice", GuiOnly("uploads a reference sample chosen in a native file dialog")),
-    ("voice::delete_cloned_voice", GuiOnly("removes a voice from a picker in Settings")),
+    ("voice::delete_cloned_voice", Route("DELETE /api/voice/cloned/:name")),
     ("voice::transcribe_audio_file", GuiOnly("transcribes a file chosen in a native file dialog")),
-    ("voice::local_stt_status", GuiOnly("local dictation's setup panel in Settings")),
-    ("voice::install_local_stt", GuiOnly("downloads a speech model onto the machine the window is on")),
-    ("voice::cancel_local_stt_install", GuiOnly("stops a download started from Settings")),
-    ("voice::remove_local_stt_model", GuiOnly("deletes a speech model from the machine the window is on")),
-    ("voice::remove_local_stt_gpu_engine", GuiOnly("deletes the GPU speech engine from the machine the window is on")),
+    ("voice::local_stt_status", Route("GET /api/voice/local-stt")),
+    ("voice::install_local_stt", Route("POST /api/voice/local-stt/install")),
+    ("voice::cancel_local_stt_install", Route("POST /api/voice/local-stt/cancel")),
+    ("voice::remove_local_stt_model", Route("DELETE /api/voice/local-stt/models/:model")),
+    ("voice::remove_local_stt_gpu_engine", Route("DELETE /api/voice/local-stt/gpu-engine")),
     // Was GUI-only until 0.17.4, on the reasoning that the window already holds
     // the bytes. It still does — but the window can now be a phone, and the
     // phone is precisely the device where dictating is the point. Capture
@@ -3081,6 +3091,75 @@ pub async fn transcribe_upload(
     Ok(Json(transcription).into_response())
 }
 
+
+// ── Speech and dictation settings (5 Dec) ────────────────────────────────────
+// What Settings → Speech and → Dictation do, for an agent: the voice pickers,
+// cloned voices, reading text aloud and local dictation's models. The mic and
+// the player stay the window's own.
+
+pub async fn list_tts_voices(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::voice::list_tts_voices(app_state(&st)).await?).into_response())
+}
+
+pub async fn list_cloned_voices(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::voice::list_cloned_voices(app_state(&st)).await?).into_response())
+}
+
+pub async fn delete_cloned_voice(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    commands::voice::delete_cloned_voice(app_state(&st), name).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn synthesize_speech(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let audio = commands::voice::synthesize_speech(app_state(&st), required(&body, "text")?, s(&body, "voice")).await?;
+    Ok(Json(audio).into_response())
+}
+
+pub async fn summarize_for_speech(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let text = commands::voice::summarize_for_speech(app_state(&st), required(&body, "chatId")?, required(&body, "text")?).await?;
+    Ok(Json(json!({ "text": text })).into_response())
+}
+
+pub async fn local_stt_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::voice::local_stt_status(app_state(&st)).await?).into_response())
+}
+
+/// Starts the download and answers at once (202): it can take minutes, longer
+/// than a caller should hold a request open. GET /api/voice/local-stt shows
+/// `installing` until it ends; a second install while one runs is refused there.
+pub async fn install_local_stt(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let model = required(&body, "model")?;
+    if crate::local_stt::model(&model).is_none() {
+        return Err(crate::error::AppError::Invalid(format!("unknown model {model}")).into());
+    }
+    if crate::local_stt::installing() {
+        return Err(crate::error::AppError::Invalid("a download is already running".into()).into());
+    }
+    let gpu = b(&body, "gpu");
+    let app = st.app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = commands::voice::install_local_stt(app.clone(), app.state::<AppState>(), model, gpu).await {
+            tracing::warn!("local dictation install failed: {e}");
+        }
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn cancel_local_stt_install() -> ApiResult<StatusCode> {
+    commands::voice::cancel_local_stt_install();
+    Ok(NO_CONTENT)
+}
+
+pub async fn remove_local_stt_model(State(st): State<ApiState>, Path(model): Path<String>) -> ApiResult<StatusCode> {
+    commands::voice::remove_local_stt_model(app_state(&st), model)?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResult<StatusCode> {
+    commands::voice::remove_local_stt_gpu_engine(app_state(&st))?;
+    Ok(NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3297,6 +3376,26 @@ mod tests {
 
     /// Every exemption gives a reason, and every route a description. Both are
     /// read by a person trying to decide whether the API can do what they need.
+    /// What a person does in Settings → Speech and → Dictation, an agent can do too
+    /// (5 Dec): these were GUI-only as "a picker in Settings". The mic, the
+    /// player and native file dialogs stay the window's.
+    #[test]
+    fn speech_and_dictation_settings_are_routed() {
+        for cmd in [
+            "voice::list_tts_voices", "voice::list_cloned_voices", "voice::delete_cloned_voice",
+            "voice::synthesize_speech", "voice::summarize_for_speech", "voice::local_stt_status",
+            "voice::install_local_stt", "voice::cancel_local_stt_install", "voice::remove_local_stt_model",
+            "voice::remove_local_stt_gpu_engine",
+        ] {
+            let found = COVERAGE.iter().find(|(c, _)| *c == cmd).unwrap_or_else(|| panic!("{cmd} not in COVERAGE"));
+            assert!(matches!(found.1, Route(_)), "{cmd} is still GUI-only");
+        }
+        for cmd in ["voice::start_dictation", "voice::create_cloned_voice"] {
+            let found = COVERAGE.iter().find(|(c, _)| *c == cmd).unwrap();
+            assert!(matches!(found.1, GuiOnly(_)), "{cmd}");
+        }
+    }
+
     #[test]
     fn descriptions_and_reasons_are_all_written() {
         for def in ROUTES {
