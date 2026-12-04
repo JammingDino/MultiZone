@@ -1255,6 +1255,11 @@ async fn run_send(
     for p in parts.iter_mut() {
         match p {
             InputPart::Text { text } => {
+                // `/agents compete <task>` (0.23.3) arms a run: asking for agents, and more.
+                if crate::compete::run::take_command(text) {
+                    crate::compete::run::arm(&ctx.db, chat_id, text).await?;
+                    agents_asked = true;
+                }
                 agents_asked |= crate::agent_gate::take_command(text)
                     || (!ov.agent_driven && crate::agent_gate::reads_as_request(text));
             }
@@ -2227,6 +2232,9 @@ fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
 /// own reason (answer from the sources, or say they don't cover it).
 async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
     let why = not_offered(name, step, turn)?;
+    if let Some(held) = crate::compete::run::refusal(db, chat_id, name).await {
+        return Some(held);
+    }
     if crate::study::withholds(name) && crate::study::study_project_for_chat(db, chat_id).await.is_some() {
         return Some(crate::study::refusal(name));
     }
@@ -2370,6 +2378,7 @@ async fn run_participant_turn(
             research = true;
             sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
         }
+        crate::compete::run::begin(&ctx.db, chat_id, &turn_id).await;
     }
     let result =
         run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
@@ -2378,6 +2387,7 @@ async fn run_participant_turn(
     if let Some(run) = crate::research::end_turn(&ctx.db, &turn_id).await {
         sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
     }
+    crate::compete::run::end_turn(&ctx.db, &turn_id).await;
     let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
     if !changed.is_empty() {
         sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });

@@ -2,7 +2,7 @@
 //! project, each on its own diagnosis; a deterministic verifier runs the
 //! lead's test command in every copy and ranks them; the lead picks one.
 //!
-//! This file is the engine: making the copies, diffing them, running and
+//! This file is the engine (the run itself, its tool and its table are in `run`): making the copies, diffing them, running and
 //! reading tests, cross-checking repro tests and ranking. No model calls.
 //!
 //! A copy is an APFS clone where the filesystem has one (`cp -c`: instant,
@@ -17,22 +17,24 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::error::{AppError, AppResult};
 
+pub mod run;
+
 /// One candidate's copy of the project.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Copy {
     pub dir: PathBuf,
     /// "clone" | "worktree" | "copy"
-    pub method: &'static str,
+    pub method: String,
     /// The git tree of the copy as made: what a candidate's diff is against.
     pub base: String,
     /// The repository a worktree belongs to, to remove it from.
-    #[serde(skip)]
+    #[serde(default)]
     worktree_of: Option<PathBuf>,
 }
 
@@ -133,7 +135,7 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
         git(dest, &["init", "-q"]).await?;
     }
     let base = snapshot(dest).await?;
-    Ok(Copy { dir: dest.to_path_buf(), method, base, worktree_of })
+    Ok(Copy { dir: dest.to_path_buf(), method: method.into(), base, worktree_of })
 }
 
 /// What the candidate changed in its copy, as a patch `git apply` takes.
@@ -143,7 +145,7 @@ pub async fn diff(copy: &Copy) -> AppResult<String> {
 }
 
 /// `+added -removed` and the files a patch touches.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffStat {
     pub files: Vec<String>,
@@ -194,7 +196,7 @@ pub async fn remove(copy: &Copy) {
 }
 
 /// One run of a test command.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestRun {
     /// None when it was stopped at the time limit.
@@ -287,7 +289,7 @@ pub fn failing_tests(output: &str) -> BTreeSet<String> {
 }
 
 /// A candidate's result against the baseline (the command run in an untouched copy).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Verdict {
     /// Tests failing now that did not fail before; a command that newly fails
@@ -329,7 +331,7 @@ pub async fn cross_check(copy: &Copy, test_patch: &str, command: &str, limit: Du
 }
 
 /// What ranking reads of one candidate.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
     pub regressions: usize,

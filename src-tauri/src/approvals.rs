@@ -146,7 +146,7 @@ pub fn category_for(tool: &str) -> Category {
         | "http_request" => Category::Web,
 
         // Sub-agents.
-        "spawn_subagent" | "send_subchat_message" => Category::Spawn,
+        "spawn_subagent" | "send_subchat_message" | "compete" => Category::Spawn,
 
         // The app's own durable state.
         "app_control" | "save_memory" | "delete_memory" | "tag_chat" | "change_zone"

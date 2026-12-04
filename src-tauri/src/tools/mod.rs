@@ -444,7 +444,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "smart_search" | "smart_fetch" | "smart_crawl"
         | "read"
         | "write" | "edit" | "list_zones" | "change_zone"
-        | "spawn_subagent" | "send_subchat_message"
+        | "spawn_subagent" | "send_subchat_message" | "compete"
         | "update_skill"
         | "glob" | "grep"
         | "move_file" | "copy_file" | "create_folder"
@@ -718,6 +718,7 @@ async fn dispatch_inner(
             out
         }
         "study_progress" => study::progress(db, chat_id).await,
+        "compete" => crate::compete::run::run_tool(args, ctx, sink, caller_zone_id, chat_id).await,
         "spawn_subagent" => subchat::spawn(args, ctx, sink, caller_zone_id, chat_id).await,
         "send_subchat_message" => subchat::send(args, ctx, sink).await,
         "collect_subagents" => subchat::collect(args, db, chat_id).await,

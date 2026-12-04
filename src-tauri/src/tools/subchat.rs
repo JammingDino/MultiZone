@@ -94,7 +94,7 @@ fn agent_turn() -> TurnOverride {
 /// never reached its end and its chat stayed "running" until a restart, so a
 /// send to it queued for good and vacuum refused. Dropped, the wait instead
 /// stops the sub-agent as Stop stops a chat, and its task ends the turn itself.
-async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
+pub(crate) async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
     struct StopOnDrop(Option<(EngineCtx, tauri::AppHandle, String)>);
     impl Drop for StopOnDrop {
         fn drop(&mut self) {
