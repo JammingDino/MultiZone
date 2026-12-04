@@ -78,7 +78,7 @@ fn describe_http(e: &reqwest::Error) -> String {
     if e.is_connect() {
         format!("couldn't connect to {url}: {why}")
     } else if e.is_timeout() {
-        format!("no answer in time from {url}")
+        format!("timed out waiting for {url}")
     } else if why == e.to_string() {
         why
     } else {
