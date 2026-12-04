@@ -587,6 +587,8 @@ pub async fn cancel_chat(
     // Stop also ends a wait for the usage limit to reset (0.23.0).
     let db = tauri::Manager::state::<AppState>(app).db.clone();
     crate::limit_resume::cancel(&db, app, chat_id).await;
+    // Stop ends the chat's compete run too, and with it the hold on its edits (0.23.3).
+    crate::compete::run::stop_open(&db, chat_id).await;
     // Once the turn has unwound and written its ending, the window offers
     // Continue (0.23.3).
     let app2 = app.clone();
@@ -2587,7 +2589,9 @@ async fn run_participant_turn_inner(
     // model can move the chat in or out of it mid-turn.
     // Held for the rest of the turn once a loaded skill asks for agents.
     let mut skill_ask: Option<crate::agent_gate::Asked> = None;
-    let mut skill_asked_now = false;
+    // A step whose call changed what the turn offers: a loaded skill that asks for
+    // agents, or a compete run moving on (the pick offered, then the hold released).
+    let mut tools_changed = false;
     let (mut tools, mut planning) =
         turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
     // This turn is a research run (0.22.x); `turn_toolset` has already cut
@@ -3617,6 +3621,7 @@ async fn run_participant_turn_inner(
             policy.plan_entry = crate::plans::PlanEntry::Auto;
         }
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
+        policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -3974,9 +3979,10 @@ async fn run_participant_turn_inner(
             };
             let failed = crate::commands::tool_usage::result_is_error(&result);
             // A skill that relies on sub-agents asks for them, as `/skill` does.
+            tools_changed |= approved && matches!(tc.function.name.as_str(), "compete" | "compete_pick");
             if approved && !failed && tc.function.name == "load_skill" && skill_ask.is_none() {
                 skill_ask = crate::agent_gate::ask_for_loaded_skill(chat_id, &result);
-                skill_asked_now |= skill_ask.is_some();
+                tools_changed |= skill_ask.is_some();
             }
             if approved && failed {
                 step_failures.push((tc.function.name.clone(), result.clone()));
@@ -4260,7 +4266,7 @@ async fn run_participant_turn_inner(
         // what makes the mode take effect from the *next* step rather than only
         // on the next turn.
         let planning_now = crate::plans::in_plan_mode(&ctx.db, chat_id).await;
-        if planning_now != planning || std::mem::take(&mut skill_asked_now) {
+        if planning_now != planning || std::mem::take(&mut tools_changed) {
             (tools, planning) =
                 turn_toolset(&ctx.db, chat_id, &zone, &tool_ctx, &extras, persp.is_some()).await;
         }

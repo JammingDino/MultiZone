@@ -141,7 +141,8 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
 /// What the candidate changed in its copy, as a patch `git apply` takes.
 pub async fn diff(copy: &Copy) -> AppResult<String> {
     let now = snapshot(&copy.dir).await?;
-    git(&copy.dir, &["diff", "--binary", &copy.base, &now]).await
+    // No rename detection: every path the patch touches is named, for the checkpoints that cover applying it.
+    git(&copy.dir, &["diff", "--binary", "--no-renames", &copy.base, &now]).await
 }
 
 /// `+added -removed` and the files a patch touches.

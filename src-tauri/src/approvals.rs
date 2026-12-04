@@ -135,7 +135,9 @@ pub fn category_for(tool: &str) -> Category {
 
         // Writes to the filesystem.
         "write" | "edit" | "delete_file" | "move_file" | "copy_file"
-        | "create_folder" => Category::Edit,
+        | "create_folder"
+        // Applies the picked candidate's change to the real tree (0.23.3).
+        | "compete_pick" => Category::Edit,
 
         // Running things.
         "bash" | "execute_code" | "terminal_start" | "terminal_write"
@@ -203,6 +205,10 @@ pub struct Policy {
     /// The chat's granted folders and files (0.19.3), which `{granted}` in a
     /// path rule stands for. Set by the caller, which knows the chat.
     pub(crate) granted: Vec<String>,
+    /// A compete candidate's own copy of the project (0.23.3): an edit wholly
+    /// inside it changes nothing real until the lead picks, so it is not asked
+    /// about. A deny rule and the `.git` guard still hold.
+    pub(crate) scratch: Option<String>,
 }
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
@@ -355,6 +361,7 @@ impl Policy {
             protect_git: settings.get("protectGit").and_then(Value::as_bool).unwrap_or(true),
             plan_entry,
             granted: Vec::new(),
+            scratch: None,
         }
     }
 
@@ -446,6 +453,7 @@ impl Policy {
                         rule: "editDeny",
                     }
                 }
+                _ if self.in_scratch(arguments, project_dir) => return Decision::Auto,
                 PathRule::Outside(_) => return Decision::Ask,
                 PathRule::Silent => {}
             }
@@ -471,6 +479,13 @@ impl Policy {
     /// *Every* path, because `move_file` has two and moving a file out of the
     /// allowed area is exactly as much an escape as writing to it directly. The
     /// strictest answer across them wins.
+    fn in_scratch(&self, arguments: &str, project_dir: Option<&str>) -> bool {
+        let Some(root) = self.scratch.as_deref().map(|s| path_key(Path::new(s))) else { return false };
+        let paths = call_paths(arguments);
+        !paths.is_empty()
+            && paths.iter().all(|raw| matches_path(&path_key(&crate::tools::filesystem::resolve_path(raw, project_dir)), &root))
+    }
+
     fn path_verdict(&self, arguments: &str, project_dir: Option<&str>) -> PathRule {
         if self.protect_git {
             let in_git = |raw: &&String| {
@@ -1255,7 +1270,28 @@ mod tests {
             protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
             granted: Vec::new(),
+            scratch: None,
         }
+    }
+
+    #[test]
+    fn a_candidates_edits_in_its_own_copy_are_not_asked_about_and_deny_rules_still_hold() {
+        let mut p = policy(&[("edit", false), ("shell", false)], &[], &[]);
+        p.protect_git = true;
+        let copy = "/data/compete/r/1";
+        let write = |path: &str| json!({ "path": path, "content": "x" }).to_string();
+        assert_eq!(p.decide("write", &write("calc.py"), 1, Some(copy)), Decision::Ask, "no copy set: asked as before");
+        p.scratch = Some(copy.into());
+        assert_eq!(p.decide("write", &write("calc.py"), 1, Some(copy)), Decision::Auto);
+        assert_eq!(p.decide("write", &write("/data/compete/r/1/sub/a.py"), 1, Some(copy)), Decision::Auto);
+        assert_eq!(p.decide("write", &write("../2/calc.py"), 1, Some(copy)), Decision::Ask, "another candidate's copy");
+        assert_eq!(p.decide("write", &write("/real/project/calc.py"), 1, Some(copy)), Decision::Ask);
+        let mv = json!({ "from": "a.py", "to": "/elsewhere/a.py" }).to_string();
+        assert_eq!(p.decide("move_file", &mv, 1, Some(copy)), Decision::Ask, "every path must be inside");
+        assert!(matches!(p.decide("write", &write(".git/config"), 1, Some(copy)), Decision::Deny { .. }));
+        p.edit_deny = vec!["{project}/secrets".into()];
+        assert!(matches!(p.decide("write", &write("secrets/k"), 1, Some(copy)), Decision::Deny { .. }));
+        assert_eq!(p.decide("bash", &json!({ "command": "rm -rf x" }).to_string(), 2, Some(copy)), Decision::Ask, "shell keeps its policy");
     }
 
     /// "Ask first" prompts even when every category is auto-approved, and

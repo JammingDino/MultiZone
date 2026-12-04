@@ -15,6 +15,7 @@ CREATE TABLE compete_runs (
   status TEXT NOT NULL,
   task TEXT NOT NULL DEFAULT '',
   test_command TEXT,
+  test_timeout_secs INTEGER,
   -- How many candidates the lead chose.
   n INTEGER,
   project_dir TEXT,
@@ -25,6 +26,8 @@ CREATE TABLE compete_runs (
   ranking TEXT,
   winner INTEGER,
   reason TEXT,
+  -- The final review of the winner: {findings, fixed}.
+  review TEXT,
   tokens INTEGER NOT NULL DEFAULT 0,
   cost_usd REAL,
   error TEXT,

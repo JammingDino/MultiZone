@@ -444,7 +444,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "smart_search" | "smart_fetch" | "smart_crawl"
         | "read"
         | "write" | "edit" | "list_zones" | "change_zone"
-        | "spawn_subagent" | "send_subchat_message" | "compete"
+        | "spawn_subagent" | "send_subchat_message" | "compete" | "compete_pick"
         | "update_skill"
         | "glob" | "grep"
         | "move_file" | "copy_file" | "create_folder"
@@ -532,6 +532,11 @@ pub async fn dispatch(
     caller_zone_id: Option<&str>,
 ) -> AppResult<String> {
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+
+    // Applies a compete winner as this turn's change: checkpointed by the run itself.
+    if name == crate::compete::run::PICK {
+        return crate::compete::run::pick_tool(&args, ctx, sink, caller_zone_id, chat_id, turn_id).await;
+    }
 
     // Checkpoint the paths this call is about to change, before it changes them
     // (0.10.0). A no-op for every tool that doesn't write, which is nearly all
