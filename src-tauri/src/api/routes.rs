@@ -95,7 +95,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats", "All chats, most recently updated first"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
     r("GET", "/api/runs", "Every saved parameterised run"),
-    r("POST", "/api/runs", "Create or update a saved run"),
+    r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
     r("GET", "/api/schedules", "Every scheduled run"),
     r("POST", "/api/schedules", "Create or update a scheduled run"),
@@ -122,7 +122,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/projects/:id/scratchpad", "Put something on the scratchpad ({content, title?, replace?}): added at the end under `## title`, or the whole page with replace. 400 once it would pass 30000 characters"),
     r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it"),
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
-    r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }"),
+    r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }. 400 naming any required parameter left empty"),
     r("POST", "/api/chats", "Create a chat"),
     r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body)"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
@@ -2536,7 +2536,11 @@ pub async fn render_saved_run(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let values = body.get("values").cloned();
-    Ok(Json(commands::runs::render_saved_run(app_state(&st), id, values).await?).into_response())
+    let rendered = commands::runs::render_saved_run(app_state(&st), id, values).await?;
+    if !rendered.missing.is_empty() {
+        return Err(ApiError(crate::error::AppError::Invalid(format!("missing: {}", rendered.missing.join(", ")))));
+    }
+    Ok(Json(rendered).into_response())
 }
 
 pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {

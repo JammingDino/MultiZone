@@ -2569,12 +2569,20 @@ export interface SavedRun {
 
 /** The declared parameters of a run, or none if the column is unreadable. */
 export function runParams(run: SavedRun): RunParam[] {
+  let declared: RunParam[] = [];
   try {
     const v = JSON.parse(run.paramsJson);
-    return Array.isArray(v) ? (v as RunParam[]) : [];
+    if (Array.isArray(v)) declared = v as RunParam[];
   } catch {
-    return [];
+    // An unreadable list still leaves the template's blanks to ask for.
   }
+  // A run saved before blanks were declared on save still asks for them (as the backend's `with_blanks`).
+  const out = [...declared];
+  for (const m of run.template.matchAll(/\{\{(.*?)\}\}/gs)) {
+    const name = m[1].trim();
+    if (name && !out.some((p) => p.name === name)) out.push({ name, required: true });
+  }
+  return out;
 }
 
 /** What a run's template produces for a set of values. */
