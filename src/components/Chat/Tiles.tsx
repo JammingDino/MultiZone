@@ -568,7 +568,8 @@ function TabIcon() {
   if (tab === SIDEBAR_TAB) return <PanelLeft size={12} />;
   if (tab === SETTINGS_TAB) return <Settings size={12} />;
   const section = sectionOf(tab);
-  if (section) return <>{SECTIONS.find((s) => s.id === section)?.icon}</>;
+  // The name as a tooltip: a narrow sections pane shows its tabs as icons alone (styles.css).
+  if (section) return <span className="inline-flex" title={SECTION_NAMES[section]}>{SECTIONS.find((s) => s.id === section)?.icon}</span>;
   const study = studyOf(tab);
   const { Icon, color } = chatOf(tab)
     ? { Icon: MessageSquare, color: undefined }

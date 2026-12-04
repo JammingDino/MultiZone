@@ -1508,6 +1508,25 @@ body,
     display: none;
   }
 }
+/* A narrow sections pane (BT 9 suggestion 4): the sections behind the selected
+   one show their icon alone, its name on the icon's tooltip, rather than
+   "Thi…" and "Ter…". The name stays in the accessibility tree. */
+@container mz-tabbar (max-width: 360px) {
+  .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"] {
+    min-width: 0;
+    padding: 0 8px;
+  }
+  .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"] [data-trellis-part="tab-title"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .trellis [data-trellis-part="tab"][data-type="section"][aria-selected="false"]:hover [data-trellis-part="tab-close"] {
+    display: none;
+  }
+}
 
 /* ── Your messages, commands and skill runs (0.21.0, owner: prompt style) ──
    Two looks, picked by ThemePrefs.messageStyle: "bubble", the default (a deep
