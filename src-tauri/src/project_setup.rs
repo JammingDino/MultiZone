@@ -410,6 +410,98 @@ pub async fn add_sources(
     project_id: &str,
     paths: &[String],
 ) -> AppResult<usize> {
+    let dir = source_dir(db, app, project_id).await?;
+
+    let mut copied = 0;
+    for p in paths {
+        let src = PathBuf::from(p);
+        let Some(file_name) = src.file_name() else { continue };
+        if !src.is_file() {
+            continue;
+        }
+        if dir.join(file_name) == src {
+            continue;
+        }
+        let dest = free_name(&dir, file_name);
+        std::fs::copy(&src, &dest)
+            .map_err(|e| AppError::Invalid(format!("couldn't copy {}: {e}", src.display())))?;
+        copied += 1;
+    }
+    index_sources(db, http, project_id).await?;
+    Ok(copied)
+}
+
+/// Fetch a web page (readable text, as `smart_fetch` reads it), save it as a
+/// Markdown file in the project's folder with its link and date at the top,
+/// and index the folder. Returns the file's name.
+pub async fn add_url_source(
+    db: &SqlitePool,
+    http: &reqwest::Client,
+    app: &tauri::AppHandle,
+    project_id: &str,
+    url: &str,
+) -> AppResult<String> {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(AppError::Invalid("give a link starting with http:// or https://".into()));
+    }
+    let dir = source_dir(db, app, project_id).await?;
+    let page = crate::tools::web_util::fetch_and_render(url, None, 200_000, false, false)
+        .await
+        .map_err(|e| AppError::Invalid(format!("couldn't fetch {url}: {e}")))?;
+    if page.content.trim().is_empty() {
+        return Err(AppError::Invalid(format!("{url} has no readable text")));
+    }
+    let title = page.title.trim();
+    let dest = free_name(&dir, std::ffi::OsStr::new(&format!("{}.md", slug(if title.is_empty() { url } else { title }))));
+    let content = page.content.trim();
+    let heading = format!("# {}", if title.is_empty() { url } else { title });
+    // The page's own text usually opens with its title already.
+    let content = content.strip_prefix(heading.as_str()).map(str::trim_start).unwrap_or(content);
+    let body = format!("{heading}\n\nSource: {url}\nSaved: {}\n\n{content}\n", chrono::Local::now().format("%Y-%m-%d"));
+    std::fs::write(&dest, body).map_err(|e| AppError::Invalid(format!("couldn't write {}: {e}", dest.display())))?;
+    index_sources(db, http, project_id).await?;
+    Ok(dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+}
+
+/// A file name from a page title: lowercase words joined by dashes, at most 60 characters.
+fn slug(s: &str) -> String {
+    let words: Vec<String> = s
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let mut out = String::new();
+    for w in words {
+        if out.chars().count() + w.chars().count() + 1 > 60 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(&w);
+    }
+    if out.is_empty() { "page".into() } else { out }
+}
+
+/// `name` in `dir`, or "name (2).ext" and on if it is taken: nothing is overwritten.
+fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let first = dir.join(name);
+    let (stem, ext) = (
+        first.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+        first.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default(),
+    );
+    let mut dest = first;
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    dest
+}
+
+/// The project's folder, made under the save directory if it has none.
+async fn source_dir(db: &SqlitePool, app: &tauri::AppHandle, project_id: &str) -> AppResult<PathBuf> {
     let project = load_project(db, project_id).await?;
     let dir = match project.directory.as_deref().filter(|d| !d.trim().is_empty()) {
         Some(d) => PathBuf::from(d),
@@ -426,30 +518,12 @@ pub async fn add_sources(
     };
     std::fs::create_dir_all(&dir)
         .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
+    Ok(dir)
+}
 
-    let mut copied = 0;
-    for p in paths {
-        let src = PathBuf::from(p);
-        let Some(file_name) = src.file_name() else { continue };
-        if !src.is_file() {
-            continue;
-        }
-        let mut dest = dir.join(file_name);
-        if dest == src {
-            continue;
-        }
-        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-        let mut n = 2;
-        while dest.exists() {
-            dest = dir.join(format!("{stem} ({n}){ext}"));
-            n += 1;
-        }
-        std::fs::copy(&src, &dest)
-            .map_err(|e| AppError::Invalid(format!("couldn't copy {}: {e}", src.display())))?;
-        copied += 1;
-    }
-
+/// Index the folder, giving a project with no embedding model the default one.
+async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str) -> AppResult<()> {
+    let project = load_project(db, project_id).await?;
     // Embedding needs a provider and model; a project made before one was set
     // up globally has neither, and inherits them now if they exist.
     if project.kb_provider_id.is_none() || project.kb_embedding_model.is_none() {
@@ -469,12 +543,23 @@ pub async fn add_sources(
     }
     crate::knowledge::index_project(db, http, project_id).await?;
     crate::knowledge::watcher::resync().await;
-    Ok(copied)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_saved_under_its_title_without_overwriting() {
+        assert_eq!(slug("Tides — Why the Bay of Fundy's are 16 m!"), "tides-why-the-bay-of-fundy-s-are-16-m");
+        assert_eq!(slug("…"), "page");
+        assert!(slug(&"word ".repeat(40)).len() <= 60);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tides.md"), "x").unwrap();
+        assert_eq!(free_name(dir.path(), "tides.md".as_ref()), dir.path().join("tides (2).md"));
+        assert_eq!(free_name(dir.path(), "new.md".as_ref()), dir.path().join("new.md"));
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

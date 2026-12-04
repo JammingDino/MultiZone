@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, Code2, Eye, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
 import * as api from "@/lib/tauri";
@@ -154,13 +155,15 @@ export function FileViewer({ path }: { path: string }) {
 
   useViewBadge(dirty || null);
   // Ctrl+W is one slip away from Ctrl+S; closing must not drop an unsaved edit.
-  useCloseGuard(() => !dirty || window.confirm(`Close ${name} without saving?`));
+  const [ask, askDialog] = useConfirmDelete();
+  useCloseGuard(() => !dirty || ask({ name, action: "Close without saving", detail: "Your changes to it are lost." }));
 
   const paneRef = useCtrlWheelZoom(setZoom);
   const name = file?.name ?? path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--color-bg)]">
+      {askDialog}
       {/* The tab names the file, marks it unsaved and closes it; opening it
           elsewhere is in the pane's ⋯ menu (0.21.0). */}
       <div className="flex shrink-0 items-center justify-end gap-1.5 border-b border-[var(--color-border)] px-3 py-1">

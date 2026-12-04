@@ -464,6 +464,7 @@ pub fn run() {
             commands::projects::list_generated_icons,
             commands::projects::delete_generated_icon,
             commands::projects::add_project_sources,
+            commands::projects::add_project_url,
             commands::study::study_overview,
             commands::study::list_study_tools,
             commands::study::get_study_set,

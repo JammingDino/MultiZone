@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { ChevronDown, ChevronRight, FolderPlus, Pin, PinOff, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -13,6 +14,7 @@ const selectCls =
 const textBtn = "rounded px-2 py-0.5 text-[11px] hover:bg-[var(--color-panel-hover)]";
 
 export function MemoryTab() {
+  const [ask, askDialog] = useConfirmDelete();
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const memories = useApp((s) => s.memories);
@@ -58,7 +60,10 @@ export function MemoryTab() {
     await refreshMemories();
   }
 
-  async function remove(id: string) {
+  async function remove(m: Memory) {
+    const topic = isTopic(m);
+    if (!(await ask({ name: (topic ? m.title : m.label || m.autoLabel) || "memory", detail: topic ? "What is under it moves up a level." : undefined }))) return;
+    const id = m.id;
     await api.deleteMemory(id);
     await refreshMemories();
   }
@@ -108,7 +113,7 @@ export function MemoryTab() {
 
   const deleteButton = (m: Memory) => (
     <button
-      onClick={() => remove(m.id).catch(reportError("Couldn't delete the memory"))}
+      onClick={() => remove(m).catch(reportError("Couldn't delete the memory"))}
       className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"
       title={isTopic(m) ? "Delete the topic; what is under it moves up a level" : "Delete"}
       aria-label={isTopic(m) ? "Delete topic" : "Delete memory"}
@@ -270,6 +275,7 @@ export function MemoryTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      {askDialog}
       <section>
         <h3 className="mb-1 text-sm font-medium">Memory</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">

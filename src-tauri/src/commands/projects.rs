@@ -513,6 +513,18 @@ pub async fn add_project_sources(
     crate::project_setup::add_sources(&state.db, &state.http, &app, &project_id, &paths).await
 }
 
+/// Save a web page into the project's folder as Markdown and index it.
+/// Returns the file's name.
+#[tauri::command]
+pub async fn add_project_url(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+    url: String,
+) -> AppResult<String> {
+    crate::project_setup::add_url_source(&state.db, &state.http, &app, &project_id, &url).await
+}
+
 // ─── Tags ─────────────────────────────────────────────────────────────────────
 
 #[tauri::command]

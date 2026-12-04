@@ -962,7 +962,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "— none —",
       "Model",
       "e.g. text-embedding-3-small",
-      "Applying this discards the global index — it has to be rebuilt.",
+      "Applying this discards the global index and rebuilds it with the new model.",
       "Applying…",
       "Apply & rebuild",
       "Global knowledge base",
