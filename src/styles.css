@@ -19,6 +19,10 @@
   }
 }
 
+/* `short:` — a window under 640 px tall (4 Dec evening review, BT 9): a
+   workspace dialog takes the whole height rather than keeping its margins. */
+@custom-variant short (@media (max-height: 640px));
+
 @theme {
   --color-bg: #0b0d10;
   --color-panel: #14171c;
