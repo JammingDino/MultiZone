@@ -447,7 +447,8 @@ fn brief(run: &Run, k: usize, n: usize, own: Option<&Diagnosis>, all: &[Diagnosi
          1. Write a test that reproduces the issue, and run it to see it fail.\n\
          2. Fix the code so it passes. If your diagnosis turns out wrong, say so and fix the real cause.\n\
          3. Run the test command, `{test_command}`. An existing test your change makes fail is a regression: fix \
-         it, unless the issue asks for that change in behaviour.\n\
+         it, unless the issue asks for that change in behaviour. Give each test run a timeout near what it should take \
+         (a few test files: a minute or two): a change can make a test loop, and a loop runs until the timeout.\n\
          Don't commit. End your reply with the cause and the fix in a few lines, then one last line:\n\
          Repro: <the shell command, run from the project root, that runs only your repro test>",
         task = run.task.trim(),
@@ -1108,6 +1109,8 @@ mod tests {
         let ds = vec![Diagnosis { title: "sign".into(), hypothesis: "a - b".into(), place: "calc.py".into() }];
         let own = brief(&run, 1, 2, ds.first(), &ds, Path::new("/copies/1"), "pytest");
         assert!(own.contains("candidate 1 of 2") && own.contains("/copies/1") && own.contains("`pytest`") && own.contains("look at: calc.py"));
+        // 16597 in round 1205c: a looping test under a 900 s timeout held the whole run for 15 minutes.
+        assert!(own.contains("a loop runs until the timeout"));
         let extra = brief(&run, 2, 2, None, &ds, Path::new("/copies/2"), "pytest");
         assert!(extra.contains("other than these") && extra.contains("- sign: a - b"));
     }
