@@ -274,7 +274,8 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Tools, usage, settings, storage
     r("GET", "/api/voice/voices", "The speech provider's voices, as Settings → Speech lists them (names); 400 with no speech provider set"),
-    r("GET", "/api/voice/cloned", "Cloned voices: [{name, refText}]"),
+    r("GET", "/api/voice/cloned", "Cloned voices: [{name, refText, file (the stored clip)}]"),
+    r("POST", "/api/voice/cloned", "Add a cloned voice, as Settings → Speech does with a chosen file ({name, audioB64: the reference clip, fileName? (its extension is kept, else .wav), refText?: what the clip says}) → {name}; a voice of the same name is replaced"),
     r("DELETE", "/api/voice/cloned/:name", "Delete a cloned voice and its reference clip"),
     r("POST", "/api/voice/speech", "Read text aloud with the Speech settings' provider and voice ({text, voice?}) → {audio (base64), mime}; empty text gives empty audio"),
     r("POST", "/api/voice/speech/summary", "What Read aloud says for a long answer: the text condensed for listening by the chat's zone ({chatId, text}) → {text}"),
@@ -685,7 +686,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("voice::summarize_for_speech", Route("POST /api/voice/speech/summary -> text")),
     ("voice::list_tts_voices", Route("GET /api/voice/voices")),
     ("voice::list_cloned_voices", Route("GET /api/voice/cloned")),
-    ("voice::create_cloned_voice", GuiOnly("uploads a reference sample chosen in a native file dialog")),
+    ("voice::create_cloned_voice", GuiOnly("reads a sample from a path the native file dialog picked; POST /api/voice/cloned takes the clip itself")),
     ("voice::delete_cloned_voice", Route("DELETE /api/voice/cloned/:name")),
     ("voice::transcribe_audio_file", GuiOnly("transcribes a file chosen in a native file dialog")),
     ("voice::local_stt_status", Route("GET /api/voice/local-stt")),
@@ -3110,6 +3111,18 @@ pub async fn list_tts_voices(State(st): State<ApiState>) -> ApiResult<Response> 
 
 pub async fn list_cloned_voices(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::voice::list_cloned_voices(app_state(&st)).await?).into_response())
+}
+
+pub async fn create_cloned_voice(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let name = commands::voice::create_cloned_voice_upload(
+        app_state(&st),
+        required(&body, "name")?,
+        s(&body, "fileName").unwrap_or_else(|| "clip.wav".into()),
+        required(&body, "audioB64")?,
+        s(&body, "refText").unwrap_or_default(),
+    )
+    .await?;
+    Ok(Json(json!({ "name": name })).into_response())
 }
 
 pub async fn delete_cloned_voice(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<StatusCode> {

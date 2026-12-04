@@ -284,7 +284,7 @@ export const GUI_ONLY: Record<string, string> = {
   apply_api_settings: "rebinds the server the request arrived on — a caller could lock itself out of the app with no way back in",
   browser_login_url: "mints a sign-in link for a browser tab on this machine; a caller that could ask for one could sign itself in as the user",
   cancel_dictation: "ends a capture that only the window could have started",
-  create_cloned_voice: "uploads a reference sample chosen in a native file dialog",
+  create_cloned_voice: "reads a sample from a path the native file dialog picked; POST /api/voice/cloned takes the clip itself",
   dictation_level: "live meter for the window's mic button",
   dictation_partial: "provisional transcript of a capture only the window could have started",
   drop_paths: "reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it",
