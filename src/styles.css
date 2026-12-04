@@ -67,6 +67,14 @@ html.light {
 :root { --mz-ink-mix: 100%; }
 html.light { --mz-ink-mix: 60%; }
 
+/* Status text on the light theme (5 Dec): amber, yellow, green and emerald at
+   their 400-600 steps fell to 1.5-3.2:1 on white. One override here rather than
+   a light: variant on each of ~140 uses; dark keeps the Tailwind steps. Picked
+   for 4.5:1 on the panel and on the 10% tints these labels sit on. */
+html.light :is(.text-amber-400, .text-amber-500, .text-amber-600, .text-yellow-500) { color: #a3480a; }
+html.light :is(.text-green-400, .text-green-500, .text-green-600) { color: #137535; }
+html.light :is(.text-emerald-400, .text-emerald-500, .text-emerald-600) { color: #047857; }
+
 html { --color-notice: #f59e0b; }
 @supports (color: oklch(from red l c h)) {
   html { --color-notice: oklch(from var(--color-accent) l c calc(h + 150)); }
