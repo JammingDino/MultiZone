@@ -73,6 +73,8 @@ export function useAttachments({
   /** Why the last attempted attachment didn't stage. Shown until the next try —
    *  a file that silently fails to attach is the bug this replaced. */
   const [attachError, setAttachError] = useState<string | null>(null);
+  // Every file that fails says so: one per line, not only the last one's.
+  const addError = (message: string) => setAttachError((p) => (p ? `${p}\n${message}` : message));
   const [previewId, setPreviewId] = useState<string | null>(null);
   const previewAtt = pending.find((a) => a.id === previewId) ?? null;
 
@@ -126,7 +128,7 @@ export function useAttachments({
       );
     } catch (e) {
       const message = errorText(e);
-      setAttachError(`Couldn't transcribe ${file.name}. ${message}`);
+      addError(`Couldn't transcribe ${file.name}. ${message}`);
       setPending((p) =>
         p.map((a) => (a.id === id ? { ...a, audio: { ...a.audio, status: "failed", error: message } } : a)),
       );
@@ -145,7 +147,7 @@ export function useAttachments({
       if ((kind === "audio" && media.audio) || (kind === "video" && media.video)) {
         const mediaKind = kind;
         if (file.size > Math.max(1, maxMb) * 1024 * 1024) {
-          setAttachError(`${file.name} is over the ${maxMb} MB upload limit (Settings → Dictation).`);
+          addError(`${file.name} is over the ${maxMb} MB upload limit (Settings → Dictation).`);
           continue;
         }
         const ext = fileExtension(file);
@@ -161,7 +163,7 @@ export function useAttachments({
         // that cannot watch it: its soundtrack, transcribed.
         if (["mp4", "webm", "mpeg"].includes(fileExtension(file))) kind = "audio";
         else {
-          setAttachError(`${file.name} is a video, and this model can't take video. If it can, turn Video input on in its zone.`);
+          addError(`${file.name} is a video, and this model can't take video. If it can, turn Video input on in its zone.`);
           continue;
         }
       }
@@ -184,7 +186,7 @@ export function useAttachments({
           console.error(e);
           setPending((p) => p.filter((a) => a.id !== id));
           // The chip used to vanish without a word (a damaged or locked PDF).
-          setAttachError(`Couldn't read ${file.name} as a PDF.`);
+          addError(`Couldn't read ${file.name} as a PDF.`);
         }
       } else if (kind === "image") {
         // A file the browser can't decode used to throw out of the loop, so
@@ -193,13 +195,13 @@ export function useAttachments({
           const dataUrl = await readFileAsDataUrl(file);
           setPending((p) => [...p, { id, fileName: file.name, fileType: "image", payload: dataUrl }]);
         } catch {
-          setAttachError(`Couldn't open ${file.name} as an image.`);
+          addError(`Couldn't open ${file.name} as an image.`);
         }
       } else if (kind === "audio") {
         // Answer the one failure the user can't diagnose from a provider error
         // before spending an upload on it.
         if (!sttProviderId || !sttModel) {
-          setAttachError(
+          addError(
             `${file.name} is audio, but no transcription provider is configured — set one up in Settings → Voice.`,
           );
           continue;
@@ -222,8 +224,8 @@ export function useAttachments({
           // parallel instead of queueing behind the longest one.
           void runTranscription(id, file, !review);
         } catch (e) {
-          if (e instanceof AudioRejectedError) setAttachError(e.message);
-          else { console.error(e); setAttachError(`Couldn't read ${file.name}.`); }
+          if (e instanceof AudioRejectedError) addError(e.message);
+          else { console.error(e); addError(`Couldn't read ${file.name}.`); }
         }
       } else {
         // Anything that isn't an image or a PDF is read as text — no extension
@@ -232,8 +234,8 @@ export function useAttachments({
           const content = await readTextAttachment(file);
           setPending((p) => [...p, { id, fileName: file.name, fileType: "text", payload: content }]);
         } catch (e) {
-          if (e instanceof UnreadableFileError) setAttachError(e.message);
-          else { console.error(e); setAttachError(`Couldn't read ${file.name}.`); }
+          if (e instanceof UnreadableFileError) addError(e.message);
+          else { console.error(e); addError(`Couldn't read ${file.name}.`); }
         }
       }
     }
@@ -326,9 +328,9 @@ export function appendTranscript(setText: (fn: (prev: string) => string) => void
 export function AttachError({ tray }: { tray: AttachmentTray }) {
   if (!tray.attachError) return null;
   return (
-    <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-600 dark:text-amber-400">
-      <FileText size={11} />
-      <span>{tray.attachError}</span>
+    <div className="mb-2 flex w-fit items-start gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-600 dark:text-amber-400">
+      <FileText size={11} className="mt-0.5 shrink-0" />
+      <span className="whitespace-pre-line">{tray.attachError}</span>
       <button onClick={tray.dismissAttachError} className="opacity-60 hover:opacity-100" title="Dismiss">
         <X size={11} />
       </button>
