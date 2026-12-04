@@ -16,6 +16,7 @@ import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
 import { PlanStrip } from "./PlanStrip";
 import { ResearchStrip } from "./ResearchStrip";
+import { CompeteStrip } from "./CompeteStrip";
 import { FallbackNotice } from "./FallbackNotice";
 import { ZoneSnapshotNotice } from "./ZoneSnapshotNotice";
 import { ZonePicker } from "./ZonePicker";
@@ -693,6 +694,7 @@ function ChatPane({ chatId }: { chatId: string }) {
                 {subchatNotice}
                 <PlanStrip chatId={activeChat.id} />
                 <ResearchStrip chatId={activeChat.id} />
+                <CompeteStrip chatId={activeChat.id} />
               </>
             }
           />
