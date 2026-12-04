@@ -300,7 +300,9 @@ impl HttpConn {
                 }
                 _ => "",
             };
-            return Err(AppError::Other(format!("MCP HTTP {status}{hint}: {body}")));
+            // The server's own words first, then what to do: "expired.: bad key" read as a typo.
+            let said = if body.trim().is_empty() { String::new() } else { format!(": {}", body.trim()) };
+            return Err(AppError::Other(format!("MCP HTTP {status}{said}{hint}")));
         }
         if !expect_response {
             return Ok(None);
