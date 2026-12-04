@@ -1431,9 +1431,12 @@ body,
    for this; its own rules are :where(), so these win. The selected tab keeps
    its whole label (up to the tab's max width); the others shrink first. */
 .trellis [data-trellis-part="tab"][aria-selected="true"] {
-  flex-shrink: 0;
+  /* Last: the others give way first (20× its weight), but in a pane too narrow
+     for it alone it ends in "…" rather than being cut. */
+  flex-shrink: 1;
 }
 .trellis [data-trellis-part="tab"][aria-selected="false"] {
+  flex-shrink: 20;
   padding-right: 10px;
 }
 .trellis [data-trellis-part="tab"][aria-selected="false"] [data-trellis-part="tab-close"] {
@@ -1446,6 +1449,17 @@ body,
   opacity: 1;
   color: var(--trellis-text-muted);
   background: var(--trellis-tab-hover);
+}
+/* A narrow pane (4 Dec evening review): what follows the tabs (a chat's meter
+   and zone) gives way before the tabs do, which keep half the bar, up to
+   160 px. Trellis never shrinks that end, so a narrow chat pane lost its tab. */
+.trellis [data-trellis-part="tabs"] {
+  min-width: min(50%, 160px);
+}
+.trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* ── Your messages, commands and skill runs (0.21.0, owner: prompt style) ──
