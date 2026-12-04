@@ -99,7 +99,8 @@ export const DEFAULT_EXPORT_SELECTION: ExportSelection = {
   preferences: true,
   theme: true,
   memories: true,
-  includeSecrets: true,
+  // Keys go in only when someone asks (5 Dec), the same default as the API.
+  includeSecrets: false,
   providerIds: null,
   zoneIds: null,
   skillIds: null,

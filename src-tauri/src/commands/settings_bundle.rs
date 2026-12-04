@@ -613,6 +613,14 @@ mod tests {
         db
     }
 
+    #[test]
+    fn a_selection_that_does_not_ask_for_keys_leaves_them_out() {
+        // The API's POST body, with or without other fields: keys only when includeSecrets is sent true.
+        let none: ExportSelection = serde_json::from_value(json!({})).unwrap();
+        let other: ExportSelection = serde_json::from_value(json!({ "memories": false })).unwrap();
+        assert!(!none.include_secrets && !other.include_secrets && !ExportSelection::default().include_secrets);
+    }
+
     #[tokio::test]
     async fn an_export_without_keys_carries_no_secrets_and_no_local_paths() {
         let db = db().await;
