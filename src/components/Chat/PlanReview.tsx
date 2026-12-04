@@ -173,7 +173,8 @@ export function PlanReview({
     if (listView && !full) setListView(false);
   }
 
-  const canApprove = steps.length > 0 && steps.every((s) => s.step.trim().length > 0);
+  const allSkipped = steps.length > 0 && steps.every((s) => s.status === "skipped");
+  const canApprove = steps.length > 0 && !allSkipped && steps.every((s) => s.step.trim().length > 0);
   const thin = steps.filter((s) => (s.detail?.trim().length ?? 0) < 120).length;
 
   return (
@@ -391,7 +392,7 @@ export function PlanReview({
             <button
               onClick={() => onApprove(steps, edited)}
               disabled={busy || !canApprove}
-              title={canApprove ? undefined : "Every step needs some text"}
+              title={canApprove ? undefined : allSkipped ? "Every step is skipped: bring one back, or discard the plan" : "Every step needs some text"}
               aria-label={approveLabel(edited)}
               className={`flex items-center gap-1 whitespace-nowrap rounded px-3 py-1 text-xs font-medium ${PRIMARY_ACTION}`}
             >

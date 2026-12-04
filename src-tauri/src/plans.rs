@@ -850,6 +850,14 @@ pub async fn approve(
             )))
         }
     }
+    // Every step skipped leaves nothing to run: the run would start and do
+    // nothing (sweep 10). Discarding the plan is the way to say no to all of it.
+    let left = steps.map(<[PlanStep]>::to_vec).unwrap_or_else(|| current.parsed_steps());
+    if !left.is_empty() && left.iter().all(|s| s.status == "skipped") {
+        return Err(crate::error::AppError::Invalid(
+            "every step is skipped, so there is nothing to run; bring one back, or discard the plan".into(),
+        ));
+    }
     if let Some(s) = steps {
         write_steps(db, id, s).await?;
     }
@@ -1978,6 +1986,20 @@ mod tests {
         set_step_skipped(&db, &plan.id, &ids[0], true).await.unwrap();
         let three = set_step_skipped(&db, &plan.id, &ids[3], true).await.unwrap();
         assert_eq!(skipped_note(&three), "; steps 1, 3 and 4 skipped");
+    }
+
+    /// A plan with every step skipped can't be approved: nothing would run.
+    #[tokio::test]
+    async fn a_plan_with_every_step_skipped_is_not_approved() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        let id = plan.parsed_steps()[0].id.clone();
+        let all = set_step_skipped(&db, &plan.id, &id, true).await.unwrap();
+        assert!(approve(&db, &plan.id, None, false).await.is_err());
+        assert!(approve(&db, &plan.id, Some(&all.parsed_steps()), true).await.is_err());
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "draft");
+        set_step_skipped(&db, &plan.id, &id, false).await.unwrap();
+        assert_eq!(approve(&db, &plan.id, None, false).await.unwrap().status, "approved");
     }
 
     /// Deleting a chat deletes its plans, and only its plans.
