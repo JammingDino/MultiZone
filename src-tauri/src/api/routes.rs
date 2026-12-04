@@ -685,6 +685,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("voice::list_voice_input_devices", GuiOnly("this machine's microphones")),
     ("voice::start_dictation", GuiOnly("captures from this machine's microphone")),
     ("voice::stop_dictation", GuiOnly("ends a capture that only the window could have started")),
+    ("voice::retry_dictation", GuiOnly("re-sends a capture only the window could have made")),
     ("voice::cancel_dictation", GuiOnly("ends a capture that only the window could have started")),
     ("voice::dictation_level", GuiOnly("live meter for the window's mic button")),
     ("voice::dictation_partial", GuiOnly("provisional transcript of a capture only the window could have started")),

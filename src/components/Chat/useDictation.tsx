@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { Loader2, Mic } from "lucide-react";
+import { Loader2, Mic, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 // `dictationApi`, not `dictation`: `DictationMeter` takes a prop by that
 // name, and a module shadowed by a prop is a bug that typechecks in one scope
@@ -56,6 +56,10 @@ export function useDictation({
   const cancelDictationAction = useApp((s) => s.cancelDictation);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  // A recording failed to transcribe and is kept for one retry (until the next).
+  const [canRetry, setCanRetry] = useState(false);
+  // Nowhere to send a recording yet: the mic opens the setup instead of recording.
+  const sttReady = useApp((s) => !!s.appSettings.sttProviderId && !!s.appSettings.sttModel);
   // Where the transcript is spliced in — captured at record start so later
   // typing/selection changes don't move the insertion point. A range rather than
   // a caret (0.11.3): text selected when recording began is *replaced* by what
@@ -118,6 +122,11 @@ export function useDictation({
   }
 
   async function beginDictation() {
+    if (!sttReady) {
+      useApp.getState().setSettingsTab("voice");
+      useApp.getState().openSettings();
+      return;
+    }
     // Barge-in (0.8.2): starting to speak stops any in-progress spoken response
     // so the user isn't talking over the assistant.
     useTts.getState().stop();
@@ -132,6 +141,7 @@ export function useDictation({
     dictationTailRef.current = null;
     stoppingRef.current = false;
     setVoiceError(null);
+    setCanRetry(false);
     try {
       await startDictation();
     } catch (e) {
@@ -184,6 +194,23 @@ export function useDictation({
       if (final && onCommit) onCommit(final);
     } catch (e) {
       setVoiceError(errorText(e));
+      setCanRetry(true);
+    }
+  }
+
+  /** Sends the kept recording again and lands its words where it was going. */
+  async function retryTranscript() {
+    setVoiceError(null);
+    setTranscribing(true);
+    try {
+      const final = await dictationApi.retry();
+      setCanRetry(false);
+      commitTranscript(final);
+      if (final && onCommit) onCommit(final);
+    } catch (e) {
+      setVoiceError(errorText(e));
+    } finally {
+      setTranscribing(false);
     }
   }
 
@@ -214,6 +241,7 @@ export function useDictation({
       return composed;
     } catch (e) {
       setVoiceError(errorText(e));
+      setCanRetry(true);
       return null;
     }
   }
@@ -295,6 +323,9 @@ export function useDictation({
     transcribing,
     voiceError,
     dismissVoiceError: () => setVoiceError(null),
+    canRetry,
+    retryTranscript,
+    sttReady,
     sttActivationMode,
     handleMicClick,
     handleMicPressStart,
@@ -330,6 +361,7 @@ function formatElapsed(ms: number): string {
 /**
  * The "something is happening" strip for dictation (0.9.12), shown above the
  * composer while the mic is live and while the recording is being transcribed.
+ * Once it ends it carries the dictation's error, with Retry when the recording is kept.
  *
  * With live partials off, transcription only runs once the user stops speaking,
  * so there is nothing to show in the meantime except proof the microphone is
@@ -370,7 +402,22 @@ export function DictationMeter({ dictation }: { dictation: DictationController }
     };
   }, [voiceRecording, sessionId]);
 
-  if (!voiceRecording && !transcribing) return null;
+  if (!voiceRecording && !transcribing) {
+    if (!dictation.voiceError) return null;
+    return (
+      <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs text-red-600 dark:text-red-400">
+        <span>{dictation.voiceError}</span>
+        {dictation.canRetry && (
+          <button onClick={dictation.retryTranscript} className="font-medium underline hover:text-[var(--color-text)]" title="Send the same recording again">
+            Retry
+          </button>
+        )}
+        <button onClick={dictation.dismissVoiceError} className="hover:text-[var(--color-text)]" title="Dismiss">
+          <X size={11} />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -426,6 +473,7 @@ export function MicButton({
     voiceRecording,
     transcribing,
     sttActivationMode,
+    sttReady,
     handleMicClick,
     handleMicPressStart,
     handleMicPressEnd,
@@ -442,7 +490,9 @@ export function MicButton({
       title={
         transcribing
           ? "Transcribing…"
-          : voiceRecording
+          : !sttReady
+            ? "Set up speech to text first"
+            : voiceRecording
             ? "Stop dictation"
             : sttActivationMode === "hold"
               ? "Hold to dictate"

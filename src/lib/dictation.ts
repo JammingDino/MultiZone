@@ -42,6 +42,9 @@ interface WebSession {
 
 const webSessions = new Map<string, WebSession>();
 
+/** This device's last recording that failed to transcribe, until the next one starts. */
+let kept: { name: string; data: string } | null = null;
+
 /** True when capture has to happen in this window rather than on the machine
  *  the app is running on. */
 function capturesLocally(): boolean {
@@ -73,6 +76,7 @@ function pickMimeType(): { mimeType: string; extension: string } {
 }
 
 export async function start(deviceName: string | null): Promise<string> {
+  kept = null;
   if (!capturesLocally()) return api.startDictation(deviceName);
 
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -128,13 +132,21 @@ export async function stop(sessionId: string): Promise<string> {
   const blob = new Blob(session.chunks, { type: session.recorder.mimeType || "audio/webm" });
   if (blob.size === 0) return "";
 
-  const transcription = await api.transcribeAudioUpload(
-    `dictation.${extension}`,
-    await toBase64(blob),
-    false,
-    null,
-  );
-  return transcription.text ?? "";
+  const clip = { name: `dictation.${extension}`, data: await toBase64(blob) };
+  try {
+    return (await api.transcribeAudioUpload(clip.name, clip.data, false, null)).text ?? "";
+  } catch (e) {
+    kept = clip;
+    throw e;
+  }
+}
+
+/** Transcribes again the last recording that failed; the desktop keeps its own. */
+export async function retry(): Promise<string> {
+  if (!kept) return api.retryDictation();
+  const text = (await api.transcribeAudioUpload(kept.name, kept.data, false, null)).text ?? "";
+  kept = null;
+  return text;
 }
 
 export async function cancel(sessionId: string): Promise<void> {

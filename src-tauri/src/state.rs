@@ -33,6 +33,9 @@ pub struct AppState {
     /// Live dictation sessions (0.8.0): sessionId → capture handle, from
     /// `start_dictation` until `stop_dictation`/`cancel_dictation` removes it.
     pub voice_sessions: Arc<Mutex<HashMap<String, crate::audio::CaptureHandle>>>,
+    /// The last recording whose transcription failed, so `retry_dictation` can
+    /// send it again. Dropped when the next recording starts.
+    pub voice_kept: Mutex<Option<Vec<f32>>>,
 }
 
 impl AppState {
@@ -117,6 +120,7 @@ impl AppState {
             mdns: Mutex::new(Default::default()),
             tool_approvals: Arc::new(Mutex::new(HashMap::new())),
             voice_sessions: Arc::new(Mutex::new(HashMap::new())),
+            voice_kept: Mutex::new(None),
         })
     }
 }
