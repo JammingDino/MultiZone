@@ -998,6 +998,15 @@ fn render_tool_result(result: &Value, can_see: bool) -> String {
     if is_error {
         text = format!("Tool reported an error: {text}");
     }
+    // The same cap as the shell's: a server returning megabytes would otherwise
+    // put all of it into the context.
+    if let (kept, Some(file)) = crate::tools::shell::spill(&text, "mcp") {
+        text = format!(
+            "{kept}\n\n[The result was longer than {} characters: only the tail is shown. \
+             The full text is saved to {file}; `read` it with offset/limit for the rest.]",
+            crate::tools::shell::MAX_RETURN_CHARS
+        );
+    }
     if images.is_empty() {
         return text;
     }
@@ -1225,6 +1234,17 @@ mod tests {
         let again = m.ensure_connected(&server).await.unwrap();
         assert!(!Arc::ptr_eq(&first, &again), "the dead connection was reused");
         let _ = std::fs::remove_file(&script);
+    }
+
+    #[test]
+    fn a_huge_result_is_cut_and_parked_on_disk() {
+        let big = "x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3);
+        let out = render_tool_result(&json!({ "content": [{ "type": "text", "text": big }] }), false);
+        assert!(out.chars().count() < crate::tools::shell::MAX_RETURN_CHARS + 400, "{}", out.len());
+        let path = out.split("saved to ").nth(1).and_then(|r| r.split(';').next()).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), big);
+        let _ = std::fs::remove_file(path);
+        assert_eq!(render_tool_result(&json!({ "content": [{ "type": "text", "text": "small" }] }), false), "small");
     }
 
     #[test]

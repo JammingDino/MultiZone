@@ -12,7 +12,7 @@ use tokio::time::{timeout, timeout_at, Duration, Instant};
 /// whole output goes to a file the model can `read` in windows. Same ceiling as
 /// `terminal_read`. Without it, `cat` on a large log put the whole thing into
 /// context and could end the turn on its own.
-const MAX_RETURN_CHARS: usize = 30_000;
+pub(crate) const MAX_RETURN_CHARS: usize = 30_000;
 
 /// How long a command may run when neither the call nor the zone's
 /// `shell_exec.timeout_secs` says: Claude Code's own default. It was 30 s,
@@ -79,7 +79,7 @@ pub fn spill_dir() -> std::path::PathBuf {
 
 /// Keep the tail of a long output and park the whole thing on disk. Returns
 /// what to send and, when cut, where the rest is.
-fn spill(text: &str, tag: &str) -> (String, Option<String>) {
+pub(crate) fn spill(text: &str, tag: &str) -> (String, Option<String>) {
     let n = text.chars().count();
     if n <= MAX_RETURN_CHARS {
         return (text.to_string(), None);
