@@ -30,7 +30,7 @@ pub enum AppError {
         applied: i64,
     },
 
-    #[error("http error: {0}")]
+    #[error("http error: {}", describe_http(.0))]
     Http(#[from] reqwest::Error),
 
     #[error("io error: {0}")]
@@ -65,3 +65,35 @@ impl Serialize for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+/// reqwest's own text ("error sending request for url (…)") leaves out why it
+/// failed; the cause is the last error in its chain ("Connection refused").
+fn describe_http(e: &reqwest::Error) -> String {
+    let mut root: &dyn std::error::Error = e;
+    while let Some(next) = root.source() {
+        root = next;
+    }
+    let why = root.to_string();
+    let url = e.url().map(|u| u.as_str()).unwrap_or("the server");
+    if e.is_connect() {
+        format!("couldn't connect to {url}: {why}")
+    } else if e.is_timeout() {
+        format!("no answer in time from {url}")
+    } else if why == e.to_string() {
+        why
+    } else {
+        format!("{e}: {why}")
+    }
+}
+
+#[cfg(test)]
+mod http_tests {
+    /// A server that isn't there says so, not only "error sending request".
+    #[tokio::test]
+    async fn a_refused_connection_names_the_address_and_the_cause() {
+        let err = reqwest::get("http://127.0.0.1:9/v1/models").await.unwrap_err();
+        let text = super::AppError::from(err).to_string();
+        assert!(text.starts_with("http error: couldn't connect to http://127.0.0.1:9/v1/models: "), "{text}");
+        assert!(text.to_lowercase().contains("refused"), "{text}");
+    }
+}
