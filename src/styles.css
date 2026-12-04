@@ -1460,6 +1460,9 @@ body,
    160 px. Trellis never shrinks that end, so a narrow chat pane lost its tab. */
 .trellis [data-trellis-part="tabs"] {
   min-width: min(50%, 160px);
+  /* Its width is all its tabs', so at an even factor a crowded strip squeezed
+     the header to a sliver; this way it scrolls down to its minimum first. */
+  flex-shrink: 1000;
 }
 .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
   flex-shrink: 1;
