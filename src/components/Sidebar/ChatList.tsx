@@ -10,6 +10,7 @@ import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { chatTab } from "@/lib/tabLayout";
+import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
 
@@ -197,6 +198,8 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
           if (dragged.current) { dragged.current = false; return; }
           if (e.ctrlKey || e.metaKey) void setActiveChat(chat.id, "right");
           else onSelect(chat.id);
+          // On a phone the drawer closes once the picked chat is on screen; the chat already there changes nothing to close it on.
+          if (phoneNow()) useApp.getState().setSidebarOpen(false);
         }}
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={(e) => { if (e.button === 1) void setActiveChat(chat.id, "tab"); }}
