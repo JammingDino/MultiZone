@@ -485,8 +485,29 @@ async fn review(
         if changes.truncated { "\n(The list of changed files was cut short.)" } else { "" },
     );
 
-    // A sub-chat on a one-off read-only spec, owned by the chat's zone (any
-    // zone, for a chat that has none) so its foreign keys hold.
+    let sub = reviewer_chat(db, chat_id, &provider_id, &model).await?;
+    sqlx::query("UPDATE reviews SET subchat_id = ?1 WHERE id = ?2").bind(&sub).bind(id).execute(db).await?;
+    let parsed = ask_reviewer(ctx, sink, &sub, prompt).await;
+    match parsed {
+        Ok((true, findings)) => {
+            let fix = fix_prompt(&findings);
+            finish(db, id, "issues", &findings, Some(fix), None).await?;
+        }
+        Ok((false, findings)) => {
+            finish(db, id, "ok", &findings, None, None).await?;
+            // Silent when it found nothing: no sub-chat is left in the sidebar.
+            sqlx::query("UPDATE reviews SET subchat_id = NULL WHERE id = ?1").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&sub).execute(db).await?;
+        }
+        Err(e) => finish(db, id, "failed", &[], None, Some(e)).await?,
+    }
+    sink.notify_chats_changed();
+    Ok(())
+}
+
+/// The reviewer's sub-chat: a one-off read-only spec, owned by the chat's zone
+/// (any zone, for a chat that has none) so its foreign keys hold.
+pub(crate) async fn reviewer_chat(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str) -> AppResult<String> {
     let (zone_id, project_id): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(chat_id).fetch_one(db).await?;
     let owner: Option<String> = match zone_id.clone() {
@@ -519,29 +540,39 @@ async fn review(
     .bind(spec.to_string())
     .execute(db)
     .await?;
-    sqlx::query("UPDATE reviews SET subchat_id = ?1 WHERE id = ?2").bind(&sub).bind(id).execute(db).await?;
+    Ok(sub)
+}
 
-    let ran = crate::tools::subchat::run_turn_owned(ctx.clone(), sink.clone(), sub.clone(), vec![InputPart::Text { text: prompt }]).await;
-    let reply = crate::tools::subchat::last_response(db, &sub).await.unwrap_or_default();
-    let parsed = match ran {
+/// Run the reviewer's sub-chat on `prompt` and read its verdict.
+pub(crate) async fn ask_reviewer(ctx: &EngineCtx, sink: &StreamSink, sub: &str, prompt: String) -> Result<(bool, Vec<Finding>), String> {
+    let ran = crate::tools::subchat::run_turn_owned(ctx.clone(), sink.clone(), sub.to_string(), vec![InputPart::Text { text: prompt }]).await;
+    let reply = crate::tools::subchat::last_response(&ctx.db, sub).await.unwrap_or_default();
+    match ran {
         Err(e) => Err(e.to_string()),
         Ok(()) => parse_reply(&reply),
-    };
-    match parsed {
-        Ok((true, findings)) => {
-            let fix = fix_prompt(&findings);
-            finish(db, id, "issues", &findings, Some(fix), None).await?;
-        }
-        Ok((false, findings)) => {
-            finish(db, id, "ok", &findings, None, None).await?;
-            // Silent when it found nothing: no sub-chat is left in the sidebar.
-            sqlx::query("UPDATE reviews SET subchat_id = NULL WHERE id = ?1").bind(id).execute(db).await?;
-            sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&sub).execute(db).await?;
-        }
-        Err(e) => finish(db, id, "failed", &[], None, Some(e)).await?,
     }
+}
+
+/// The compete run's final review (0.23.3): the winner's diff against the
+/// issue, before it is applied. The reviewer reads the winner's copy.
+pub(crate) async fn review_patch(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, work_dir: &str, task: &str, answer: &str, patch: &str) -> AppResult<(String, Result<(bool, Vec<Finding>), String>)> {
+    let db = &ctx.db;
+    let (provider_id, model) = reviewer_model(db, chat_id, &setting_for_chat(db, chat_id).await).await?;
+    let sub = reviewer_chat(db, chat_id, &provider_id, &model).await?;
+    sqlx::query("UPDATE chats SET work_dir = ?1, title = '↳ Reviewer (compete)' WHERE id = ?2").bind(work_dir).bind(&sub).execute(db).await?;
     sink.notify_chats_changed();
-    Ok(())
+    let prompt = format!(
+        "## The user's request\n{}\n\n## The agent's final answer\n{}\n\n## What its response changed\n{}",
+        clip(task.trim(), MAX_TEXT_CHARS),
+        clip(answer.trim(), MAX_TEXT_CHARS),
+        clip(patch, MAX_DIFF_CHARS),
+    );
+    let parsed = ask_reviewer(ctx, sink, &sub, prompt).await;
+    if matches!(parsed, Ok((false, _))) {
+        sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&sub).execute(db).await?;
+        sink.notify_chats_changed();
+    }
+    Ok((sub, parsed))
 }
 
 #[cfg(test)]

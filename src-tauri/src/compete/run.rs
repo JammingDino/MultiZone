@@ -710,7 +710,7 @@ pub fn report(run: &Run) -> String {
     .to_string()
 }
 
-// ── The pick ─────────────────────────────────────────────────────────────────
+// ── The pick (phase c) and the final review (phase d) ─────────────────────────
 
 pub const PICK: &str = "compete_pick";
 
@@ -741,14 +741,15 @@ pub fn pick_definition() -> Tool {
                 turn (Restore undoes it), the copies are removed, and your file tools come back. Merging two \
                 candidates is not offered: when another candidate had one good idea the winner lacks, pass it as \
                 `fix_round` and the winner adds it in its copy, with the tests run again, before anything is \
-                applied."
+                applied. A reviewer then reads the winner's change once and the winner fixes what it finds."
                 .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "candidate": { "type": "integer", "description": "The candidate's number." },
                     "reason": { "type": "string", "description": "Why this one: it goes on the run's record." },
-                    "fix_round": { "type": "string", "description": "Optional: what the winner should add first, such as another candidate's idea, said plainly." }
+                    "fix_round": { "type": "string", "description": "Optional: what the winner should add first, such as another candidate's idea, said plainly." },
+                    "review": { "type": "boolean", "description": "The final review. Default true." }
                 },
                 "required": ["candidate", "reason"]
             }),
@@ -756,7 +757,13 @@ pub fn pick_definition() -> Tool {
     }
 }
 
-/// Serve the lead's `compete_pick`: a fix round if asked, then the winner applied.
+/// Decision 8: the review runs while a quarter of the session's spend limit is left (always, with no limit).
+async fn budget_left(db: &SqlitePool, chat_id: &str) -> bool {
+    let cap = crate::commands::messages::max_session_tokens(db, chat_id).await;
+    cap <= 0 || crate::commands::usage::session_spent_tokens(db, chat_id).await.map_or(true, |spent| spent * 4 <= cap * 3)
+}
+
+/// Serve the lead's `compete_pick`: a fix round if asked, the review, then the winner applied.
 pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id: Option<&str>, chat_id: &str, turn_id: &str) -> AppResult<String> {
     let db = &ctx.db;
     let Some(run) = open(db, chat_id).await.filter(|r| r.status == "ranked") else {
@@ -780,7 +787,23 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         fix_round(ctx, sink, &run.id, k, &text, limit).await?;
         rounds.push("fix_round");
     }
-    let review: Option<Value> = None;
+    let mut review = None;
+    if args.get("review").and_then(Value::as_bool) != Some(false) && budget_left(db, chat_id).await {
+        let now = get(db, &run.id).await?;
+        let c = now.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
+        let dir = c.copy.as_ref().map(|c| c.dir.to_string_lossy().into_owned()).unwrap_or_default();
+        review = Some(match crate::reviewer::review_patch(ctx, sink, chat_id, &dir, &run.task, &c.summary, &c.diff).await {
+            Ok((_, Ok((issues, findings)))) => {
+                if issues {
+                    fix_round(ctx, sink, &run.id, k, &crate::reviewer::fix_prompt(&findings), limit).await?;
+                    rounds.push("review");
+                }
+                json!({ "findings": findings, "fixed": issues })
+            }
+            Ok((_, Err(e))) => json!({ "error": e }),
+            Err(e) => json!({ "error": e.to_string() }),
+        });
+    }
     let run = get(db, &run.id).await?;
     let c = run.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
     let project = run.project_dir.clone().unwrap_or_default();
@@ -1038,5 +1061,15 @@ mod tests {
         apply(&db, "lead", &mut tools).await;
         assert_eq!(names(&tools), ["read", "edit"], "the hold is released");
         stop_open(&db, "lead").await; // nothing open: no-op
+    }
+    #[tokio::test]
+    async fn the_review_runs_while_a_quarter_of_the_spend_limit_is_left() {
+        let db = pool().await;
+        assert!(budget_left(&db, "lead").await, "no limit: always");
+        sqlx::query("UPDATE chats SET spend_limit = 1000 WHERE id = 'lead'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, updated_at) VALUES ('lead', 600, 150, 0)").execute(&db).await.unwrap();
+        assert!(budget_left(&db, "lead").await, "750 of 1000 spent: a quarter left");
+        sqlx::query("UPDATE chat_usage SET output_tokens = 151").execute(&db).await.unwrap();
+        assert!(!budget_left(&db, "lead").await);
     }
 }
