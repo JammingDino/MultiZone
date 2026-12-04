@@ -125,6 +125,9 @@ mod app_menu;
 mod quick;
 #[cfg(desktop)]
 mod window_bounds;
+// Starter zones that 0.23.1's browser-mode setup made twice (5 Dec).
+#[cfg(desktop)]
+mod starter_dedupe;
 #[cfg(desktop)]
 mod tts_api;
 #[cfg(desktop)]
@@ -326,6 +329,13 @@ pub fn run() {
                 tray::sync(&handle.state::<AppState>().db).await;
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
+                {
+                    let st = handle.state::<AppState>();
+                    match starter_dedupe::run(&st.db, &st.app_data_dir.join("zone_library")).await {
+                        Ok(log) => log.iter().for_each(|l| tracing::info!("{l}")),
+                        Err(e) => tracing::warn!("starter zone cleanup: {e}"),
+                    }
+                }
                 let browser = remote::local::read_mode(&handle.state::<AppState>().db).await;
                 let tray_ok = match tray::init(&handle) {
                     Ok(()) => true,
