@@ -132,10 +132,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/messages", "Every message in a chat"),
     r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only); streams SSE unless ?wait=true. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused. A turn that fails answers 502 (the provider failed) or 500 with {error, messages}"),
     r("PATCH", "/api/chats/:id/messages/:messageId", "Replace a message's text in place"),
-    r("DELETE", "/api/chats/:id/messages/from", "Delete a message and everything after it"),
-    r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages"),
+    r("DELETE", "/api/chats/:id/messages/from", "Delete a message and everything after it ({messageId})"),
+    r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages ({zoneId})"),
     r("POST", "/api/chats/:id/zone", "Set the chat's primary zone"),
-    r("POST", "/api/chats/:id/smart", "Turn Smart chat routing on or off"),
+    r("POST", "/api/chats/:id/smart", "Turn Smart chat routing on or off ({smart})"),
     r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the global default)"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
@@ -149,29 +149,30 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
     r("GET", "/api/chats/:id/plan-tree", "This chat's plans and every sub-agent's beneath it"),
     r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail)"),
-    r("POST", "/api/chats/:id/title", "Rename a chat"),
-    r("POST", "/api/chats/:id/generate-title", "Have the model title the chat"),
+    r("GET", "/api/chats/:id/markdown", "The chat as Markdown (text/markdown): front matter (title, zone, model, project, tags, dates), then each user and assistant turn under a heading naming who spoke and when; tool steps and sub-agent chats are left out. The same text as the mirror folder's file"),
+    r("POST", "/api/chats/:id/title", "Rename a chat ({title, ifUntitled?}); with ifUntitled: true only a chat still untitled is renamed"),
+    r("POST", "/api/chats/:id/generate-title", "Have the model title the chat ({wholeConversation?}): without it, only a chat still untitled is named, from its opening; with true, the chat is retitled from the whole conversation"),
     r("POST", "/api/chats/:id/rolling-context", "This chat's rolling context limit ({tokens}: a number, 0 for off, null to inherit the global default)"),
     r("GET", "/api/chats/:id/pins", "What the model marked important in this chat (rolling context)"),
     r("DELETE", "/api/chats/:id/pins/:pinId", "Remove a marked-important note"),
     r("POST", "/api/chats/:id/compact", "Compact the chat's context ({method}: \"smart\" trims old tool output for free, \"summary\" has the model summarize). Answers {method, messages, note?}; note says why nothing changed, e.g. a chat too short to compact"),
-    r("POST", "/api/chats/:id/project", "Move the chat into a project (or out of one)"),
-    r("POST", "/api/chats/:id/project-context", "Toggle project context injection"),
-    r("POST", "/api/chats/:id/knowledge", "Toggle the knowledge tool for this chat"),
+    r("POST", "/api/chats/:id/project", "Move the chat into a project ({projectId}), or out of one (projectId null)"),
+    r("POST", "/api/chats/:id/project-context", "Turn project context injection on or off for this chat ({enabled})"),
+    r("POST", "/api/chats/:id/knowledge", "Turn the knowledge tool on or off for this chat ({enabled})"),
     r("GET", "/api/chats/:id/tags", "Tags on a chat, with their per-chat context toggles"),
-    r("POST", "/api/chats/:id/tags", "Add a tag to a chat"),
+    r("POST", "/api/chats/:id/tags", "Add a tag to a chat ({tagId})"),
     r("DELETE", "/api/chats/:id/tags/:tagId", "Remove a tag from a chat"),
-    r("POST", "/api/chats/:id/tags/:tagId/context", "Toggle one tag's context snippet"),
+    r("POST", "/api/chats/:id/tags/:tagId/context", "Turn one tag's context snippet on or off for this chat ({enabled})"),
     r("GET", "/api/chats/:id/perspectives", "Perspective zones on a chat"),
     r("POST", "/api/chats/:id/perspectives", "Add a perspective zone"),
     r("DELETE", "/api/chats/:id/perspectives", "Remove a perspective zone"),
-    r("POST", "/api/chats/:id/perspective-mode", "Set sequential or parallel for this chat"),
+    r("POST", "/api/chats/:id/perspective-mode", "Set how perspective zones answer in this chat ({mode: \"sequential\"|\"parallel\"}; anything else clears it)"),
     r("GET", "/api/chats/:id/subagents", "The leader's sub-agent roster"),
     r("POST", "/api/chats/:id/subagents", "Replace the sub-agent roster"),
     r("GET", "/api/chats/:id/subchats", "The leader→sub-agent call tree"),
-    r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this)"),
+    r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this; solo: true, from an answer in a multi-zone chat, makes a chat that goes on with one zone only (zoneId, else this chat's primary) and no perspectives)"),
     r("POST", "/api/chats/:id/regenerate", "Run a turn on the transcript as it stands: continues a stopped or unanswered turn, or answers the last message again. The last answer is kept, not replaced (DELETE /api/chats/:id/messages/from first to replace it); streams SSE unless ?wait=true"),
-    r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer"),
+    r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer ({zoneId})"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), and its latest turn's loop-guard stops"),
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
     r("GET", "/api/chats/:id/resume", "The chat's wait for a usage limit to reset, or null: {chatId, zoneId, resetsAt (ms), attempts, createdAt}. At resetsAt + 1 min the app sends a continue message (setting autoResumeOnLimit)"),
@@ -181,13 +182,13 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/plan-usage", "The latest plan usage each CLI reported, keyed by program: {claude: {status, resetsAt, rateLimitType, unifiedWindows: {five_hour, seven_day: {utilization 0–1, resetsAt (s), status}}, seenAt (ms)}}. Setting planUsagePauseAt (percent of weekly) holds scheduled runs while above it"),
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
-    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval; `hunks` narrows a file change. 404 when nothing is waiting yet (or any more): wait for it and try again"),
-    r("POST", "/api/chats/:id/queue", "Queue a message to reach the model at the next step boundary"),
+    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for a perspective zone's request, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
+    r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
-    r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session; `command` optional"),
+    r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?})"),
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
-    r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal; `submit: false` sends no newline"),
+    r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal ({input, submit?}); submit: false sends no newline"),
     r("DELETE", "/api/chats/:id/terminals/:terminalId", "Stop a terminal and everything it started"),
     r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
@@ -199,7 +200,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`)"),
-    r("POST", "/api/chats/:id/fix-diagram", "Ask the model to repair a failed diagram"),
+    r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
     r("GET", "/api/chats/:id/usage", "Estimated context carried by this chat's session"),
 
     // Reversible work
@@ -207,15 +208,15 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/turn-changes", "Each turn's changed files, found by diffing the chat's folders before and after it (git status, else a snapshot), so files a command created count too: newest first, with messageId, per-file change, +/- lines and the toolCallId that made it"),
     r("GET", "/api/chats/:id/turn-changes/diff", "One changed file's diff against its pre-turn contents (?turnId=&path=, path as listed)"),
     r("GET", "/api/chats/:id/checkpoints/since/:messageId", "Turns that changed files after a message"),
-    r("POST", "/api/chats/:id/restore-to/:messageId", "Rewind the tree to how it stood at a message"),
-    r("POST", "/api/chats/:id/rewind-to/:messageId", "Rewind the tree to a message, reversibly"),
-    r("POST", "/api/chats/:id/rewind-forward", "Walk the most recent rewind forward again"),
+    r("POST", "/api/chats/:id/restore-to/:messageId", "Rewind the tree to how it stood at a message ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
+    r("POST", "/api/chats/:id/rewind-to/:messageId", "Rewind the tree to a message, reversibly ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
+    r("POST", "/api/chats/:id/rewind-forward", "Walk the most recent rewind forward again ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("GET", "/api/chats/:id/rewind-status", "Whether this chat has a rewind to walk forward"),
-    r("POST", "/api/checkpoints/:id/restore", "Put a turn's files back; optional path subset and force"),
+    r("POST", "/api/checkpoints/:id/restore", "Put a turn's files back ({paths?: only these, force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("GET", "/api/checkpoints/usage", "What the checkpoint store is holding"),
     r("POST", "/api/checkpoints/prune", "Apply the configured retention limits now"),
     r("GET", "/api/chats/:id/staged-edits", "File changes queued for review in this chat"),
-    r("POST", "/api/chats/:id/staged-edits/apply", "Apply every queued change in this chat"),
+    r("POST", "/api/chats/:id/staged-edits/apply", "Apply every queued change in this chat ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("DELETE", "/api/chats/:id/staged-edits", "Discard every queued change in this chat"),
     r("POST", "/api/staged-edits/:id/apply", "Apply one queued change; optional hunk subset and force"),
     r("DELETE", "/api/staged-edits/:id", "Discard one queued change"),
@@ -226,10 +227,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/skills", "All skills"),
     r("POST", "/api/skills", "Create or update a skill"),
     r("DELETE", "/api/skills/:id", "Delete a skill"),
-    r("POST", "/api/skills/:id/enabled", "Enable or disable a skill"),
+    r("POST", "/api/skills/:id/enabled", "Enable or disable a skill ({enabled})"),
     r("GET", "/api/skill-packs", "Folder-backed skill packs found on disk"),
     r("GET", "/api/skills/commands", "Every enabled skill a prompt can invoke as /name; `name` is the word to type (spaces in a skill's name become hyphens)"),
-    r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name})"),
+    r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name, chatId?: whose working folder's project skills are looked in too})"),
     r("GET", "/api/skill-packs/root", "The managed folder installers should write to"),
     r("GET", "/api/memories", "All memory entries across every scope, pinned first; ?q= keeps the facts sharing a word with it (or with their topic path), best match first; ?tree=1 nests them instead: [{scope, scopeId, topics: [{…topic, children, facts}], facts}]"),
     r("POST", "/api/memories", "Create or update a memory entry ({id?, scope, scopeId?, content, pinned?, source?, parentId?, title?, label?}); a title makes it a topic, whose content is its summary; label is a fact's 1-3 word short title (\"\" clears it; listings then show autoLabel, derived from the content); parentId files it under a topic of the same scope (\"\" for the top level); written as the user's own unless source is \"model\" (how the chat's Undo puts a model memory back)"),
@@ -248,7 +249,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/mcp/servers/:id/prompts", "Every prompt template the server offers"),
     r("POST", "/api/mcp/servers/:id/prompts/get", "Expand a prompt. Body: { \"name\", \"arguments\"? }"),
     r("POST", "/api/mcp/servers/:id/disconnect", "Drop the live connection"),
-    r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level"),
+    r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level ({dangerLevel: 0 safe, 1 moderate (the default), 2 dangerous}; clamped to 0-2)"),
     r("GET", "/api/mcp/servers/:id/diagnose", "Why a server isn't working: the first check that fails, and what to do"),
 
     // Connectors — the catalog an MCP server is installed from (0.11.2)
@@ -259,19 +260,30 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Knowledge
     r("GET", "/api/knowledge", "Global knowledge base config and index status"),
-    r("POST", "/api/knowledge/config", "Set the default embedding provider and model"),
+    r("POST", "/api/knowledge/config", "Set the default embedding provider and model ({providerId, embeddingModel})"),
     r("POST", "/api/knowledge/index", "Re-index the global knowledge base"),
     r("GET", "/api/knowledge/documents", "Documents in the global index"),
     r("DELETE", "/api/knowledge", "Clear the global index"),
     r("DELETE", "/api/knowledge/documents/:documentId", "Remove one document from its index"),
     r("GET", "/api/projects/:id/knowledge", "A project's index status"),
-    r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model"),
+    r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model ({providerId, embeddingModel})"),
     r("POST", "/api/projects/:id/knowledge/index", "Index the project's directory"),
-    r("POST", "/api/projects/:id/knowledge/default", "Set whether new chats here start with knowledge on"),
+    r("POST", "/api/projects/:id/knowledge/default", "Set whether new chats here start with knowledge on ({enabled})"),
     r("GET", "/api/projects/:id/knowledge/documents", "Documents in a project's index"),
     r("DELETE", "/api/projects/:id/knowledge", "Clear a project's index"),
 
     // Tools, usage, settings, storage
+    r("GET", "/api/voice/voices", "The speech provider's voices, as Settings → Speech lists them (names); 400 with no speech provider set"),
+    r("GET", "/api/voice/cloned", "Cloned voices: [{name, refText, file (the stored clip)}]"),
+    r("POST", "/api/voice/cloned", "Add a cloned voice, as Settings → Speech does with a chosen file ({name, audioB64: the reference clip, fileName? (its extension is kept, else .wav), refText?: what the clip says}) → {name}; a voice of the same name is replaced"),
+    r("DELETE", "/api/voice/cloned/:name", "Delete a cloned voice and its reference clip"),
+    r("POST", "/api/voice/speech", "Read text aloud with the Speech settings' provider and voice ({text, voice?}) → {audio (base64), mime}; empty text gives empty audio"),
+    r("POST", "/api/voice/speech/summary", "What Read aloud says for a long answer: the text condensed for listening by the chat's zone ({chatId, text}) → {text}"),
+    r("GET", "/api/voice/local-stt", "Local dictation: {supported, engineInstalled, models: [{id, label, sizeBytes, multilingual, note, installed}], runningModel, installing, gpu, gpuEngineInstalled, gpuEngineSize, runningOnGpu}"),
+    r("POST", "/api/voice/local-stt/install", "Download local dictation's engine (once) and a model ({model, gpu?}). Answers 202 at once; GET /api/voice/local-stt shows installing until it ends. 400 for a model not in its list, or while another download runs"),
+    r("POST", "/api/voice/local-stt/cancel", "Stop a local dictation download"),
+    r("DELETE", "/api/voice/local-stt/models/:model", "Delete a local dictation model (stopping the server if it runs that model)"),
+    r("DELETE", "/api/voice/local-stt/gpu-engine", "Delete the GPU dictation engine; models are kept"),
     r("POST", "/api/transcribe", "Transcribe uploaded audio through the configured speech provider ({fileName, audioB64, withMetadata?, language?})"),
     r("GET", "/api/tools", "Every callable tool function, with its safety level"),
     r("GET", "/api/tools/presets", "The tool presets a zone or a one-off sub-agent can take (built-in tools only)"),
@@ -315,7 +327,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
     r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
     r("GET", "/api/settings/:key", "Read one settings row"),
-    r("PUT", "/api/settings/:key", "Write one settings row"),
+    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string)"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
     r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start; rebinding the running server is window-only"),
     // Remote access (0.17.0)
@@ -334,7 +346,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), and custom CSS. Validated, and says what is wrong with a patch it rejects"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
-    r("POST", "/api/mirror/import", "Import a markdown chat file as a new chat"),
+    r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path})"),
     r("GET", "/api/mirror/old", "Count the app's copies left in a folder the mirror used to write to (?dir=)"),
     r("DELETE", "/api/mirror/old", "Delete the app's copies from a folder the mirror used to write to (?dir=)"),
 ];
@@ -670,18 +682,18 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("voice::cancel_dictation", GuiOnly("ends a capture that only the window could have started")),
     ("voice::dictation_level", GuiOnly("live meter for the window's mic button")),
     ("voice::dictation_partial", GuiOnly("provisional transcript of a capture only the window could have started")),
-    ("voice::synthesize_speech", GuiOnly("returns audio for the window's player")),
-    ("voice::summarize_for_speech", GuiOnly("condenses an answer for the window's player")),
-    ("voice::list_tts_voices", GuiOnly("populates a picker in Settings")),
-    ("voice::list_cloned_voices", GuiOnly("populates a picker in Settings")),
-    ("voice::create_cloned_voice", GuiOnly("uploads a reference sample chosen in a native file dialog")),
-    ("voice::delete_cloned_voice", GuiOnly("removes a voice from a picker in Settings")),
+    ("voice::synthesize_speech", Route("POST /api/voice/speech")),
+    ("voice::summarize_for_speech", Route("POST /api/voice/speech/summary -> text")),
+    ("voice::list_tts_voices", Route("GET /api/voice/voices")),
+    ("voice::list_cloned_voices", Route("GET /api/voice/cloned")),
+    ("voice::create_cloned_voice", GuiOnly("reads a sample from a path the native file dialog picked; POST /api/voice/cloned takes the clip itself")),
+    ("voice::delete_cloned_voice", Route("DELETE /api/voice/cloned/:name")),
     ("voice::transcribe_audio_file", GuiOnly("transcribes a file chosen in a native file dialog")),
-    ("voice::local_stt_status", GuiOnly("local dictation's setup panel in Settings")),
-    ("voice::install_local_stt", GuiOnly("downloads a speech model onto the machine the window is on")),
-    ("voice::cancel_local_stt_install", GuiOnly("stops a download started from Settings")),
-    ("voice::remove_local_stt_model", GuiOnly("deletes a speech model from the machine the window is on")),
-    ("voice::remove_local_stt_gpu_engine", GuiOnly("deletes the GPU speech engine from the machine the window is on")),
+    ("voice::local_stt_status", Route("GET /api/voice/local-stt")),
+    ("voice::install_local_stt", Route("POST /api/voice/local-stt/install")),
+    ("voice::cancel_local_stt_install", Route("POST /api/voice/local-stt/cancel")),
+    ("voice::remove_local_stt_model", Route("DELETE /api/voice/local-stt/models/:model")),
+    ("voice::remove_local_stt_gpu_engine", Route("DELETE /api/voice/local-stt/gpu-engine")),
     // Was GUI-only until 0.17.4, on the reasoning that the window already holds
     // the bytes. It still does — but the window can now be a phone, and the
     // phone is precisely the device where dictating is the point. Capture
@@ -2434,6 +2446,12 @@ pub async fn compete_diff(State(st): State<ApiState>, Path((id, k)): Path<(Strin
     Ok(([(axum::http::header::CONTENT_TYPE, "text/x-diff; charset=utf-8")], diff).into_response())
 }
 
+/// A chat as Markdown, the file Export → Markdown and the mirror folder hold.
+pub async fn chat_markdown(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let md = commands::mirror::chat_markdown(&st.db, &id).await?.ok_or_else(|| crate::error::AppError::NotFound(format!("chat {id}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")], md).into_response())
+}
+
 pub async fn stop_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     let run = crate::compete::run::stop(&st.db, &id).await?;
     crate::compete::run::announce(&st.app, &run);
@@ -3085,6 +3103,87 @@ pub async fn transcribe_upload(
     Ok(Json(transcription).into_response())
 }
 
+
+// ── Speech and dictation settings (5 Dec) ────────────────────────────────────
+// What Settings → Speech and → Dictation do, for an agent: the voice pickers,
+// cloned voices, reading text aloud and local dictation's models. The mic and
+// the player stay the window's own.
+
+pub async fn list_tts_voices(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::voice::list_tts_voices(app_state(&st)).await?).into_response())
+}
+
+pub async fn list_cloned_voices(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::voice::list_cloned_voices(app_state(&st)).await?).into_response())
+}
+
+pub async fn create_cloned_voice(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let name = commands::voice::create_cloned_voice_upload(
+        app_state(&st),
+        required(&body, "name")?,
+        s(&body, "fileName").unwrap_or_else(|| "clip.wav".into()),
+        required(&body, "audioB64")?,
+        s(&body, "refText").unwrap_or_default(),
+    )
+    .await?;
+    Ok(Json(json!({ "name": name })).into_response())
+}
+
+pub async fn delete_cloned_voice(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
+    commands::voice::delete_cloned_voice(app_state(&st), name).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn synthesize_speech(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let audio = commands::voice::synthesize_speech(app_state(&st), required(&body, "text")?, s(&body, "voice")).await?;
+    Ok(Json(audio).into_response())
+}
+
+pub async fn summarize_for_speech(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let text = commands::voice::summarize_for_speech(app_state(&st), required(&body, "chatId")?, required(&body, "text")?).await?;
+    Ok(Json(json!({ "text": text })).into_response())
+}
+
+pub async fn local_stt_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::voice::local_stt_status(app_state(&st)).await?).into_response())
+}
+
+/// Starts the download and answers at once (202): it can take minutes, longer
+/// than a caller should hold a request open. GET /api/voice/local-stt shows
+/// `installing` until it ends; a second install while one runs is refused there.
+pub async fn install_local_stt(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let model = required(&body, "model")?;
+    if crate::local_stt::model(&model).is_none() {
+        return Err(crate::error::AppError::Invalid(format!("unknown model {model}")).into());
+    }
+    if crate::local_stt::installing() {
+        return Err(crate::error::AppError::Invalid("a download is already running".into()).into());
+    }
+    let gpu = b(&body, "gpu");
+    let app = st.app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = commands::voice::install_local_stt(app.clone(), app.state::<AppState>(), model, gpu).await {
+            tracing::warn!("local dictation install failed: {e}");
+        }
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn cancel_local_stt_install() -> ApiResult<StatusCode> {
+    commands::voice::cancel_local_stt_install();
+    Ok(NO_CONTENT)
+}
+
+pub async fn remove_local_stt_model(State(st): State<ApiState>, Path(model): Path<String>) -> ApiResult<StatusCode> {
+    commands::voice::remove_local_stt_model(app_state(&st), model)?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResult<StatusCode> {
+    commands::voice::remove_local_stt_gpu_engine(app_state(&st))?;
+    Ok(NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3301,6 +3400,26 @@ mod tests {
 
     /// Every exemption gives a reason, and every route a description. Both are
     /// read by a person trying to decide whether the API can do what they need.
+    /// What a person does in Settings → Speech and → Dictation, an agent can do too
+    /// (5 Dec): these were GUI-only as "a picker in Settings". The mic, the
+    /// player and native file dialogs stay the window's.
+    #[test]
+    fn speech_and_dictation_settings_are_routed() {
+        for cmd in [
+            "voice::list_tts_voices", "voice::list_cloned_voices", "voice::delete_cloned_voice",
+            "voice::synthesize_speech", "voice::summarize_for_speech", "voice::local_stt_status",
+            "voice::install_local_stt", "voice::cancel_local_stt_install", "voice::remove_local_stt_model",
+            "voice::remove_local_stt_gpu_engine",
+        ] {
+            let found = COVERAGE.iter().find(|(c, _)| *c == cmd).unwrap_or_else(|| panic!("{cmd} not in COVERAGE"));
+            assert!(matches!(found.1, Route(_)), "{cmd} is still GUI-only");
+        }
+        for cmd in ["voice::start_dictation", "voice::create_cloned_voice"] {
+            let found = COVERAGE.iter().find(|(c, _)| *c == cmd).unwrap();
+            assert!(matches!(found.1, GuiOnly(_)), "{cmd}");
+        }
+    }
+
     #[test]
     fn descriptions_and_reasons_are_all_written() {
         for def in ROUTES {

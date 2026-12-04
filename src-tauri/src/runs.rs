@@ -81,6 +81,7 @@ fn spans(template: &str) -> Vec<(std::ops::Range<usize>, &str)> {
 /// Used to check a saved run against its own template: a parameter nobody
 /// references is a form field that does nothing, and a placeholder with no
 /// parameter is a prompt that will be sent with `{{like_this}}` still in it.
+#[cfg(test)] // the window checks a run's parameters itself (runParams.ts); kept as the reference for `spans`
 pub fn placeholders(template: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (_, name) in spans(template) {

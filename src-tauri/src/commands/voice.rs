@@ -458,22 +458,55 @@ pub async fn create_cloned_voice(
     audio_path: String,
     ref_text: String,
 ) -> AppResult<String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
+    if name.trim().is_empty() {
         return Err(AppError::Invalid("voice name is required".to_string()));
     }
     let bytes = std::fs::read(&audio_path)
         .map_err(|e| AppError::Invalid(format!("could not read audio file {audio_path}: {e}")))?;
-    let ext = std::path::Path::new(&audio_path)
+    store_cloned_voice(&state, name, &bytes, &audio_path, ref_text).await
+}
+
+/// A cloned voice from audio the caller holds (`POST /api/voice/cloned`, 5 Dec):
+/// the same as choosing a file in Settings, with the clip sent as base64.
+pub async fn create_cloned_voice_upload(
+    state: State<'_, AppState>,
+    name: String,
+    file_name: String,
+    audio_b64: String,
+    ref_text: String,
+) -> AppResult<String> {
+    if name.trim().is_empty() {
+        return Err(AppError::Invalid("voice name is required".to_string()));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(audio_b64.as_bytes())
+        .map_err(|e| AppError::Invalid(format!("audio upload was not valid base64: {e}")))?;
+    if bytes.is_empty() {
+        return Err(AppError::Invalid(format!("{file_name} is empty")));
+    }
+    store_cloned_voice(&state, name, &bytes, &file_name, ref_text).await
+}
+
+/// The stored clip's extension: the file's own when it is a plain one, else wav.
+fn clip_ext(file_name: &str) -> String {
+    std::path::Path::new(file_name)
         .extension()
         .and_then(|s| s.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or("wav")
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
+
+/// Keep the clip under a fresh name (its extension from `file_name`) and record
+/// the voice, replacing one of the same name.
+async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_name: &str, ref_text: String) -> AppResult<String> {
+    let name = name.trim().to_string();
+    let ext = clip_ext(file_name);
 
     let dir = cloned_voices_dir(&state);
     std::fs::create_dir_all(&dir)?;
     let file = format!("{}.{ext}", crate::commands::new_id());
-    std::fs::write(dir.join(&file), &bytes)
+    std::fs::write(dir.join(&file), bytes)
         .map_err(|e| AppError::Other(format!("could not store voice sample: {e}")))?;
 
     let _one_at_a_time = CLONED_VOICES.lock().await;
@@ -723,6 +756,15 @@ pub fn remove_local_stt_gpu_engine(state: State<'_, AppState>) -> AppResult<()> 
 #[cfg(test)]
 mod voice_file_tests {
     use super::*;
+
+    #[test]
+    fn an_uploaded_clip_keeps_a_plain_extension_only() {
+        assert_eq!(clip_ext("sample.MP3"), "mp3");
+        assert_eq!(clip_ext("/Users/me/voice.m4a"), "m4a");
+        for odd in ["noext", "", "x.w/a", "x.toolongext", "x.w a", "x."] {
+            assert_eq!(clip_ext(odd), "wav", "{odd}");
+        }
+    }
 
     #[test]
     fn a_voice_file_is_a_name_in_the_voices_folder() {

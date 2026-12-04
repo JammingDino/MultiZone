@@ -193,39 +193,22 @@ fn build_markdown(
     format!("{}{}\n", fm.join("\n"), body.join("\n").trim_end())
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
-
-/// Best-effort mirror of one chat. Logs and swallows any error so it never
-/// blocks the message engine.
-pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
-    if let Err(e) = mirror_chat(db, chat_id).await {
-        tracing::warn!("markdown mirror failed for chat {chat_id}: {e}");
-    }
-}
-
-/// Mirror one chat to disk (if the feature is enabled). Rewrites the whole file
-/// from current DB state, so it's always correct regardless of which save
-/// triggered it. Also refreshes the `zones/` JSON exports.
-async fn mirror_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
-    let Some(cfg) = read_config(db).await else { return Ok(()); };
-
+/// One chat as the mirror writes it: front matter, then each visible turn
+/// (`GET /api/chats/:id/markdown`, the window's Export → Markdown for an agent).
+/// None for a chat that isn't there.
+pub async fn chat_markdown(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
     let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
         .bind(chat_id)
         .fetch_optional(db)
         .await?;
-    let Some(chat) = chat else { return Ok(()); }; // deleted out from under us
-
-    // Subchats are an implementation detail (sub-agent transcripts), not
-    // user-facing conversations — skip them from the mirror.
-    if chat.initiated_by_zone_id.is_some() {
-        return Ok(());
+    match chat {
+        Some(chat) => Ok(Some(chat_markdown_of(db, &chat).await?)),
+        None => Ok(None),
     }
-    // The mirror is plain text in a folder the user may sync elsewhere; a
-    // locked chat stays out of it (locking removes its file, see `chat_lock`).
-    if crate::chat_lock::lock_root(db, chat_id).await?.is_some() {
-        return Ok(());
-    }
+}
 
+async fn chat_markdown_of(db: &SqlitePool, chat: &Chat) -> AppResult<String> {
+    let chat_id = chat.id.as_str();
     let messages = sqlx::query_as::<_, Message>(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE chat_id = ?1 AND zone_id IS NULL ORDER BY created_at ASC"
     ))
@@ -267,15 +250,51 @@ async fn mirror_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
             .into_iter()
             .collect();
 
-    let md = build_markdown(
-        &chat,
+    Ok(build_markdown(
+        chat,
         &messages,
         zone_name.as_deref(),
         zone_model.as_deref(),
         project_name.as_deref(),
         &tags,
         &zones_by_id,
-    );
+    ))
+}
+
+// ─── Writing ─────────────────────────────────────────────────────────────────
+
+/// Best-effort mirror of one chat. Logs and swallows any error so it never
+/// blocks the message engine.
+pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
+    if let Err(e) = mirror_chat(db, chat_id).await {
+        tracing::warn!("markdown mirror failed for chat {chat_id}: {e}");
+    }
+}
+
+/// Mirror one chat to disk (if the feature is enabled). Rewrites the whole file
+/// from current DB state, so it's always correct regardless of which save
+/// triggered it. Also refreshes the `zones/` JSON exports.
+async fn mirror_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    let Some(cfg) = read_config(db).await else { return Ok(()); };
+
+    let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(chat) = chat else { return Ok(()); }; // deleted out from under us
+
+    // Subchats are an implementation detail (sub-agent transcripts), not
+    // user-facing conversations — skip them from the mirror.
+    if chat.initiated_by_zone_id.is_some() {
+        return Ok(());
+    }
+    // The mirror is plain text in a folder the user may sync elsewhere; a
+    // locked chat stays out of it (locking removes its file, see `chat_lock`).
+    if crate::chat_lock::lock_root(db, chat_id).await?.is_some() {
+        return Ok(());
+    }
+
+    let md = chat_markdown_of(db, &chat).await?;
 
     // A folder deleted while the app runs is made again by this write, but the
     // watch went with the old one: watch the new one too, so edits there sync.
@@ -852,6 +871,32 @@ async fn sync_chat_from_parsed(
 
 #[cfg(test)]
 mod tests {
+    /// GET /api/chats/:id/markdown (5 Dec): the mirror's text, for one chat,
+    /// whether or not the mirror is on.
+    #[tokio::test]
+    async fn a_chat_reads_as_the_mirror_writes_it() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Writer', 'm-1', 0, 0)",
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z2', 'Critic', 'm-2', 0, 0)",
+            "INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c1', 'Tea notes', 'z1', 1, 2)",
+            r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'c1', 'user', '[{"type":"text","text":"Green or black?"}]', 10)"#,
+            r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m2', 'c1', 'assistant', '[{"type":"text","text":"Green, before noon."}]', 20)"#,
+            r#"INSERT INTO messages (id, chat_id, role, content, created_at, zone_id) VALUES ('m3', 'c1', 'assistant', '[{"type":"text","text":"A perspective aside."}]', 30, 'z2')"#,
+            r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m4', 'c1', 'tool', '[{"type":"text","text":"tool output"}]', 40)"#,
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let md = super::chat_markdown(&db, "c1").await.unwrap().unwrap();
+        assert!(md.starts_with("---\ntitle: "), "{md}");
+        assert!(md.contains("zone: ") && md.contains("Writer") && md.contains("m-1"), "{md}");
+        assert!(md.contains("# Tea notes") && md.contains("## User ·") && md.contains("Green or black?"), "{md}");
+        assert!(md.contains("## Writer ·") && md.contains("Green, before noon."), "{md}");
+        assert!(!md.contains("perspective aside") && !md.contains("tool output"), "the main thread only: {md}");
+        assert!(super::chat_markdown(&db, "nope").await.unwrap().is_none());
+    }
+
     #[test]
     fn only_the_apps_own_copies_count_as_leftovers() {
         let dir = std::env::temp_dir().join(format!("mz-old-mirror-{}", std::process::id()));
