@@ -357,13 +357,14 @@ export function PastPlans({ plans, chatId, openFirst }: { plans: Plan[]; chatId:
         {past.map((p, i) => {
           const steps = parsePlanSteps(p);
           const done = steps.filter((s) => s.status === "done").length;
+          const skipped = steps.filter((s) => s.status === "skipped").length;
           return (
             <li key={p.id}>
               <details open={openFirst && i === 0} className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px]">
                 <summary className="cursor-pointer">
                   <span><CodeSpans text={p.title || "Untitled plan"} /></span>
                   <span className="block pl-3 text-[var(--color-text-muted)]">
-                    {PAST_LABEL[p.status]} · {done} of {steps.length} done · {new Date(p.updatedAt).toLocaleDateString()}
+                    {PAST_LABEL[p.status]} · {done} of {steps.length} done{skipped ? ` · ${skipped} skipped` : ""} · {new Date(p.updatedAt).toLocaleDateString()}
                   </span>
                 </summary>
                 <ol className="mt-1 list-decimal pl-5">

@@ -17,7 +17,7 @@ import { normalizeApprovals } from "@/lib/approvals";
 import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText } from "@/lib/errors";
 import {
-  HOME_TAB, chatOf, chatTab, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
+  HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
 } from "@/lib/tabLayout";
@@ -1510,7 +1510,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     set({ chats, ...pruneChatMaps(get(), deleted) });
     // And so does its tab, wherever it was.
-    get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t); return c !== null && !ids.has(c); }));
+    // A chat's plan tab too (sweep 10).
+    get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
   },
   pendingJump: null,
   async jumpToMessage(chatId, messageId) {

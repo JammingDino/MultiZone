@@ -98,6 +98,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const steps = useMemo(() => (plan ? parsePlanSteps(plan) : []), [plan]);
   const revision = useRevision(plan);
+  const allSkipped = steps.length > 0 && steps.every((s) => s.status === "skipped");
 
   // A reply to a waiting plan that did not approve it went to the model as
   // feedback; say so, so "why didn't it start?" has its answer on screen.
@@ -223,7 +224,8 @@ export function PlanStrip({ chatId }: { chatId: string }) {
               </button>
               <button
                 onClick={() => act(() => approveAndRun(chatId, plan, null, false), "Couldn't approve the plan")}
-                disabled={busy || streaming || steps.length === 0}
+                disabled={busy || streaming || steps.length === 0 || allSkipped}
+                title={allSkipped ? "Every step is skipped: bring one back, or discard the plan" : undefined}
                 className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium ${PRIMARY_ACTION}`}
               >
                 <Check size={11} /> {approveLabel(plan.editedByUser)}

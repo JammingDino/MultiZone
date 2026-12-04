@@ -60,3 +60,29 @@ export function stepChanges(
   });
   return { marks, removed: prev.filter((_, k) => !used.has(k)).map((p) => p.step) };
 }
+
+/** The plan's state in words, from its row (or, before the row has loaded,
+ *  from the filed result). `live` is a plan still waiting or running. */
+export function planCardStatus(status: string | undefined, done: number, total: number, skipped = 0): { label: string; live: boolean } {
+  const left = skipped ? `, ${skipped} skipped` : "";
+  switch (status) {
+    case "draft":
+    case "waiting_for_user":
+      return { label: "Waiting for you", live: true };
+    case "drafting":
+      return { label: "Drafting", live: true };
+    case "approved":
+    case "executing":
+      return { label: `Running ${done}/${total}${left}`, live: true };
+    case "stopped":
+      return { label: `Stopped at ${done}/${total}${left}`, live: false };
+    case "done":
+      return { label: `Finished${left}`, live: false };
+    case "superseded":
+      return { label: "Replaced", live: false };
+    case "rejected":
+      return { label: "Declined", live: false };
+    default:
+      return { label: "Proposed", live: false };
+  }
+}

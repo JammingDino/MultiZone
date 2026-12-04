@@ -1297,7 +1297,11 @@ pub async fn skip_plan_step(
     Path((id, step_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let skip = body.get("skip").and_then(Value::as_bool).unwrap_or(true);
+    // Absent means skip; anything but a bool is refused, so {"skip": "no"} can't skip.
+    let skip = match body.get("skip") {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| ApiError(crate::error::AppError::Invalid("skip must be true or false".into())))?,
+    };
     Ok(Json(commands::plans::skip_plan_step(app_state(&st), id, step_id, skip).await?).into_response())
 }
 

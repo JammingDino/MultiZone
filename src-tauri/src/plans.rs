@@ -729,9 +729,9 @@ pub async fn file_working_draft(db: &SqlitePool, plan_id: &str) -> AppResult<Pla
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     let plan = sqlx::query_as::<_, Plan>(&format!("SELECT {PLAN_COLS} FROM plans WHERE id = ?1"))
         .bind(id)
-        .fetch_one(db)
+        .fetch_optional(db)
         .await?;
-    Ok(plan)
+    plan.ok_or_else(|| crate::error::AppError::NotFound(format!("plan {id}")))
 }
 
 /// Every plan of a chat, oldest first — the transcript's own record of what was
@@ -850,6 +850,14 @@ pub async fn approve(
             )))
         }
     }
+    // Every step skipped leaves nothing to run: the run would start and do
+    // nothing (sweep 10). Discarding the plan is the way to say no to all of it.
+    let left = steps.map(<[PlanStep]>::to_vec).unwrap_or_else(|| current.parsed_steps());
+    if !left.is_empty() && left.iter().all(|s| s.status == "skipped") {
+        return Err(crate::error::AppError::Invalid(
+            "every step is skipped, so there is nothing to run; bring one back, or discard the plan".into(),
+        ));
+    }
     if let Some(s) = steps {
         write_steps(db, id, s).await?;
     }
@@ -877,6 +885,10 @@ pub async fn approve(
 /// `[-]` and the turn is told to leave it. Only a step not yet started or already skipped changes.
 pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, skip: bool) -> AppResult<Plan> {
     let plan = get(db, plan_id).await?;
+    // A replaced, declined or finished plan is a record, not something to change (sweep 10).
+    if !matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "stopped") {
+        return Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)));
+    }
     let mut steps = plan.parsed_steps();
     let step = steps
         .iter_mut()
@@ -907,6 +919,40 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     set_status(db, id, "rejected").await?;
     set_plan_mode(db, &plan.chat_id, false).await?;
     get(db, id).await
+}
+
+/// The skipped steps, for the run's record: "; steps 3 and 4 skipped", or
+/// nothing when none are (BU 1).
+pub fn skipped_note(plan: &Plan) -> String {
+    let n: Vec<String> = plan
+        .parsed_steps()
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.status == "skipped")
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    match n.as_slice() {
+        [] => String::new(),
+        [one] => format!("; step {one} skipped"),
+        [rest @ .., last] => format!("; steps {} and {last} skipped", rest.join(", ")),
+    }
+}
+
+/// A deleted chat's plans go with it (sweep 10): plans have no foreign key
+/// onto chats, so they outlived the chat, and its plan tab still showed them.
+/// Their documents go too, but only ones in the plans folder.
+pub async fn delete_for_chat(db: &SqlitePool, chat_id: &str) {
+    let docs: Vec<Option<String>> = sqlx::query_scalar("SELECT doc_path FROM plans WHERE chat_id = ?1")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    if let Some(root) = docs_root() {
+        for p in docs.into_iter().flatten().map(PathBuf::from).filter(|p| p.parent() == Some(root)) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let _ = sqlx::query("DELETE FROM plans WHERE chat_id = ?1").bind(chat_id).execute(db).await;
 }
 
 /// "Finish this step, then stop" (0.12.1). Recorded rather than acted on
@@ -1420,6 +1466,10 @@ pub fn plan_feedback_note(plan: &Plan) -> String {
             if let Some(d) = s.detail.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
                 note.push_str(&format!(" — {d}"));
             }
+            // A revision filed every step pending, so a skip quietly came back (sweep 10).
+            if s.status == "skipped" {
+                note.push_str(" [the user skipped this step: leave it out unless their message brings it back]");
+            }
             note.push('\n');
         }
     }
@@ -1537,6 +1587,20 @@ mod tests {
         // An enum we don't recognise falls back rather than failing the call.
         assert_eq!(steps[2].risk, "low");
         assert_eq!(steps[2].status, "pending");
+    }
+
+    #[test]
+    fn a_reply_naming_steps_works_on_one_step_and_on_twenty() {
+        // One step: naming it is the whole plan; skipping it leaves nothing, so it is feedback.
+        assert_eq!(steps_from_reply("only step 1", 1), Some(vec![0]));
+        assert_eq!(steps_from_reply("skip step 1", 1), None);
+        assert_eq!(steps_from_reply("just the first two", 1), None);
+        // Twenty: two-digit numbers, ranges and skips past ten.
+        let run = |t: &str| steps_from_reply(t, 20);
+        assert_eq!(run("only do steps 11 to 20"), Some((10..20).collect()));
+        assert_eq!(run("skip steps 15 and 16"), Some((0..20).filter(|i| *i != 14 && *i != 15).collect()));
+        assert_eq!(run("just the first ten"), Some((0..10).collect()));
+        assert_eq!(run("only step 21"), None);
     }
 
     #[test]
@@ -1915,6 +1979,10 @@ mod tests {
         write_steps(&db, &plan.id, &steps).await.unwrap();
         let first = steps[0].id.clone();
         assert!(set_step_skipped(&db, &plan.id, &first, true).await.is_err());
+        // Nor a step of a plan that is no longer live, nor of no plan at all.
+        set_status(&db, &plan.id, "superseded").await.unwrap();
+        assert!(set_step_skipped(&db, &plan.id, &id, true).await.is_err());
+        assert!(matches!(set_step_skipped(&db, "nope", &id, true).await, Err(crate::error::AppError::NotFound(_))));
     }
 
     /// Discarding declines the waiting plan and leaves plan mode; there is no
@@ -1928,6 +1996,59 @@ mod tests {
         assert!(!in_plan_mode(&db, "c1").await);
         assert!(pending_draft(&db, "c1").await.is_none());
         assert!(discard(&db, &plan.id).await.is_err());
+    }
+
+    /// The record of an approval names the steps left out.
+    #[tokio::test]
+    async fn the_skipped_note_names_the_skipped_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb"), step("c", "cc"), step("d", "dd")])
+            .await
+            .unwrap();
+        assert_eq!(skipped_note(&plan), "");
+        let ids: Vec<String> = plan.parsed_steps().iter().map(|s| s.id.clone()).collect();
+        let one = set_step_skipped(&db, &plan.id, &ids[2], true).await.unwrap();
+        assert_eq!(skipped_note(&one), "; step 3 skipped");
+        set_step_skipped(&db, &plan.id, &ids[0], true).await.unwrap();
+        let three = set_step_skipped(&db, &plan.id, &ids[3], true).await.unwrap();
+        assert_eq!(skipped_note(&three), "; steps 1, 3 and 4 skipped");
+    }
+
+    /// Feedback on a plan with a skipped step tells the model it was skipped,
+    /// so the revision does not bring it back.
+    #[tokio::test]
+    async fn feedback_on_a_plan_names_its_skipped_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        let id = plan.parsed_steps()[1].id.clone();
+        let note = plan_feedback_note(&set_step_skipped(&db, &plan.id, &id, true).await.unwrap());
+        assert!(note.contains("2. b — bb [the user skipped this step"), "{note}");
+        assert!(!note.contains("1. a — aa [the user skipped"), "{note}");
+    }
+
+    /// A plan with every step skipped can't be approved: nothing would run.
+    #[tokio::test]
+    async fn a_plan_with_every_step_skipped_is_not_approved() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        let id = plan.parsed_steps()[0].id.clone();
+        let all = set_step_skipped(&db, &plan.id, &id, true).await.unwrap();
+        assert!(approve(&db, &plan.id, None, false).await.is_err());
+        assert!(approve(&db, &plan.id, Some(&all.parsed_steps()), true).await.is_err());
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "draft");
+        set_step_skipped(&db, &plan.id, &id, false).await.unwrap();
+        assert_eq!(approve(&db, &plan.id, None, false).await.unwrap().status, "approved");
+    }
+
+    /// Deleting a chat deletes its plans, and only its plans.
+    #[tokio::test]
+    async fn a_deleted_chats_plans_go_with_it() {
+        let db = pool().await;
+        save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        let other = save_draft(&db, "c2", None, "Q", None, None, &[step("b", "bb")]).await.unwrap();
+        delete_for_chat(&db, "c1").await;
+        assert!(pending_draft(&db, "c1").await.is_none());
+        assert_eq!(get(&db, &other.id).await.unwrap().status, "draft");
     }
 
     /// Approving writes back what the *user* agreed to and leaves plan mode.

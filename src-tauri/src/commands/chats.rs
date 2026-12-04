@@ -926,6 +926,7 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     // append-only and denormalised so it survives what it describes — so a
     // deleted chat's log has to be swept explicitly rather than cascading.
     crate::events::clear(db, &id).await.ok();
+    crate::plans::delete_for_chat(db, &id).await;
     // Tear down any persistent WSL shell owned by this chat, so deleting a chat
     // does not leave an orphaned `bash` running until the idle reaper notices.
     crate::tools::wsl::close_session(&id).await;

@@ -1374,7 +1374,7 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
         None,
         plan.zone_id.as_deref(),
         "plan_approved",
-        format!("You approved “{}” in your message", plan.title),
+        format!("You approved “{}” in your message{}", plan.title, crate::plans::skipped_note(&plan)),
         Some(plan.to_json()),
     )
     .await;

@@ -10,6 +10,7 @@ import { parsePlanSteps } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { CodeSpans } from "@/components/common/CodeSpans";
 import { openBeside, planTab } from "@/lib/tabLayout";
+import { planCardStatus } from "@/lib/planReview";
 
 export interface PlanStep {
   step: string;
@@ -115,30 +116,6 @@ export function toPlanProposal(parsed: any): {
   };
 }
 
-/** The plan's state in words, from its row (or, before the row has loaded,
- *  from the filed result). `live` is a plan still waiting or running. */
-export function planCardStatus(status: string | undefined, done: number, total: number): { label: string; live: boolean } {
-  switch (status) {
-    case "draft":
-    case "waiting_for_user":
-      return { label: "Waiting for you", live: true };
-    case "drafting":
-      return { label: "Drafting", live: true };
-    case "approved":
-    case "executing":
-      return { label: `Running ${done}/${total}`, live: true };
-    case "stopped":
-      return { label: `Stopped at ${done}/${total}`, live: false };
-    case "done":
-      return { label: "Finished", live: false };
-    case "superseded":
-      return { label: "Replaced", live: false };
-    case "rejected":
-      return { label: "Declined", live: false };
-    default:
-      return { label: "Proposed", live: false };
-  }
-}
 
 /**
  * A filed plan's card in the transcript (30 Nov review, BD 3): where the plan
@@ -155,7 +132,8 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
   if (!proposal) return null;
   const steps = row ? parsePlanSteps(row) : proposal.steps;
   const done = steps.filter((s) => s.status === "done").length;
-  const { label, live } = planCardStatus(row?.status ?? result.status, done, steps.length);
+  const skipped = steps.filter((s) => s.status === "skipped").length;
+  const { label, live } = planCardStatus(row?.status ?? result.status, done, steps.length, skipped);
   const title = row?.title || proposal.title || "Plan";
   return (
     <div

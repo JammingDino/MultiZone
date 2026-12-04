@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approveLabel, previousVersion, stepChanges } from "../src/lib/planReview.ts";
+import { approveLabel, planCardStatus, previousVersion, stepChanges } from "../src/lib/planReview.ts";
 
 test("one approve label: Approve, or Approve my version once the user has edited the plan", () => {
   assert.equal(approveLabel(false), "Approve");
@@ -42,4 +42,26 @@ test("the previous version is the chat's plan just before, if it was replaced or
   assert.equal(previousVersion([p("done", 20, "done"), cur], cur), null);
   assert.equal(previousVersion([p("sub", 20, "superseded", { parentPlanId: "x" }), cur], cur), null);
   assert.equal(previousVersion(undefined, cur), null);
+});
+
+test("a plan's status says how many steps were skipped", () => {
+  assert.deepEqual(planCardStatus("done", 2, 4, 2), { label: "Finished, 2 skipped", live: false });
+  assert.deepEqual(planCardStatus("executing", 1, 4, 1), { label: "Running 1/4, 1 skipped", live: true });
+  assert.deepEqual(planCardStatus("done", 4, 4), { label: "Finished", live: false });
+  assert.equal(planCardStatus("draft", 0, 4, 2).label, "Waiting for you");
+});
+
+test("steps with the same title are matched one to one", () => {
+  const prev = [st("a", "Run tests"), st("b", "Fix bug"), st("c", "Run tests")];
+  // A third "Run tests" is new; the other two match the two there were.
+  assert.deepEqual(stepChanges(prev, [st("1", "Run tests"), st("2", "Fix bug"), st("3", "Run tests"), st("4", "Run tests")]), { marks: { 4: "new" }, removed: [] });
+  // One of the two dropped: one "Run tests" is listed as removed.
+  assert.deepEqual(stepChanges(prev, [st("1", "Run tests"), st("2", "Fix bug")]), { marks: {}, removed: ["Run tests"] });
+});
+
+test("a one-step revision and a twenty-step one", () => {
+  assert.deepEqual(stepChanges([st("a", "Only")], [st("x", "Only", "now with detail")]), { marks: { x: "changed" }, removed: [] });
+  const twenty = Array.from({ length: 20 }, (_, i) => st(`p${i}`, `Step ${i}`));
+  const next = twenty.map((s, i) => (i === 7 ? st("n7", "Step 7b") : st(`n${i}`, s.step)));
+  assert.deepEqual(stepChanges(twenty, next), { marks: { n7: "new" }, removed: ["Step 7"] });
 });
