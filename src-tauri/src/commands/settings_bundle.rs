@@ -33,7 +33,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 20] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 21] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -47,6 +47,8 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 20] = [
     "restoreWindow",
     "defaultDirectory",
     "markdownMirrorDir",
+    // Extra skill folders: paths on this machine.
+    "skillPackDirs",
     "sttInputDevice",
     "seededStarterZones",
     "seededLibrary",
@@ -679,11 +681,11 @@ mod tests {
     #[test]
     fn an_import_keeps_this_machines_api_and_window_and_says_so() {
         let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": env!("CARGO_PKG_VERSION"),
-            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15 } }))
+            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15, "skillPackDirs": ["/Users/x/skills"] } }))
         .unwrap();
         let plan = plan_against(&b, &Local::default());
         assert_eq!(plan.app_settings, json!({ "fontSize": 15 }));
-        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn"]);
+        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn", "skillPackDirs"]);
     }
 
     #[test]
