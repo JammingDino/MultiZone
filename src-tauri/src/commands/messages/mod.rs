@@ -1031,6 +1031,20 @@ pub async fn regenerate_participant(
 
 /// Shared entry for per-participant regenerate (Tauri + HTTP API): registers a
 /// cancel flag, runs just the one participant, cleans up.
+/// Why a turn's stream ended early, in words that match what happened: the
+/// provider answering with an error (`reported`, e.g. a CLI's "Not logged in")
+/// is not a dropped connection, and "send it again" would not help.
+fn stream_failure(zone: &str, error: &str, reported: bool, kept: bool) -> String {
+    match (reported, kept) {
+        (true, false) => format!("{zone} answered with an error: {error}"),
+        (true, true) => format!("{zone} answered with an error part-way through: {error}. What had arrived is kept above, but it is unfinished."),
+        (false, false) => format!("The connection to {zone} dropped before it sent anything ({error}). Nothing was saved — send the message again."),
+        (false, true) => format!(
+            "The connection to {zone} dropped part-way through its answer ({error}). What had arrived is kept above, but it is unfinished."
+        ),
+    }
+}
+
 /// Only a zone answering in this chat (a perspective now, or one with an answer
 /// in it) can be re-run: any other would add a voice nobody asked into it.
 async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<()> {
@@ -3461,7 +3475,7 @@ async fn run_participant_turn_inner(
                 Some(&turn_id),
                 persp,
                 "stream_error",
-                format!("The connection to {} dropped mid-response", zone.name),
+                if agg.error_reported { format!("{} answered with an error", zone.name) } else { format!("The connection to {} dropped mid-response", zone.name) },
                 Some(serde_json::json!({
                     "zone": zone.name,
                     "error": stream_error,
@@ -3469,20 +3483,7 @@ async fn run_participant_turn_inner(
                 })),
             )
             .await;
-            return Err(AppError::Provider(if skip_persist {
-                format!(
-                    "The connection to {} dropped before it sent anything ({stream_error}). \
-                     Nothing was saved — send the message again.",
-                    zone.name
-                )
-            } else {
-                format!(
-                    "The connection to {} dropped part-way through its answer \
-                     ({stream_error}). What had arrived is kept above, but it is \
-                     unfinished.",
-                    zone.name
-                )
-            }));
+            return Err(AppError::Provider(stream_failure(&zone.name, &stream_error, agg.error_reported, !skip_persist)));
         }
 
         // Push assistant turn into history. Two layers of thinking-token
@@ -5302,6 +5303,15 @@ mod tests {
     }
 
     // ── Zones talking to each other ──────────────────────────────────────────
+
+    #[test]
+    fn a_providers_own_error_is_not_called_a_dropped_connection() {
+        let said = stream_failure("Claude Code", "Not logged in · Please run /login", true, false);
+        assert_eq!(said, "Claude Code answered with an error: Not logged in · Please run /login");
+        assert!(!super::resume::transient_message(&said), "not retried as a network blip");
+        let dropped = stream_failure("Coder", "error decoding response body", false, true);
+        assert!(dropped.starts_with("The connection to Coder dropped part-way") && super::resume::transient_message(&dropped));
+    }
 
     #[tokio::test]
     async fn only_a_zone_answering_in_the_chat_can_be_re_run() {

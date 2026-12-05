@@ -29,6 +29,9 @@ pub struct StreamAggregate {
     /// The caller decides what a partial is worth; this type's job is to still
     /// have it.
     pub error: Option<String>,
+    /// `error` is the provider's own answer (an error frame, a CLI's failed
+    /// result), not a broken connection: "Not logged in" is not a dropped line.
+    pub error_reported: bool,
     /// The provider's own token counts, when it sent them. Arrives in a final
     /// chunk with no choices, after the last content delta — so a stream the
     /// user cancelled generally ends before it, and the caller falls back to the
@@ -224,6 +227,7 @@ where
                 if let Some(message) = crate::llm::cli::stream_error(&data) {
                     on_event(StreamEvent::Error { message: message.clone() });
                     agg.error = Some(message);
+                    agg.error_reported = true;
                     break;
                 }
                 let chunks: Vec<StreamChunk> = match &mut translator {
@@ -235,6 +239,7 @@ where
                                     message: message.clone(),
                                 });
                                 agg.error = Some(message);
+                                agg.error_reported = true;
                                 break;
                             }
                         },
