@@ -229,9 +229,9 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Skills, memory, MCP
     r("GET", "/api/skills", "All skills"),
-    r("POST", "/api/skills", "Create or update a skill"),
+    r("POST", "/api/skills", "Create or update a skill ({id?, name, description?, content?, enabled?}); the name is trimmed, and a blank one is refused with 400"),
     r("DELETE", "/api/skills/:id", "Delete a skill"),
-    r("POST", "/api/skills/:id/enabled", "Enable or disable a skill ({enabled})"),
+    r("POST", "/api/skills/:id/enabled", "Enable or disable a skill ({enabled}); 404 if there is no such skill"),
     r("GET", "/api/skill-packs", "Folder-backed skill packs found on disk"),
     r("GET", "/api/skills/commands", "Every enabled skill a prompt can invoke as /name; `name` is the word to type (spaces in a skill's name become hyphens). Turned-off skills follow with `off: true`"),
     r("POST", "/api/skills/invoke", "What /name in a prompt hands the model: the load_skill result for it ({name, chatId?: whose working folder's project skills are looked in too}). status is loaded, off (the skill exists but is turned off; note says how to turn it on) or catalog (no such skill)"),
