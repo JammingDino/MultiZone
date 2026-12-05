@@ -22,6 +22,7 @@
  */
 
 import type { Transcription } from "@/lib/tauri";
+import { decodeText, looksBinary } from "@/lib/textDecode";
 import type { InputPart } from "@/lib/types";
 import {
   audioTranscriptMarker,
@@ -116,33 +117,13 @@ export class UnreadableFileError extends Error {
   }
 }
 
-/** How much of a file to examine when deciding whether it is text. */
-const SNIFF_CHARS = 4096;
-
-/**
- * Does this decoded text look like it was never text to begin with?
- *
- * Two signals, both cheap. A NUL byte does not occur in real text files and does
- * in almost every binary format; and `File.text()` decodes as UTF-8, so bytes
- * that aren't valid UTF-8 come back as U+FFFD — a scattering is fine (a stray
- * Latin-1 byte in a log), a drift of them means we are reading a JPEG.
- */
-function looksBinary(text: string): boolean {
-  const head = text.slice(0, SNIFF_CHARS);
-  if (head.length === 0) return false;
-  if (head.includes("\u0000")) return true;
-  let replacements = 0;
-  for (const ch of head) if (ch === "\uFFFD") replacements += 1;
-  return replacements / head.length > 0.1;
-}
-
 /**
  * Read a file's contents as text, refusing one that isn't.
  *
  * @throws {UnreadableFileError} when the file decodes to binary.
  */
 export async function readTextAttachment(file: File): Promise<string> {
-  const text = await file.text();
+  const text = decodeText(new Uint8Array(await file.arrayBuffer()));
   if (looksBinary(text)) throw new UnreadableFileError(file.name);
   return text;
 }
