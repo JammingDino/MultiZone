@@ -61,7 +61,7 @@ pub async fn run(args: &Value, http: &reqwest::Client) -> AppResult<String> {
     if url.is_empty() {
         return Ok(json!({ "error": "http_request needs a 'url'" }).to_string());
     }
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    if !super::web_util::is_http_link(url) {
         return Ok(json!({
             "error": "url must start with http:// or https://"
         })

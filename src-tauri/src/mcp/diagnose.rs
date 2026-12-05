@@ -147,7 +147,7 @@ pub async fn run(server: &McpServer, entry: Option<&ConnectorEntry>) -> Diagnosi
                 checks.push(fail("url", "no URL is configured"));
                 stop!("no URL to call".into(), Some("edit the server and give it a URL".into()));
             }
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
+            if !crate::tools::web_util::is_http_link(&url) {
                 checks.push(fail("url", format!("'{url}' is not an http(s) URL")));
                 stop!("the URL is not usable".into(), Some("it should start with https://".into()));
             }

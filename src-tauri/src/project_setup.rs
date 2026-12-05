@@ -442,7 +442,7 @@ pub async fn add_url_source(
     url: &str,
 ) -> AppResult<String> {
     let url = url.trim();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !crate::tools::web_util::is_http_link(url) {
         return Err(AppError::Invalid("give a link starting with http:// or https://".into()));
     }
     let dir = source_dir(db, app, project_id).await?;
