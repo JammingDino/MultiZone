@@ -20,7 +20,7 @@
 
 use crate::commands::{new_id, now_ts};
 use crate::diffs::{self, FileDiff};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::tools::filesystem::resolve_path;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -461,6 +461,10 @@ pub async fn apply(
     hunks: Option<&[usize]>,
     force: bool,
 ) -> AppResult<ApplyOutcome> {
+    let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM staged_edits WHERE id = ?1)").bind(id).fetch_one(db).await?;
+    if !known {
+        return Err(AppError::NotFound(format!("staged edit {id}")));
+    }
     let siblings: Vec<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT id, path, disk_hash FROM staged_edits
           WHERE applied_at IS NULL AND change_id IS NOT NULL
@@ -545,6 +549,13 @@ async fn apply_row(
         Some(sel) => {
             let before = current.clone().unwrap_or_default();
             let all = diffs::diff_hunks(&before, &content);
+            // An index past the end used to be dropped, so `[7]` on a new file wrote it empty.
+            if let Some(bad) = sel.iter().find(|&&i| i >= all.len()) {
+                return Err(AppError::Invalid(format!("this change has {} hunk(s), so there is no hunk {bad}", all.len())));
+            }
+            if sel.is_empty() {
+                return Err(AppError::Invalid("no hunks chosen: pick at least one, or discard the change".into()));
+            }
             diffs::apply_hunks(&before, &content, &all, &sel.iter().copied().collect())
         }
         None => content,
@@ -739,6 +750,25 @@ mod tests {
         assert_eq!(outcome.outcome, "applied");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "twice staged version\n");
         assert!(list(&db, "c").await.unwrap().is_empty());
+    }
+
+    /// A hunk that isn't there is refused, not dropped: `[7]` on a new file
+    /// used to write it empty (sweep 35).
+    #[tokio::test]
+    async fn a_hunk_choice_that_isnt_in_the_change_writes_nothing() {
+        let dir = workspace("badhunk");
+        let db = pool().await;
+        let file = dir.join("new.txt");
+        let args = json!({ "path": file.to_string_lossy(), "content": "new file\n" });
+        let p = proposal(&db, "c", "write", &args, None).await.unwrap().unwrap();
+        stage(&db, "c", None, "write", &p).await.unwrap();
+        let id = list(&db, "c").await.unwrap()[0].id.clone();
+        assert!(matches!(apply(&db, &id, Some(&[7]), false).await, Err(AppError::Invalid(_))));
+        assert!(matches!(apply(&db, &id, Some(&[]), false).await, Err(AppError::Invalid(_))));
+        assert!(!file.exists());
+        assert!(matches!(apply(&db, "nope", None, false).await, Err(AppError::NotFound(_))));
+        assert_eq!(apply(&db, &id, Some(&[0]), false).await.unwrap().outcome, "applied");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new file\n");
     }
 
     /// An edit that misses the staged version but matches the disk is refused,

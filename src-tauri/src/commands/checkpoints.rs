@@ -16,6 +16,7 @@ pub async fn list_checkpoints(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<checkpoints::Checkpoint>> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     checkpoints::list_for_chat(&state.db, &chat_id).await
 }
 

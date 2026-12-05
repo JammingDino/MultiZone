@@ -17,6 +17,7 @@ pub async fn list_staged_edits(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Vec<StagedEdit>> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     review::list(&state.db, &chat_id).await
 }
 
@@ -55,6 +56,7 @@ pub async fn apply_all_staged_edits(
     chat_id: String,
     force: Option<bool>,
 ) -> AppResult<Vec<ApplyOutcome>> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     let force = force.unwrap_or(false);
     let mut out = Vec::new();
     for id in review::ids_for_chat(&state.db, &chat_id).await? {
