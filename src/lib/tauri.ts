@@ -1154,7 +1154,7 @@ export const createClonedVoice = (name: string, audioPath: string, refText: stri
   invoke<string>("create_cloned_voice", { name, audioPath, refText });
 /** Delete a cloned voice and its stored reference clip. */
 export const deleteClonedVoice = (name: string) =>
-  invoke<void>("delete_cloned_voice", { name });
+  goneIsDone(invoke<void>("delete_cloned_voice", { name }));
 /** Transcribe an audio file via the STT provider (auto-fill a clone's transcript). */
 export const transcribeAudioFile = (audioPath: string) =>
   invoke<string>("transcribe_audio_file", { audioPath });

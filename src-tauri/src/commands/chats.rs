@@ -339,6 +339,7 @@ pub async fn remove_perspective_zone(
     chat_id: String,
     zone_id: String,
 ) -> AppResult<()> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2")
         .bind(&chat_id)
         .bind(&zone_id)
@@ -878,6 +879,7 @@ pub async fn delete_participant_messages(
     chat_id: String,
     zone_id: Option<String>,
 ) -> AppResult<()> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     let last_user_ts: Option<i64> = sqlx::query_scalar(
         "SELECT created_at FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
     )

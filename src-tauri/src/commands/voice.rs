@@ -555,8 +555,9 @@ pub async fn delete_cloned_voice(state: State<'_, AppState>, name: String) -> Ap
         let removed = voices.remove(pos);
         let _ = std::fs::remove_file(dir.join(&removed.file));
         write_cloned_voices(&state, &voices).await?;
+        return Ok(());
     }
-    Ok(())
+    Err(AppError::NotFound(format!("cloned voice {name}")))
 }
 
 /// Transcribes an existing audio file through the configured STT provider —
