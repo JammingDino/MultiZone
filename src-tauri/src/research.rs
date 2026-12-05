@@ -173,10 +173,15 @@ impl ResearchRun {
     }
 }
 
-/// Same page, ignoring a fragment, a trailing slash and the case of the scheme and host.
+/// Same page, ignoring a fragment, a trailing slash or `index.html`, and the case of the scheme and host.
 fn same_page(url: &str) -> String {
-    let url = crate::tools::web_util::lower_origin(url);
-    url.split('#').next().unwrap_or(&url).trim_end_matches('/').to_string()
+    crate::tools::web_util::page_key(url)
+}
+
+/// Whether a source is this page: the URL asked for, or where its redirects landed (sweep 34).
+fn is_source(s: &Value, url: &str) -> bool {
+    let key = same_page(url);
+    ["url", "landed"].iter().any(|k| s[*k].as_str().is_some_and(|u| same_page(u) == key))
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
@@ -723,7 +728,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
                 .map(|r| {
                     let url = r.get("url").and_then(Value::as_str).unwrap_or("");
                     let mut hit = json!({ "title": r["title"], "url": url, "snippet": r["snippet"] });
-                    if let Some(s) = read.iter().find(|s| same_page(s["url"].as_str().unwrap_or("")) == same_page(url)) {
+                    if let Some(s) = read.iter().find(|s| is_source(s, url)) {
                         hit["read_as"] = s["n"].clone();
                     }
                     hit
@@ -777,7 +782,7 @@ async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<St
     let mut sources = ResearchRun::list(&run.sources);
     let mut fresh: Vec<String> = Vec::new();
     for u in urls {
-        if let Some(s) = sources.iter().find(|s| same_page(s["url"].as_str().unwrap_or("")) == same_page(&u)) {
+        if let Some(s) = sources.iter().find(|s| is_source(s, &u)) {
             results.push(json!({ "url": u, "already_read_as": s["n"], "note": "Already read: cite it by that number. Not fetched again, not charged." }));
         } else if !fresh.iter().any(|f| same_page(f) == same_page(&u)) {
             fresh.push(u);
@@ -802,15 +807,29 @@ async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<St
         fresh.iter().map(|u| crate::tools::web_util::fetch_and_render(u, Some(&focus), cap, false, false)),
     )
     .await;
+    // A page read that got nothing (an error status, binary, a timeout), or
+    // landed on a page already read, is given back: only content is charged.
     for (u, page) in fresh.into_iter().zip(pages) {
         match page {
             Ok(p) => {
+                if let Some(s) = sources.iter().find(|s| is_source(s, &p.final_url)) {
+                    b.fetches -= 1;
+                    results.push(json!({ "url": u, "already_read_as": s["n"], "note": "It redirects to a page already read: cite it by that number. Not charged." }));
+                    continue;
+                }
                 let n = sources.len() + 1;
                 let title = if p.title.trim().is_empty() { u.clone() } else { p.title.clone() };
-                sources.push(json!({ "n": n, "url": u, "title": title }));
+                let mut source = json!({ "n": n, "url": u, "title": title });
+                if same_page(&p.final_url) != same_page(&u) {
+                    source["landed"] = json!(p.final_url);
+                }
+                sources.push(source);
                 results.push(json!({ "ref": n, "url": u, "title": title, "excerpt": p.content, "truncated": p.truncated }));
             }
-            Err(e) => results.push(json!({ "url": u, "error": e })),
+            Err(e) => {
+                b.fetches -= 1;
+                results.push(json!({ "url": u, "error": format!("{e} (nothing was read, so not charged)") }));
+            }
         }
     }
     sqlx::query("UPDATE research_runs SET fetches = ?2, sources = ?3, updated_at = ?4 WHERE id = ?1")
@@ -1115,11 +1134,16 @@ pub fn merge_sources(lead: &mut Vec<Value>, part: &[Value]) -> std::collections:
     let mut map = std::collections::HashMap::new();
     for s in part {
         let (Some(n), Some(url)) = (s["n"].as_i64(), s["url"].as_str()) else { continue };
-        let at = match lead.iter().find(|l| same_page(l["url"].as_str().unwrap_or("")) == same_page(url)) {
+        let landed = s["landed"].as_str();
+        let at = match lead.iter().find(|l| is_source(l, url) || landed.is_some_and(|x| is_source(l, x))) {
             Some(l) => l["n"].as_i64().unwrap_or(0),
             None => {
                 let next = lead.len() as i64 + 1;
-                lead.push(json!({ "n": next, "url": url, "title": s["title"] }));
+                let mut kept = json!({ "n": next, "url": url, "title": s["title"] });
+                if let Some(x) = landed {
+                    kept["landed"] = json!(x);
+                }
+                lead.push(kept);
                 next
             }
         };
@@ -1461,13 +1485,16 @@ mod tests {
     /// A local site: `/p/<name>` is a page titled <name> with a long body.
     async fn site() -> String {
         use axum::{extract::Path, response::Html, routing::get, Router};
-        let app = Router::new().route(
-            "/p/:name",
-            get(|Path(name): Path<String>| async move {
-                let body = format!("<p>{name} says the sky scatters blue light.</p>").repeat(200);
-                Html(format!("<html><head><title>{name}</title></head><body><article>{body}</article></body></html>"))
-            }),
-        );
+        let page = |name: String| {
+            let body = format!("<p>{name} says the sky scatters blue light.</p>").repeat(200);
+            Html(format!("<html><head><title>{name}</title></head><body><article>{body}</article></body></html>"))
+        };
+        let app = Router::new()
+            .route("/p/:name", get(move |Path(name): Path<String>| async move { page(name) }))
+            .route("/r/:name", get(|Path(name): Path<String>| async move { axum::response::Redirect::temporary(&format!("/p/{name}")) }))
+            .route("/d/", get(move || async move { page("dir".into()) }))
+            .route("/d/index.html", get(move || async move { page("dir".into()) }))
+            .route("/missing", get(|| async { (axum::http::StatusCode::NOT_FOUND, "nope") }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1514,6 +1541,44 @@ mod tests {
         assert!(list.contains(&format!("- [3] [gamma]({base}/p/gamma)")), "{list}");
         assert!(!list.contains("delta"));
         assert_eq!(get(&db, &run.id).await.unwrap().status, "done");
+    }
+
+    /// Sweep 34 calls (a), (c), (d): an empty read is given back; `/d/` and
+    /// `/d/index.html` are one page; a redirect's landing page is the source too.
+    #[tokio::test]
+    async fn empty_reads_are_free_and_a_page_is_known_by_its_index_and_its_landing() {
+        let db = pool().await;
+        let base = site().await;
+        start(&db, "c1", "Why is the sky blue?", Some(4), Some(5), None, false).await.unwrap();
+        begin(&db, "c1", "t1").await.unwrap();
+        let fetch = |urls: Vec<String>| {
+            let db = db.clone();
+            async move {
+                let (out, r) = handle(&db, "c1", "smart_fetch", &json!({ "urls": urls })).await.unwrap();
+                (serde_json::from_str::<Value>(&out).unwrap(), r)
+            }
+        };
+        // (a) The 404 is not charged; (d) the redirect is read, with where it landed.
+        let (v, r) = fetch(vec![format!("{base}/missing"), format!("{base}/r/alpha")]).await;
+        assert!(v["results"][0]["error"].as_str().unwrap().contains("not charged"), "{v}");
+        assert_eq!(v["results"][1]["ref"], 1);
+        assert_eq!(r.budget().line(), "searches 0/4 · pages 1/5");
+        let src = &ResearchRun::list(&r.sources)[0];
+        assert_eq!((src["url"].as_str(), src["landed"].as_str()), (Some(&*format!("{base}/r/alpha")), Some(&*format!("{base}/p/alpha"))));
+        // Either URL is the page read; (c) a directory and its index are one page.
+        let (v, r) = fetch(vec![format!("{base}/p/alpha"), format!("{base}/d/")]).await;
+        assert_eq!((v["results"][0]["already_read_as"].clone(), v["results"][1]["ref"].clone()), (json!(1), json!(2)), "{v}");
+        let (v, _) = fetch(vec![format!("{base}/d/index.html")]).await;
+        assert_eq!(v["results"][0]["already_read_as"], 2, "{v}");
+        // A link that redirects to a page already read is given back.
+        fetch(vec![format!("{base}/p/beta")]).await;
+        let (v, r2) = fetch(vec![format!("{base}/r/beta")]).await;
+        assert_eq!(v["results"][0]["already_read_as"], 3, "{v}");
+        assert_eq!((r.fetches, r2.fetches), (2, 3));
+        // A team part's page known by its landing keeps the lead's number.
+        let mut lead = vec![json!({ "n": 1, "url": format!("{base}/p/alpha"), "title": "a" })];
+        let map = merge_sources(&mut lead, &[json!({ "n": 1, "url": format!("{base}/r/alpha"), "landed": format!("{base}/p/alpha") })]);
+        assert_eq!((map[&1], lead.len()), (1, 1));
     }
 
     #[tokio::test]

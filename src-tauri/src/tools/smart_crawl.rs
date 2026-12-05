@@ -13,7 +13,7 @@
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
 use crate::tools::web_util::{
-    fetch_and_render, host_of, query_terms, same_site, score_text, strip_fragment,
+    fetch_and_render, host_of, page_key, query_terms, same_site, score_text, strip_fragment,
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -129,7 +129,7 @@ async fn crawl(args: &Value, budget: std::time::Duration) -> AppResult<String> {
     }];
     let mut visited: HashSet<String> = HashSet::new();
     let mut queued: HashSet<String> = HashSet::new();
-    queued.insert(strip_fragment(&seed));
+    queued.insert(page_key(&seed));
     let mut discovery_counter = 1usize;
 
     let mut pages: Vec<Value> = Vec::new();
@@ -154,12 +154,14 @@ async fn crawl(args: &Value, budget: std::time::Duration) -> AppResult<String> {
             .unwrap();
         let current = frontier.swap_remove(best_idx);
         let url = current.url;
-        if !visited.insert(url.clone()) {
+        if !visited.insert(page_key(&url)) {
             continue;
         }
 
         match fetch_and_render(&url, query.as_deref(), max_chars, false, true).await {
             Ok(page) => {
+                // Where a redirect landed counts as visited too, so a link to it isn't read again.
+                visited.insert(page_key(&page.final_url));
                 pages.push(json!({
                     "ref": pages.len() + 1,
                     "url": url,
@@ -172,7 +174,8 @@ async fn crawl(args: &Value, budget: std::time::Duration) -> AppResult<String> {
                 // Enqueue same-site links we haven't seen, scored for best-first.
                 for link in page.links {
                     let norm = strip_fragment(&link.url);
-                    if visited.contains(&norm) || queued.contains(&norm) {
+                    let key = page_key(&norm);
+                    if visited.contains(&key) || queued.contains(&key) {
                         continue;
                     }
                     let Some(h) = host_of(&norm) else { continue };
@@ -187,7 +190,7 @@ async fn crawl(args: &Value, budget: std::time::Duration) -> AppResult<String> {
                         let hay = format!("{} {}", link.anchor, norm);
                         score_text(&hay, &terms)
                     };
-                    queued.insert(norm.clone());
+                    queued.insert(key);
                     frontier.push(Candidate {
                         url: norm,
                         priority,
@@ -263,6 +266,26 @@ mod tests {
         assert!(v["stopped_early"].as_str().unwrap().contains("link(s) were not visited"), "{v}");
         let all: Value = serde_json::from_str(&crawl(&json!({ "url": format!("http://127.0.0.1:{port}/"), "max_pages": 2 }), std::time::Duration::from_secs(30)).await.unwrap()).unwrap();
         assert!(all.get("stopped_early").is_none() && all["pages_read"] == 2, "{all}");
+    }
+
+    /// Sweep 34 call (c): `/` and `/index.html` are one page, so the crawl reads it once.
+    #[tokio::test]
+    async fn a_directory_and_its_index_are_read_once() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 2048];
+                let _ = s.read(&mut req);
+                let body = "<html><body><p>a page</p><a href='/index.html'>home</a><a href='/a'>a</a><a href='/#top'>top</a></body></html>";
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        let v: Value = serde_json::from_str(&run(&json!({ "url": format!("http://127.0.0.1:{port}/"), "max_pages": 10 })).await.unwrap()).unwrap();
+        let urls: Vec<&str> = v["pages"].as_array().unwrap().iter().filter_map(|p| p["url"].as_str()).collect();
+        assert_eq!(urls, [format!("http://127.0.0.1:{port}/"), format!("http://127.0.0.1:{port}/a")], "{v}");
     }
 
     /// Live smoke test — shallow-crawls a real site through the emulated client.
