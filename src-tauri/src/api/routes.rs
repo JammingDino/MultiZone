@@ -69,7 +69,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolConfig` (a JSON string) takes `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings)"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings)"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
@@ -826,7 +826,34 @@ pub async fn upsert_zone(
         }
         body.approvals = existing;
     }
+    if let Some(raw) = body.tools_enabled.as_deref() {
+        unknown_tools_check(raw)?;
+    }
     Ok(Json(commands::zones::upsert_zone(app_state(&st), body).await?).into_response())
+}
+
+/// Refuse a zone's `toolsEnabled` that names a tool group nothing offers
+/// (`"shell"` for `shell_exec`): it was stored and then skipped at every turn,
+/// so the zone silently had no such tool. Only here, not in the zone store,
+/// because imports and old presets may still carry retired ids.
+fn unknown_tools_check(raw: &str) -> Result<(), ApiError> {
+    let ids: Vec<String> = serde_json::from_str(raw).map_err(|_| {
+        ApiError(crate::error::AppError::Invalid("toolsEnabled must be a JSON array of tool ids, as a string".into()))
+    })?;
+    let unknown: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|t| crate::tools::ToolId::from_str(t).is_none() && !crate::mcp::is_mcp_tool(t))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let known: Vec<&str> = crate::tools::ALL_TOOL_IDS.iter().map(|t| t.as_str()).collect();
+    Err(ApiError(crate::error::AppError::Invalid(format!(
+        "no tool group {}; the groups are {} (and MCP tool ids)",
+        unknown.join(", "),
+        known.join(", ")
+    ))))
 }
 
 pub async fn delete_zone(
@@ -3357,6 +3384,14 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_naming_a_tool_group_nothing_offers_is_refused() {
+        assert!(unknown_tools_check(r#"["file_system","shell_exec","web_search","mcp__srv__tool"]"#).is_ok());
+        let err = unknown_tools_check(r#"["file_system","shell"]"#).unwrap_err().0.to_string();
+        assert!(err.contains("no tool group shell;") && err.contains("shell_exec"), "{err}");
+        assert!(unknown_tools_check("file_system").is_err());
+    }
 
     #[test]
     fn rules_compare_as_json_and_empty_means_none() {
