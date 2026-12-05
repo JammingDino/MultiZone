@@ -5,7 +5,7 @@
 import { invoke, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
-import { goneIsDone } from "@/lib/goneIsDone";
+import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
   InterruptedRun,
@@ -808,10 +808,10 @@ export const listStagedEdits = (chatId: string) =>
 
 /** Write one queued change to disk; `hunks` applies only part of it. */
 export const applyStagedEdit = (id: string, hunks?: number[], force?: boolean) =>
-  invoke<ApplyOutcome>("apply_staged_edit", { id, hunks: hunks ?? null, force: force ?? false });
+  settledIsDone(invoke<ApplyOutcome>("apply_staged_edit", { id, hunks: hunks ?? null, force: force ?? false }));
 
 export const discardStagedEdit = (id: string) =>
-  goneIsDone(invoke<void>("discard_staged_edit", { id }));
+  goneIsDone(settledIsDone(invoke<void>("discard_staged_edit", { id })));
 
 /** Apply the whole batch, in the order the changes were proposed. */
 export const applyAllStagedEdits = (chatId: string, force?: boolean) =>

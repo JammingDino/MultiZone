@@ -38,10 +38,6 @@ pub async fn apply_staged_edit(
 
 #[tauri::command]
 pub async fn discard_staged_edit(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM staged_edits WHERE id = ?1)").bind(&id).fetch_one(&state.db).await?;
-    if !found {
-        return Err(crate::error::AppError::NotFound(format!("staged edit {id}")));
-    }
     review::discard(&state.db, &id).await
 }
 
@@ -60,7 +56,8 @@ pub async fn apply_all_staged_edits(
     let force = force.unwrap_or(false);
     let mut out = Vec::new();
     for id in review::ids_for_chat(&state.db, &chat_id).await? {
-        out.push(review::apply(&state.db, &id, None, force).await?);
+        // One entry per file: a multi-file change's other files are applied with it.
+        out.extend(review::apply_change(&state.db, &id, None, force).await?);
     }
     Ok(out)
 }

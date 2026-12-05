@@ -11,3 +11,15 @@ export function goneIsDone<T>(p: Promise<T>): Promise<T | undefined> {
     throw e;
   });
 }
+
+/**
+ * A staged edit another window or the phone settled first answers 409 "already
+ * applied" / "already discarded": the queue item is done either way, so no error.
+ */
+export function settledIsDone<T>(p: Promise<T>): Promise<T | undefined> {
+  return p.catch((e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg === "already applied" || msg === "already discarded") return undefined;
+    throw e;
+  });
+}

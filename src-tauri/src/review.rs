@@ -276,7 +276,7 @@ fn key(path: &Path) -> String {
 pub async fn staged_content(db: &SqlitePool, chat_id: &str, path: &Path) -> Option<String> {
     sqlx::query_scalar(
         "SELECT content FROM staged_edits
-          WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL",
+          WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL AND discarded_at IS NULL",
     )
     .bind(chat_id)
     .bind(key(path))
@@ -336,7 +336,7 @@ pub async fn stage(
         // the first, because the proposal was computed on top of it. Keeping both
         // would offer the user a choice between two versions of which only the
         // newest is coherent.
-        sqlx::query("DELETE FROM staged_edits WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL")
+        sqlx::query("DELETE FROM staged_edits WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL AND discarded_at IS NULL")
             .bind(chat_id)
             .bind(&k)
             .execute(db)
@@ -404,7 +404,7 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<StagedEdit>> 
     let rows: Vec<(String, String, Option<String>, String, String, String, i64, Option<String>, String, Option<String>)> =
         sqlx::query_as(
             "SELECT id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content, change_id
-               FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL
+               FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL AND discarded_at IS NULL
               ORDER BY created_at ASC",
         )
         .bind(chat_id)
@@ -461,13 +461,37 @@ pub async fn apply(
     hunks: Option<&[usize]>,
     force: bool,
 ) -> AppResult<ApplyOutcome> {
-    let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM staged_edits WHERE id = ?1)").bind(id).fetch_one(db).await?;
-    if !known {
-        return Err(AppError::NotFound(format!("staged edit {id}")));
+    Ok(apply_change(db, id, hunks, force).await?.remove(0))
+}
+
+/// Where a staged edit stands: 404 if it was never staged (or was replaced by a
+/// later one), 409 "already applied" / "already discarded" once it is settled.
+async fn require_queued(db: &SqlitePool, id: &str) -> AppResult<()> {
+    let row: Option<(bool, bool)> =
+        sqlx::query_as("SELECT applied_at IS NOT NULL, discarded_at IS NOT NULL FROM staged_edits WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    match row {
+        None => Err(AppError::NotFound(format!("staged edit {id}"))),
+        Some((true, _)) => Err(AppError::Conflict("already applied".into())),
+        Some((_, true)) => Err(AppError::Conflict("already discarded".into())),
+        Some(_) => Ok(()),
     }
-    let siblings: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, path, disk_hash FROM staged_edits
-          WHERE applied_at IS NULL AND change_id IS NOT NULL
+}
+
+/// [`apply`], with one outcome per file of the change, the named file first,
+/// so apply-all can report every file by what happened to it.
+pub async fn apply_change(
+    db: &SqlitePool,
+    id: &str,
+    hunks: Option<&[usize]>,
+    force: bool,
+) -> AppResult<Vec<ApplyOutcome>> {
+    require_queued(db, id).await?;
+    let siblings: Vec<(String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, path, disk_hash, display_path FROM staged_edits
+          WHERE applied_at IS NULL AND discarded_at IS NULL AND change_id IS NOT NULL
             AND change_id = (SELECT change_id FROM staged_edits WHERE id = ?1)
           ORDER BY created_at ASC",
     )
@@ -475,26 +499,30 @@ pub async fn apply(
     .fetch_all(db)
     .await?;
     if !force {
-        if let Some((_, path, _)) = siblings.iter().find(|(_, path, h)| diverged(h, path)) {
-            return Ok(ApplyOutcome {
-                id: id.to_string(),
-                display_path: path.clone(),
-                outcome: "conflict".into(),
-                detail: Some(format!(
-                    "{path} changed on disk after this change was queued — applying would discard \
-                     that change, so none of the change's files were written"
-                )),
-            });
+        if let Some((_, path, _, _)) = siblings.iter().find(|(_, path, h, _)| diverged(h, path)) {
+            let detail = format!(
+                "{path} changed on disk after this change was queued — applying would discard \
+                 that change, so none of the change's files were written"
+            );
+            // Every file of the change, the named one first, each held back by the one that moved.
+            let (named, rest): (Vec<_>, Vec<_>) = siblings.iter().partition(|s| s.0 == id);
+            return Ok(named
+                .into_iter()
+                .chain(rest)
+                .map(|(sid, _, _, dp)| ApplyOutcome { id: sid.clone(), display_path: dp.clone(), outcome: "conflict".into(), detail: Some(detail.clone()) })
+                .collect());
         }
     }
     let out = apply_row(db, id, hunks, force).await?;
-    if out.outcome == "applied" {
-        for (sid, _, _) in siblings.iter().filter(|(sid, _, _)| sid != id) {
+    let applied = out.outcome == "applied";
+    let mut all = vec![out];
+    if applied {
+        for (sid, _, _, _) in siblings.iter().filter(|(sid, _, _, _)| sid != id) {
             // shortcut: a sibling that fails to write here leaves the change half applied; the checkpoint restores it.
-            apply_row(db, sid, None, force).await?;
+            all.push(apply_row(db, sid, None, force).await?);
         }
     }
-    Ok(out)
+    Ok(all)
 }
 
 /// The file changed on disk since it was staged with `disk_hash`.
@@ -515,7 +543,7 @@ async fn apply_row(
     let row: Option<(String, String, String, Option<String>, String, Option<String>)> =
         sqlx::query_as(
             "SELECT chat_id, path, display_path, disk_hash, content, zone_id
-               FROM staged_edits WHERE id = ?1 AND applied_at IS NULL",
+               FROM staged_edits WHERE id = ?1 AND applied_at IS NULL AND discarded_at IS NULL",
         )
         .bind(id)
         .fetch_optional(db)
@@ -610,12 +638,19 @@ async fn apply_row(
 
 /// Drop a staged edit without writing it.
 /// The other files of the same change go with it.
+/// Discarding one already discarded did what was asked (Ok); one already applied
+/// is 409, since its file was written.
 pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<()> {
+    match require_queued(db, id).await {
+        Err(AppError::Conflict(m)) if m == "already discarded" => return Ok(()),
+        r => r?,
+    }
     sqlx::query(
-        "DELETE FROM staged_edits WHERE applied_at IS NULL AND (id = ?1 OR (change_id IS NOT NULL
+        "UPDATE staged_edits SET discarded_at = ?2 WHERE applied_at IS NULL AND discarded_at IS NULL AND (id = ?1 OR (change_id IS NOT NULL
            AND change_id = (SELECT change_id FROM staged_edits WHERE id = ?1)))",
     )
         .bind(id)
+        .bind(now_ts())
         .execute(db)
         .await?;
     Ok(())
@@ -626,7 +661,7 @@ pub async fn discard(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// One id per change: applying or discarding it takes the change's other files.
 pub async fn ids_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<String>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT id, MIN(created_at) FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL
+        "SELECT id, MIN(created_at) FROM staged_edits WHERE chat_id = ?1 AND applied_at IS NULL AND discarded_at IS NULL
           GROUP BY COALESCE(change_id, id) ORDER BY 2 ASC",
     )
     .bind(chat_id)
@@ -898,5 +933,54 @@ mod tests {
 
         assert!(list(&db, "c").await.unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep me\n");
+    }
+
+    /// A settled edit says how it settled (409) rather than "failed" or 404, and
+    /// apply-all reports every file of a multi-file change by what happened to it.
+    #[tokio::test]
+    async fn a_settled_edit_says_so_and_a_change_reports_each_file() {
+        let dir = workspace("settled");
+        let db = pool().await;
+        let (a, b, c) = (dir.join("a.txt"), dir.join("b.txt"), dir.join("c.txt"));
+        for f in [&a, &b, &c] {
+            std::fs::write(f, "x\n").unwrap();
+        }
+        fn conflict<T: std::fmt::Debug>(r: AppResult<T>) -> String {
+            match r {
+                Err(AppError::Conflict(m)) => m,
+                other => panic!("expected 409, got {other:?}"),
+            }
+        }
+        let args = json!({ "edits": [
+            { "path": a.to_string_lossy(), "old_text": "x", "new_text": "A" },
+            { "path": b.to_string_lossy(), "old_text": "x", "new_text": "B" },
+        ]});
+        let ps = proposal(&db, "c", "edit", &args, None).await.unwrap().unwrap();
+        stage(&db, "c", None, "edit", &ps).await.unwrap();
+        let ids: Vec<String> = list(&db, "c").await.unwrap().into_iter().map(|e| e.id).collect();
+
+        // A file of the change moved: both files are reported as held back.
+        std::fs::write(&b, "x by hand\n").unwrap();
+        let held = apply_change(&db, &ids[0], None, false).await.unwrap();
+        assert_eq!(held.iter().map(|o| (o.id.as_str(), o.outcome.as_str())).collect::<Vec<_>>(), vec![(ids[0].as_str(), "conflict"), (ids[1].as_str(), "conflict")]);
+
+        let done = apply_change(&db, &ids[0], None, true).await.unwrap();
+        assert_eq!(done.iter().map(|o| (o.id.as_str(), o.outcome.as_str())).collect::<Vec<_>>(), vec![(ids[0].as_str(), "applied"), (ids[1].as_str(), "applied")]);
+        assert!(done[1].display_path.ends_with("b.txt"));
+        assert_eq!(conflict(apply(&db, &ids[0], None, false).await), "already applied");
+        assert_eq!(conflict(apply(&db, &ids[1], None, false).await), "already applied", "written with its change");
+        assert_eq!(conflict(discard(&db, &ids[1]).await), "already applied");
+
+        let one = json!({ "path": c.to_string_lossy(), "content": "C\n" });
+        let p = proposal(&db, "c", "write", &one, None).await.unwrap().unwrap();
+        stage(&db, "c", None, "write", &p).await.unwrap();
+        let cid = list(&db, "c").await.unwrap()[0].id.clone();
+        discard(&db, &cid).await.unwrap();
+        discard(&db, &cid).await.unwrap();
+        assert_eq!(conflict(apply(&db, &cid, None, false).await), "already discarded");
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "x\n");
+        assert!(list(&db, "c").await.unwrap().is_empty());
+        assert!(matches!(apply(&db, "nope", None, false).await, Err(AppError::NotFound(_))));
+        assert!(matches!(discard(&db, "nope").await, Err(AppError::NotFound(_))));
     }
 }

@@ -220,10 +220,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/checkpoints/usage", "What the checkpoint store is holding"),
     r("POST", "/api/checkpoints/prune", "Apply the configured retention limits now"),
     r("GET", "/api/chats/:id/staged-edits", "File changes queued for review in this chat"),
-    r("POST", "/api/chats/:id/staged-edits/apply", "Apply every queued change in this chat ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
+    r("POST", "/api/chats/:id/staged-edits/apply", "Apply every queued change in this chat ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found); one outcome per file, a multi-file change's files listed together"),
     r("DELETE", "/api/chats/:id/staged-edits", "Discard every queued change in this chat"),
-    r("POST", "/api/staged-edits/:id/apply", "Apply one queued change; optional hunk subset and force"),
-    r("DELETE", "/api/staged-edits/:id", "Discard one queued change"),
+    r("POST", "/api/staged-edits/:id/apply", "Apply one queued change; optional hunk subset and force. 409 \"already applied\" or \"already discarded\" once it is settled"),
+    r("DELETE", "/api/staged-edits/:id", "Discard one queued change (and the other files of its change); 409 \"already applied\" if it was written, 204 if already discarded"),
     r("GET", "/api/chats/:id/team", "The chat's team: agents, recent edits by each, and the board's notes and conflicts"),
     r("POST", "/api/chats/:id/team/notes", "Post to the team board: {text, kind: note|decision|blocked|done}"),
 

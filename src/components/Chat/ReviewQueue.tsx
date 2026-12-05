@@ -76,7 +76,10 @@ export function ReviewQueue({ chatId, embedded }: { chatId: string; embedded?: b
           : undefined;
       const outcome = await api.applyStagedEdit(edit.id, hunks, force);
       setNote(
-        outcome.outcome === "applied"
+        // Settled from another window or the phone first: nothing to say, the refresh drops it.
+        !outcome
+          ? null
+          : outcome.outcome === "applied"
           ? `Applied ${outcome.displayPath}.`
           : `${outcome.displayPath}: ${outcome.detail ?? outcome.outcome}`,
       );
