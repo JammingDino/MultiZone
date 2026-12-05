@@ -214,7 +214,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/checkpoints/since/:messageId", "Turns that changed files after a message"),
     r("POST", "/api/chats/:id/restore-to/:messageId", "Rewind the tree to how it stood at a message ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("POST", "/api/chats/:id/rewind-to/:messageId", "Rewind the tree to a message, reversibly ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
-    r("POST", "/api/chats/:id/rewind-forward", "Walk the most recent rewind forward again ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
+    r("POST", "/api/chats/:id/rewind-forward", "Walk the most recent rewind forward again ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found). A forward that left a conflict stays available, so the same call with force: true overwrites it; null when there is no rewind to walk forward"),
     r("GET", "/api/chats/:id/rewind-status", "Whether this chat has a rewind to walk forward"),
     r("POST", "/api/checkpoints/:id/restore", "Put a turn's files back ({paths?: only these, force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("GET", "/api/checkpoints/usage", "What the checkpoint store is holding"),

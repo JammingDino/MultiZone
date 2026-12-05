@@ -407,6 +407,8 @@ function TurnHistory({
   const btnRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  // Files a forward left as found because they were edited since: offered for overwriting.
+  const [forwardConflicts, setForwardConflicts] = useState(0);
 
   // The turns after this message that changed files — what a rewind would undo.
   // Read off the loaded transcript rather than asked of the backend, because
@@ -445,10 +447,13 @@ function TurnHistory({
       return restoreSummary(report.reports);
     });
 
-  const forward = () =>
+  const forward = (force = false) =>
     run(async () => {
-      const report = await rewindForward(chatId);
-      return report ? restoreSummary([report]) : "Nothing left to walk forward.";
+      const report = await rewindForward(chatId, force);
+      const conflicts = report?.files.filter((f) => f.outcome === "conflict").length ?? 0;
+      setForwardConflicts(conflicts);
+      if (!report) return "Nothing left to walk forward.";
+      return conflicts > 0 ? `${restoreSummary([report])} — edited since, so left as found` : restoreSummary([report]);
     });
 
   return (
@@ -476,6 +481,15 @@ function TurnHistory({
         >
           {note}
         </span>
+      )}
+      {forwardConflicts > 0 && canForward && !busy && (
+        <button
+          onClick={() => void forward(true)}
+          title="Put back the assistant's version, discarding the edits made since"
+          className={`rounded px-1.5 py-0.5 text-[11px] ${CHROME_OUTLINED}`}
+        >
+          Overwrite anyway
+        </button>
       )}
 
       <Popover

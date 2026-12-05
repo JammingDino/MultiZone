@@ -909,7 +909,8 @@ async fn pending_mark(
 ///
 /// Consumes the mark (the restore stamps `restored_at`), so successive calls
 /// walk out through nested rewinds one at a time rather than repeating the
-/// newest one.
+/// newest one. A forward that left a conflict keeps its mark, so the same
+/// forward can be asked again with `force` to overwrite the edit (sweep 24).
 pub async fn rewind_forward(
     db: &SqlitePool,
     chat_id: &str,
@@ -918,7 +919,11 @@ pub async fn rewind_forward(
     let Some((mark_id, ..)) = pending_mark(db, chat_id).await? else {
         return Ok(None);
     };
-    Ok(Some(restore(db, &mark_id, None, force).await?))
+    let report = restore(db, &mark_id, None, force).await?;
+    if report.files.iter().any(|f| f.outcome == "conflict") {
+        sqlx::query("UPDATE checkpoints SET restored_at = NULL WHERE id = ?1").bind(&mark_id).execute(db).await?;
+    }
+    Ok(Some(report))
 }
 
 /// Whether this chat has somewhere forward to go.
@@ -1578,6 +1583,36 @@ mod tests {
         assert_eq!(r.reports.len(), 1);
         assert_eq!(r.reports[0].files[0].outcome, "conflict");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+    }
+
+    /// A forward that meets a hand edit leaves it and keeps the way forward
+    /// open; asked again with force, it overwrites the edit and is used up.
+    #[tokio::test]
+    async fn a_forward_that_conflicts_can_be_forced_after() {
+        let dir = workspace("a_forward_that_conflicts_can_be_forced_after");
+        let db = pool().await;
+        let file = dir.join("notes.md");
+        std::fs::write(&file, "base").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "c", "pivot", 100).await;
+        capture(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "agent").unwrap();
+        record_after(&db, "c", "t0", None, "edit", &args, None).await.unwrap();
+        message(&db, "c", "m0", 200).await;
+        link_message(&db, "c", "t0", None, "m0").await.unwrap();
+
+        rewind_to_message(&db, "c", "pivot", false).await.unwrap();
+        std::fs::write(&file, "mine").unwrap();
+        let first = rewind_forward(&db, "c", false).await.unwrap().unwrap();
+        assert_eq!(first.files[0].outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        assert!(rewind_status(&db, "c").await.unwrap().can_forward, "still there to force");
+
+        let forced = rewind_forward(&db, "c", true).await.unwrap().unwrap();
+        assert_eq!(forced.files[0].outcome, "restored");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent");
+        assert!(!rewind_status(&db, "c").await.unwrap().can_forward);
+        assert!(rewind_forward(&db, "c", true).await.unwrap().is_none());
     }
 
     /// A turn already reverted on its own is "unchanged" when a rewind passes
