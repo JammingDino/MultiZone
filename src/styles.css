@@ -737,6 +737,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 }
 .mz-sheet li,
 .mz-sheet table,
+.mz-sheet .mz-datatable,
 .mz-sheet pre,
 .mz-sheet blockquote,
 .mz-sheet .katex-display {

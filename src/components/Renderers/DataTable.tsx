@@ -273,7 +273,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
   const hidden = matrix.rows.length - order.length;
 
   return (
-    <div className="my-2">
+    <div className="mz-datatable my-2">
       <div className="mb-1 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
         {matrix.rows.length >= FILTER_THRESHOLD && (
           <div className="relative flex items-center">
