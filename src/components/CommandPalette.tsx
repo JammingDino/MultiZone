@@ -26,6 +26,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
+import { reportError } from "@/lib/reportError";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research" };
 const WORKSPACE_TABS = TABS.map((t) => ({ ...t, name: NAMES[t.id] ?? t.label }));
@@ -277,7 +278,7 @@ function Palette() {
       s.triggerNewChat(null, { zoneId: rendered.zoneId, draft: rendered.prompt });
       await s.setActiveChat(null);
     } catch (e) {
-      console.error("saved run failed", e);
+      reportError(`Couldn't start “${r.name}”`)(e);
     }
   }
 
@@ -370,6 +371,11 @@ function Palette() {
             onKeyDown={onKeyDown}
             placeholder="Go to a chat, a zone, a setting…"
             aria-label="Command palette"
+            // The highlighted row is announced as the arrows move it; focus stays here.
+            role="combobox"
+            aria-expanded={results.length > 0}
+            aria-controls="palette-results"
+            aria-activedescendant={results.length ? `palette-row-${cursor}` : undefined}
             className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-[var(--color-text-muted)]"
           />
         </div>
@@ -379,19 +385,23 @@ function Palette() {
             Nothing matches “{query.trim()}”.
           </p>
         ) : (
-          <ul ref={listRef} className="flex-1 overflow-y-auto py-1">
+          <ul ref={listRef} id="palette-results" role="listbox" aria-label="Results" className="flex-1 overflow-y-auto py-1">
             {results.map((it, i) => {
               const header = it.group !== lastGroup ? it.group : null;
               lastGroup = it.group;
               const activeRow = i === cursor;
               return (
-                <li key={it.id}>
+                <li key={it.id} role="presentation">
                   {header && (
-                    <p className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
+                    <p aria-hidden="true" className="px-3 pb-1 pt-2 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
                       {header}
                     </p>
                   )}
                   <button
+                    id={`palette-row-${i}`}
+                    role="option"
+                    aria-selected={activeRow}
+                    tabIndex={-1}
                     data-active={activeRow}
                     onMouseMove={() => setCursor(i)}
                     onClick={it.run}

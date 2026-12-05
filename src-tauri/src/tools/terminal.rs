@@ -1455,7 +1455,12 @@ pub async fn ui_start(
     }
     let command = command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     let shell = shell.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "auto".into());
-    let cwd = cwd.filter(|c| !c.trim().is_empty());
+    // In the chat's folder unless told otherwise, as the agent's terminal_start
+    // is; without this it opened wherever the app happened to be started.
+    let cwd = match cwd.filter(|c| !c.trim().is_empty()) {
+        Some(c) => Some(c),
+        None => crate::commands::messages::resolve_working_dir(db, chat_id).await?,
+    };
     let name = name
         .filter(|n| !n.trim().is_empty())
         .or_else(|| command.as_ref().map(|c| c.chars().take(40).collect()))
@@ -1470,6 +1475,31 @@ pub async fn ui_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal opened from the panel or the API starts in the chat's folder,
+    /// as one the agent opens does (bug sweep 26).
+    #[tokio::test]
+    async fn a_panel_terminal_starts_in_the_chats_folder() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let dir = std::env::temp_dir().join(format!("mz-term-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'P', ?1, 0, 0)")
+            .bind(dir.to_string_lossy().to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 't', 'p', 0, 0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        let t = ui_start(&db, "c", Some("pwd".into()), None, None, None).await.unwrap();
+        let r = ui_read(&db, "c", &t.id, Some(0), Some(10_000)).await.unwrap();
+        let _ = ui_stop(&db, "c", &t.id).await;
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(r.output.trim(), dir.to_string_lossy());
+    }
 
     #[test]
     fn a_missing_terminal_is_a_404_for_the_window_and_api() {
