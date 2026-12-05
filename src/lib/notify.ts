@@ -5,6 +5,7 @@ import {
 } from "@tauri-apps/plugin-notification";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import type { ContentPart, Message, StreamEvent } from "@/lib/types";
+import { budgetLine } from "./researchLine.ts";
 
 /**
  * Telling the user a run has stopped and is waiting for them (0.14.3).
@@ -125,7 +126,12 @@ export function finishedNotice(
       return null;
     case "research":
       // A research run's answer is announced as that (0.23.x), with its question.
-      if (event.run.status === "done") endings.set(chatId, { title: "Research finished", body: event.run.question });
+      // One that answered early (`stuck`) says so in the card's words: the answer is fine.
+      if (event.run.status === "done")
+        endings.set(chatId, {
+          title: "Research finished",
+          body: event.run.stopReason === "stuck" ? `${event.run.question} · ${budgetLine(event.run)}` : event.run.question,
+        });
       return null;
     case "spend_limit":
       endings.set(chatId, { title: "Spend limit reached", body: `${event.spent.toLocaleString()} of ${event.cap.toLocaleString()} tokens` });

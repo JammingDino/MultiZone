@@ -51,6 +51,13 @@ test("a research run's end names its question", () => {
   assert.deepEqual(finishedNotice("f", { type: "done" }, [answer("Rayleigh")]), { title: "Research finished", body: "Why is the sky blue?" });
 });
 
+test("a research run that answered early says so as the card does, not stopped", () => {
+  const run = { status: "done", question: "Why?", stopReason: "stuck", searches: 2, maxSearches: 8, fetches: 1, maxFetches: 6 };
+  finishedNotice("g", { type: "research", run }, []);
+  const { body } = finishedNotice("g", { type: "done" }, [answer("x")]);
+  assert.equal(body, "Why? · answered without using the rest of its budget (searches 2/8 · pages 1/6)");
+});
+
 test("in a browser that hasn't been asked yet, the test asks and sends (sweep 32)", async () => {
   // No shell: the plugin's call for "not asked yet" fails, as a browser's does.
   const sent = [];
