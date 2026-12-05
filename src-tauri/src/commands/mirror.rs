@@ -181,7 +181,7 @@ fn build_markdown(
         body.push(format!("## {who} · {}", fmt_date(m.created_at)));
         body.push(String::new());
         if !text.is_empty() {
-            body.push(text);
+            body.push(escape_turn_headers(&text));
             body.push(String::new());
         }
         if images > 0 {
@@ -484,6 +484,21 @@ fn turn_header(line: &str) -> Option<&str> {
     (date.len() <= 40 && date.matches(':').count() == 2 && digits >= 6).then_some(who.trim())
 }
 
+/// A line in a message that reads as a turn header ("## User · <date>", as in
+/// a pasted export) gets one more leading backslash, so an import does not split
+/// the message there; `parse_markdown` takes one off. Markdown shows `\##` as
+/// "##" text. shortcut: inside a code fence the backslash shows; rare enough.
+fn escape_turn_headers(text: &str) -> String {
+    if !text.lines().any(|l| turn_header(l.trim_start_matches('\\')).is_some()) {
+        return text.to_string();
+    }
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| if turn_header(l.trim_start_matches('\\')).is_some() { format!("\\{l}") } else { l.to_string() })
+        .collect();
+    lines.join("\n")
+}
+
 /// Parse a mirrored `.md` document: YAML frontmatter + `## Who · date` blocks.
 /// Lenient — anything it can't read degrades to a sensible default.
 fn parse_markdown(src: &str) -> ParsedChat {
@@ -543,6 +558,10 @@ fn parse_markdown(src: &str) -> ParsedChat {
                 "assistant".to_string()
             });
         } else if cur_role.is_some() {
+            let line = match line.strip_prefix('\\') {
+                Some(rest) if turn_header(rest.trim_start_matches('\\')).is_some() => rest,
+                _ => line,
+            };
             buf.push(line.to_string());
         }
         idx += 1;
@@ -932,6 +951,32 @@ mod tests {
         assert_eq!(failed.len(), 1);
         assert!(failed[0].contains("t--c2.md"));
         assert!(remove_chat_files(&dir.path().join("gone"), "c2").is_empty());
+    }
+
+    #[test]
+    fn a_turn_header_inside_a_message_survives_export_and_import() {
+        let chat: Chat = serde_json::from_value(serde_json::json!({
+            "id": "c", "title": "T", "projectContextEnabled": false, "knowledgeEnabled": false,
+            "smartRouting": false, "planMode": false, "createdAt": 0, "updatedAt": 0
+        }))
+        .unwrap();
+        let msg = |id: &str, role: &str, text: &str, at: i64| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "chatId": "c", "role": role, "edited": false, "agentsAsked": false, "createdAt": at,
+                "content": serde_json::json!([{ "type": "text", "text": text }]).to_string()
+            }))
+            .unwrap()
+        };
+        let pasted = "Here is my old chat:\n\n## User · 2026-01-01 10:00:00\n\nnot a real user turn\n\\## Bot · 2026-01-01 10:00:01\n\n## Notes";
+        let messages = [msg("1", "user", pasted, 1), msg("2", "assistant", "Got it.", 2), msg("3", "user", "thanks", 3)];
+        let md = build_markdown(&chat, &messages, Some("Z"), None, None, &[], &HashMap::new());
+        assert!(md.contains("\n\\## User · 2026-01-01 10:00:00\n"), "{md}");
+        let p = parse_markdown(&md);
+        let roles: Vec<&str> = p.messages.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant", "user"]);
+        assert_eq!(p.messages[0].1, pasted);
+        // Plain text is written as it was.
+        assert_eq!(escape_turn_headers("a\r\n## Notes"), "a\r\n## Notes");
     }
 
     #[test]

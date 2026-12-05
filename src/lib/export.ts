@@ -28,6 +28,7 @@ import {
 import { mediaNote, parseFileAttachments, type FileAttachment } from "@/lib/attachmentParts";
 import type { Chat, ContentPart, Message, SessionEvent } from "@/lib/types";
 import { saveTextFile } from "@/lib/saveFile";
+import { escapeTurnHeaders } from "@/lib/turnHeader";
 import { pagePrintWorks, printHtml } from "@/lib/tauri";
 import { chatContextEstimate, estimateTokens } from "@/lib/tokens";
 import {
@@ -560,7 +561,7 @@ function conversationMarkdown(
       ? ` → ${voices.responder}`
       : "";
     body.push(`${heading(depth)} ${who}${arrow} · ${fmtDate(m.timestamp)}`, "");
-    if (m.text) body.push(m.text, "");
+    if (m.text) body.push(escapeTurnHeaders(m.text), "");
     else if (m.subchats.length) {
       // A step that only delegated says nothing of its own; without this the
       // heading sits above the nested section with no explanation of why.
