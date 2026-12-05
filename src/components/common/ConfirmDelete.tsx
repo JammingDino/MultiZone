@@ -59,6 +59,7 @@ export function DeleteProjectDialog({
   onCancel: () => void;
 }) {
   const chatLabel = `${chatCount} chat${chatCount === 1 ? "" : "s"}`;
+  const them = chatCount === 1 ? "it" : "them";
   return (
     // The shared dialog (0.21), for Escape, focus kept inside it and given back.
     <Modal onClose={onCancel} header={<ModalTitle>Delete “{project.name}”?</ModalTitle>} size="dialog" className="w-[380px]">
@@ -66,7 +67,7 @@ export function DeleteProjectDialog({
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">
           {chatCount === 0
             ? "This project has no chats."
-            : `This project has ${chatLabel}. Choose what to do with them.`}
+            : `This project has ${chatLabel}. Choose what to do with ${them}.`}
         </p>
         <div className="flex flex-col gap-2">
           {chatCount > 0 && (
@@ -75,7 +76,7 @@ export function DeleteProjectDialog({
               className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"
             >
               <span className="text-sm">Keep {chatLabel}</span>
-              <span className="text-xs text-[var(--color-text-muted)]">Move them to Ungrouped</span>
+              <span className="text-xs text-[var(--color-text-muted)]">Move {them} to Ungrouped</span>
             </button>
           )}
           <button

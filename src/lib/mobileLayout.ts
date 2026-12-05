@@ -1,4 +1,4 @@
-import { HOME_TAB, SETTINGS_TAB, allGroups, focusedGroup, isPanelTab, type TabLayout } from "./tabLayout.ts";
+import { HOME_TAB, SETTINGS_TAB, SIDEBAR_TAB, allGroups, focusedGroup, isPanelTab, sectionOf, type TabLayout } from "./tabLayout.ts";
 
 /**
  * The phone layout (0.21).
@@ -45,4 +45,23 @@ export function phonePane(l: TabLayout): { tabs: string[]; active: string } {
   const g = focusedGroup(l);
   const active = shown(g.active) ? g.active : g.tabs.find(shown) ?? tabs[0] ?? HOME_TAB;
   return { tabs, active };
+}
+
+/**
+ * The panels the layout holds that are not on screen: on a phone the sidebar
+ * and the workspace are drawers, so a docked one is folded behind its toggle
+ * unless its drawer is out. Reported with the layout, so GET /api/layout does
+ * not name a section "active" that nobody can see.
+ */
+export function foldedPanels(
+  l: TabLayout,
+  phone: boolean,
+  out: { sidebarOpen: boolean; workspaceOpen: boolean },
+): ("sidebar" | "workspace")[] {
+  if (!phone) return [];
+  const tabs = allGroups(l).flatMap((g) => g.tabs);
+  const folded: ("sidebar" | "workspace")[] = [];
+  if (tabs.includes(SIDEBAR_TAB) && !out.sidebarOpen) folded.push("sidebar");
+  if (tabs.some((t) => sectionOf(t) !== null) && !out.workspaceOpen) folded.push("workspace");
+  return folded;
 }

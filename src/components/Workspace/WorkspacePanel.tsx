@@ -212,6 +212,14 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
 export function SectionBody({ chatId, section }: { chatId: string; section: WorkspaceSection }) {
   const studyProjectId = useStudyProject(chatId);
   if (section === "files") return <FilesPanel chatId={chatId} />;
+  // A terminal is as tall as its pane, not a scroller's 50vh band.
+  if (section === "terminals")
+    return (
+      <div className="flex min-h-0 flex-1 flex-col px-2.5 py-2.5 text-xs">
+        {/* Keyed: another chat's half-typed command, error and terminal list don't carry over. */}
+        <TerminalPanel key={chatId} chatId={chatId} embedded />
+      </div>
+    );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2.5 text-xs">
       {section === "chat" && <ChatSection chatId={chatId} />}
@@ -222,7 +230,6 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         ) : (
           <p className="text-[11px] text-[var(--color-text-muted)]">This chat is not in a study project.</p>
         ))}
-      {section === "terminals" && <TerminalPanel chatId={chatId} embedded />}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}
     </div>

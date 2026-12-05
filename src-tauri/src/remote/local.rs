@@ -428,7 +428,7 @@ pub async fn invoke(
         "open_path" => files::open_path(arg(a, "path")?).await.map(|_| Value::Null)?,
         "reveal_path" => files::reveal_path(arg(a, "path")?).await.map(|_| Value::Null)?,
         "read_output_file" => json!(files::read_output_file(arg(a, "path")?).await?),
-        "report_layout" => layout::report_layout(arg(a, "layout")?).await.map(|_| Value::Null)?,
+        "report_layout" => layout::report_layout(arg(a, "layout")?, arg(a, "folded")?).await.map(|_| Value::Null)?,
         // The window's `mzfile` grant, as a URL this tab can load (`file` below).
         "allow_preview" => {
             let project: Option<String> = arg(a, "project")?;

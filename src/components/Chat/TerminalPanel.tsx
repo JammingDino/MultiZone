@@ -100,7 +100,8 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
   const folded = collapsed && !embedded;
 
   return (
-    <div className={`${embedded ? "max-h-[50vh]" : "max-h-[40vh]"} overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] flex flex-col`}>
+    // In its own pane an open terminal takes the pane's height; the strip alone stays its own size.
+    <div className={`${embedded ? (current && !folded ? "min-h-0 flex-1" : "") : "max-h-[40vh]"} overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] flex flex-col`}>
       <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
         {!embedded && (
           <>
@@ -288,7 +289,7 @@ function TerminalView({
   };
 
   return (
-    <div className="flex min-h-0 flex-col border-t border-[var(--color-border)]">
+    <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--color-border)]">
       <div className="flex items-center gap-2 px-2.5 py-1 text-[10px] text-[var(--color-text-muted)]">
         <span className="truncate font-mono">{term.command ?? `${term.shell} (interactive)`}</span>
         {term.cwd && <span className="truncate opacity-70">in {term.cwd}</span>}

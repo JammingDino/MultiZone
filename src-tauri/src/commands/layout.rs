@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 // ponytail: one copy for the one window; per-window copies if there are ever several.
-static LAST: Mutex<Option<Value>> = Mutex::new(None);
+static LAST: Mutex<Option<(Value, Vec<String>)>> = Mutex::new(None);
 
 /// What a tab id names, for whoever reads the layout without the source.
 const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@settings` (Settings \
@@ -29,16 +29,20 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     summing to 1); `floating` holds windows over it, `rect` in fractions of the \
                     column. `focused` is a group id.";
 
-/// The window reports its layout after each change.
+/// The window reports its layout after each change, and which panels are
+/// folded behind their toggles (at phone width the sidebar and the workspace
+/// are drawers, so a docked one is out of sight unless its drawer is out).
 #[tauri::command]
-pub async fn report_layout(layout: Value) -> AppResult<()> {
-    *LAST.lock().unwrap() = Some(layout);
+pub async fn report_layout(layout: Value, folded: Option<Vec<String>>) -> AppResult<()> {
+    *LAST.lock().unwrap() = Some((layout, folded.unwrap_or_default()));
     Ok(())
 }
 
 #[tauri::command]
 pub async fn get_layout() -> AppResult<Value> {
-    Ok(json!({ "layout": LAST.lock().unwrap().clone(), "tabs": TABS }))
+    let last = LAST.lock().unwrap().clone();
+    let (layout, folded) = last.map_or((Value::Null, vec![]), |(l, f)| (l, f));
+    Ok(json!({ "layout": layout, "folded": folded, "tabs": TABS }))
 }
 
 /// A layout change is a request to a window, and nothing keeps it for later: with
@@ -144,6 +148,19 @@ mod tests {
         let e = super::refuse_unless(false).unwrap_err();
         assert!(matches!(e, crate::error::AppError::Conflict(_)));
         assert!(e.to_string().starts_with("no window is open to apply this"));
+    }
+
+    /// GET /api/layout says which panels are folded behind their toggles.
+    #[tokio::test]
+    async fn the_layout_says_which_panels_are_folded() {
+        let layout = serde_json::json!({ "focused": "g", "root": {} });
+        super::report_layout(layout.clone(), Some(vec!["workspace".into()])).await.unwrap();
+        let got = super::get_layout().await.unwrap();
+        assert_eq!(got["layout"], layout);
+        assert_eq!(got["folded"], serde_json::json!(["workspace"]));
+        // An older window that reports no list reads as nothing folded.
+        super::report_layout(layout, None).await.unwrap();
+        assert_eq!(super::get_layout().await.unwrap()["folded"], serde_json::json!([]));
     }
 
     #[test]

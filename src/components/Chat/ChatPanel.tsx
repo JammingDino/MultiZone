@@ -9,7 +9,7 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
-import { chatOf, chatTab, closeTab, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, revealSection, sectionOf } from "@/lib/tabLayout";
+import { chatOf, chatTab, closeTab, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { PlanTab } from "./PlanTab";
 import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
@@ -44,12 +44,25 @@ import { grantAll, grantDroppedFolders, missedFoldersNotice } from "./GrantChip"
 import { INLINE_LIMIT_BYTES, placeLarge, referenceNote } from "@/lib/largeDrop";
 import { attachmentKind } from "@/lib/attachFiles";
 import { useIsNarrow } from "@/lib/useIsNarrow";
+import { foldedPanels, phoneNow } from "@/lib/mobileLayout";
 
 /** How long stream events are collected before being applied as one batch. */
 const STREAM_DRAIN_MS = 16;
 
 export function ChatPanel() {
-  const Columns = useIsNarrow() ? MobileTiles : Tiles;
+  const narrow = useIsNarrow();
+  const Columns = narrow ? MobileTiles : Tiles;
+  // The backend keeps the last layout for GET /api/layout (0.21.0), and which of
+  // its panels are folded behind their toggles at phone width. Here, not in
+  // Tiles: at phone width Tiles is not mounted.
+  const tabLayout = useApp((s) => s.tabLayout);
+  const sidebarOut = useApp((s) => s.sidebarOpen);
+  const workspaceOut = useApp((s) => s.workspaceOpen);
+  useEffect(() => {
+    const folded = foldedPanels(tabLayout, narrow, { sidebarOpen: sidebarOut, workspaceOpen: workspaceOut });
+    const t = window.setTimeout(() => void api.reportLayout(tabLayout, folded).catch(() => {}), 300);
+    return () => window.clearTimeout(t);
+  }, [tabLayout, narrow, sidebarOut, workspaceOut]);
   const {
     settingsOpen,
     projectsPanelOpen,
@@ -189,6 +202,11 @@ export function ChatPanel() {
       const keep = s.tabLayout.focused;
       if (fromChatId && show === "beside" && !isShowing(s.tabLayout, chatTab(fromChatId))) return;
       const section = sectionOf(tab);
+      // At phone width the panels are drawers: showing one of their tabs pulls the drawer out.
+      if (open && phoneNow() && !fromChatId) {
+        if (section) return s.focusWorkspace(section);
+        if (tab === SIDEBAR_TAB) return s.setSidebarOpen(true);
+      }
       s.updateTabLayout((l) => {
         const next =
           show === "close" ? closeTab(l, tab)

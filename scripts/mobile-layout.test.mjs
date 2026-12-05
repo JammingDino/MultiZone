@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPhone, phonePane, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
+import { isPhone, phonePane, foldedPanels, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
 import {
   HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, DEFAULT_SECTIONS, chatTab, dockPanel, initialLayout, navigate, openTab, sectionTab, activate, groupOf,
 } from "../src/lib/tabLayout.ts";
@@ -54,4 +54,14 @@ test("the narrow: variant is the same line as isPhone, one @media block per quer
   assert.doesNotMatch(variant, /@custom-variant narrow \(/);
   const blocks = [...variant.matchAll(/@media ([^{]+)\{\s*@slot;/g)].map((m) => m[1].trim());
   assert.deepEqual(blocks, NARROW_QUERY.split(", "));
+});
+
+test("at phone width a docked panel is folded unless its drawer is out; wide, nothing is", () => {
+  const both = dockPanel(dockPanel(initialLayout(), [SIDEBAR_TAB], "left", 0.2), DEFAULT_SECTIONS.map(sectionTab), "right", 0.26);
+  const none = { sidebarOpen: false, workspaceOpen: false };
+  assert.deepEqual(foldedPanels(both, false, none), []);
+  assert.deepEqual(foldedPanels(both, true, none), ["sidebar", "workspace"]);
+  assert.deepEqual(foldedPanels(both, true, { sidebarOpen: false, workspaceOpen: true }), ["sidebar"]);
+  // A panel the layout doesn't hold is closed, not folded.
+  assert.deepEqual(foldedPanels(initialLayout(), true, none), []);
 });

@@ -195,12 +195,6 @@ export function Tiles({ renderTab, renderBar }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [ws]);
 
-  // The backend keeps the last layout for GET /api/layout (0.21.0).
-  useEffect(() => {
-    const t = window.setTimeout(() => void api.reportLayout(layout).catch(() => {}), 300);
-    return () => window.clearTimeout(t);
-  }, [layout]);
-
   // Drags from the sidebar: the pane under the pointer, and which part of it.
   const [drop, setDrop] = useState<{ tab: string; x: number; y: number; target: Target | null } | null>(null);
   const dropRef = useRef(drop);

@@ -273,7 +273,8 @@ fn left(ms: i64) -> String {
         0 => "under an hour".into(),
         1 => "1 hour".into(),
         2..=47 => format!("{h} hours"),
-        _ => format!("{} days", h / 24),
+        // Nearest, not floor: 71h59m left is "3 days", not "2 days".
+        _ => format!("{} days", (ms + 12 * HOUR_MS) / (24 * HOUR_MS)),
     }
 }
 
@@ -349,9 +350,10 @@ fn trends_of(samples: &[Sample], now: i64, local: &impl Fn(i64) -> (usize, usize
     }
     if let Some(used) = weekly["used"].as_f64() {
         let mut line = format!("{}% of the weekly plan used, {} left.", pct(used), left(weekly["msLeft"].as_i64().unwrap_or(0)));
-        if let (Some(a), Some(p), Some(h)) = (pace["dailyAvgPct"].as_f64(), pace["projectedWeekPct"].as_f64(), pace["headroomPct"].as_f64()) {
+        if let (Some(a), Some(p)) = (pace["dailyAvgPct"].as_f64(), pace["projectedWeekPct"].as_f64()) {
+            // The unused share is what the rounded projection leaves, so the two add to 100 (73.5% → 74 and 26, not 27).
             line += &format!(" At the daily average, {a}% a day, the week ends near {}%", p.round());
-            line += &if h > 0.0 { format!(": about {}% goes unused.", h.round()) } else { ", past the limit before the reset.".into() };
+            line += &if p.round() < 100.0 { format!(": about {}% goes unused.", 100.0 - p.round()) } else { ", past the limit before the reset.".into() };
         }
         sentences.push(line);
     }
@@ -903,6 +905,22 @@ mod tests {
         assert_eq!((p["dailyAvgPct"].clone(), p["projectedWeekPct"].clone(), p["headroomPct"].clone()), (json!(4.0), json!(32.0), json!(68.0)));
         // Nothing seen: nothing claimed.
         assert!(pace(&[], &Value::Null, NOW, &utc_day)["dailyAvgPct"].is_null());
+    }
+
+    /// Bug sweep 28: "2 days left" with 71h59m to go, and 74% projected with 27% unused.
+    #[test]
+    fn the_words_round_to_what_they_say() {
+        assert_eq!(left(3 * 24 * HOUR_MS - 1000), "3 days");
+        assert_eq!(left(60 * HOUR_MS), "3 days");
+        assert_eq!(left(59 * HOUR_MS), "2 days");
+        let reset_s = (NOW + 3 * 24 * HOUR_MS - 1000) / 1000;
+        let t = trends_of(&[s("seven_day", 0.735, reset_s, "allowed", NOW - HOUR_MS)], NOW, &|_| (1, 10), &utc_day);
+        let line = t["sentences"].as_array().unwrap().iter().filter_map(|l| l.as_str()).find(|l| l.contains("weekly plan")).unwrap().to_string();
+        assert!(line.starts_with("74% of the weekly plan used, 3 days left."), "{line}");
+        let p = t["projectedWeekPct"].as_f64().unwrap();
+        if p.round() < 100.0 {
+            assert!(line.ends_with(&format!("ends near {}%: about {}% goes unused.", p.round(), 100.0 - p.round())), "{line}");
+        }
     }
 
     #[test]
