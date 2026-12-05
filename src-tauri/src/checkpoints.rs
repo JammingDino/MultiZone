@@ -147,6 +147,22 @@ fn current_hash(path: &Path) -> Option<String> {
     Some(hex(&Sha256::digest(&bytes)))
 }
 
+/// `after_hash` for a path that was not there when the turn (or a rewind) left
+/// it. NULL stays "not known" (a cancelled turn); before this, an absent path
+/// was NULL too, so a file the user created afterwards was overwritten without
+/// a conflict (sweep 27).
+const GONE: &str = "-";
+
+/// What a path is left as, for `after_hash`.
+fn after_of(path: &Path) -> String {
+    current_hash(path).unwrap_or_else(|| GONE.into())
+}
+
+/// Whether the path is still as it was left: `now` against a recorded `after_hash`.
+fn still_as_left(after: &str, now: Option<&str>) -> bool {
+    now == (after != GONE).then_some(after)
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -234,7 +250,7 @@ pub async fn record_after(
     };
     for display in paths {
         let key = norm_path(&display, project_dir);
-        let after = current_hash(Path::new(&key));
+        let after = after_of(Path::new(&key));
         sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3")
             .bind(&after)
             .bind(&checkpoint_id)
@@ -245,7 +261,7 @@ pub async fn record_after(
         // list or revert, and a revert would undo someone else's change.
         sqlx::query(
             "DELETE FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2
-               AND ((existed = 1 AND before_hash = after_hash) OR (existed = 0 AND after_hash IS NULL))",
+               AND ((existed = 1 AND before_hash = after_hash) OR (existed = 0 AND after_hash = '-'))",
         )
         .bind(&checkpoint_id)
         .bind(&key)
@@ -444,7 +460,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     unstorable,
                     // Back as it was before the turn (a revert did that) is not a
                     // divergence: restoring again loses nothing.
-                    diverged: after_hash.is_some_and(|a| now.as_deref() != Some(a.as_str()))
+                    diverged: after_hash.is_some_and(|a| !still_as_left(&a, now.as_deref()))
                         && now != before_hash,
                 }
             })
@@ -569,7 +585,7 @@ pub async fn restore(
         // guessing there would block restores for no reason.
         if !force {
             if let Some(after) = &after_hash {
-                if now.as_ref() != Some(after) {
+                if !still_as_left(after, now.as_deref()) {
                     files.push(RestoredFile {
                         path,
                         display_path,
@@ -848,7 +864,7 @@ async fn seal_mark(db: &SqlitePool, mark_id: &str) -> AppResult<()> {
             .fetch_all(db)
             .await?;
     for (path,) in paths {
-        let after = current_hash(Path::new(&path));
+        let after = after_of(Path::new(&path));
         sqlx::query(
             "UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3",
         )
@@ -1613,6 +1629,41 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent");
         assert!(!rewind_status(&db, "c").await.unwrap().can_forward);
         assert!(rewind_forward(&db, "c", true).await.unwrap().is_none());
+    }
+
+    /// A file a rewind removed and the user then made again is theirs: the
+    /// forward reports a conflict instead of overwriting it, as does reverting
+    /// a turn that deleted a file the user has since put back.
+    #[tokio::test]
+    async fn a_file_made_where_one_was_removed_is_a_conflict() {
+        let dir = workspace("a_file_made_where_one_was_removed_is_a_conflict");
+        let db = pool().await;
+        let file = dir.join("new.md");
+        let args = json!({ "path": file.to_string_lossy() });
+        message(&db, "c", "pivot", 100).await;
+        capture(&db, "c", "t0", None, "write", &args, None).await.unwrap();
+        std::fs::write(&file, "agent").unwrap();
+        record_after(&db, "c", "t0", None, "write", &args, None).await.unwrap();
+        message(&db, "c", "m0", 200).await;
+        link_message(&db, "c", "t0", None, "m0").await.unwrap();
+
+        rewind_to_message(&db, "c", "pivot", false).await.unwrap();
+        assert!(!file.exists());
+        std::fs::write(&file, "mine").unwrap();
+        let r = rewind_forward(&db, "c", false).await.unwrap().unwrap();
+        assert_eq!(r.files[0].outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        assert_eq!(rewind_forward(&db, "c", true).await.unwrap().unwrap().files[0].outcome, "restored");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent");
+
+        // A turn that deleted the file, which the user then wrote again.
+        capture(&db, "c", "t1", None, "delete_file", &args, None).await.unwrap();
+        std::fs::remove_file(&file).unwrap();
+        record_after(&db, "c", "t1", None, "delete_file", &args, None).await.unwrap();
+        std::fs::write(&file, "mine again").unwrap();
+        let cp = find_checkpoint(&db, "c", "t1", None).await.unwrap().unwrap();
+        assert_eq!(restore(&db, &cp, None, false).await.unwrap().files[0].outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine again");
     }
 
     /// A turn already reverted on its own is "unchanged" when a rewind passes
