@@ -404,6 +404,8 @@ function SkillEditor({
     try {
       await api.upsertSkill({ id: skill?.id, name: name.trim(), description: description.trim() || null, content, enabled });
       onDone();
+    } catch (e) {
+      setSaveError(e); // e.g. another skill already has this name up to case
     } finally { setSaving(false); }
   }
 
@@ -482,6 +484,7 @@ function SkillEditor({
           </>
         ) : (
           <>
+            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-[11px] text-[var(--color-danger)]" /> : null}
             <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
               Create skill

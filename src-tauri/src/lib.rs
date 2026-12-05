@@ -331,6 +331,7 @@ pub fn run() {
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();
+                    commands::skills::warn_duplicate_names(&st.db).await;
                     match starter_dedupe::run(&st.db, &st.app_data_dir.join("zone_library")).await {
                         Ok(log) => log.iter().for_each(|l| tracing::info!("{l}")),
                         Err(e) => tracing::warn!("starter zone cleanup: {e}"),

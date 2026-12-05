@@ -229,7 +229,7 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Skills, memory, MCP
     r("GET", "/api/skills", "All skills"),
-    r("POST", "/api/skills", "Create or update a skill ({id?, name, description?, content?, enabled?}); the name is trimmed, and a blank one is refused with 400"),
+    r("POST", "/api/skills", "Create or update a skill ({id?, name, description?, content?, enabled?}); the name is trimmed, a blank one is refused with 400, and one that another skill has up to case (\"Review\" and \"review\") with 409 naming it; skills that already share a name keep saving under it"),
     r("DELETE", "/api/skills/:id", "Delete a skill"),
     r("POST", "/api/skills/:id/enabled", "Enable or disable a skill ({enabled}); 404 if there is no such skill"),
     r("GET", "/api/skill-packs", "Folder-backed skill packs found on disk"),

@@ -111,6 +111,11 @@ pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppR
     // The editor trims and refuses a blank name; the API does the same, out loud.
     let name = skill_name(&skill.name)?;
     let id = crate::commands::id_or_new(skill.id);
+    if let Some(other) = clashing_name(&state.db, &id, name).await? {
+        return Err(AppError::Conflict(format!(
+            "there is already a skill named \"{other}\"; skill names can't differ only in case"
+        )));
+    }
     let now = now_ts();
     let content = skill.content.unwrap_or_default();
     let enabled = skill.enabled.unwrap_or(true);
@@ -165,6 +170,34 @@ async fn set_enabled(db: &sqlx::SqlitePool, id: &str, enabled: bool) -> AppResul
     Ok(())
 }
 
+/// Another skill's name that `name` matches ignoring case, when `name` is new
+/// for skill `id` (a create or a rename). A skill that already carries a name
+/// shared up to case (from before this check) keeps saving under it.
+async fn clashing_name(db: &sqlx::SqlitePool, id: &str, name: &str) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT name FROM skills WHERE lower(name) = lower(?1) AND id != ?2
+           AND NOT EXISTS (SELECT 1 FROM skills WHERE id = ?2 AND name = ?1)
+         LIMIT 1",
+    )
+    .bind(name)
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Logs skills whose names differ only in case: `/name` reaches only the first.
+pub async fn warn_duplicate_names(db: &sqlx::SqlitePool) {
+    let groups: Vec<String> = sqlx::query_scalar(
+        "SELECT group_concat(name, ', ') FROM skills GROUP BY lower(name) HAVING count(*) > 1",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    for g in groups {
+        tracing::warn!("skills whose names differ only in case, /name reaches only the first: {g}");
+    }
+}
+
 fn skill_name(name: &str) -> AppResult<&str> {
     let name = name.trim();
     if name.is_empty() {
@@ -205,6 +238,21 @@ mod tests {
     fn a_skill_name_is_trimmed_and_may_not_be_blank() {
         assert_eq!(skill_name("  review  ").ok(), Some("review"));
         assert!(matches!(skill_name("   "), Err(AppError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn a_name_another_skill_has_up_to_case_is_refused_unless_already_its_own() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE skills (id TEXT PRIMARY KEY, name TEXT)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO skills VALUES ('a', 'Review'), ('b', 'Other'), ('c', 'dup'), ('d', 'DUP')").execute(&db).await.unwrap();
+        // A new skill, or a rename, onto another's name up to case.
+        assert_eq!(clashing_name(&db, "new", "review").await.unwrap().as_deref(), Some("Review"));
+        assert_eq!(clashing_name(&db, "b", "REVIEW").await.unwrap().as_deref(), Some("Review"));
+        // A skill's own name in another case, and an unrelated name, are fine.
+        assert_eq!(clashing_name(&db, "a", "review").await.unwrap(), None);
+        assert_eq!(clashing_name(&db, "new", "fresh").await.unwrap(), None);
+        // An existing pair keeps saving under its names.
+        assert_eq!(clashing_name(&db, "d", "DUP").await.unwrap(), None);
     }
 
     #[tokio::test]

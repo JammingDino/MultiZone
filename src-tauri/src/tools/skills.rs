@@ -502,6 +502,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_model_cannot_create_a_skill_another_has_up_to_case() {
+        let (pool, _root) = fixture().await;
+        create(&json!({ "name": "Review", "description": "d", "instructions": "x" }), &pool, None).await.unwrap();
+        let out: Value = serde_json::from_str(
+            &create(&json!({ "name": "review", "description": "d", "instructions": "y" }), &pool, None).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["status"], "exists", "{out}");
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM skills").fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
     async fn a_skill_the_model_writes_is_stamped_in_milliseconds_like_the_rest() {
         let (pool, _root) = fixture().await;
         let made = json!({ "name": "s33 stamp", "description": "d", "instructions": "Do it." });
