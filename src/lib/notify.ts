@@ -35,7 +35,11 @@ let granted: boolean | null = null;
 async function ensurePermission(): Promise<boolean> {
   if (granted !== null) return granted;
   try {
-    granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
+    // In a browser (openIn "browser", a remote) the plugin asks the page's own
+    // Notification API, except that "not asked yet" goes to the shell, which a
+    // browser refuses: that read as blocked, so the browser never asked and no
+    // notice ever came. Not granted yet is the cue to ask.
+    granted = (await isPermissionGranted().catch(() => false)) || (await requestPermission()) === "granted";
   } catch {
     granted = false;
   }

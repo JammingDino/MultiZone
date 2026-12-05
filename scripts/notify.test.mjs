@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finishedNotice } from "../src/lib/notify.ts";
+import { finishedNotice, sendTestNotification } from "../src/lib/notify.ts";
 
 const answer = (text) => ({
   role: "assistant",
@@ -49,4 +49,23 @@ test("a research run's end names its question", () => {
   finishedNotice("f", { type: "research", run: { status: "running", question: "Why is the sky blue?" } }, []);
   finishedNotice("f", { type: "research", run: { status: "done", question: "Why is the sky blue?" } }, []);
   assert.deepEqual(finishedNotice("f", { type: "done" }, [answer("Rayleigh")]), { title: "Research finished", body: "Why is the sky blue?" });
+});
+
+test("in a browser that hasn't been asked yet, the test asks and sends (sweep 32)", async () => {
+  // No shell: the plugin's call for "not asked yet" fails, as a browser's does.
+  const sent = [];
+  let asked = 0;
+  class N {
+    static permission = "default";
+    static async requestPermission() { asked++; N.permission = "granted"; return "granted"; }
+    constructor(title, o) { sent.push([title, o?.body]); }
+  }
+  globalThis.window = { Notification: N };
+  try {
+    assert.equal(await sendTestNotification(), true);
+    assert.equal(asked, 1);
+    assert.deepEqual(sent, [["MultiZone", "Notifications are on."]]);
+  } finally {
+    delete globalThis.window;
+  }
 });
