@@ -61,3 +61,14 @@ test("plainError keeps a web page's 404 as said, not a missing model", () => {
   assert.equal(plainError(e), "Couldn't fetch http://x.example/gone: HTTP 404 — page not found.");
   assert.equal(plainError(new Error("invalid input: Added, but not indexed: a.pdf: too large")), "Added, but not indexed: a.pdf: too large.");
 });
+
+test("a status code reads as the provider's only when the provider said it", () => {
+  assert.equal(headline("provider error: chat/completions 404: model gpt-9 does not exist"), "That model isn't available on this provider");
+  assert.equal(headline("provider error: audio/transcriptions 401: unauthorized"), "The provider rejected your API key");
+  assert.equal(headline("MCP HTTP 401: bad key — the server's token may have expired"), "MCP HTTP 401: bad key — the server's token may have expired");
+  assert.equal(errorText("invalid input: couldn't fetch http://x.example/gone: HTTP 404 — page not found."), "Couldn't fetch http://x.example/gone: HTTP 404 — page not found.");
+  assert.equal(headline('{"error":{"code":"invalid_api_key"}}'), "The provider rejected your API key", "a provider's own code still counts");
+  const many = "invalid input: Added, but not indexed: " + Array.from({ length: 5 }, (_, i) => `book${i}.pdf: too much text to index (3.1 MB of text; the limit is 2 MB)`).join("; ");
+  assert.equal(errorText(many), "Something went wrong. " + friendlyError(many).hint, "errorText gives up on a long list…");
+  assert.ok(plainError(many).startsWith("Added, but not indexed: book0.pdf"), "…which plainError keeps");
+});
