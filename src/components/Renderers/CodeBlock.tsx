@@ -58,7 +58,7 @@ function RawCode({ language, code }: Props) {
   const theme = isLight ? oneLight : oneDark;
 
   return (
-    <div className="my-2 overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-sm">
+    <div className="mz-code my-2 overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-sm">
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-1 text-xs text-[var(--color-text-muted)]">
         <span>{language || "code"}</span>
         <button
