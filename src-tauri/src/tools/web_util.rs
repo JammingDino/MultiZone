@@ -105,6 +105,49 @@ pub fn strip_fragment(url: &str) -> String {
 /// external URL parser. Returns an empty string for non-navigable schemes
 /// (`javascript:`, `mailto:`, `tel:`, `data:`) so callers can drop them.
 pub fn resolve_url(base: &str, href: &str) -> String {
+    let abs = resolve_raw(base, href);
+    if abs.is_empty() {
+        abs
+    } else {
+        remove_dot_segments(&lower_origin(&abs))
+    }
+}
+
+/// The scheme and host lowercased, as they compare: `HTTP://Example.com/A` → `http://example.com/A`.
+pub fn lower_origin(url: &str) -> String {
+    let Some(i) = url.find("://") else { return url.to_string() };
+    let end = url[i + 3..].find(['/', '?', '#']).map_or(url.len(), |j| i + 3 + j);
+    format!("{}{}", url[..end].to_ascii_lowercase(), &url[end..])
+}
+
+/// `a/./b/../c` → `a/c` in the path, as a browser resolves it (RFC 3986 5.2.4).
+fn remove_dot_segments(url: &str) -> String {
+    let Some(i) = url.find("://") else { return url.to_string() };
+    let Some(ps) = url[i + 3..].find('/').map(|j| i + 3 + j) else { return url.to_string() };
+    let pe = url[ps..].find(['?', '#']).map_or(url.len(), |k| ps + k);
+    let segs: Vec<&str> = url[ps + 1..pe].split('/').collect();
+    if !segs.iter().any(|s| *s == "." || *s == "..") {
+        return url.to_string();
+    }
+    let mut out: Vec<&str> = Vec::new();
+    for (k, s) in segs.iter().enumerate() {
+        let last = k + 1 == segs.len();
+        match *s {
+            "." => {}
+            ".." => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+        // `a/..` and `a/.` end on a folder.
+        if last && (*s == "." || *s == "..") {
+            out.push("");
+        }
+    }
+    format!("{}/{}{}", &url[..ps], out.join("/"), &url[pe..])
+}
+
+fn resolve_raw(base: &str, href: &str) -> String {
     let href = href.trim();
     if href.is_empty() {
         return String::new();
@@ -330,17 +373,19 @@ pub async fn fetch_and_render(
 ) -> Result<RenderedPage, String> {
     // No User-Agent / Accept overrides: the emulated client supplies a
     // browser-consistent header set (see `client()`).
-    let resp = client()
+    let mut resp = client()
         .get(url)
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(std::time::Duration::from_secs(FETCH_SECS))
         .send()
         .await
-        .map_err(|e| format!("request failed: {e}"))?;
+        .map_err(|e| net_err(&e, "request failed"))?;
 
     let status = resp.status();
     if !status.is_success() {
         return Err(explain_status(status.as_u16()));
     }
+    // Relative links resolve against where the redirects ended, not the URL asked for.
+    let final_url = resp.url().to_string();
 
     let content_type = resp
         .headers()
@@ -352,11 +397,10 @@ pub async fn fetch_and_render(
         || (content_type.contains("octet-stream") && url.to_lowercase().ends_with(".pdf"));
 
     if looks_pdf {
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("read failed: {e}"))?
-            .to_vec();
+        let (bytes, cut) = read_capped(&mut resp, MAX_PDF_BYTES).await?;
+        if cut {
+            return Err(format!("PDF too large to read here (over {} MB)", MAX_PDF_BYTES >> 20));
+        }
         // pdf_extract is CPU-bound and blocking — keep it off the async runtime.
         let text = tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem(&bytes))
             .await
@@ -387,7 +431,13 @@ pub async fn fetch_and_render(
         ));
     }
 
-    let body = resp.text().await.map_err(|e| format!("read failed: {e}"))?;
+    // A page past the cap is read up to it: what a reader needs is near the top,
+    // and the whole of a 60 MB page would be parsed into memory otherwise.
+    let (bytes, cut) = read_capped(&mut resp, MAX_PAGE_BYTES).await?;
+    let body = decode_text(&bytes, &content_type);
+    if looks_binary(&body) {
+        return Err(format!("the page is binary data, not text (served as '{content_type}')"));
+    }
 
     // Plain text that isn't markup: return it as-is, trimmed.
     if content_type.contains("text/plain") && !body.trim_start().starts_with('<') {
@@ -395,14 +445,85 @@ pub async fn fetch_and_render(
         return Ok(RenderedPage {
             title: String::new(),
             content,
-            truncated,
+            truncated: truncated || cut,
             kind: "text",
             links: Vec::new(),
             images: Vec::new(),
         });
     }
 
-    Ok(render_html(&body, url, query, max_chars, include_images, want_links))
+    let mut page = render_html(&body, &final_url, query, max_chars, include_images, want_links);
+    page.truncated |= cut;
+    Ok(page)
+}
+
+/// How long one page may take, to its last byte.
+const FETCH_SECS: u64 = 20;
+/// Bytes read from an HTML or text page at most; the rest is left unread.
+const MAX_PAGE_BYTES: usize = 8 << 20;
+/// A PDF is read whole or not at all.
+const MAX_PDF_BYTES: usize = 32 << 20;
+
+fn net_err(e: &wreq::Error, what: &str) -> String {
+    if e.is_timeout() {
+        format!("timed out after {FETCH_SECS} s: the site didn't answer, or didn't finish the page, in time")
+    } else {
+        format!("{what}: {e}")
+    }
+}
+
+/// The body up to `cap` bytes, and whether there was more.
+async fn read_capped(resp: &mut wreq::Response, cap: usize) -> Result<(Vec<u8>, bool), String> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| net_err(&e, "read failed"))? {
+        let room = cap - buf.len();
+        if chunk.len() > room {
+            buf.extend_from_slice(&chunk[..room]);
+            return Ok((buf, true));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok((buf, false))
+}
+
+/// Text in the charset the header names, else the one a `<meta>` names near the
+/// top (old pages declare it only there), else UTF-8; a byte-order mark wins.
+fn decode_text(bytes: &[u8], content_type: &str) -> String {
+    let label = charset_param(content_type).or_else(|| meta_charset(&bytes[..bytes.len().min(4096)]));
+    let enc = label
+        .and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes()))
+        .unwrap_or(encoding_rs::UTF_8);
+    enc.decode(bytes).0.into_owned()
+}
+
+fn charset_param(s: &str) -> Option<String> {
+    let at = s.find("charset=")? + "charset=".len();
+    let v: String = s[at..]
+        .trim_start_matches(['"', '\''])
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || "-_.:".contains(*c))
+        .collect();
+    (!v.is_empty()).then_some(v)
+}
+
+/// `<meta charset="x">` or `<meta http-equiv="Content-Type" content="…; charset=x">`.
+fn meta_charset(head: &[u8]) -> Option<String> {
+    let head = String::from_utf8_lossy(head).to_ascii_lowercase();
+    head.match_indices("<meta").find_map(|(i, _)| {
+        let tag = &head[i..head[i..].find('>').map_or(head.len(), |j| i + j)];
+        charset_param(&tag.replace(' ', ""))
+    })
+}
+
+/// Bytes that decoded to text no one wrote: NULs, control characters or
+/// replacement characters in more than a tenth of the first 4,000.
+fn looks_binary(text: &str) -> bool {
+    let sample: Vec<char> = text.chars().take(4000).collect();
+    let odd = sample
+        .iter()
+        .filter(|&&c| c == '\u{FFFD}' || (c.is_control() && !matches!(c, '\n' | '\r' | '\t' | '\u{c}')))
+        .count();
+    !sample.is_empty() && odd * 10 > sample.len()
 }
 
 /// Map an HTTP status to an honest, actionable reason.
@@ -599,7 +720,7 @@ fn collect_links(doc: &Html, base_url: &str) -> Vec<Link> {
             continue;
         };
         let abs = resolve_url(base_url, href);
-        if !abs.starts_with("http") {
+        if !is_http_link(&abs) {
             continue;
         }
         let key = strip_fragment(&abs);
@@ -680,7 +801,74 @@ mod tests {
         for no in ["", "http:/a", "ftp://a.b", "httpx://a", "mailto:a@b", "/x", "é"] {
             assert!(!is_http_link(no), "{no}");
         }
-        assert_eq!(resolve_url("https://a.b/c", "HTTPS://x.y/z"), "HTTPS://x.y/z");
+        assert_eq!(resolve_url("https://a.b/c", "HTTPS://x.y/z"), "https://x.y/z");
+    }
+
+    /// Bug sweep 34: a link as a browser resolves it, so a crawl doesn't read `/../up.html` or
+    /// `HTTP://A.B/x` as pages of their own.
+    #[test]
+    fn links_resolve_dots_and_lowercase_the_origin() {
+        let base = "http://h.test/landing/deep/page.html";
+        assert_eq!(resolve_url(base, "next.html"), "http://h.test/landing/deep/next.html");
+        assert_eq!(resolve_url(base, "../up.html"), "http://h.test/landing/up.html");
+        assert_eq!(resolve_url(base, "./a/../b.html?x=1#f"), "http://h.test/landing/deep/b.html?x=1#f");
+        assert_eq!(resolve_url(base, "/a/b/.."), "http://h.test/a/");
+        assert_eq!(resolve_url(base, "../../../../x"), "http://h.test/x");
+        assert_eq!(resolve_url(base, "HTTP://H.Test/Site/A.html"), "http://h.test/Site/A.html");
+        assert_eq!(lower_origin("HTTPS://Ex.COM"), "https://ex.com");
+    }
+
+    /// Bug sweep 34: a page that names its charset only in a `<meta>`, and binary bytes served as HTML.
+    #[test]
+    fn text_is_decoded_by_its_charset_and_binary_is_not_text() {
+        let cafe = [b'C', b'a', b'f', 0xe9, b' ', 0x93, b'q', 0x94];
+        assert_eq!(decode_text(&cafe, "text/html; charset=windows-1252"), "Café “q”");
+        let mut meta = b"<html><head><meta charset='windows-1252'>".to_vec();
+        meta.extend_from_slice(&cafe);
+        assert!(decode_text(&meta, "text/html").ends_with("Café “q”"));
+        let mut sjis = br#"<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=Shift_JIS">"#.to_vec();
+        sjis.extend_from_slice(&[0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea]);
+        assert!(decode_text(&sjis, "").ends_with("日本語"));
+        assert_eq!(decode_text("plain é".as_bytes(), "text/html"), "plain é");
+        let noise: Vec<u8> = (0..4000u32).map(|i| (i.wrapping_mul(2654435761) >> 7) as u8).collect();
+        assert!(looks_binary(&decode_text(&noise, "text/html")));
+        assert!(!looks_binary("An ordinary page.\n\tWith a tab, and “quotes”."));
+    }
+
+    /// Bug sweep 34: links on a redirected page resolve against where it landed, and a page past
+    /// the byte cap is read up to it, marked truncated.
+    #[tokio::test]
+    async fn a_redirected_page_resolves_links_where_it_landed_and_a_huge_one_is_capped() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 2048];
+                let n = s.read(&mut req).unwrap_or(0);
+                let path = String::from_utf8_lossy(&req[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                let (head, body): (String, Vec<u8>) = match path.as_str() {
+                    "/r" => ("HTTP/1.1 302 Found\r\nLocation: /a/b/p.html".into(), vec![]),
+                    "/a/b/p.html" => (
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html".into(),
+                        b"<html><body><p>landed</p><a href='next.html'>n</a><a href='../up.html'>u</a></body></html>".to_vec(),
+                    ),
+                    _ => {
+                        let mut big = b"<html><body>".to_vec();
+                        big.extend(std::iter::repeat_n(b"<p>tides</p>".as_slice(), (MAX_PAGE_BYTES / 12) + 1000).flatten());
+                        ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8".into(), big)
+                    }
+                };
+                let _ = s.write_all(format!("{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        let page = fetch_and_render(&format!("http://127.0.0.1:{port}/r"), None, 2000, false, true).await.unwrap();
+        let links: Vec<String> = page.links.iter().map(|l| l.url.clone()).collect();
+        assert_eq!(links, [format!("http://127.0.0.1:{port}/a/b/next.html"), format!("http://127.0.0.1:{port}/a/up.html")]);
+        let huge = fetch_and_render(&format!("http://127.0.0.1:{port}/huge"), None, 2000, false, false).await.unwrap();
+        assert!(huge.truncated && huge.content.contains("tides"));
     }
 
     #[test]

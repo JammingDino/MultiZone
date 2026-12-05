@@ -173,9 +173,10 @@ impl ResearchRun {
     }
 }
 
-/// Same page, ignoring a fragment and a trailing slash.
+/// Same page, ignoring a fragment, a trailing slash and the case of the scheme and host.
 fn same_page(url: &str) -> String {
-    url.split('#').next().unwrap_or(url).trim_end_matches('/').to_string()
+    let url = crate::tools::web_util::lower_origin(url);
+    url.split('#').next().unwrap_or(&url).trim_end_matches('/').to_string()
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
