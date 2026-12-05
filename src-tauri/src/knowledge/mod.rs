@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 /// Files larger than this are skipped — they're almost always data dumps or
 /// generated artifacts, not prose worth retrieving.
 const MAX_FILE_BYTES: u64 = 2_000_000;
+/// A PDF's bytes are mostly fonts and images, so `MAX_FILE_BYTES` applies to
+/// its text; this only keeps a huge file from being parsed at all.
+const MAX_PDF_BYTES: u64 = 50_000_000;
 /// Target chunk size in characters, with overlap so a passage split across a
 /// boundary still surfaces from either side.
 const CHUNK_CHARS: usize = 1200;
@@ -525,12 +528,14 @@ pub async fn index_project(
             // A PDF is added to be read, so one too big to index says so.
             // A file gone since the walk reads as nothing below and is pruned, not called too large.
             let len = std::fs::metadata(&abs).map_or(0, |m| m.len());
-            if len > MAX_FILE_BYTES {
+            let pdf = ext_lower(&abs).as_deref() == Some("pdf");
+            let limit = if pdf { MAX_PDF_BYTES } else { MAX_FILE_BYTES };
+            if len > limit {
                 summary.failed += 1;
                 summary.errors.push(format!(
                     "{rel}: too large to index ({:.1} MB; the limit is {} MB)",
                     len as f64 / 1e6,
-                    MAX_FILE_BYTES / 1_000_000
+                    limit / 1_000_000
                 ));
                 continue;
             }
@@ -546,6 +551,15 @@ pub async fn index_project(
                 }
                 None => continue,
             };
+            if pdf && text.len() as u64 > MAX_FILE_BYTES {
+                summary.failed += 1;
+                summary.errors.push(format!(
+                    "{rel}: too much text to index ({:.1} MB of text; the limit is {} MB)",
+                    text.len() as f64 / 1e6,
+                    MAX_FILE_BYTES / 1_000_000
+                ));
+                continue;
+            }
             seen_paths.insert(rel.clone());
             let hash = content_hash(&text);
 
@@ -927,6 +941,32 @@ mod index_tests {
         assert_eq!(f("bin.txt", b"text\0\x01"), None);
     }
 
+    /// A one-page PDF showing `text`, padded with `pad` bytes of an unused stream (a font, say).
+    fn pdf_with_text(text: &str, pad: usize) -> Vec<u8> {
+        let content = format!("BT /F1 9 Tf 40 800 Td ({text}) Tj ET");
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            format!("<< /Length {pad} >>\nstream\n{}\nendstream", " ".repeat(pad)),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for o in offsets {
+            out.extend(format!("{o:010} 00000 n \n").bytes());
+        }
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).bytes());
+        out
+    }
+
     #[tokio::test]
     async fn the_index_reads_latin1_skips_binary_prunes_emptied_files_and_follows_a_model_swap() {
         let dir = tempfile::tempdir().unwrap();
@@ -947,16 +987,22 @@ mod index_tests {
         std::fs::write(f("c.md"), b"looks like text\0\x01\x02").unwrap();
 
         std::fs::write(f("scan.pdf"), "%PDF-1.4 no text here").unwrap();
-        std::fs::write(f("book.pdf"), vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+        std::fs::File::create(f("huge.pdf")).unwrap().set_len(MAX_PDF_BYTES + 1).unwrap();
+        // Over 2 MB of bytes but little text: indexed. Over 2 MB of text: refused.
+        std::fs::write(f("fonts.pdf"), pdf_with_text("tides", 2_100_000)).unwrap();
+        std::fs::write(f("book.pdf"), pdf_with_text(&"x".repeat(2_100_000), 0)).unwrap();
         std::fs::write(f("huge.md"), vec![b'x'; MAX_FILE_BYTES as usize + 1]).unwrap();
 
         let s = index_project(&db, &http, "p").await.unwrap();
-        assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
-        assert_eq!(s.failed, 2, "a PDF with no text or too big is reported, the binary or huge .md is not: {:?}", s.errors);
+        assert_eq!(docs(&db).await, ["a.md", "b.txt", "fonts.pdf"], "Latin-1 is read, a NUL byte means binary");
+        assert_eq!(s.failed, 3, "a PDF with no text, too much text or too big is reported, the binary or huge .md is not: {:?}", s.errors);
         assert!(s.errors.iter().any(|e| e.starts_with("scan.pdf: no text could be read")), "{:?}", s.errors);
-        assert!(s.errors.iter().any(|e| e.starts_with("book.pdf: too large to index (2.0 MB; the limit is 2 MB)")), "{:?}", s.errors);
-        std::fs::remove_file(f("scan.pdf")).unwrap();
-        std::fs::remove_file(f("book.pdf")).unwrap();
+        assert!(s.errors.iter().any(|e| e.starts_with("huge.pdf: too large to index (50.0 MB; the limit is 50 MB)")), "{:?}", s.errors);
+        assert!(s.errors.iter().any(|e| e.starts_with("book.pdf: too much text to index (2.1 MB of text; the limit is 2 MB)")), "{:?}", s.errors);
+        for n in ["scan.pdf", "huge.pdf", "book.pdf", "fonts.pdf"] {
+            std::fs::remove_file(f(n)).unwrap();
+        }
+        index_project(&db, &http, "p").await.unwrap();
         let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();
         assert_eq!(latin, "crème brûlée");
 
