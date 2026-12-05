@@ -30,7 +30,7 @@ export function MobileTiles({ renderTab, renderBar }: {
 
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    strip.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active]);
 
   // Picking a chat, a search result, a new chat or a file is what a drawer
@@ -59,7 +59,7 @@ export function MobileTiles({ renderTab, renderBar }: {
           >
             <Menu size={18} />
           </button>
-          <div ref={strip} role="tablist" aria-label="Open tabs" className="mz-phone-tabs flex min-w-0 flex-1 overflow-x-auto">
+          <div ref={strip} role="group" aria-label="Open tabs" className="mz-phone-tabs flex min-w-0 flex-1 overflow-x-auto">
             {(tabs.length ? tabs : [HOME_TAB]).map((tab) => (
               <PhoneTab
                 key={tab}
@@ -100,13 +100,12 @@ function PhoneTab({ tab, selected, onSelect, onClose }: {
   const name = useApp((s) => nameOf(tab, s));
   return (
     <div
-      role="tab"
-      aria-selected={selected}
       className={`flex max-w-[11rem] shrink-0 items-center border-b-2 ${
         selected ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)]"
       }`}
     >
-      <button onClick={onSelect} className="flex h-full min-w-0 items-center gap-1.5 pl-3 pr-2 text-xs">
+      {/* Buttons, as the desktop strip's are: a tab role could hold no close button. */}
+      <button aria-current={selected || undefined} onClick={onSelect} className="flex h-full min-w-0 items-center gap-1.5 pl-3 pr-2 text-xs">
         <TabIcon tab={tab} />
         <span className="truncate">{name}</span>
       </button>
