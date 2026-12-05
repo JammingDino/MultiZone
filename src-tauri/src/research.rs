@@ -680,7 +680,19 @@ pub async fn handle(db: &SqlitePool, chat_id: &str, name: &str, args: &Value) ->
     Some((out, run))
 }
 
+/// A closed run (stopped, or its budget spent) serves no more web calls, not even
+/// ones already in the step: Stop means nothing more is searched, read or charged.
+fn closed(run: &ResearchRun) -> Option<String> {
+    run.stop_reason.as_ref().map(|_| {
+        json!({ "error": format!("The research is closed ({}): nothing more is searched or read, and this call was not charged. Write the answer now from your notes, citing pages by their [n].", run.budget().line()) })
+            .to_string()
+    })
+}
+
 async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+    if let Some(out) = closed(run) {
+        return Ok(out);
+    }
     let mut b = run.budget();
     if !b.charge_search() {
         if !b.should_stop(true, required(db).await) {
@@ -695,7 +707,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
         }
         set_stop(db, &run.id, "budget").await?;
         return Ok(json!({
-            "error": format!("The search budget is used up ({}). Read pages you have already found, or write the answer.", b.line())
+            "error": format!("The search budget is used up ({}), so the research is closed. Write the answer now from your notes, citing pages by their [n].", b.line())
         })
         .to_string());
     }
@@ -739,6 +751,9 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
 }
 
 async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<String> {
+    if let Some(out) = closed(run) {
+        return Ok(out);
+    }
     let mut urls: Vec<String> = args
         .get("urls")
         .and_then(Value::as_array)
@@ -1389,6 +1404,12 @@ mod tests {
         // A stop request closes the budget: the next step answers.
         stop(&db, &run.id, true).await.unwrap();
         assert!(after_step(&db, "c1").await.unwrap().contains("spent"));
+        // A call already in the step when Stop came is not served or charged.
+        for (tool, args) in [("smart_search", json!({ "query": "late" })), ("smart_fetch", json!({ "url": "http://127.0.0.1:9/late" }))] {
+            let (out, r) = handle(&db, "c1", tool, &args).await.unwrap();
+            assert!(out.contains("research is closed") && out.contains("not charged"), "{tool}: {out}");
+            assert_eq!(r.budget().line(), "searches 0/3 · pages 0/2", "{tool}");
+        }
         let (list, done) = answer(&db, "c1", "m1").await.unwrap();
         assert!(list.contains("No pages were read"));
         assert_eq!((done.status.as_str(), done.stop_reason.as_deref(), done.answer_message_id.as_deref()), ("done", Some("budget"), Some("m1")));
