@@ -198,7 +198,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         crate::commands::memory::list(db, None)
             .await?
             .into_iter()
-            .filter(|m| m.scope == "global" && m.title.is_none())
+            .filter(|m| m.scope == "global" && m.title.is_none() && !m.content.trim().is_empty())
             .map(|m| json!({ "id": m.id, "content": m.content }))
             .collect()
     } else {
@@ -399,7 +399,10 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         .map(|m| {
             let content = norm(m.get("content").and_then(Value::as_str).unwrap_or_default());
             let id = id_of(&m);
-            if seen.insert(content) {
+            // A blank fact (an older file, or one saved before blanks were refused) can't be saved: skipped, not a failure.
+            if content.is_empty() {
+                PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an empty memory".into()) }
+            } else if seen.insert(content) {
                 PlanRow { item: m, disposition: "create", target_id: id, conflict_with: None }
             } else {
                 PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an identical memory".into()) }
@@ -707,7 +710,7 @@ mod tests {
             "kind": BUNDLE_KIND, "version": 2,
             "providers": [{ "id": "p1", "name": "OpenAI" }, { "id": "px", "name": "openai " }, { "id": "p9", "name": "New" }],
             "zones": [{ "id": "z1", "name": "Coder", "providerId": "gone" }, { "id": "z2", "name": "Writer", "providerId": "elsewhere" }],
-            "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }],
+            "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }, { "id": "c", "content": "  " }],
             "providerNames": { "elsewhere": "Local LLM" },
             "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x", "fontSize": 99 },
         }))
@@ -721,7 +724,7 @@ mod tests {
         let d = |rows: &[PlanRow]| rows.iter().map(|r| r.disposition).collect::<Vec<_>>();
         assert_eq!(d(&plan.providers), ["update", "skip", "create"]);
         assert_eq!(plan.provider_id_map["px"], "p1");
-        assert_eq!(d(&plan.memories), ["skip", "skip"]);
+        assert_eq!(d(&plan.memories), ["skip", "skip", "skip"], "a blank fact is skipped, not tried and failed");
         assert_eq!(plan.unresolved_provider_zones, ["Coder"]);
         assert_eq!(plan.provider_id_map["elsewhere"], "pl");
         assert!(plan.include_preferences && !plan.include_theme);
