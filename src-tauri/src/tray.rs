@@ -51,6 +51,17 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Put the main window away to the tray, as its close button does when
+/// closeToTray is on: where it was is saved, unlocked chats lock as set.
+pub fn hide_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        crate::window_bounds::save(app);
+        let _ = w.hide();
+        crate::background::set_hidden(app, true);
+        crate::chat_lock::window_hidden(app);
+    }
+}
+
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Open app window", true, None::<&str>)?;
     let browser = MenuItem::with_id(app, "browser", "Open in browser", true, None::<&str>)?;

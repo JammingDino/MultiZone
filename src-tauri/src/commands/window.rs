@@ -111,7 +111,7 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     let Some(patch) = patch.as_object() else {
         return Err(AppError::Invalid("the body must be an object, e.g. {\"x\": 40, \"y\": 40}".into()));
     };
-    const KEYS: [&str; 9] = ["x", "y", "width", "height", "maximized", "fullscreen", "minimized", "alwaysOnTop", "focus"];
+    const KEYS: [&str; 10] = ["x", "y", "width", "height", "maximized", "fullscreen", "minimized", "alwaysOnTop", "focus", "visible"];
     if let Some(k) = patch.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(AppError::Invalid(format!("unknown field `{k}`; the fields are {}", KEYS.join(", "))));
     }
@@ -176,8 +176,14 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     if let Some(on) = flag("minimized")? {
         if on { w.minimize() } else { w.unminimize() }.map_err(os)?;
     }
-    if flag("focus")? == Some(true) {
+    // The menu's Close Window and the tray's "Open app window", for a caller
+    // with no menu or tray to reach: hidden goes to the tray, never quits.
+    let visible = flag("visible")?;
+    if flag("focus")? == Some(true) || visible == Some(true) {
         crate::tray::show_main(&app);
+    }
+    if visible == Some(false) {
+        crate::tray::hide_main(&app);
     }
     // Minimising, maximising and full screen are animated (on macOS, over a
     // second); read straight away, the window still said what it was before,

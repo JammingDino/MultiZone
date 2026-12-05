@@ -439,10 +439,7 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::hide_on_close() {
                     api.prevent_close();
-                    window_bounds::save(window.app_handle());
-                    let _ = window.hide();
-                    background::set_hidden(window.app_handle(), true);
-                    chat_lock::window_hidden(window.app_handle());
+                    tray::hide_main(window.app_handle());
                 } else {
                     // The quick window, hidden rather than closed, would otherwise
                     // keep a windowless app running once the main one is gone.
