@@ -1,6 +1,7 @@
 import { canonicalToolName } from "@/components/Message/visuals/families";
 import { parseFileAttachments, mediaNote } from "@/lib/attachmentParts";
 import type { ContentPart, Message, ToolCall } from "@/lib/types";
+import { resultStatus } from "@/lib/stepSummary";
 
 /**
  * The export trace model (0.9.8).
@@ -78,8 +79,8 @@ export interface TraceToolItem {
   status: ToolStatus;
 }
 
-/** `declined`: the user said no to an approval (0.22.0) — not a failure. */
-export type ToolStatus = "ok" | "error" | "no-result" | "declined";
+/** `declined`: the user said no to an approval (0.22.0); `stopped`: the user's Stop ended it. Neither is a failure. */
+export type ToolStatus = "ok" | "error" | "no-result" | "declined" | "stopped";
 
 export type TraceItem =
   | TraceTextItem
@@ -249,7 +250,7 @@ function applyResult(item: TraceToolItem, m: Message): void {
   item.resultText = text || null;
   item.result = text ? parseJson(text) : null;
   const body = asRecord(item.result);
-  item.status = body && "error" in body ? (body.error_kind === "denied" || body.error_kind === "unanswered" ? "declined" : "error") : "ok";
+  item.status = resultStatus(body);
   const elapsed = m.createdAt - item.timestamp;
   // Clock skew and resumed sessions produce nonsense; only report a plausible one.
   item.durationMs = elapsed >= 0 && elapsed < 60 * 60 * 1000 ? elapsed : null;
@@ -634,6 +635,7 @@ function describeOutcome(
   body: Record<string, unknown> | null,
 ): string | null {
   if (item.status === "no-result") return null;
+  if (item.status === "stopped") return "stopped";
   if (item.status === "error") {
     const msg = body ? str(body.error) : null;
     return msg ? truncate(msg, 120) : "failed";
