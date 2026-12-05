@@ -248,7 +248,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         />
         <button
           type="submit"
-          disabled={adding || !/^https?:\/\/\S+$/.test(link.trim())}
+          disabled={adding || !/^https?:\/\/\S+$/i.test(link.trim())}
           className="shrink-0 rounded border border-[var(--color-border)] px-2 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-40"
         >
           Add

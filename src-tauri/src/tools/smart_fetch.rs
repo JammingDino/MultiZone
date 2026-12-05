@@ -88,7 +88,7 @@ pub async fn run(args: &Value) -> AppResult<String> {
             }
         }
     }
-    urls.retain(|u| u.starts_with("http://") || u.starts_with("https://"));
+    urls.retain(|u| super::web_util::is_http_link(u));
     urls.truncate(MAX_URLS);
 
     if urls.is_empty() {

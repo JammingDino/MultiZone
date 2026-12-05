@@ -138,7 +138,8 @@ export function EditComposer({
           </>
         )}
         <DictationMeter dictation={dictation} />
-        <div className="flex items-end gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-panel)] px-3 py-2">
+        {/* Wraps in a narrow bubble, so the text keeps 12rem and the buttons drop below. */}
+        <div className="flex flex-wrap items-end gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-panel)] px-3 py-2">
           {attachable && (
             <>
               <button
@@ -179,12 +180,12 @@ export function EditComposer({
               }
             }}
             rows={1}
-            className="max-h-60 min-h-[24px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm outline-none"
+            className="max-h-60 min-h-[24px] min-w-[12rem] flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm outline-none"
           />
           <button
             onClick={onCancel}
             title="Cancel (Esc)"
-            className={`rounded p-1.5 ${CHROME_QUIET}`}
+            className={`ml-auto rounded p-1.5 ${CHROME_QUIET}`}
           >
             <X size={16} />
           </button>
@@ -192,7 +193,7 @@ export function EditComposer({
             onClick={commit}
             disabled={saving || (draft.trim() === "" && tray.pending.length === 0)}
             title={saveTitle ?? saveLabel}
-            className={`flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs ${PRIMARY_ACTION}`}
+            className={`ml-auto flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs ${PRIMARY_ACTION}`}
           >
             <Check size={14} />
             {saveLabel}

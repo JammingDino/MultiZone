@@ -746,7 +746,7 @@ async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<St
     if urls.is_empty() {
         urls.extend(args.get("url").and_then(Value::as_str).map(|s| s.trim().to_string()));
     }
-    urls.retain(|u| u.starts_with("http://") || u.starts_with("https://"));
+    urls.retain(|u| crate::tools::web_util::is_http_link(u));
     if urls.is_empty() {
         return Ok(json!({ "error": "No valid URL supplied. Pass `urls` (array) or `url` (string) with absolute http(s) links." }).to_string());
     }
@@ -1036,8 +1036,7 @@ pub fn without_own_sources(answer: &str) -> &str {
         let t = l.trim();
         t.starts_with(['-', '*', '•', '['])
             || t.split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-            || t.starts_with("http://")
-            || t.starts_with("https://")
+            || crate::tools::web_util::is_http_link(t)
     };
     let lines: Vec<(usize, &str)> = answer.split_inclusive('\n').scan(0, |at, l| {
         let start = *at;

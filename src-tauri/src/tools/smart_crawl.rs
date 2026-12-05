@@ -74,7 +74,7 @@ pub fn definition() -> Tool {
 
 pub async fn run(args: &Value) -> AppResult<String> {
     let seed = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    if !(seed.starts_with("http://") || seed.starts_with("https://")) {
+    if !super::web_util::is_http_link(&seed) {
         return Ok(json!({
             "error": "url parameter required — an absolute http(s) seed URL to crawl from."
         })

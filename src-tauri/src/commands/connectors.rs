@@ -176,7 +176,7 @@ pub async fn import_connectors(
         (Some(json), _) if !json.trim().is_empty() => (json.clone(), None),
         (_, Some(url)) if !url.trim().is_empty() => {
             let url = url.trim();
-            if !url.starts_with("https://") && !url.starts_with("http://") {
+            if !crate::tools::web_util::is_http_link(url) {
                 return Err(AppError::Invalid("a catalog URL must start with https://".into()));
             }
             let resp = state.http.get(url).send().await?;

@@ -88,6 +88,13 @@ pub fn same_site(seed_host: &str, candidate: &str, include_subdomains: bool) -> 
     }
 }
 
+/// True for an absolute http(s) link. The scheme is case-insensitive, so
+/// "HTTP://Example.com" counts.
+pub fn is_http_link(s: &str) -> bool {
+    let lower = s.get(..8).unwrap_or(s).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 /// Drop a `#fragment` so `page` and `page#section` are treated as one URL.
 pub fn strip_fragment(url: &str) -> String {
     url.split('#').next().unwrap_or(url).to_string()
@@ -111,7 +118,7 @@ pub fn resolve_url(base: &str, href: &str) -> String {
     {
         return String::new();
     }
-    if href.starts_with("http://") || href.starts_with("https://") {
+    if is_http_link(href) {
         return href.to_string();
     }
     if let Some(rest) = href.strip_prefix("//") {
@@ -664,6 +671,17 @@ fn collapse_blank_lines(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_scheme_is_case_insensitive() {
+        for ok in ["http://a.b", "https://a.b/x", "HTTP://A.B", "Https://a.b"] {
+            assert!(is_http_link(ok), "{ok}");
+        }
+        for no in ["", "http:/a", "ftp://a.b", "httpx://a", "mailto:a@b", "/x", "é"] {
+            assert!(!is_http_link(no), "{no}");
+        }
+        assert_eq!(resolve_url("https://a.b/c", "HTTPS://x.y/z"), "HTTPS://x.y/z");
+    }
 
     #[test]
     fn host_extraction() {

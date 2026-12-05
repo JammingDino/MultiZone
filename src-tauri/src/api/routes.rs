@@ -282,7 +282,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/voice/cloned", "Cloned voices: [{name, refText, file (the stored clip)}]"),
     r("POST", "/api/voice/cloned", "Add a cloned voice, as Settings → Speech does with a chosen file ({name, audioB64: the reference clip, fileName? (its extension is kept, else .wav), refText?: what the clip says}) → {name}; a voice of the same name is replaced"),
     r("DELETE", "/api/voice/cloned/:name", "Delete a cloned voice and its reference clip"),
-    r("POST", "/api/voice/speech", "Read text aloud with the Speech settings' provider and voice ({text, voice?}) → {audio (base64), mime}; empty text gives empty audio"),
+    r("POST", "/api/voice/speech", "Read text aloud with the Speech settings' provider and voice ({text, voice?}) → {audio (base64), mime}; empty text gives empty audio. Long text is spoken in parts (each sentence; past 240 characters, at the next space; 480 with none) and adds parts: [{audio, mime}] in order; audio holds them joined when MP3, else it is empty"),
     r("POST", "/api/voice/speech/summary", "What Read aloud says for a long answer: the text condensed for listening by the chat's zone ({chatId, text}) → {text}"),
     r("GET", "/api/voice/local-stt", "Local dictation: {supported, engineInstalled, models: [{id, label, sizeBytes, multilingual, note, installed}], runningModel, installing, gpu, gpuEngineInstalled, gpuEngineSize, runningOnGpu}"),
     r("POST", "/api/voice/local-stt/install", "Download local dictation's engine (once) and a model ({model, gpu?}). Answers 202 at once; GET /api/voice/local-stt shows installing until it ends. 400 for a model not in its list, or while another download runs"),
