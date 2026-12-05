@@ -455,7 +455,11 @@ pub async fn add_url_source(
         )));
     }
     let title = page.title.trim();
-    let dest = free_name(&dir, std::ffi::OsStr::new(&format!("{}.md", slug(if title.is_empty() { url } else { title }))));
+    // The same link again refreshes its file rather than saving a copy.
+    let dest = saved_from(&dir, url).unwrap_or_else(|| {
+        let name = if title.is_empty() { page_name(url) } else { slug(title) };
+        free_name(&dir, std::ffi::OsStr::new(&format!("{name}.md")))
+    });
     let content = page.content.trim();
     let heading = format!("# {}", if title.is_empty() { url } else { title });
     // The page's own text usually opens with its title already.
@@ -465,6 +469,41 @@ pub async fn add_url_source(
     let name = dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     index_sources(db, http, project_id, std::slice::from_ref(&name)).await?;
     Ok(name)
+}
+
+/// A link as compared: scheme and host lowercased, default port, fragment and
+/// a trailing slash dropped. Anything that does not parse compares as given.
+fn normal_url(u: &str) -> String {
+    match url::Url::parse(u.trim()) {
+        Ok(mut p) => {
+            p.set_fragment(None);
+            let path = p.path().trim_end_matches('/').to_string();
+            p.set_path(&path);
+            p.to_string().trim_end_matches('/').to_string()
+        }
+        Err(_) => u.trim().to_string(),
+    }
+}
+
+/// The Markdown file in `dir` already saved from this link (its `Source:` line).
+fn saved_from(dir: &Path, url: &str) -> Option<PathBuf> {
+    let want = normal_url(url);
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+        p.extension().is_some_and(|e| e == "md")
+            && std::fs::read_to_string(p).ok().is_some_and(|t| {
+                t.lines().take(6).any(|l| l.strip_prefix("Source: ").is_some_and(|s| normal_url(s) == want))
+            })
+    })
+}
+
+/// A file name for a page with no title: the last part of its path without
+/// its extension ("…/notes/tides.html" → "tides"), else its host.
+fn page_name(u: &str) -> String {
+    let Ok(p) = url::Url::parse(u) else { return slug(u) };
+    let last = p.path_segments().and_then(|s| s.filter(|s| !s.is_empty()).last()).unwrap_or("");
+    let last = crate::tools::web_util::percent_decode(last);
+    let stem = Path::new(&last).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    slug(if stem.trim().is_empty() { p.host_str().unwrap_or(u) } else { &stem })
 }
 
 /// A file name from a page title: lowercase words joined by dashes, at most 60 characters.
@@ -569,6 +608,22 @@ fn failures_of(errors: &[String], added: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_link_finds_its_file_and_an_untitled_page_is_named_by_its_path() {
+        assert_eq!(normal_url("HTTPS://Example.com:443/a/b/#top"), "https://example.com/a/b");
+        assert_eq!(normal_url("https://example.com"), normal_url("https://example.com/"));
+        assert_ne!(normal_url("https://example.com/a?x=1"), normal_url("https://example.com/a?x=2"));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tides.md"), "# Tides\n\nSource: https://example.com/tides\nSaved: 2026-12-05\n\nText").unwrap();
+        std::fs::write(dir.path().join("other.md"), "# Other\n\nSource: https://example.com/other\n").unwrap();
+        assert_eq!(saved_from(dir.path(), "https://EXAMPLE.com/tides/#x"), Some(dir.path().join("tides.md")));
+        assert_eq!(saved_from(dir.path(), "https://example.com/tide"), None);
+
+        assert_eq!(page_name("http://127.0.0.1:8897/doc.pdf"), "doc");
+        assert_eq!(page_name("https://example.com/notes/Caf%C3%A9%20menu.html?x=1"), "café-menu");
+        assert_eq!(page_name("https://example.com/"), "example-com");
+    }
 
     #[test]
     fn only_the_added_files_failures_are_reported() {
