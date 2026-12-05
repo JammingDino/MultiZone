@@ -14,6 +14,8 @@ export function ApiTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
 
   const [portInput, setPortInput] = useState(String(appSettings.apiPort ?? 8765));
+  // Follow a port set elsewhere (the API), so the field shows what is stored.
+  useEffect(() => setPortInput(String(appSettings.apiPort ?? 8765)), [appSettings.apiPort]);
   const [status, setStatus] = useState<string | null>(null);
   // The last bind outcome, persisted rather than reported once and forgotten
   // (0.11.0). A port already in use used to leave this toggle reading "on" with
