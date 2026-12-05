@@ -137,28 +137,29 @@ pub fn resolve_url(base: &str, href: &str) -> String {
 
 /// Minimal percent-decoder for the subset search engines actually emit in their
 /// redirect links (`%3A`, `%2F`, `+` → space).
+/// Bytes are gathered and read as UTF-8, so `%C3%A9` (and a literal "é") stay "é".
 pub fn percent_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+    let mut out = Vec::with_capacity(s.len());
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
             if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
                 if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    out.push(byte as char);
+                    out.push(byte);
                     i += 3;
                     continue;
                 }
             }
         } else if bytes[i] == b'+' {
-            out.push(' ');
+            out.push(b' ');
             i += 1;
             continue;
         }
-        out.push(bytes[i] as char);
+        out.push(bytes[i]);
         i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub fn collapse_ws(s: &str) -> String {
@@ -730,6 +731,13 @@ mod tests {
                     <tr><td>Diameter of Primary Mirror</td><td>6.5 m</td></tr></table></main></body></html>";
         let p = render_html(html, "https://x.example/", None, 1000, false, false);
         assert_eq!(p.content, "Launch Date | December 25, 2021\n\nDiameter of Primary Mirror | 6.5 m");
+    }
+
+    #[test]
+    fn percent_decoding_keeps_utf8() {
+        assert_eq!(percent_decode("Caf%C3%A9+menu%3A%2F"), "Café menu:/");
+        assert_eq!(percent_decode("café"), "café");
+        assert_eq!(percent_decode("100%"), "100%");
     }
 
     #[test]

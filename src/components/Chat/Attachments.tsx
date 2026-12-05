@@ -664,16 +664,19 @@ export async function readFileAsDataUrl(file: File): Promise<string> {
     const img = new Image();
     img.onload = () => {
       const { naturalWidth: w, naturalHeight: h } = img;
-      if (w <= MAX_IMAGE_PX && h <= MAX_IMAGE_PX) {
+      // Providers take PNG, JPEG, GIF and WebP only: a BMP, TIFF or AVIF the
+      // browser can show is redrawn as a PNG rather than sent and refused.
+      const sendable = /^data:image\/(png|jpeg|gif|webp)[;,]/.test(raw);
+      if (w <= MAX_IMAGE_PX && h <= MAX_IMAGE_PX && sendable) {
         resolve(raw);
         return;
       }
-      const scale = MAX_IMAGE_PX / Math.max(w, h);
+      const scale = Math.min(1, MAX_IMAGE_PX / Math.max(w, h));
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(w * scale);
       canvas.height = Math.round(h * scale);
       canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL("image/jpeg", 0.85));
+      resolve(scale < 1 ? canvas.toDataURL("image/jpeg", 0.85) : canvas.toDataURL("image/png"));
     };
     img.onerror = reject;
     img.src = raw;

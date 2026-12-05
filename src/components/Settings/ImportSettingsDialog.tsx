@@ -347,6 +347,9 @@ function ImportOutcome({ result }: { result: ImportResult }) {
 /** The machine-local keys a file carried, as a person would name them. */
 function keptWords(keys: string[]): string {
   const word = (k: string) =>
-    k.startsWith("api") ? "its API settings" : k === "openIn" || k === "restoreWindow" ? "how the app opens" : k;
+    k.startsWith("api") ? "its API settings"
+    : k === "openIn" || k === "restoreWindow" ? "how the app opens"
+    : k === "defaultDirectory" || k === "markdownMirrorDir" || k === "skillPackDirs" ? "its folders"
+    : k;
   return [...new Set(keys.map(word))].join(", ");
 }

@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatTab, initialLayout, navigate, openTab, studySetTab } from "../src/lib/tabLayout.ts";
-import { evenPanels, fromDocument, kindOf, resizePanel, toDocument } from "../src/lib/trellisLayout.ts";
+import { evenPanels, fromDocument, kindOf, onScreen, resizePanel, toDocument } from "../src/lib/trellisLayout.ts";
 
 const A = chatTab("a"), B = chatTab("b");
 
@@ -42,6 +42,16 @@ test("a hidden panel comes back as a window, not lost", () => {
   const l = fromDocument(doc, "h");
   assert.deepEqual(l.floating[0].group.tabs, [B]);
   assert.equal(l.focused, "h");
+});
+
+test("a floated window is kept wholly inside the tiles", () => {
+  const doc = toDocument(navigate(initialLayout(), A));
+  doc.floating = [{ panel: { kind: "panel", id: "f", views: [B], selected: B }, rect: { x: 0.75, y: -0.1, w: 0.3, h: 0.5 }, z: 1, layer: "overlay" }];
+  doc.views[B] = { type: "chat" };
+  const r = fromDocument(doc, "f").floating[0].rect;
+  assert.deepEqual(round([r.x, r.y, r.w, r.h]), [0.7, 0, 0.3, 0.5], "moved in from the right and the top, size kept");
+  assert.deepEqual(onScreen({ x: -1, y: 0.5, w: 1.4, h: 2 }), { x: 0, y: 0, w: 1, h: 1 }, "bigger than the tiles: shrunk to fit");
+  assert.deepEqual(onScreen({ x: 0.1, y: 0.2, w: 0.3, h: 0.3 }), { x: 0.1, y: 0.2, w: 0.3, h: 0.3 });
 });
 
 const p = (id, views) => ({ kind: "panel", id, views, selected: views[0] });

@@ -3536,6 +3536,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "url",
  "uuid",
  "webview2-com",
  "window-vibrancy",

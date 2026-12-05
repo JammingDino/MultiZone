@@ -33,7 +33,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 20] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 21] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -47,6 +47,8 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 20] = [
     "restoreWindow",
     "defaultDirectory",
     "markdownMirrorDir",
+    // Extra skill folders: paths on this machine.
+    "skillPackDirs",
     "sttInputDevice",
     "seededStarterZones",
     "seededLibrary",
@@ -196,7 +198,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         crate::commands::memory::list(db, None)
             .await?
             .into_iter()
-            .filter(|m| m.scope == "global" && m.title.is_none())
+            .filter(|m| m.scope == "global" && m.title.is_none() && !m.content.trim().is_empty())
             .map(|m| json!({ "id": m.id, "content": m.content }))
             .collect()
     } else {
@@ -397,7 +399,10 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
         .map(|m| {
             let content = norm(m.get("content").and_then(Value::as_str).unwrap_or_default());
             let id = id_of(&m);
-            if seen.insert(content) {
+            // A blank fact (an older file, or one saved before blanks were refused) can't be saved: skipped, not a failure.
+            if content.is_empty() {
+                PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an empty memory".into()) }
+            } else if seen.insert(content) {
                 PlanRow { item: m, disposition: "create", target_id: id, conflict_with: None }
             } else {
                 PlanRow { item: m, disposition: "skip", target_id: id, conflict_with: Some("an identical memory".into()) }
@@ -679,11 +684,11 @@ mod tests {
     #[test]
     fn an_import_keeps_this_machines_api_and_window_and_says_so() {
         let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "appVersion": env!("CARGO_PKG_VERSION"),
-            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15 } }))
+            "appSettings": { "apiEnabled": false, "apiToken": "", "apiPort": 9, "openIn": "window", "fontSize": 15, "skillPackDirs": ["/Users/x/skills"] } }))
         .unwrap();
         let plan = plan_against(&b, &Local::default());
         assert_eq!(plan.app_settings, json!({ "fontSize": 15 }));
-        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn"]);
+        assert_eq!(plan.kept_local, ["apiEnabled", "apiToken", "apiPort", "openIn", "skillPackDirs"]);
     }
 
     #[test]
@@ -705,7 +710,7 @@ mod tests {
             "kind": BUNDLE_KIND, "version": 2,
             "providers": [{ "id": "p1", "name": "OpenAI" }, { "id": "px", "name": "openai " }, { "id": "p9", "name": "New" }],
             "zones": [{ "id": "z1", "name": "Coder", "providerId": "gone" }, { "id": "z2", "name": "Writer", "providerId": "elsewhere" }],
-            "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }],
+            "memories": [{ "id": "a", "content": "Likes  tea" }, { "id": "b", "content": "likes tea" }, { "id": "c", "content": "  " }],
             "providerNames": { "elsewhere": "Local LLM" },
             "appSettings": { "apiToken": "t", "markdownMirrorDir": "/x", "fontSize": 99 },
         }))
@@ -719,7 +724,7 @@ mod tests {
         let d = |rows: &[PlanRow]| rows.iter().map(|r| r.disposition).collect::<Vec<_>>();
         assert_eq!(d(&plan.providers), ["update", "skip", "create"]);
         assert_eq!(plan.provider_id_map["px"], "p1");
-        assert_eq!(d(&plan.memories), ["skip", "skip"]);
+        assert_eq!(d(&plan.memories), ["skip", "skip", "skip"], "a blank fact is skipped, not tried and failed");
         assert_eq!(plan.unresolved_provider_zones, ["Coder"]);
         assert_eq!(plan.provider_id_map["elsewhere"], "pl");
         assert!(plan.include_preferences && !plan.include_theme);

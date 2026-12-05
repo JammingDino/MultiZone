@@ -48,18 +48,38 @@ const JARGON = /[{}[\]<>]|::|os error|\(code: |panicked|backtrace|0x[0-9a-f]{4,}
 
 const rule = (headline: string, hint: string, action: ErrorAction = null): Fallback => ({ headline, hint, action });
 
+/**
+ * An error a model provider returned: `AppError::Provider`'s prefix, or a
+ * provider's own error code. Only these get the key, quota and model readings
+ * of a bare 401/403/404/429; an MCP server's, a web page's or a connector's
+ * status keeps its own words.
+ */
+const FROM_PROVIDER = /^provider error: |invalid_api_key|insufficient_quota|model_not_found|rate_limit_exceeded/;
+
 function classify(s: string, body: string): Fallback | null {
+  if (FROM_PROVIDER.test(s)) {
+    const known = classifyProvider(s);
+    if (known) return known;
+  }
+  return classifyRest(s, body);
+}
+
+function classifyProvider(s: string): Fallback | null {
   // Credentials and quota — the provider errors people hit most.
   if (/\b401\b|unauthorized|invalid_api_key|invalid api key|incorrect api key/.test(s))
     return rule("The provider rejected your API key", "Check the key for this provider in Settings → Providers.", "settings");
   if (/\b429\b|rate limit|rate_limit|insufficient_quota|quota/.test(s))
     return rule("Rate limited or out of quota", "The provider is asking you to slow down, or the account is out of credit. Wait a moment and try again.", "retry");
-  if (/context length|context_length|too many tokens|maximum context/.test(s))
-    return rule("The conversation is too long for this model", "Start a new chat, or switch to a model with a larger context window.", "settings");
   if (/model_not_found|model .{0,80}(not found|does not exist)|\b404\b/.test(s))
     return rule("That model isn't available on this provider", "The model name may be wrong, or the provider may not serve it. Check it in Settings.", "settings");
   if (/\b403\b|forbidden/.test(s))
     return rule("The provider refused the request", "The key may lack access to this model, or the account may be restricted.", "settings");
+  return null;
+}
+
+function classifyRest(s: string, body: string): Fallback | null {
+  if (/context length|context_length|too many tokens|maximum context/.test(s))
+    return rule("The conversation is too long for this model", "Start a new chat, or switch to a model with a larger context window.", "settings");
 
   // Windows file-system errors, by OS error code.
   if (/os error (2|3)\)|cannot find the (file|path)|no such file/.test(s))
@@ -117,9 +137,10 @@ export function friendlyError(e: unknown, fallback: Fallback = GENERIC): Friendl
 }
 
 /**
- * The error's own words without `AppError`'s prefix, as a sentence: for errors
- * that are not a provider's, where `classify` would misread an HTTP status
- * (a web page's 404 is not a missing model).
+ * The error's own words without `AppError`'s prefix, as a sentence, however
+ * long: for messages the backend wrote for the user that may list several
+ * things ("Added, but not indexed: a.pdf: …; b.pdf: …"), which `errorText`
+ * would swap for "Something went wrong" past 240 characters.
  */
 export function plainError(e: unknown): string {
   const t = rawError(e).replace(PREFIX, "").trim();

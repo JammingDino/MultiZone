@@ -17,7 +17,7 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, evenPanels, fromDocument, resizePanel, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const SettingsView = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsView })));
@@ -237,7 +237,12 @@ export function Tiles({ renderTab, renderBar }: {
         keymap={{ "navigation.stepOut": null, "panel.next": null, "panel.previous": null, "frame.toggle": null }}
         tabs={{ inset: 0 }}
         label="Workspace"
-        onDocumentChange={(doc) => take(fromDocument(doc, useApp.getState().tabLayout.focused))}
+        onDocumentChange={(doc) => {
+          // Trellis floats a pane where it sat, which can be partly off the tiles: put it back inside.
+          const off = doc.floating.some((f) => JSON.stringify(onScreen(f.rect)) !== JSON.stringify(f.rect));
+          if (off) ws?.setDocument({ ...doc, floating: doc.floating.map((f) => ({ ...f, rect: onScreen(f.rect) })) });
+          take(fromDocument(doc, useApp.getState().tabLayout.focused));
+        }}
         onFocus={(viewId) => {
           const l = useApp.getState().tabLayout;
           // The sidebar and the sections take focus to be used, but a chat
