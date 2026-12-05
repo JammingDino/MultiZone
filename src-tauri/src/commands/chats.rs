@@ -365,6 +365,7 @@ pub async fn set_chat_perspective_mode(
     chat_id: String,
     mode: Option<String>,
 ) -> AppResult<()> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     // Only persist recognised values; treat anything else as "inherit".
     let mode = mode.filter(|m| m == "sequential" || m == "parallel");
     sqlx::query("UPDATE chats SET perspective_mode = ?1, updated_at = ?2 WHERE id = ?3")

@@ -1031,6 +1031,20 @@ pub async fn regenerate_participant(
 
 /// Shared entry for per-participant regenerate (Tauri + HTTP API): registers a
 /// cancel flag, runs just the one participant, cleans up.
+/// Only a zone answering in this chat (a perspective now, or one with an answer
+/// in it) can be re-run: any other would add a voice nobody asked into it.
+async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<()> {
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2)
+             OR EXISTS (SELECT 1 FROM messages WHERE chat_id = ?1 AND zone_id = ?2)",
+    )
+    .bind(chat_id)
+    .bind(zone_id)
+    .fetch_one(db)
+    .await?;
+    if found { Ok(()) } else { Err(AppError::Invalid(format!("zone {zone_id} isn't answering in this chat"))) }
+}
+
 pub async fn run_regenerate_participant_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -1038,6 +1052,9 @@ pub async fn run_regenerate_participant_entry(
     zone_id: Option<String>,
 ) -> AppResult<()> {
     require_chat(&ctx.db, chat_id).await?;
+    if let Some(z) = &zone_id {
+        require_participant(&ctx.db, chat_id, z).await?;
+    }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let cancel = Arc::new(AtomicBool::new(false));
     ctx.active_streams
@@ -5285,6 +5302,19 @@ mod tests {
     }
 
     // ── Zones talking to each other ──────────────────────────────────────────
+
+    #[tokio::test]
+    async fn only_a_zone_answering_in_the_chat_can_be_re_run() {
+        let pool = pool_with_two_zones("sequential").await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('zc', 'C', 'm', 0, 0)").execute(&pool).await.unwrap();
+        assert!(require_participant(&pool, "c1", "zb").await.is_ok(), "a perspective");
+        assert!(require_participant(&pool, "c1", "zc").await.is_err(), "a zone not on the chat");
+        assert!(require_participant(&pool, "c1", "za").await.is_err(), "the primary, which answers as itself");
+        // One removed after it answered can still be re-run.
+        sqlx::query("DELETE FROM chat_zones WHERE zone_id = 'zb'").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES ('b1', 'c1', 'assistant', '[]', 'zb', 30)").execute(&pool).await.unwrap();
+        assert!(require_participant(&pool, "c1", "zb").await.is_ok());
+    }
 
     /// Chat c1 on zone "za" with "zb" added, one round asked, and za's reply to
     /// it saved.
