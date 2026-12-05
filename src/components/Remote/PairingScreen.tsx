@@ -45,6 +45,7 @@ import {
   renameThisDevice,
   requestPairingCode,
   useConnection,
+  wasUnpaired,
   type SavedConnection,
 } from "@/lib/remote/transport";
 import { discoverDesktops, type FoundDesktop } from "@/lib/remote/discovery";
@@ -188,7 +189,14 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
 function Frame({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-full w-full items-start justify-center overflow-y-auto bg-[var(--color-bg)] px-5 py-10 text-[var(--color-text)]">
-      <div className="w-full max-w-sm">{children}</div>
+      <div className="w-full max-w-sm">
+        {wasUnpaired() && (
+          <p role="status" className="mb-5 rounded-lg border border-[var(--color-border)] px-3 py-2.5 text-sm text-[var(--color-text-muted)]">
+            The computer unpaired this device. Pair it again to carry on.
+          </p>
+        )}
+        {children}
+      </div>
     </div>
   );
 }

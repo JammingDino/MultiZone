@@ -144,6 +144,14 @@ export function isLocalBrowser(): boolean {
 
 let localEnded = false;
 
+let unpaired = false;
+
+/** The desktop stopped knowing this device (revoked) since it last paired: the
+ *  pairing screen says so rather than appearing for no reason. */
+export function wasUnpaired(): boolean {
+  return unpaired;
+}
+
 /** The app quit or restarted since this tab signed in: its session is gone. */
 export function localSessionEnded(): boolean {
   return localEnded;
@@ -370,6 +378,7 @@ export async function pair(opts: {
   const body = await readBody(res);
   if (!res.ok) throw new Error(errorMessage(body, res.status));
   const grant = body as PairResult;
+  unpaired = false;
 
   saveConnection({
     id: grant.deviceId,
@@ -608,7 +617,10 @@ async function runEventStream() {
         // and the entry is dead — so drop it and let the user pick another
         // computer or pair again. A browser tab's session ends with the app.
         if (localBrowser) endLocal();
-        else if (session) forgetConnection(session.deviceId);
+        else if (session) {
+          forgetConnection(session.deviceId);
+          unpaired = true;
+        }
         session = null;
         streamStarted = false;
         // Said after the session is gone, so the screen re-reads it and pairs again.
