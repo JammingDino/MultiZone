@@ -170,6 +170,22 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
         }
         _ => return Err(bad("repeat must be once, interval, daily or weekly")),
     };
+    // Named rather than left to the foreign keys, which answered a raw 500 (sweep 24).
+    for (id, table, what) in [
+        (&input.chat_id, "chats", "chat"),
+        (&input.watch_chat_id, "chats", "chat to report on"),
+        (&input.zone_id, "zones", "zone"),
+        (&input.project_id, "projects", "project"),
+    ] {
+        let Some(id) = id else { continue };
+        let found: Option<i64> = sqlx::query_scalar(&format!("SELECT 1 FROM {table} WHERE id = ?1"))
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+        if found.is_none() {
+            return Err(bad(&format!("There is no {what} {id}.")));
+        }
+    }
     let name = if name.is_empty() { prompt.chars().take(40).collect() } else { name };
     let id = crate::commands::id_or_new(input.id.clone());
     let ts = now_ts();
@@ -368,7 +384,7 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
         .unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into())));
     let _ = in_flight().lock().map(|mut f| f.remove(&run.id));
     let (chat_id, error) = match result {
-        Ok(chat_id) => (Some(chat_id), None),
+        Ok((chat_id, failed)) => (Some(chat_id), failed),
         Err(e) => {
             tracing::warn!("scheduled run {} failed: {e}", run.name);
             (None, Some(e.to_string()))
@@ -387,8 +403,10 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
     let _ = app.emit("schedules-changed", serde_json::json!({ "id": run.id }));
 }
 
-async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<String> {
+/// The chat the run went to, and the turn's error if it failed there.
+async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
+    let start = now_ts();
     let chat_id = if run.target == "chat" {
         let id = run.chat_id.clone().ok_or_else(|| AppError::Invalid("no chat to append to".into()))?;
         let exists: Option<String> = sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1")
@@ -449,7 +467,10 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<String> {
     let sink = StreamSink::tauri(app.clone());
     // Nobody is at the window for a scheduled run: approvals keep their limit.
     run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride { unattended: true, ..Default::default() }).await?;
-    Ok(chat_id)
+    // A turn that failed is a stream event, not an Err: read it back as a
+    // `?wait=true` send does, or the run reads as fine (sweep 24).
+    let failed = crate::events::turn_error_since(&state.db, &chat_id, start).await?;
+    Ok((chat_id, failed))
 }
 
 #[cfg(test)]
@@ -510,6 +531,28 @@ mod tests {
         for id in ["stale", "right"] {
             assert_eq!(get(&db, id).await.unwrap().unwrap().next_run_at, Some(right), "{id}");
         }
+    }
+
+    /// A chat, zone or project that isn't there is named, not a foreign-key 500.
+    #[tokio::test]
+    async fn a_missing_chat_zone_or_project_is_named() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |extra: serde_json::Value| {
+            let mut v = serde_json::json!({ "name": "n", "prompt": "p", "repeat": "daily", "timeOfDay": "09:00" });
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<ScheduleInput>(v).unwrap()
+        };
+        for (v, what) in [
+            (serde_json::json!({ "target": "chat", "chatId": "gone" }), "no chat gone"),
+            (serde_json::json!({ "zoneId": "gone" }), "no zone gone"),
+            (serde_json::json!({ "projectId": "gone" }), "no project gone"),
+            (serde_json::json!({ "watchChatId": "gone" }), "no chat to report on gone"),
+        ] {
+            let e = upsert(&db, input(v)).await.unwrap_err();
+            assert!(matches!(&e, AppError::Invalid(m) if m.contains(what)), "{e}");
+        }
+        assert!(upsert(&db, input(serde_json::json!({}))).await.is_ok());
     }
 
     /// Deleting a run's zone leaves it running on the default zone, and says so
