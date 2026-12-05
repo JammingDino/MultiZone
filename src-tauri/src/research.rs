@@ -744,8 +744,11 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
     // `hits`, not `results`: these carry no citation number, and the window's
     // citation list reads `results`.
     let mut out = json!({ "query": query, "hits": hits, "budget": b.line() });
-    if let Some(e) = v.get("error") {
-        out["error"] = e.clone();
+    // The engines' own reasons go with it: the error says "reasons per engine follow".
+    for k in ["error", "engine_failures", "partial_engine_failures"] {
+        if let Some(e) = v.get(k) {
+            out[k] = e.clone();
+        }
     }
     Ok(out.to_string())
 }
