@@ -186,7 +186,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
-    r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?})"),
+    r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?}); without cwd it starts in the chat's folder, as the agent's terminal_start does"),
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
     r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal ({input, submit?}); submit: false sends no newline"),
     r("DELETE", "/api/chats/:id/terminals/:terminalId", "Stop a terminal and everything it started"),
