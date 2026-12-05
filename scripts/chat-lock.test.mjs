@@ -44,3 +44,13 @@ test("idle closes at the limit, and never when off", () => {
   assert.equal(idleExpired(0, 5 * min, 5), true);
   assert.equal(idleExpired(0, 1e12, 0), false);
 });
+
+test("a list of 2,000 chats is walked once per list, and a new list is read afresh", () => {
+  const big = Array.from({ length: 2000 }, (_, i) => ({ id: "c" + i, parentChatId: i ? "c" + (i - 1) : null, lockKind: i === 0 ? "password" : null }));
+  const t = performance.now();
+  for (const c of big) lockRoot(big, c.id); // a sidebar render: one call per row
+  assert.ok(performance.now() - t < 30, `took ${Math.round(performance.now() - t)} ms`);
+  assert.equal(lockRoot(big, "c5"), "c0");
+  const unlockedList = big.map((c) => ({ ...c, lockKind: null }));
+  assert.equal(lockRoot(unlockedList, "c5"), null, "a changed list is not read from the old one's map");
+});

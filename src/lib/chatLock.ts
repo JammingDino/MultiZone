@@ -8,6 +8,7 @@ import type { Chat } from "@/lib/types";
  */
 
 type LockFields = Pick<Chat, "id" | "parentChatId" | "lockKind">;
+const byIdCache = new WeakMap<readonly LockFields[], Map<string, LockFields>>();
 
 /**
  * The chat whose lock covers `id` — itself, or its nearest locked ancestor (a
@@ -15,7 +16,11 @@ type LockFields = Pick<Chat, "id" | "parentChatId" | "lockKind">;
  * `chat_lock::lock_root`, bounded the same way.
  */
 export function lockRoot(chats: readonly LockFields[], id: string): string | null {
-  const byId = new Map(chats.map((c) => [c.id, c]));
+  // The sidebar asks once per row; a map per call made each render O(chats²)
+  // (1 s of 2 opening a chat with 2,000 in the list). The store's array is
+  // replaced, never mutated, so one map per array is enough.
+  let byId = byIdCache.get(chats);
+  if (!byId) byIdCache.set(chats, (byId = new Map(chats.map((c) => [c.id, c]))));
   let cur = byId.get(id);
   for (let i = 0; cur && i < 64; i++) {
     if (cur.lockKind) return cur.id;
