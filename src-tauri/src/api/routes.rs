@@ -201,7 +201,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
-    r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed}"),
+    r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
     r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`)"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
@@ -3303,7 +3303,22 @@ pub async fn claude_code_scan(State(st): State<ApiState>) -> ApiResult<Response>
 /// What the window's Claude Code import does, with env and header values left
 /// blank. `agents` / `mcpServers` name what to bring; naming neither brings all.
 pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    for key in ["agents", "mcpServers"] {
+        if body.get(key).is_some_and(|v| !v.is_array()) {
+            return Err(ApiError(crate::error::AppError::Invalid(format!("{key} is a list of names from GET /api/claude-code/scan"))));
+        }
+    }
     let found = crate::claude_import::without_secrets(crate::claude_import::scan_for(&st.db).await?);
+    // A name asked for that the scan doesn't have: say so rather than import nothing quietly.
+    let not_found: Vec<String> = [("agents", found.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>()), ("mcpServers", found.mcp_servers.iter().map(|s| s.name.as_str()).collect())]
+        .into_iter()
+        .flat_map(|(key, have)| {
+            body.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+                .filter(move |n| !have.iter().any(|h| h.eq_ignore_ascii_case(n)))
+                .map(String::from)
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let wanted = |key: &str, name: &str| match body.get(key).and_then(Value::as_array) {
         Some(list) => list.iter().any(|v| v.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))),
         None => body.get("agents").is_none() && body.get("mcpServers").is_none(),
@@ -3391,6 +3406,7 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
         "skipped": skipped,
         "toFill": to_fill,
         "failed": failed,
+        "notFound": not_found,
     }))
     .into_response())
 }

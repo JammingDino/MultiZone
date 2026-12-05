@@ -102,6 +102,10 @@ fn read_agents(dir: &Path, project: Option<&str>, out: &mut Vec<ImportAgent>) {
             continue;
         }
         if let Ok(text) = std::fs::read_to_string(&p) {
+            // Claude Code reads only files with front matter; a README beside them is not an agent.
+            if !text.trim_start().starts_with("---") {
+                continue;
+            }
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("agent");
             out.push(ImportAgent { project: project.map(String::from), ..parse_agent(&text, stem, &p.to_string_lossy()) });
         }
@@ -359,6 +363,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".claude/agents")).unwrap();
         std::fs::write(dir.join(".claude/agents/explorer.md"), "---\nname: explorer\n---\nLook around.").unwrap();
         std::fs::write(dir.join(".claude/agents/notes.txt"), "not an agent").unwrap();
+        std::fs::write(dir.join(".claude/agents/README.md"), "# My agents\nNotes, no front matter.").unwrap();
         let server = serde_json::json!({ "command": "uvx", "args": ["thing"] });
         std::fs::write(
             dir.join(".claude.json"),
