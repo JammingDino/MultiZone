@@ -1315,12 +1315,13 @@ function applyThemeToDom(theme: ThemePrefs) {
   const overrides = (theme.mode === "light" ? theme.colorsLight : theme.colorsDark) ?? {};
   for (const [key, cssVar] of Object.entries(THEME_COLOR_KEYS)) {
     const value = overrides[key as ThemeColorKey];
-    if (value) html.style.setProperty(cssVar, value);
+    // One that is no colour (set over the API) would blank the surface it paints.
+    if (value && CSS.supports("color", value)) html.style.setProperty(cssVar, value);
     else html.style.removeProperty(cssVar);
   }
   // The strong border shade is derived rather than exposed — one fewer control
   // for something no one wants to tune independently.
-  if (overrides.border) html.style.setProperty("--color-border-strong", overrides.border);
+  if (overrides.border && CSS.supports("color", overrides.border)) html.style.setProperty("--color-border-strong", overrides.border);
   else html.style.removeProperty("--color-border-strong");
 
   applyCustomCss(theme);
