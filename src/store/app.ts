@@ -2267,6 +2267,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         c.id === chatId ? { ...c, zoneId, smartRouting: false } : c,
       ),
     }));
+    // A perspective made primary stops being a perspective.
+    await get().loadChatZones(chatId);
   },
   pendingPlanByChat: {},
   planTreeByChat: {},

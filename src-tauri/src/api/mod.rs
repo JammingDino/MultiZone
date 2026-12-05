@@ -880,7 +880,7 @@ async fn list_perspectives(
     Path(chat_id): Path<String>,
 ) -> ApiResult<Json<Vec<ChatZone>>> {
     let rows = sqlx::query_as::<_, ChatZone>(
-        "SELECT chat_id, zone_id FROM chat_zones WHERE chat_id = ?1",
+        "SELECT chat_id, zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid",
     )
     .bind(&chat_id)
     .fetch_all(&st.db)
@@ -923,13 +923,7 @@ async fn set_chat_zone(
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
     crate::commands::messages::require_chat(&st.db, &chat_id).await?;
-    sqlx::query("UPDATE chats SET zone_id = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(&body.zone_id)
-        .bind(now_ts())
-        .bind(&chat_id)
-        .execute(&st.db)
-        .await
-        .map_err(AppError::from)?;
+    crate::commands::chats::set_zone(&st.db, &chat_id, Some(&body.zone_id)).await?;
     // Keep an open GUI in sync.
     let _ = st.app.emit("chat-zone-updated", json!({ "chatId": chat_id, "zoneId": body.zone_id }));
     Ok(StatusCode::NO_CONTENT)
@@ -940,13 +934,7 @@ async fn add_perspective(
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
-    crate::commands::messages::require_chat(&st.db, &chat_id).await?;
-    sqlx::query("INSERT OR IGNORE INTO chat_zones (chat_id, zone_id) VALUES (?1, ?2)")
-        .bind(&chat_id)
-        .bind(&body.zone_id)
-        .execute(&st.db)
-        .await
-        .map_err(AppError::from)?;
+    crate::commands::chats::add_perspective(&st.db, &chat_id, &body.zone_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

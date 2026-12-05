@@ -1942,7 +1942,7 @@ async fn run_turn_inner(
     cancel: Arc<AtomicBool>,
 ) {
     let persp_ids: Vec<String> =
-        sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1")
+        sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid")
             .bind(chat_id)
             .fetch_all(&ctx.db)
             .await

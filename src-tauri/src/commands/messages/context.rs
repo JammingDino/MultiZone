@@ -1381,7 +1381,7 @@ pub(super) async fn build_identity_preamble(
         ids.push(pz);
     }
     let persp: Vec<String> =
-        sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1")
+        sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid")
             .bind(chat_id)
             .fetch_all(db)
             .await

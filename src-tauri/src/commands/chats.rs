@@ -152,12 +152,40 @@ pub async fn set_chat_zone(
     id: String,
     zone_id: Option<String>,
 ) -> AppResult<()> {
-    // Picking an explicit zone (or Quick chat = NULL) turns off smart routing.
+    set_zone(&state.db, &id, zone_id.as_deref()).await
+}
+
+/// Make a zone the chat's primary. Picking an explicit zone (or Quick chat =
+/// NULL) turns off smart routing, and a perspective promoted to primary stops
+/// being a perspective, or it would answer every message twice.
+pub async fn set_zone(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<()> {
     sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, updated_at = ?2 WHERE id = ?3")
-        .bind(&zone_id)
+        .bind(zone_id)
         .bind(now_ts())
-        .bind(&id)
-        .execute(&state.db)
+        .bind(chat_id)
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2")
+        .bind(chat_id)
+        .bind(zone_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Add a zone that answers alongside the primary. Not the primary itself,
+/// which already answers.
+pub async fn add_perspective(db: &sqlx::SqlitePool, chat_id: &str, zone_id: &str) -> AppResult<()> {
+    crate::commands::messages::require_chat(db, chat_id).await?;
+    let primary: Option<String> =
+        sqlx::query_scalar("SELECT zone_id FROM chats WHERE id = ?1").bind(chat_id).fetch_one(db).await?;
+    if primary.as_deref() == Some(zone_id) {
+        return Err(AppError::Invalid("that zone is the chat's primary zone, which already answers".into()));
+    }
+    sqlx::query("INSERT OR IGNORE INTO chat_zones (chat_id, zone_id) VALUES (?1, ?2)")
+        .bind(chat_id)
+        .bind(zone_id)
+        .execute(db)
         .await?;
     Ok(())
 }
@@ -312,7 +340,7 @@ pub async fn get_chat_zones(
     chat_id: String,
 ) -> AppResult<Vec<ChatZone>> {
     let rows = sqlx::query_as::<_, ChatZone>(
-        "SELECT chat_id, zone_id FROM chat_zones WHERE chat_id = ?1",
+        "SELECT chat_id, zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid",
     )
     .bind(&chat_id)
     .fetch_all(&state.db)
@@ -326,14 +354,7 @@ pub async fn add_perspective_zone(
     chat_id: String,
     zone_id: String,
 ) -> AppResult<()> {
-    sqlx::query(
-        "INSERT OR IGNORE INTO chat_zones (chat_id, zone_id) VALUES (?1, ?2)",
-    )
-    .bind(&chat_id)
-    .bind(&zone_id)
-    .execute(&state.db)
-    .await?;
-    Ok(())
+    add_perspective(&state.db, &chat_id, &zone_id).await
 }
 
 /// Set the per-chat perspective execution mode override. Pass `None` to clear
@@ -661,7 +682,7 @@ pub async fn branch_chat(
     if !solo {
         sqlx::query(
             "INSERT INTO chat_zones (chat_id, zone_id)
-             SELECT ?1, zone_id FROM chat_zones WHERE chat_id = ?2",
+             SELECT ?1, zone_id FROM chat_zones WHERE chat_id = ?2 ORDER BY rowid",
         )
         .bind(&new_id)
         .bind(&chat_id)
@@ -849,7 +870,7 @@ async fn copy_child_chats(
 
         sqlx::query(
             "INSERT INTO chat_zones (chat_id, zone_id)
-             SELECT ?1, zone_id FROM chat_zones WHERE chat_id = ?2",
+             SELECT ?1, zone_id FROM chat_zones WHERE chat_id = ?2 ORDER BY rowid",
         )
         .bind(&child_new_id)
         .bind(&child.id)
@@ -2077,5 +2098,31 @@ mod snapshot_tests {
         .await
         .unwrap();
         assert_eq!(n, 1);
+    }
+}
+
+#[cfg(test)]
+mod perspective_tests {
+    /// The primary never doubles as a perspective, so it never answers twice (sweep 35).
+    #[tokio::test]
+    async fn the_primary_zone_is_never_also_a_perspective() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for z in ["a", "b"] {
+            sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES (?1, ?1, 'm', 0, 0)").bind(z).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO chats (id, title, zone_id, smart_routing, created_at, updated_at) VALUES ('c', 't', 'a', 1, 0, 0)").execute(&db).await.unwrap();
+        let persp = |db: sqlx::SqlitePool| async move {
+            sqlx::query_scalar::<_, String>("SELECT zone_id FROM chat_zones WHERE chat_id = 'c'").fetch_all(&db).await.unwrap()
+        };
+        assert!(matches!(super::add_perspective(&db, "c", "a").await, Err(crate::error::AppError::Invalid(_))));
+        assert!(matches!(super::add_perspective(&db, "gone", "b").await, Err(crate::error::AppError::NotFound(_))));
+        super::add_perspective(&db, "c", "b").await.unwrap();
+        assert_eq!(persp(db.clone()).await, ["b"]);
+        // Promoting the perspective to primary takes it off the perspectives, and smart routing off.
+        super::set_zone(&db, "c", Some("b")).await.unwrap();
+        assert!(persp(db.clone()).await.is_empty());
+        let smart: i64 = sqlx::query_scalar("SELECT smart_routing FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!(smart, 0);
     }
 }

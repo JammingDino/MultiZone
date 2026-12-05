@@ -105,12 +105,7 @@ pub async fn change_zone(args: &Value, db: &SqlitePool, chat_id: &str) -> AppRes
         }
     };
 
-    sqlx::query("UPDATE chats SET zone_id = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(&zone_id)
-        .bind(chrono::Utc::now().timestamp_millis())
-        .bind(chat_id)
-        .execute(db)
-        .await?;
+    crate::commands::chats::set_zone(db, chat_id, Some(&zone_id)).await?;
 
     Ok(json!({
         "status": "ok",
