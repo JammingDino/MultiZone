@@ -110,11 +110,14 @@ async fn apply_kb_config(
     let provider = provider_id.filter(|s| !s.trim().is_empty());
 
     let changed = current.kb_provider_id != provider || current.kb_embedding_model != model;
+    // One transaction: a run on the old model checks the model in its own
+    // write (`still_current`), so none can land between the clear and the switch.
+    let mut tx = state.db.begin().await?;
     if changed {
         // Different vector space — discard the old index (chunks cascade).
         sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1")
             .bind(project_id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
     }
 
@@ -130,8 +133,9 @@ async fn apply_kb_config(
     .bind(now_ts())
     .bind(changed)
     .bind(project_id)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
