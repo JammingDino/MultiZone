@@ -486,14 +486,14 @@ async fn with_conflicts(db: &SqlitePool, leader: &str, out: &mut Value) {
 
 /// `send_subchat_message` — send a follow-up to an existing subchat and return
 /// the subagent's response (or, in background mode, return at once).
-pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult<String> {
+pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<String> {
     let subchat_id = str_arg(args, "subchat_id");
     let message = str_arg(args, "message");
     if subchat_id.is_empty() || message.is_empty() {
         return Ok(err("send_subchat_message requires 'subchat_id' and 'message'"));
     }
-    if !is_subchat(&ctx.db, &subchat_id).await? {
-        return Ok(err(&format!("'{subchat_id}' is not a subchat.")));
+    if !ours(&ctx.db, chat_id, &subchat_id).await? {
+        return Ok(err(&not_ours(&subchat_id)));
     }
     // A sub-agent still working gets it as the user's mid-turn note does: at its
     // next step, or as a follow-up turn if it finishes first. Starting a second
@@ -551,6 +551,7 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
         })
         .unwrap_or_default();
 
+    let named = !requested.is_empty();
     // Snapshot the registry rather than holding its lock across the waits below.
     let ids: Vec<String> = if requested.is_empty() {
         let map = pending().lock().unwrap();
@@ -585,6 +586,11 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
     let mut still_running = 0usize;
 
     for id in &ids {
+        // Named ids are checked; the default list is this conversation's own runs already.
+        if named && !ours(db, chat_id, id).await? {
+            results.push(json!({ "subchat_id": id, "status": "not_found", "note": not_ours(id) }));
+            continue;
+        }
         // Take the receiver (and metadata) for this id, if it is a background run.
         let entry = {
             let map = pending().lock().unwrap();
@@ -716,13 +722,13 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<String> {
 }
 
 /// `read_subchat` — return the full user/assistant transcript of a subchat.
-pub async fn read(args: &Value, db: &SqlitePool) -> AppResult<String> {
+pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     let subchat_id = str_arg(args, "subchat_id");
     if subchat_id.is_empty() {
         return Ok(err("read_subchat requires 'subchat_id'"));
     }
-    if !is_subchat(db, &subchat_id).await? {
-        return Ok(err(&format!("'{subchat_id}' is not a subchat.")));
+    if !ours(db, chat_id, &subchat_id).await? {
+        return Ok(err(&not_ours(&subchat_id)));
     }
     let transcript = transcript(db, &subchat_id).await?;
     Ok(json!({ "status": "ok", "subchat_id": subchat_id, "transcript": transcript }).to_string())
@@ -1057,6 +1063,19 @@ async fn is_subchat(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
     Ok(matches!(row, Some(Some(_))))
 }
 
+/// A subchat of the caller's own conversation (the family `session_root` names).
+/// Another conversation's subchats, and chats that are no subchat at all, are
+/// not this model's to read, message or collect: an id was enough before
+/// (sweep 24), which reached a locked chat's latest reply through collect_subagents.
+async fn ours(db: &SqlitePool, caller: &str, id: &str) -> AppResult<bool> {
+    use crate::tools::teamwork::session_root;
+    Ok(is_subchat(db, id).await? && session_root(db, id).await? == session_root(db, caller).await?)
+}
+
+fn not_ours(id: &str) -> String {
+    format!("'{id}' is not a subchat of this conversation. list_subchats shows the ones it has.")
+}
+
 /// A subchat's parent chat id and answering zone name.
 async fn subchat_meta(db: &SqlitePool, subchat_id: &str) -> AppResult<(String, String)> {
     let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
@@ -1259,6 +1278,32 @@ mod agent_tests {
         // The parent is untouched.
         let (lead, _) = crate::commands::messages::effective_zone_and_provider(&pool, "parent").await.unwrap();
         assert_eq!(lead.name, "Leader");
+    }
+
+    /// A lead reads, messages and collects its own family's subchats, and no
+    /// other conversation's, nor a chat that is no subchat (sweep 24).
+    #[tokio::test]
+    async fn only_this_conversations_subchats_are_reachable() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, parent) in [("lead", None), ("other", None), ("mine", Some("lead")), ("nested", Some("mine")), ("theirs", Some("other"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 't', ?2, ?3, 0, 0)")
+                .bind(id).bind(parent).bind(parent.map(|_| "z")).execute(&db).await.unwrap();
+        }
+        assert!(ours(&db, "lead", "mine").await.unwrap());
+        assert!(ours(&db, "lead", "nested").await.unwrap());
+        assert!(ours(&db, "mine", "nested").await.unwrap());
+        assert!(!ours(&db, "lead", "theirs").await.unwrap());
+        assert!(!ours(&db, "lead", "other").await.unwrap());
+        assert!(!ours(&db, "lead", "nope").await.unwrap());
+        let read_theirs = read(&json!({ "subchat_id": "theirs" }), &db, "lead").await.unwrap();
+        assert!(read_theirs.contains("not a subchat of this conversation"), "{read_theirs}");
+        let got = collect(&json!({ "subchat_ids": ["other", "mine"], "timeout_seconds": 0 }), &db, "lead").await.unwrap();
+        let v: Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(v["collected"][0]["status"], "not_found");
+        assert_eq!(v["collected"][1]["subchat_id"], "mine");
+        assert_ne!(v["collected"][1]["status"], "not_found");
     }
 
     /// Sub-agents on one zone under one lead get letters; the first is renamed
