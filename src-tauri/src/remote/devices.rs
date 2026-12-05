@@ -233,6 +233,10 @@ pub async fn forget(db: &SqlitePool, id: &str) -> AppResult<()> {
 }
 
 pub async fn rename(db: &SqlitePool, id: &str, name: &str) -> AppResult<PairedDevice> {
+    // A blank rename is a slip, not a wish for "Unnamed device": keep the old name.
+    if name.chars().all(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::Invalid("a device's name can't be blank".into()));
+    }
     sqlx::query("UPDATE paired_devices SET name = ?2 WHERE id = ?1")
         .bind(id)
         .bind(clean_name(name))
@@ -280,6 +284,16 @@ mod tests {
         revoke(&db, "d").await.unwrap();
         assert!(!is_live(&db, "d").await);
         assert!(!is_live(&db, "never-paired").await);
+    }
+
+    #[tokio::test]
+    async fn a_blank_rename_is_refused_and_keeps_the_name() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO paired_devices (id, name, token_hash, created_at) VALUES ('d', 'Phone', 'h', 0)").execute(&db).await.unwrap();
+        assert!(matches!(rename(&db, "d", "  \t ").await, Err(AppError::Invalid(_))));
+        assert_eq!(list(&db).await.unwrap()[0].name, "Phone");
+        assert_eq!(rename(&db, "d", " Tablet ").await.unwrap().name, "Tablet");
     }
 
     #[test]
