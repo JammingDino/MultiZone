@@ -1217,3 +1217,77 @@ django-13344 an unasked-for release note. Neither changed the grade.
   `compete-norev` harnesses), `swe.py` (`TMPDIR` per test run), `batch.sh`
   (points at `pair.sh`). `ROUND=1204c,1204t,1204r node table.mjs` prints
   the main tables above; `H=mz,compete ROUND=1205k,1205c` the compete one.
+
+## Hard tasks, mz vs cli (2026-12-06)
+
+The 8 tasks of the compete eval (1205c): the two neither side has solved
+(django-16263, sympy-18199) and the ones mz lost or was slow on
+(sympy-13852, django-13344, pytest-6197, sympy-13878, sympy-16597), plus
+django-15629, which Haiku missed. These are the 3–8 minute, several-approach
+tasks the benchmark rule weighs above the quick ones.
+
+**Method.** As above: `pair.sh`, mz and cli side by side, two cells at
+once, launch order alternating, Sonnet (`claude-sonnet-5-5`, Claude Code
+2.1.332). Two rounds, one cell a side each: 1206h, then 1206h2 (the same 8,
+sympy-16597 first). Release build of feat/0.21 at 9f56c7f from the w3
+worktree, w3 profile with w5's bench settings (bash ceiling 3600 s, review
+off); the app started with the CLI shim first on `PATH`. A first attempt at
+1206h started the app without the shim, so its mz cell had no metrics; that
+pair (django-16263) is marked `skip` and was run again.
+
+| Harness | Cells | Solved | Solve rate | Mean $/cell | $/solved | Median wall (s) | Max wall (s) | Mean wall (s) | Tool calls | Capped |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mz | 16 | 11 | 69% | 0.23 | 0.34 | 222 | 2703 | 410 | 16.9 | 1 |
+| cli | 16 | 10 | 63% | 0.20 | 0.32 | 142 | 763 | 203 | 13.3 | 0 |
+
+By round: 1206h mz 5/8 ($0.24 a cell), cli 4/8 ($0.19); 1206h2 mz 6/8
+($0.23), cli 6/8 ($0.21). Total spend $3.75 (mz) and $3.21 (cli).
+
+| Task | mz | cli | Better |
+|---|---|---|---|
+| django-16263 | 0/2 · $0.51 · 557s | 0/2 · $0.33 · 401s | neither |
+| sympy-18199 | 0/2 · $0.08 · 35s | 0/2 · $0.05 · 23s | neither |
+| sympy-13852 | 1/2 · $0.14 · 98s | 1/2 · $0.17 · 150s | tie |
+| django-13344 | 2/2 · $0.14 · 317s | 1/2 · $0.13 · 170s | mz |
+| pytest-6197 | 2/2 · $0.19 · 105s | 2/2 · $0.14 · 85s | tie |
+| sympy-13878 | 2/2 · $0.28 · 303s | 2/2 · $0.36 · 214s | tie |
+| django-15629 | 2/2 · $0.33 · 83s | 2/2 · $0.23 · 68s | tie |
+| sympy-16597 | 2/2 · $0.20 · 1783s (capped) | 2/2 · $0.19 · 514s | tie |
+
+Cell pairs: only mz solved 1, only the CLI 0, both 10, neither 5.
+
+**Where the sides differ.**
+- **django-13344, 1206h: mz solved, the CLI didn't, with an empty patch.**
+  The CLI had written the fix, then ran one Bash command that stashed it,
+  ran the test suite for a baseline and meant to pop the stash afterwards.
+  Claude Code moved that long command to the background, and the CLI ended
+  its print-mode turn with "I'll wait for the background notification",
+  which never comes in `-p`. The cell was graded with the change still
+  stashed. A harness difference: mz's `bash` runs a long command in the
+  foreground up to the ceiling, so the stash was popped. In 1206h2 both
+  solved it.
+- **sympy-16597: same result, 3.5× the time.** In 1206h2 mz asked for an
+  1800 s timeout on `bin/test sympy/core sympy/assumptions sympy/functions`,
+  which hangs with the change, waited the full 30 minutes, and its last test
+  run then ran past the bench's 40-minute cap (2703 s, `fetch failed`; the
+  fix was already in, so it passed). The CLI's `Bash` stops at 10 minutes.
+  This is the "long commands" cost from *Time* above, now on a release
+  build. Without that cell mz's mean wall is 257 s.
+- **Same result every time:** both sides failed django-16263 and
+  sympy-18199 in both rounds, the same hidden tests as before
+  (`test_unused_aliased_aggregate_pruned`, `test_solve_modular`).
+  sympy-13852 went the same way on both sides in each round: both missed
+  `polylog(2, 2)` in 1206h (the hidden `test_polylog_values` checks a value
+  the issue doesn't name) and both solved it in 1206h2.
+
+**Weighted headline.** Counting these 16 hard cells a side double against
+the 31-task fixed build (64 cells a side; the 8 tasks are in it too): mz
+(59 + 2 × 11) / (64 + 2 × 16) = 81/96 = **84%**, the CLI (57 + 2 × 10) / 96 =
+77/96 = **80%**. On the hard tasks alone: 69% against 63%, $0.23 against
+$0.20 a cell. mz's lead on the hard set is one cell pair (the stash), so it
+is within the noise of two runs. The CLI is faster on the median (142 s
+against 222 s), and mz's long tail comes from its long-running commands.
+That trade cut both ways in this round: it cost mz 40 minutes on
+sympy-16597, and the CLI's background-and-stop lost it django-13344.
+
+`ROUND=1206h,1206h2 node table.mjs` prints the tables.
