@@ -100,6 +100,14 @@ pub fn strip_fragment(url: &str) -> String {
     url.split('#').next().unwrap_or(url).to_string()
 }
 
+/// One key per page: no fragment, scheme and host lowercased, and `/dir/`,
+/// `/dir/index.html` (`.htm`) and `/dir` the same (sweep 34).
+pub fn page_key(url: &str) -> String {
+    let url = lower_origin(&strip_fragment(url));
+    let url = ["index.html", "index.htm"].iter().find_map(|i| url.strip_suffix(i).filter(|u| u.ends_with('/'))).unwrap_or(&url);
+    url.trim_end_matches('/').to_string()
+}
+
 /// Resolve a possibly-relative href against the page URL. Handles the common
 /// forms (absolute, protocol-relative, root-relative, path-relative) without an
 /// external URL parser. Returns an empty string for non-navigable schemes
@@ -346,6 +354,8 @@ pub struct RenderedPage {
     /// Same-document absolute links with anchor text (HTML only).
     pub links: Vec<Link>,
     pub images: Vec<String>,
+    /// Where the redirects ended (the URL asked for when there were none).
+    pub final_url: String,
 }
 
 #[derive(Clone)]
@@ -418,6 +428,7 @@ pub async fn fetch_and_render(
             kind: "pdf",
             links: Vec::new(),
             images: Vec::new(),
+            final_url,
         });
     }
 
@@ -449,6 +460,7 @@ pub async fn fetch_and_render(
             kind: "text",
             links: Vec::new(),
             images: Vec::new(),
+            final_url,
         });
     }
 
@@ -680,6 +692,7 @@ fn render_html(
         kind: "html",
         links,
         images,
+        final_url: base_url.to_string(),
     }
 }
 
@@ -869,6 +882,17 @@ mod tests {
         assert_eq!(links, [format!("http://127.0.0.1:{port}/a/b/next.html"), format!("http://127.0.0.1:{port}/a/up.html")]);
         let huge = fetch_and_render(&format!("http://127.0.0.1:{port}/huge"), None, 2000, false, false).await.unwrap();
         assert!(huge.truncated && huge.content.contains("tides"));
+    }
+
+    #[test]
+    fn a_directory_and_its_index_are_one_page() {
+        let k = page_key("HTTP://A.b/d/");
+        for u in ["http://a.b/d", "http://a.b/d/index.html", "http://a.b/d/index.htm#top", "https://A.B/d/".replace("https", "http").as_str()] {
+            assert_eq!(page_key(u), k, "{u}");
+        }
+        assert_eq!(page_key("http://a.b/index.html"), page_key("http://a.b/"));
+        assert_ne!(page_key("http://a.b/d/myindex.html"), k);
+        assert_ne!(page_key("http://a.b/d/index.html?x=1"), k);
     }
 
     #[test]
