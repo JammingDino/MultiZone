@@ -25,8 +25,11 @@ export function DiffView({
   selected,
   onToggleHunk,
   maxHeight = "max-h-[320px]",
+  label,
 }: {
   diff: FileDiff;
+  /** A word on what the diff compares, beside its +/- counts. */
+  label?: string;
   /** Indices of the hunks currently taken. Omit for a read-only diff. */
   selected?: Set<number>;
   onToggleHunk?: (index: number) => void;
@@ -45,6 +48,7 @@ export function DiffView({
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {diff.change === "create" ? "new file" : diff.change}
         </span>
+        {label && <span className="min-w-0 truncate text-amber-500" title={label}>{label}</span>}
         <span className="ml-auto shrink-0 tabular-nums">
           <span className="text-emerald-500">+{diff.added}</span>{" "}
           <span className="text-red-500">−{diff.removed}</span>
