@@ -35,6 +35,8 @@ import { approveLabel } from "@/lib/planReview";
  *  user's mouth (see `systemTurn.ts`). */
 export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[] | null, edited: boolean) {
   await useApp.getState().approvePlan(chatId, plan.id, steps, edited || plan.editedByUser);
+  // The Approve button went with the waiting plan, dropping keyboard focus to the page.
+  setTimeout(() => { if (document.activeElement === document.body) useApp.getState().focusComposer(); }, 0);
   await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
 }
 
