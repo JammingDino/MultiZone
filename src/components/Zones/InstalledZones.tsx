@@ -222,6 +222,11 @@ export function InstalledZones({
                   key={z.id}
                   onClick={() => onOpen(z.id)}
                   onContextMenu={(e) => actions.openMenu(z, e)}
+                  // Rail items, so the arrows reach them and Tab passes them in one
+                  // stop: as Tab stops, 200 zones stood between the rail and the editor.
+                  data-nav-item={`zone:${z.id}`}
+                  aria-current={activeZoneId === z.id ? "page" : undefined}
+                  tabIndex={activeZoneId === z.id ? 0 : -1}
                   title={`${z.name} · ${zoneModel(z)}${z.id === baseZoneId ? " · base zone" : ""}`}
                   className={navItemClass(activeZoneId === z.id)}
                 >
