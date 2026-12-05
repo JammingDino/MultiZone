@@ -881,14 +881,45 @@ pub async fn approve(
     get(db, id).await
 }
 
+/// A replaced, declined or finished plan is a record, not something to change (sweep 10).
+fn ensure_live(plan: &Plan) -> AppResult<()> {
+    if matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "stopped") {
+        return Ok(());
+    }
+    Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)))
+}
+
+/// The user's edit of a plan's steps: only a live plan, and never down to no steps.
+pub async fn rewrite_steps(db: &SqlitePool, id: &str, steps: &[PlanStep]) -> AppResult<()> {
+    ensure_live(&get(db, id).await?)?;
+    if steps.is_empty() {
+        return Err(crate::error::AppError::Invalid("a plan needs at least one step; discard it instead".into()));
+    }
+    write_steps(db, id, steps).await
+}
+
+/// Turn the waiting plan down and keep planning. A second turn-down is a
+/// no-op; a plan that was approved, discarded or replaced keeps its status and
+/// its chat's plan mode (sweep 24: rejecting a discarded plan put the chat back in plan mode).
+pub async fn reject(db: &SqlitePool, id: &str) -> AppResult<Plan> {
+    let plan = get(db, id).await?;
+    match plan.status.as_str() {
+        "draft" => {}
+        "rejected" => return Ok(plan),
+        other => {
+            return Err(crate::error::AppError::Invalid(format!("that plan is {other}, so there is nothing to turn down")))
+        }
+    }
+    set_status(db, id, "rejected").await?;
+    set_plan_mode(db, &plan.chat_id, true).await?;
+    get(db, id).await
+}
+
 /// Skip one step of a plan, or bring it back (BU 1). A skipped step is not run: the task list marks it
 /// `[-]` and the turn is told to leave it. Only a step not yet started or already skipped changes.
 pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, skip: bool) -> AppResult<Plan> {
     let plan = get(db, plan_id).await?;
-    // A replaced, declined or finished plan is a record, not something to change (sweep 10).
-    if !matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "stopped") {
-        return Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)));
-    }
+    ensure_live(&plan)?;
     let mut steps = plan.parsed_steps();
     let step = steps
         .iter_mut()
@@ -2025,6 +2056,31 @@ mod tests {
         assert!(!in_plan_mode(&db, "c1").await);
         assert!(pending_draft(&db, "c1").await.is_none());
         assert!(discard(&db, &plan.id).await.is_err());
+        // Nor can it then be turned down, which would put the chat back in plan mode.
+        assert!(reject(&db, &plan.id).await.is_err());
+        assert!(!in_plan_mode(&db, "c1").await);
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "discarded");
+    }
+
+    /// Only the waiting plan can be turned down (twice is once); an approved
+    /// one keeps its status. Steps change only on a live plan, never to none.
+    #[tokio::test]
+    async fn only_a_waiting_plan_is_turned_down_and_a_record_keeps_its_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        assert!(rewrite_steps(&db, &plan.id, &[]).await.is_err());
+        rewrite_steps(&db, &plan.id, &[step("b", "bb")]).await.unwrap();
+        assert_eq!(reject(&db, &plan.id).await.unwrap().status, "rejected");
+        assert!(in_plan_mode(&db, "c1").await);
+        assert_eq!(reject(&db, &plan.id).await.unwrap().status, "rejected");
+        assert!(rewrite_steps(&db, &plan.id, &[step("c", "cc")]).await.is_err());
+        assert_eq!(get(&db, &plan.id).await.unwrap().parsed_steps()[0].step, "b");
+
+        let run = save_draft(&db, "c2", None, "Q", None, None, &[step("a", "aa")]).await.unwrap();
+        approve(&db, &run.id, None, false).await.unwrap();
+        assert!(reject(&db, &run.id).await.is_err());
+        assert_eq!(get(&db, &run.id).await.unwrap().status, "approved");
+        rewrite_steps(&db, &run.id, &[step("a", "aa"), step("more", "mm")]).await.unwrap();
     }
 
     /// The record of an approval names the steps left out.
