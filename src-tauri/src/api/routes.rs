@@ -2096,7 +2096,9 @@ pub async fn pin_memory(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let pinned = b(&body, "pinned").unwrap_or(true);
-    Ok(Json(commands::memory::pin_memory(app_state(&st), id, pinned).await?).into_response())
+    let m = commands::memory::pin_memory(app_state(&st), id, pinned).await?;
+    memories_changed(&st);
+    Ok(Json(m).into_response())
 }
 
 pub async fn move_memory(
@@ -2105,10 +2107,9 @@ pub async fn move_memory(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let scope = required(&body, "scope")?;
-    Ok(Json(
-        commands::memory::move_memory(app_state(&st), id, scope, s(&body, "scopeId"), s(&body, "parentId")).await?,
-    )
-    .into_response())
+    let m = commands::memory::move_memory(app_state(&st), id, scope, s(&body, "scopeId"), s(&body, "parentId")).await?;
+    memories_changed(&st);
+    Ok(Json(m).into_response())
 }
 
 pub async fn file_memories(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
@@ -2121,7 +2122,9 @@ pub async fn file_memories(State(st): State<ApiState>, Json(body): Json<Value>) 
         return Err(crate::error::AppError::Invalid("ids must list at least one memory".into()).into());
     }
     let parent = s(&body, "parentId");
-    Ok(Json(commands::memory::file_memories(&app_state(&st).db, &ids, parent.as_deref()).await?).into_response())
+    let filed = commands::memory::file_memories(&app_state(&st).db, &ids, parent.as_deref()).await?;
+    memories_changed(&st);
+    Ok(Json(filed).into_response())
 }
 
 pub async fn memory_map(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
@@ -2140,7 +2143,16 @@ pub async fn upsert_memory(
     State(st): State<ApiState>,
     Json(body): Json<commands::memory::MemoryInput>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::memory::upsert_memory(app_state(&st), body).await?).into_response())
+    let m = commands::memory::upsert_memory(app_state(&st), body).await?;
+    memories_changed(&st);
+    Ok(Json(m).into_response())
+}
+
+/// An open Memory manager reloads on this; it used to hear only the model's
+/// own saves, so a memory written, moved or deleted over the API stayed out
+/// of view until Settings was reopened.
+fn memories_changed(st: &ApiState) {
+    let _ = st.app.emit("memory-updated", json!({ "chatId": "" }));
 }
 
 pub async fn delete_memory(
@@ -2148,6 +2160,7 @@ pub async fn delete_memory(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     commands::memory::delete_memory(app_state(&st), id).await?;
+    memories_changed(&st);
     Ok(NO_CONTENT)
 }
 
