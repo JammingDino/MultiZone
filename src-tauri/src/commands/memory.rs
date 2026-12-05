@@ -106,15 +106,20 @@ pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Me
     let id = crate::commands::id_or_new(memory.id);
     ensure_visible(db, &id).await?;
     let now = now_ts();
-    let scope_id = match scope {
-        "global" => None,
-        _ => memory.scope_id,
-    };
     let title = memory.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
     let existing = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
         .bind(&id)
         .fetch_optional(db)
         .await?;
+    let asked = match scope {
+        "global" => None,
+        _ => memory.scope_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+    };
+    // Where it already is stays allowed (its project may be gone); a new place is checked.
+    let scope_id = match &existing {
+        Some(m) if m.scope == scope && m.scope_id == asked => asked,
+        _ => place(db, scope, asked.as_deref()).await?,
+    };
     if let Some(m) = &existing {
         if title.is_some() && !is_topic(m) {
             return Err(AppError::Invalid("only a topic has a title".into()));
@@ -225,17 +230,12 @@ pub async fn file_memories(db: &SqlitePool, ids: &[String], parent_id: Option<&s
     Ok(rows.into_iter().filter(|m| out.contains(&m.id)).collect())
 }
 
-async fn move_to(
-    db: &SqlitePool,
-    id: &str,
-    scope: &str,
-    scope_id: Option<&str>,
-    parent_id: Option<&str>,
-) -> AppResult<()> {
-    ensure_visible(db, id).await?;
-    let scope = stored_scope(scope)
-        .ok_or_else(|| AppError::Invalid(format!("scope must be app, project or chat, not {scope}")))?;
-    let scope_id = match (scope, scope_id.map(str::trim).filter(|s| !s.is_empty())) {
+/// The scope id a memory in `scope` (stored form) gets: none for the app, and
+/// for a project or chat one that exists and, for a chat, that the caller can
+/// open. A memory filed under a project or chat that isn't there reaches no
+/// turn and shows nowhere but the manager's list.
+async fn place(db: &SqlitePool, scope: &str, scope_id: Option<&str>) -> AppResult<Option<String>> {
+    Ok(match (scope, scope_id.map(str::trim).filter(|s| !s.is_empty())) {
         ("global", _) => None,
         ("project", Some(p)) => {
             let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)")
@@ -245,9 +245,9 @@ async fn move_to(
             if !found {
                 return Err(AppError::NotFound(format!("project {p}")));
             }
-            Some(p)
+            Some(p.to_string())
         }
-        (s, None) => return Err(AppError::Invalid(format!("moving a memory to {s} needs scopeId"))),
+        (s, None) => return Err(AppError::Invalid(format!("a memory in {s} needs scopeId"))),
         // stored_scope leaves only "chat" here.
         (_, Some(c)) => {
             let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1)")
@@ -259,9 +259,23 @@ async fn move_to(
             }
             // Into a chat the caller can't open, it would vanish from their view.
             crate::chat_lock::ensure_open(db, c).await?;
-            Some(c)
+            Some(c.to_string())
         }
-    };
+    })
+}
+
+async fn move_to(
+    db: &SqlitePool,
+    id: &str,
+    scope: &str,
+    scope_id: Option<&str>,
+    parent_id: Option<&str>,
+) -> AppResult<()> {
+    ensure_visible(db, id).await?;
+    let scope = stored_scope(scope)
+        .ok_or_else(|| AppError::Invalid(format!("scope must be app, project or chat, not {scope}")))?;
+    let scope_id = place(db, scope, scope_id).await?;
+    let scope_id = scope_id.as_deref();
     let raw = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories"))
         .fetch_all(db)
         .await?;
@@ -589,6 +603,31 @@ mod tests {
         sqlx::query("UPDATE memories SET parent_id = ?1 WHERE id = ?2").bind(&t).bind(&fact).execute(&db).await.unwrap();
         crate::tools::memory::delete_node(&db, &t).await.unwrap();
         assert_eq!(row(&db, &fact).await.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_new_memory_must_name_a_project_or_chat_that_exists() {
+        let db = pool().await;
+        let input = |id: Option<String>, scope: &str, scope_id: Option<&str>| MemoryInput {
+            id,
+            scope: scope.into(),
+            scope_id: scope_id.map(String::from),
+            content: "Builds with bun".into(),
+            pinned: None,
+            source: None,
+            origin_chat_id: None,
+            parent_id: None,
+            title: None,
+            label: None,
+        };
+        assert!(matches!(upsert(&db, input(None, "project", Some("nope"))).await, Err(AppError::NotFound(_))));
+        assert!(matches!(upsert(&db, input(None, "project", None)).await, Err(AppError::Invalid(_))));
+        assert!(matches!(upsert(&db, input(None, "chat", Some("nope"))).await, Err(AppError::NotFound(_))));
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p9', 'P', 0, 0)").execute(&db).await.unwrap();
+        let m = upsert(&db, input(None, "project", Some("p9"))).await.unwrap();
+        // Its project gone, it can still be edited where it is.
+        sqlx::query("DELETE FROM projects WHERE id = 'p9'").execute(&db).await.unwrap();
+        assert!(upsert(&db, input(Some(m.id.clone()), "project", Some("p9"))).await.is_ok());
     }
 
     #[tokio::test]
