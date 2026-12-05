@@ -523,7 +523,8 @@ pub async fn index_project(
                 .replace('\\', "/");
 
             // A PDF is added to be read, so one too big to index says so.
-            let len = file_len(&abs);
+            // A file gone since the walk reads as nothing below and is pruned, not called too large.
+            let len = std::fs::metadata(&abs).map_or(0, |m| m.len());
             if len > MAX_FILE_BYTES {
                 summary.failed += 1;
                 summary.errors.push(format!(
