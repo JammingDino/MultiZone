@@ -468,7 +468,10 @@ function SkillEditor({
         )}
         {skill ? (
           <>
-            {saveError ? (
+            {!name.trim() ? (
+              // Autosave skips a blank name, so say so rather than claim it saved.
+              <span className="text-[11px] text-[var(--color-danger)]">Not saved: a skill needs a name</span>
+            ) : saveError ? (
               <ErrorNote error={saveError} context="Not saved" className="text-[11px] text-[var(--color-danger)]" />
             ) : (
               <span className="text-[11px] text-[var(--color-text-muted)]">
