@@ -167,7 +167,8 @@ function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) 
   const setAppSettings = useApp((s) => s.setAppSettings);
   const price = prices[model];
   const [draft, setDraft] = useState<string[] | null>(null);
-  const field = "w-16 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-right outline-none focus:border-[var(--color-accent)]";
+  const [bad, setBad] = useState(false);
+  const field = "w-16 rounded border bg-[var(--color-panel)] px-1 py-0.5 text-right outline-none focus:border-[var(--color-accent)]";
   if (!draft) {
     return (
       <button
@@ -181,12 +182,15 @@ function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) 
   async function save() {
     const [input, cachedInput, output] = draft!.map((v) => (v.trim() === "" ? undefined : Number(v)));
     const valid = input !== undefined && output !== undefined && [input, output, cachedInput ?? 0].every((n) => Number.isFinite(n) && n >= 0);
+    // Only all three cleared removes the price; a typo ("1,5", a blank output) stays open to fix.
+    if (!valid && draft!.some((v) => v.trim() !== "")) return setBad(true);
     const { [model]: old, ...others } = prices;
     // Cache-write prices aren't edited here; an edit keeps any the API set (an undefined field isn't saved).
     const next: Record<string, ModelPrice> = valid
       ? { ...others, [model]: { ...old, input: input!, output: output!, cachedInput } }
       : others;
     await setAppSettings({ modelPrices: next });
+    setBad(false);
     setDraft(null);
     onSaved?.();
   }
@@ -198,14 +202,15 @@ function PriceCell({ model, onSaved }: { model: string; onSaved?: () => void }) 
           aria-label={`${label} price`}
           placeholder={label}
           inputMode="decimal"
-          className={field}
+          aria-invalid={bad}
+          className={`${field} ${bad ? "border-red-500" : "border-[var(--color-border)]"}`}
           value={draft[i]}
           onChange={(e) => setDraft(draft.map((v, j) => (j === i ? e.target.value : v)))}
           onKeyDown={(e) => e.key === "Enter" && save()}
         />
       ))}
       <button onClick={save} className="rounded px-1.5 py-0.5 text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]">Save</button>
-      <button onClick={() => setDraft(null)} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+      <button onClick={() => { setDraft(null); setBad(false); }} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
     </span>
   );
 }
