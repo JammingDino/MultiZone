@@ -55,6 +55,13 @@ function back(n: LayoutNode): TabNode | null {
   return { kind: "split", id: n.id, dir: n.axis === "x" ? "row" : "col", children, sizes: sizes.map((s) => s / total) };
 }
 
+/** A floating window's rect (fractions of the tiles) moved and shrunk to lie wholly inside them. */
+export function onScreen(r: { x: number; y: number; w: number; h: number }) {
+  const w = Math.min(r.w, 1);
+  const h = Math.min(r.h, 1);
+  return { ...r, w, h, x: Math.min(Math.max(r.x, 0), 1 - w), y: Math.min(Math.max(r.y, 0), 1 - h) };
+}
+
 /**
  * Trellis's document as a `TabLayout`. Hidden panels come back as floating
  * windows — the app has no tray to restore them from, and a tab that vanished
@@ -65,7 +72,7 @@ export function fromDocument(doc: LayoutDocument, focused: string): TabLayout {
   const floating = [
     ...doc.floating,
     ...doc.hidden.map((h, i) => ({ panel: h.panel, rect: { x: 0.25 + i * 0.03, y: 0.2 + i * 0.03, w: 0.5, h: 0.6 }, z: 1000 + i, layer: "overlay" as const })),
-  ].map((f) => ({ group: { kind: "group" as const, id: f.panel.id, tabs: f.panel.views, active: f.panel.selected }, rect: f.rect, z: f.z, layer: f.layer }));
+  ].map((f) => ({ group: { kind: "group" as const, id: f.panel.id, tabs: f.panel.views, active: f.panel.selected }, rect: onScreen(f.rect), z: f.z, layer: f.layer }));
   const l: TabLayout = { root, focused };
   if (floating.length) l.floating = floating;
   const ids = [...(root.kind === "group" ? [root.id] : []), ...tabsGroups(root), ...floating.map((f) => f.group.id)];
