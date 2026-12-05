@@ -42,6 +42,17 @@ struct SttSettings {
     stt_local_gpu: Option<bool>,
 }
 
+/// Reads typed settings out of `app_settings`. A key set to null (the API
+/// allows it) counts as unset rather than failing the whole read, which would
+/// lose the provider and read as "not set up".
+fn settings_from<T: serde::de::DeserializeOwned + Default>(raw: &str) -> T {
+    let mut v: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    if let Some(m) = v.as_object_mut() {
+        m.retain(|_, x| !x.is_null());
+    }
+    serde_json::from_value(v).unwrap_or_default()
+}
+
 async fn read_stt_settings(state: &AppState) -> SttSettings {
     let row: Option<(String,)> =
         sqlx::query_as("SELECT value FROM settings WHERE key = 'app_settings'")
@@ -52,7 +63,7 @@ async fn read_stt_settings(state: &AppState) -> SttSettings {
     let Some((raw,)) = row else {
         return SttSettings::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    settings_from(&raw)
 }
 
 /// Everything a transcription call needs, resolved from settings + the provider
@@ -289,7 +300,7 @@ async fn read_tts_settings(state: &AppState) -> TtsSettings {
     let Some((raw,)) = row else {
         return TtsSettings::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    settings_from(&raw)
 }
 
 /// Base64 audio plus its MIME type, so the webview can build a playable data
@@ -838,6 +849,15 @@ pub fn remove_local_stt_gpu_engine(state: State<'_, AppState>) -> AppResult<()> 
 #[cfg(test)]
 mod voice_file_tests {
     use super::*;
+
+    #[test]
+    fn a_null_setting_does_not_lose_the_provider() {
+        let t: TtsSettings = settings_from(r#"{"ttsProviderId":"p","ttsModel":null,"ttsVoice":"v","ttsRate":null,"other":1}"#);
+        assert_eq!((t.tts_provider_id.as_deref(), t.tts_model.as_str(), t.tts_voice.as_str(), t.tts_rate), (Some("p"), "", "v", 0.0));
+        let s: SttSettings = settings_from(r#"{"sttProviderId":"p","sttModel":null,"sttLanguage":null}"#);
+        assert_eq!(s.stt_provider_id.as_deref(), Some("p"));
+        assert!(settings_from::<TtsSettings>("not json").tts_provider_id.is_none());
+    }
 
     #[test]
     fn long_speech_is_split_like_the_window() {

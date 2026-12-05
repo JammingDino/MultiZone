@@ -1208,7 +1208,8 @@ function saveBootSnapshot() {
  */
 function mergeAppSettings(...parts: Partial<AppSettings>[]): AppSettings {
   const defined = parts.map((part) =>
-    Object.fromEntries(Object.entries(part ?? {}).filter(([, v]) => v !== undefined)),
+    // A null for a setting whose default isn't null (one set over the API) means unset too.
+    Object.fromEntries(Object.entries(part ?? {}).filter(([k, v]) => v !== undefined && !(v === null && (DEFAULT_APP_SETTINGS as unknown as Record<string, unknown>)[k] != null))),
   );
   const merged = Object.assign({ ...DEFAULT_APP_SETTINGS }, ...defined) as AppSettings;
   merged.approvals = normalizeApprovals(merged.approvals);
