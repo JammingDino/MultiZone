@@ -106,6 +106,7 @@ base64 = "0.22"
 opener = { version = "0.7", features = ["reveal"] }
 scraper = "0.20"
 pdf-extract = "0.7"
+encoding_rs = "0.8"
 
 # File search tools (0.9.1): `find_files` matches paths against a glob,
 # `search_file_text` matches file contents against a regex. Both pure Rust.

@@ -146,20 +146,25 @@ fn is_indexable(path: &Path) -> bool {
     }
 }
 
-/// Read a file's text. PDFs go through `pdf-extract`; everything else is read as
-/// UTF-8, or as Latin-1 when it isn't (an older text file, a Windows export), so
-/// its accented words are still found. A NUL byte means binary, whatever the
-/// name says: None, and the file is skipped.
+/// Read a file's text. PDFs go through `pdf-extract`; everything else is read by
+/// its byte-order mark (UTF-8, or UTF-16 as Windows Notepad saves "Unicode"),
+/// else as UTF-8, or as Windows-1252 when it isn't (an older text file, a
+/// Windows export), so its accented words and curly quotes are still found.
+/// A NUL byte in a file without a UTF-16 mark means binary, whatever the name
+/// says: None, and the file is skipped.
 fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if ext == "pdf" {
         return pdf_extract::extract_text(path).ok().filter(|s| !s.trim().is_empty());
     }
     let bytes = std::fs::read(path).ok()?;
-    if bytes.contains(&0) {
+    let text = if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(&bytes) {
+        enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned()
+    } else if bytes.contains(&0) {
         return None;
-    }
-    let text = String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect());
+    } else {
+        String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned())
+    };
     if text.trim().is_empty() {
         None
     } else {
@@ -885,6 +890,24 @@ mod index_tests {
         assert_eq!(at, None, "still reads as needing an index");
         let s = index_project(&db, &http, "p").await.unwrap();
         assert_eq!((s.indexed, docs(&db).await.len()), (10, 10), "the next run indexes everything with the new model");
+    }
+
+    #[test]
+    fn text_is_read_by_its_byte_order_mark_or_as_windows_1252() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = |n: &str, b: &[u8]| {
+            std::fs::write(dir.path().join(n), b).unwrap();
+            read_document_text(&dir.path().join(n))
+        };
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend("café notes".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(f("u16.txt", &utf16).as_deref(), Some("café notes"), "UTF-16 with a mark is text, not binary");
+        let mut utf16be = vec![0xfe, 0xff];
+        utf16be.extend("tides".encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(f("u16be.txt", &utf16be).as_deref(), Some("tides"));
+        assert_eq!(f("bom.md", b"\xef\xbb\xbf# Notes").as_deref(), Some("# Notes"), "the mark is not part of the text");
+        assert_eq!(f("win.txt", b"\x93quoted\x94 caf\xe9").as_deref(), Some("\u{201c}quoted\u{201d} café"));
+        assert_eq!(f("bin.txt", b"text\0\x01"), None);
     }
 
     #[tokio::test]
