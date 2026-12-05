@@ -176,7 +176,7 @@ pub async fn create(
     }
 
     let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::commands::now_ts();
     sqlx::query(
         "INSERT INTO skills (id, name, description, content, enabled, authored_by_zone_id, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?6)",
@@ -240,7 +240,7 @@ pub async fn update(args: &Value, db: &SqlitePool) -> AppResult<String> {
     sqlx::query("UPDATE skills SET content = ?1, description = ?2, updated_at = ?3 WHERE id = ?4")
         .bind(instructions)
         .bind(&description)
-        .bind(chrono::Utc::now().timestamp())
+        .bind(crate::commands::now_ts())
         .bind(&id)
         .execute(db)
         .await?;
@@ -499,6 +499,18 @@ mod tests {
         // An unknown name still gets the catalog.
         let out: Value = serde_json::from_str(&run(&json!({ "name": "nope" }), &pool, None).await.unwrap()).unwrap();
         assert_eq!(out["status"], "catalog");
+    }
+
+    #[tokio::test]
+    async fn a_skill_the_model_writes_is_stamped_in_milliseconds_like_the_rest() {
+        let (pool, _root) = fixture().await;
+        let made = json!({ "name": "s33 stamp", "description": "d", "instructions": "Do it." });
+        create(&made, &pool, None).await.unwrap();
+        update(&json!({ "name": "s33 stamp", "instructions": "Do it again." }), &pool).await.unwrap();
+        let (created, updated): (i64, i64) =
+            sqlx::query_as("SELECT created_at, updated_at FROM skills WHERE name = 's33 stamp'").fetch_one(&pool).await.unwrap();
+        // Seconds since 1970 are under 10^11 until the year 5138; milliseconds passed it in 1973.
+        assert!(created > 100_000_000_000 && updated > 100_000_000_000, "{created} {updated}");
     }
 
     #[tokio::test]
