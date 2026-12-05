@@ -773,6 +773,14 @@ async fn spawn_terminal(
     cwd: Option<String>,
     session: String,
 ) -> Result<Arc<Terminal>, Value> {
+    if let Some(dir) = cwd.as_deref().filter(|d| !std::path::Path::new(d).is_dir()) {
+        // Else the spawn fails as "zsh: No such file or directory", as if the shell were missing.
+        return Err(json!({
+            "error": format!("the folder {dir} no longer exists"),
+            "error_kind": "not_found",
+            "hint": "Pass a cwd that exists, or ask the user to choose another folder for this chat.",
+        }));
+    }
     let mut last_err = String::new();
     for launch in launches(shell, command.as_deref()) {
         let mut cmd = Command::new(&launch.prog);
@@ -1468,6 +1476,16 @@ mod tests {
         let gone = json!({ "error": "no terminal t1", "error_kind": "not_found" });
         assert!(matches!(ui_err(gone), crate::error::AppError::NotFound(_)));
         assert!(matches!(ui_err(json!({ "error": "boom" })), crate::error::AppError::Other(_)));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_folder_is_named_not_blamed_on_the_shell() {
+        let gone = std::env::temp_dir().join("mz-no-such-folder-7f3a").to_string_lossy().into_owned();
+        let Err(e) = spawn_terminal("t".into(), None, "auto", Some(gone), "s".into()).await else {
+            panic!("spawned in a folder that isn't there");
+        };
+        assert!(e["error"].as_str().unwrap().contains("no longer exists"), "{e}");
+        assert!(matches!(ui_err(e), crate::error::AppError::NotFound(_)));
     }
 
     #[test]

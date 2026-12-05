@@ -117,6 +117,10 @@ pub async fn list_dir(path: String) -> AppResult<Vec<DirEntry>> {
 
 fn list_dir_now(path: String) -> AppResult<Vec<DirEntry>> {
     let dir = Path::new(&path);
+    if !dir.exists() {
+        // A 404, so the Files pane can say the folder is gone rather than show this raw.
+        return Err(AppError::NotFound(format!("folder {path}")));
+    }
     if !dir.is_dir() {
         return Err(AppError::Invalid(format!("{path} is not a directory")));
     }
@@ -323,6 +327,9 @@ mod tests {
         let names: Vec<_> = got.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["z", "a.txt"]);
         assert!(list_dir(d.path().join("a.txt").to_string_lossy().into_owned()).await.is_err());
+        // A deleted folder is a 404, which the Files pane words as "no longer exists".
+        let gone = list_dir(d.path().join("gone").to_string_lossy().into_owned()).await;
+        assert!(matches!(gone, Err(AppError::NotFound(_))), "{gone:?}");
     }
 
     /// The case that sent this back to the drawing board: a UTF-16 `.ini` is
