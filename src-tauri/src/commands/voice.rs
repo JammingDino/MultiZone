@@ -299,6 +299,50 @@ async fn read_tts_settings(state: &AppState) -> TtsSettings {
 pub struct SynthesizedAudio {
     audio: String,
     mime: String,
+    /// Long text is spoken in parts, in order. `audio` holds them joined when
+    /// they are MP3; for another format it is empty and only `parts` plays.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<SynthesizedAudio>,
+}
+
+/// Read aloud's limit, the same as the window's (`MAX_CHUNK` in store/tts.ts).
+const SPEECH_CHUNK: usize = 240;
+
+/// Splits text the way the window's Read aloud does: at each sentence end, and
+/// at the first space after 240 characters. A stretch with no space is cut at
+/// twice that, so no request is unbounded.
+fn speech_parts(text: &str) -> Vec<String> {
+    const END: [char; 7] = ['.', '!', '?', '。', '！', '？', '\n'];
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut push = |part: &[char]| {
+        let t = part.iter().collect::<String>();
+        if !t.trim().is_empty() {
+            out.push(t.trim().to_string());
+        }
+    };
+    let (mut start, mut p) = (0, 0);
+    while p < chars.len() {
+        if END.contains(&chars[p]) {
+            let mut e = p + 1;
+            while e < chars.len() && (END.contains(&chars[e]) || chars[e] == ' ') {
+                e += 1;
+            }
+            push(&chars[start..e]);
+            (start, p) = (e, e);
+            continue;
+        }
+        if p - start > SPEECH_CHUNK && chars[p] == ' ' {
+            push(&chars[start..p]);
+            start = p + 1;
+        } else if p - start >= 2 * SPEECH_CHUNK {
+            push(&chars[start..p]);
+            start = p;
+        }
+        p += 1;
+    }
+    push(&chars[start..]);
+    out
 }
 
 /// Synthesizes `text` to speech through the configured TTS provider and returns
@@ -312,7 +356,7 @@ pub async fn synthesize_speech(
 ) -> AppResult<SynthesizedAudio> {
     let text = text.trim();
     if text.is_empty() {
-        return Ok(SynthesizedAudio { audio: String::new(), mime: String::new() });
+        return Ok(SynthesizedAudio { audio: String::new(), mime: String::new(), parts: Vec::new() });
     }
 
     let settings = read_tts_settings(&state).await;
@@ -352,20 +396,33 @@ pub async fn synthesize_speech(
         ref_text,
     });
 
-    let (bytes, mime) = crate::tts_api::synthesize_via_provider(
-        &state.http,
-        &base_url,
-        api_key.as_deref(),
-        &settings.tts_model,
-        &chosen_voice,
-        text,
-        rate,
-        reference,
-    )
-    .await?;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut spoken = Vec::new();
+    for part in speech_parts(text) {
+        let reference = reference.as_ref().map(|r| crate::tts_api::VoiceReference { audio_b64: r.audio_b64, ref_text: r.ref_text });
+        spoken.push(
+            crate::tts_api::synthesize_via_provider(
+                &state.http,
+                &base_url,
+                api_key.as_deref(),
+                &settings.tts_model,
+                &chosen_voice,
+                &part,
+                rate,
+                reference,
+            )
+            .await?,
+        );
+    }
+    if let [(bytes, mime)] = spoken.as_slice() {
+        return Ok(SynthesizedAudio { audio: b64(bytes), mime: mime.clone(), parts: Vec::new() });
+    }
+    // MP3 frames play back to back, so MP3 parts join into one clip; WAV and others don't.
+    let mp3 = spoken.iter().all(|(_, m)| m.contains("mpeg") || m.contains("mp3"));
     Ok(SynthesizedAudio {
-        audio: base64::engine::general_purpose::STANDARD.encode(&bytes),
-        mime,
+        audio: if mp3 { b64(&spoken.iter().flat_map(|(b, _)| b.iter().copied()).collect::<Vec<u8>>()) } else { String::new() },
+        mime: spoken.first().map(|(_, m)| m.clone()).unwrap_or_default(),
+        parts: spoken.iter().map(|(b, m)| SynthesizedAudio { audio: b64(b), mime: m.clone(), parts: Vec::new() }).collect(),
     })
 }
 
@@ -781,6 +838,23 @@ pub fn remove_local_stt_gpu_engine(state: State<'_, AppState>) -> AppResult<()> 
 #[cfg(test)]
 mod voice_file_tests {
     use super::*;
+
+    #[test]
+    fn long_speech_is_split_like_the_window() {
+        assert_eq!(speech_parts("Hi there. How are you?! Fine\n\nok"), ["Hi there.", "How are you?!", "Fine", "ok"]);
+        assert_eq!(speech_parts("  one part  "), ["one part"]);
+        assert!(speech_parts(" . ").len() == 1 && speech_parts("").is_empty());
+        // No sentence end: a break at the first space after 240 characters.
+        let words = "word ".repeat(200);
+        let parts = speech_parts(&words);
+        assert!(parts.len() > 1 && parts.iter().all(|p| p.chars().count() <= SPEECH_CHUNK + 5), "{parts:?}");
+        assert_eq!(parts.join(" "), words.trim());
+        // No space either: cut at twice the limit, characters kept whole.
+        let solid = "é".repeat(1000);
+        let parts = speech_parts(&solid);
+        assert_eq!(parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [480, 480, 40]);
+        assert_eq!(parts.concat(), solid);
+    }
 
     #[test]
     fn an_uploaded_clip_keeps_a_plain_extension_only() {
