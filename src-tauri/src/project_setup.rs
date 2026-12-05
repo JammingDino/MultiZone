@@ -449,8 +449,10 @@ pub async fn add_url_source(
     let page = crate::tools::web_util::fetch_and_render(url, None, 200_000, false, false)
         .await
         .map_err(|e| AppError::Invalid(format!("couldn't fetch {url}: {e}")))?;
-    if page.content.trim().is_empty() {
-        return Err(AppError::Invalid(format!("{url} has no readable text")));
+    if page.content.trim().is_empty() || page.content == crate::tools::web_util::NO_TEXT {
+        return Err(AppError::Invalid(format!(
+            "{url} has no readable text (it may build its content with JavaScript), so nothing was saved"
+        )));
     }
     let title = page.title.trim();
     let dest = free_name(&dir, std::ffi::OsStr::new(&format!("{}.md", slug(if title.is_empty() { url } else { title }))));

@@ -283,6 +283,9 @@ pub struct Link {
     pub anchor: String,
 }
 
+/// What a page with no readable text renders as.
+pub const NO_TEXT: &str = "(no readable text extracted — the page likely renders its content with JavaScript, which this HTTP-only reader cannot execute)";
+
 pub struct RenderedPage {
     pub title: String,
     pub content: String,
@@ -527,9 +530,7 @@ fn render_html(
         content = kept.iter().map(|&i| pieces[i].as_str()).collect::<Vec<_>>().join("\n\n");
     }
     if content.is_empty() {
-        content =
-            "(no readable text extracted — the page likely renders its content with JavaScript, which this HTTP-only reader cannot execute)"
-                .to_string();
+        content = NO_TEXT.to_string();
     }
 
     let links = if want_links {
@@ -729,6 +730,13 @@ mod tests {
                     <tr><td>Diameter of Primary Mirror</td><td>6.5 m</td></tr></table></main></body></html>";
         let p = render_html(html, "https://x.example/", None, 1000, false, false);
         assert_eq!(p.content, "Launch Date | December 25, 2021\n\nDiameter of Primary Mirror | 6.5 m");
+    }
+
+    #[test]
+    fn a_page_with_no_text_renders_as_no_text() {
+        // `add_url_source` refuses a page by this, rather than saving the notice as a source.
+        let p = render_html("<html><head><title></title></head><body><script>1</script></body></html>", "https://x.example/", None, 1000, false, false);
+        assert_eq!(p.content, NO_TEXT);
     }
 
     #[test]
