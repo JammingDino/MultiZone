@@ -116,6 +116,16 @@ export function friendlyError(e: unknown, fallback: Fallback = GENERIC): Friendl
   return { ...fallback, raw };
 }
 
+/**
+ * The error's own words without `AppError`'s prefix, as a sentence: for errors
+ * that are not a provider's, where `classify` would misread an HTTP status
+ * (a web page's 404 is not a missing model).
+ */
+export function plainError(e: unknown): string {
+  const t = rawError(e).replace(PREFIX, "").trim();
+  return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+}
+
 /** Just the words, as a sentence, for places that show one line or build one. */
 export function errorText(e: unknown): string {
   const f = friendlyError(e);

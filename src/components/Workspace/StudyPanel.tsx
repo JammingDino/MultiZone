@@ -20,6 +20,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import * as api from "@/lib/tauri";
+import { plainError } from "@/lib/errors";
 import { useApp } from "@/store/app";
 import type { SourceCoverage, StudyCard, StudyGrade, StudyOverview, StudySet, StudySetDetail } from "@/lib/types";
 import { studyReviewTab, studySetTab } from "@/lib/tabLayout";
@@ -92,7 +93,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
       await refreshProjects();
       load();
     } catch (e) {
-      setAddNote(String(e));
+      setAddNote(plainError(e));
     } finally {
       setAdding(false);
     }
@@ -111,7 +112,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
       await refreshProjects();
       load();
     } catch (err) {
-      setAddNote(String(err));
+      setAddNote(plainError(err));
     } finally {
       setAdding(false);
     }

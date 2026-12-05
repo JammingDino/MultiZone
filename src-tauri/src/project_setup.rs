@@ -451,7 +451,7 @@ pub async fn add_url_source(
         .map_err(|e| AppError::Invalid(format!("couldn't fetch {url}: {e}")))?;
     if page.content.trim().is_empty() || page.content == crate::tools::web_util::NO_TEXT {
         return Err(AppError::Invalid(format!(
-            "{url} has no readable text (it may build its content with JavaScript), so nothing was saved"
+            "Nothing was saved: {url} has no readable text (it may build its content with JavaScript)"
         )));
     }
     let title = page.title.trim();
