@@ -194,7 +194,8 @@ export function ReviewQueue({ chatId, embedded }: { chatId: string; embedded?: b
                   <div className="ml-auto flex gap-1.5">
                     <button
                       onClick={() => applyOne(edit, edit.diverged)}
-                      disabled={busy !== null}
+                      disabled={busy !== null || chosen?.size === 0}
+                      title={chosen?.size === 0 ? "Pick at least one change to apply, or discard it" : undefined}
                       className={`flex items-center gap-1 rounded border px-2 py-0.5 disabled:opacity-50 ${
                         edit.diverged
                           ? "border-amber-500/50 text-amber-500"

@@ -378,8 +378,9 @@ export const resetToolUsage = (zoneId?: string) =>
   invoke<void>("reset_tool_usage", { zoneId: zoneId ?? null });
 
 /** Every turn in this chat that changed files, newest first (0.10.1). */
+// A chat deleted elsewhere has none: a tab still showing it gets an empty list, not a toast.
 export const listCheckpoints = (chatId: string) =>
-  invoke<Checkpoint[]>("list_checkpoints", { chatId });
+  goneIsDone(invoke<Checkpoint[]>("list_checkpoints", { chatId })).then((r) => r ?? []);
 
 /** Every turn in this chat that changed files, by diff, newest first (0.22.1). */
 export const listTurnChanges = (chatId: string) =>
@@ -803,7 +804,7 @@ export const respondToolApproval = (
 
 /** Every change queued in this chat, each diffed against the disk right now. */
 export const listStagedEdits = (chatId: string) =>
-  invoke<StagedEdit[]>("list_staged_edits", { chatId });
+  goneIsDone(invoke<StagedEdit[]>("list_staged_edits", { chatId })).then((r) => r ?? []);
 
 /** Write one queued change to disk; `hunks` applies only part of it. */
 export const applyStagedEdit = (id: string, hunks?: number[], force?: boolean) =>
