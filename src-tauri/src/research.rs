@@ -747,12 +747,16 @@ async fn fetch(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<St
     if urls.is_empty() {
         urls.extend(args.get("url").and_then(Value::as_str).map(|s| s.trim().to_string()));
     }
+    let mut results: Vec<Value> = Vec::new();
+    // One that isn't a link is said so, uncharged, rather than dropped without a word.
+    for u in urls.iter().filter(|u| !crate::tools::web_util::is_http_link(u)) {
+        results.push(json!({ "url": u, "error": "not an absolute http(s) link, so it was not fetched (not charged)" }));
+    }
     urls.retain(|u| crate::tools::web_util::is_http_link(u));
     if urls.is_empty() {
-        return Ok(json!({ "error": "No valid URL supplied. Pass `urls` (array) or `url` (string) with absolute http(s) links." }).to_string());
+        return Ok(json!({ "error": "No valid URL supplied. Pass `urls` (array) or `url` (string) with absolute http(s) links.", "results": results }).to_string());
     }
     let mut sources = ResearchRun::list(&run.sources);
-    let mut results: Vec<Value> = Vec::new();
     let mut fresh: Vec<String> = Vec::new();
     for u in urls {
         if let Some(s) = sources.iter().find(|s| same_page(s["url"].as_str().unwrap_or("")) == same_page(&u)) {

@@ -88,10 +88,9 @@ pub async fn run(args: &Value) -> AppResult<String> {
             }
         }
     }
-    urls.retain(|u| super::web_util::is_http_link(u));
     urls.truncate(MAX_URLS);
 
-    if urls.is_empty() {
+    if !urls.iter().any(|u| super::web_util::is_http_link(u)) {
         return Ok(json!({
             "error": "No valid URL supplied. Pass `urls` (array) or `url` (string) with absolute http(s) links."
         })
@@ -115,7 +114,12 @@ pub async fn run(args: &Value) -> AppResult<String> {
         let url = url.clone();
         let query = query.clone();
         async move {
-            let out = fetch_and_render(&url, query.as_deref(), max_chars, include_images, false).await;
+            // A link that isn't one is answered in its place, so the refs still match the list asked for.
+            let out = if super::web_util::is_http_link(&url) {
+                fetch_and_render(&url, query.as_deref(), max_chars, include_images, false).await
+            } else {
+                Err("not an absolute http(s) link, so it was not fetched".to_string())
+            };
             (i, url, out)
         }
     });
@@ -155,6 +159,19 @@ pub async fn run(args: &Value) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bug sweep 34: a non-link among the URLs keeps its place and says why, instead of
+    /// vanishing and shifting every later ref by one.
+    #[tokio::test]
+    async fn a_non_link_keeps_its_ref_and_says_why() {
+        let out = run(&json!({ "urls": ["not a url", "http://127.0.0.1:1/x"] })).await.unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["results"][0]["ref"], 1);
+        assert!(v["results"][0]["error"].as_str().unwrap().contains("not an absolute http(s) link"), "{v}");
+        assert_eq!((v["results"][1]["ref"].clone(), v["results"][1]["url"].clone()), (json!(2), json!("http://127.0.0.1:1/x")));
+        let none = run(&json!({ "urls": ["ftp://a.b"] })).await.unwrap();
+        assert!(none.contains("No valid URL"));
+    }
 
     /// Live smoke test — reads a real page through the emulated client.
     /// Run with: cargo test --lib smart_fetch::tests::live_fetch -- --ignored --nocapture
