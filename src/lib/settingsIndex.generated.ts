@@ -1246,6 +1246,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "request",
       "across",
       "chat",
+      ", including deleted chats",
       "of input served from cache",
       "Counted for chats since 0.23.2; earlier chats' writes weren't kept",
       "written to cache"

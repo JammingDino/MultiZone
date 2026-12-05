@@ -249,7 +249,7 @@ function AllTime({ lifetime: l }: { lifetime: LifetimeUsage }) {
       <span title="Counted for chats since 0.23.2; earlier chats' writes weren't kept">
         {writes} cache writes{l.cacheWrite1hTokens ? ` (${formatTokens(l.cacheWrite1hTokens)} kept an hour)` : ""}
       </span>
-      , {formatTokens(l.spent.outputTokens)} output, across {l.chats} chat{l.chats === 1 ? "" : "s"}.
+      , {formatTokens(l.spent.outputTokens)} output, across {l.chats} chat{l.chats === 1 ? "" : "s"}{l.deletedChats > 0 ? ", including deleted chats" : ""}.
     </p>
   );
 }

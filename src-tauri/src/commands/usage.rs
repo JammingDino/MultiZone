@@ -183,6 +183,8 @@ impl SpentUsage {
 pub struct LifetimeUsage {
     /// Chats that have ever sent a request, including deleted ones.
     pub chats: i64,
+    /// Of `chats`, the ones since deleted: their spend stays in the totals.
+    pub deleted_chats: i64,
     pub spent: SpentUsage,
     /// Input tokens written to the prompt cache, and of those the ones kept an
     /// hour (082). Chats recorded before 082 are not in them; null when no chat has one.
@@ -379,7 +381,7 @@ pub async fn lifetime_token_usage(state: State<'_, AppState>) -> AppResult<Lifet
 pub async fn lifetime_usage(db: &SqlitePool) -> AppResult<LifetimeUsage> {
     // COALESCE because SUM over no rows is NULL, and a fresh install has spent
     // nothing rather than an unknown amount.
-    let row: (i64, i64, i64, i64, i64, i64, Option<i64>, Option<i64>) = sqlx::query_as(
+    let row: (i64, i64, i64, i64, i64, i64, Option<i64>, Option<i64>, i64) = sqlx::query_as(
         "SELECT COUNT(*),
                 COALESCE(SUM(requests), 0),
                 COALESCE(SUM(reported_requests), 0),
@@ -387,7 +389,8 @@ pub async fn lifetime_usage(db: &SqlitePool) -> AppResult<LifetimeUsage> {
                 COALESCE(SUM(cached_input_tokens), 0),
                 COALESCE(SUM(output_tokens), 0),
                 SUM(cache_write_tokens),
-                SUM(cache_write_1h_tokens)
+                SUM(cache_write_1h_tokens),
+                COALESCE(SUM(chat_id NOT IN (SELECT id FROM chats)), 0)
            FROM chat_usage",
     )
     .fetch_one(db)
@@ -395,6 +398,7 @@ pub async fn lifetime_usage(db: &SqlitePool) -> AppResult<LifetimeUsage> {
 
     Ok(LifetimeUsage {
         chats: row.0,
+        deleted_chats: row.8,
         spent: SpentUsage {
             requests: row.1,
             reported_requests: row.2,
@@ -887,6 +891,11 @@ mod tests {
         assert_eq!(all.spent.requests, 3, "the app sent three");
         assert_eq!(all.spent.input_tokens, 3_000);
         assert_eq!(all.chats, 2);
+        assert_eq!(all.deleted_chats, 0);
+        // A deleted chat's spend stays in, and is counted as deleted.
+        sqlx::query("DELETE FROM chats WHERE id = 'other'").execute(&db).await.unwrap();
+        let after = lifetime_usage(&db).await.unwrap();
+        assert_eq!((after.chats, after.deleted_chats, after.spent.requests), (2, 1, 3));
         assert_eq!(
             all.spent.last_input_tokens, 0,
             "summing every chat's last request would look like a context and isn't one",

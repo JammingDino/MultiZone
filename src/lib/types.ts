@@ -1086,6 +1086,8 @@ export interface SpentUsage {
 export interface LifetimeUsage {
   /** Chats that have ever sent a request, including since-deleted ones. */
   chats: number;
+  /** Of `chats`, the ones since deleted; their spend stays in the totals. */
+  deletedChats: number;
   spent: SpentUsage;
   /** Input written to the prompt cache, all time, and of it the part kept an hour.
    *  Counts chats recorded since 0.23.2 (migration 082); null when none has any. */

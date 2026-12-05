@@ -231,6 +231,7 @@ export function DataTab() {
             </span>
             <span>
               across {formatCount(tokens.chats)} chat{tokens.chats === 1 ? "" : "s"}
+              {tokens.deletedChats > 0 && ", including deleted chats"}
             </span>
             {tokens.spent.cachedInputTokens > 0 && (
               // Cached input bills at a fraction of the rate, so the raw total
