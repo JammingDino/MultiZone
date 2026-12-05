@@ -20,8 +20,8 @@ use serde_json::Value;
 /// Rewrite the `ref` fields in one tool result so they continue the turn's
 /// numbering, advancing `next` past them.
 ///
-/// Handles both shapes a citing tool returns: a `results` array whose entries
-/// carry a `ref` (the searches), and a single top-level `ref` (`read`).
+/// Handles the shapes a citing tool returns: a `results` (or smart_crawl's
+/// `pages`) array whose entries carry a `ref`, and a single top-level `ref` (`read`).
 /// Anything else — a non-citing tool, an error, a non-JSON payload — is returned
 /// untouched, so this is safe to run over every tool result.
 pub fn renumber_refs(result: String, next: &mut u32) -> String {
@@ -31,7 +31,9 @@ pub fn renumber_refs(result: String, next: &mut u32) -> String {
 
     let mut changed = false;
 
-    if let Some(rows) = v.get_mut("results").and_then(Value::as_array_mut) {
+    // `pages` is smart_crawl's list (sweep 34: its refs collided with a search's).
+    let list = if v.get("results").is_some() { "results" } else { "pages" };
+    if let Some(rows) = v.get_mut(list).and_then(Value::as_array_mut) {
         for row in rows.iter_mut() {
             // Only renumber rows the tool actually numbered. A results array
             // without refs isn't a citation list and must not grow one.
@@ -82,6 +84,17 @@ mod tests {
         assert_eq!(refs_of(&read), vec![3]);
         assert_eq!(refs_of(&search2), vec![4]);
         assert_eq!(next, 5);
+    }
+
+    /// Sweep 34: a crawl after a search in one turn claimed `[1]` again.
+    #[test]
+    fn a_crawls_pages_continue_the_numbering() {
+        let mut next = 1;
+        renumber_refs(r#"{"results":[{"ref":1,"url":"a"},{"ref":2,"url":"b"}]}"#.into(), &mut next);
+        let crawl = renumber_refs(r#"{"seed":"s","pages":[{"ref":1,"url":"s"},{"ref":2,"url":"t","error":"404"}]}"#.into(), &mut next);
+        let v: Value = serde_json::from_str(&crawl).unwrap();
+        let refs: Vec<u64> = v["pages"].as_array().unwrap().iter().filter_map(|p| p["ref"].as_u64()).collect();
+        assert_eq!((refs, next), (vec![3, 4], 5));
     }
 
     #[test]

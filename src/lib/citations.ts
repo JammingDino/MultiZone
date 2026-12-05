@@ -216,7 +216,9 @@ class CitationSink {
     // `smart_fetch` (0.22.x) too: a page read is a source, under the `ref` the
     // turn (or a research run) gave it. Its rows without one (a page already
     // read, skipped, failed) are not sources and are passed over below.
-    const isWebSearch = name === "web_search" || name === "smart_search" || name === "smart_fetch";
+    // `smart_crawl` (sweep 34) is the same, its pages under `pages`. A page that
+    // failed keeps its ref (the list asked for) but is not a source.
+    const isWebSearch = name === "web_search" || name === "smart_search" || name === "smart_fetch" || name === "smart_crawl";
     if (!isWebSearch && !isLocalSearch && name !== "read") return;
 
     let data: any;
@@ -227,10 +229,11 @@ class CitationSink {
     }
 
     if (isWebSearch) {
-      const results = Array.isArray(data?.results) ? data.results : [];
-      for (const r of results) {
+      const rows = name === "smart_crawl" ? data?.pages : data?.results;
+      for (const r of Array.isArray(rows) ? rows : []) {
         const url = typeof r?.url === "string" ? r.url : "";
-        if (!url || (name === "smart_fetch" && typeof r?.ref !== "number")) continue;
+        const pageRead = name === "smart_fetch" || name === "smart_crawl";
+        if (!url || (pageRead && (typeof r?.ref !== "number" || r?.error))) continue;
         this.push(url, refOf(r), {
           kind: "web",
           url,

@@ -57,3 +57,16 @@ test("a part's page title with a line break keeps its chip (sweep 7)", () => {
     [2, "https://b.example/g", "Grants"],
   ]);
 });
+
+test("a page smart_crawl read is a source under its ref; a page that failed is not (sweep 34)", () => {
+  const list = collectCitations([
+    step("smart_search", { results: [{ ref: 1, url: "https://s.example", title: "S" }] }),
+    step("smart_crawl", { seed: "https://site.example/", pages: [
+      { ref: 2, url: "https://site.example/", title: "Root" },
+      { ref: 3, url: "https://site.example/missing", error: "HTTP 404 — page not found." },
+      { ref: 4, url: "https://site.example/a", title: "A" },
+    ] }),
+    step("smart_fetch", { results: [{ ref: 5, url: "https://gone.example", error: "HTTP 410 — page not found." }] }),
+  ]);
+  assert.deepEqual(list.map((c) => [c.refs, c.url]), [[[1], "https://s.example"], [[2], "https://site.example/"], [[4], "https://site.example/a"]]);
+});
