@@ -12,6 +12,7 @@ import { ReviewerModel } from "@/components/common/ReviewerModel";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { getZoneIcon } from "@/lib/zoneIcons";
+import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
 import { IconPicker } from "@/components/common/IconPicker";
 import { ColorPicker } from "@/components/common/ColorPicker";
 import { Modal } from "@/components/common/Modal";
@@ -183,11 +184,13 @@ function ProjectsTab({
               <Plus size={12} /> New Project
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto py-1">
+          {/* One Tab stop, the arrows opening each project as they go, as the Settings rail does:
+              as Tab stops, fifty projects stood between the list and the one opened. */}
+          <div className="flex-1 overflow-y-auto py-1" onKeyDown={(e) => rovingKeyDown(e, "[data-project-row]", { orientation: "vertical", select: true })}>
             {projects.length === 0 && (
               <div className="px-3 py-4 text-xs text-[var(--color-text-muted)]">No projects yet.</div>
             )}
-            {projects.map((p) => {
+            {projects.map((p, i) => {
               const isSelected = p.id === selectedId && !isNew;
               const Icon = getZoneIcon(p.icon);
               const color = p.accentColor ?? "var(--color-accent)";
@@ -197,6 +200,8 @@ function ProjectsTab({
                   key={p.id}
                   onClick={() => { setSelectedId(p.id); setIsNew(false); }}
                   aria-current={isSelected || undefined}
+                  data-project-row
+                  tabIndex={rovingTab(isSelected, i, projects.some((q) => q.id === selectedId) && !isNew)}
                   className={`flex w-full cursor-pointer items-center gap-2 px-2 py-2 text-left transition coarse:py-3 ${
                     isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                   }`}
