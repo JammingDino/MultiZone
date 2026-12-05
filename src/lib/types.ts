@@ -808,6 +808,9 @@ export interface Memory {
   content: string;
   createdAt: number;
   updatedAt: number;
+  /** On a topic: when a fact last moved out of it or was deleted; later than
+   *  updatedAt means its summary is stale. */
+  contentsChangedAt?: number | null;
   /** Carried every turn instead of recalled by relevance (0.22). */
   pinned: boolean;
   /** "user" when the user stated it or typed it in; "model" (or null, before

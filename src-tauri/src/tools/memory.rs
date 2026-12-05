@@ -29,7 +29,7 @@ const DEFAULT_SCOPE_LIMIT: i64 = 50;
 pub const DEFAULT_BUDGET: i64 = 400;
 
 pub const MEMORY_COLS: &str =
-    "id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title, label";
+    "id, scope, scope_id, content, created_at, updated_at, pinned, source, origin_chat_id, parent_id, title, label, contents_changed_at";
 
 /// Default `memoryTopicLimit`: topics per scope, which keeps the map short.
 const DEFAULT_TOPIC_LIMIT: i64 = 20;
@@ -218,6 +218,13 @@ pub fn visible_sql(p: usize) -> String {
         "(scope <> 'chat' OR scope_id NOT IN (SELECT value FROM json_each(?{p})))
          AND (origin_chat_id IS NULL OR origin_chat_id NOT IN (SELECT value FROM json_each(?{p})))"
     )
+}
+
+/// A topic's summary is stale once something under it changed after it was
+/// written: a fact added or edited since, or one moved out or deleted since.
+pub fn is_stale(topic: &Memory, under: &[&Memory]) -> bool {
+    under.iter().any(|c| c.updated_at > topic.updated_at)
+        || topic.contents_changed_at.is_some_and(|at| at > topic.updated_at)
 }
 
 /// Every memory that applies in a chat: global, its project's, its own —
@@ -1288,8 +1295,7 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         }
     }
     let kids = |id: Option<&str>| -> Vec<&Memory> { all.iter().filter(|m| m.parent_id.as_deref() == id).collect() };
-    // A summary is stale once something under it changed after it was written.
-    let stale = |t: &Memory| kids(Some(&t.id)).iter().any(|c| c.updated_at > t.updated_at);
+    let stale = |t: &Memory| is_stale(t, &kids(Some(&t.id)));
     let topic_entry = |t: &Memory| {
         let (memories, topics) = counts.get(t.id.as_str()).copied().unwrap_or_default();
         json!({
@@ -1423,6 +1429,7 @@ mod tests {
             title: None,
             label: None,
             auto_label: None,
+            contents_changed_at: None,
         }
     }
 

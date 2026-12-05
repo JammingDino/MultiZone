@@ -103,7 +103,7 @@ export function treeOf(memories: Memory[]): MemoryTree {
           topic: t,
           ...sub,
           count: sub.facts.length + sub.topics.reduce((n, c) => n + c.count, 0),
-          stale: (under.get(t.id) ?? []).some((c) => c.updatedAt > t.updatedAt),
+          stale: (under.get(t.id) ?? []).some((c) => c.updatedAt > t.updatedAt) || (t.contentsChangedAt ?? 0) > t.updatedAt,
         };
       })
       .sort((a, b) => (a.topic.title ?? "").localeCompare(b.topic.title ?? ""));

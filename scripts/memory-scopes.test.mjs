@@ -44,6 +44,9 @@ test("a scope's memories nest under their topics, with counts and stale flags", 
   assert.deepEqual(rel.facts.map((m) => m.id), ["f2"]);
   assert.equal(rel.topics[0].stale, true, "f1 changed after Signing's summary");
   assert.equal(rel.stale, false);
+  // A fact moved out of Art or deleted from it after its summary (sweep 32); rewriting the summary clears it.
+  assert.equal(treeOf([{ ...rows[5], contentsChangedAt: 7 }]).topics[0].stale, true);
+  assert.equal(treeOf([{ ...rows[5], contentsChangedAt: 7, updatedAt: 8 }]).topics[0].stale, false);
   assert.equal(breadcrumb(rows[2], rows), "Release › Signing");
   // Release can't go under itself or Signing; a fact can go under any topic of its scope.
   assert.deepEqual(topicOptions(rows[0], rows).map((o) => o.label), ["Art"]);

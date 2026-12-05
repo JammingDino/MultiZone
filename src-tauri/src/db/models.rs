@@ -300,6 +300,11 @@ pub struct Memory {
     #[sqlx(skip)]
     #[serde(default)]
     pub auto_label: Option<String>,
+    /// On a topic: when a fact last moved out of it or was deleted (083), which
+    /// makes its summary stale as a newer fact under it does.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub contents_changed_at: Option<i64>,
 }
 
 /// Per-zone, per-tool call counters (0.9.3). Surfaced in the zone editor so a

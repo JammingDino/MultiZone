@@ -631,6 +631,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_fact_moved_out_of_a_topic_or_deleted_makes_it_stale() {
+        let db = pool().await;
+        let stale = |db: SqlitePool, id: String| async move {
+            let all = list(&db, None).await.unwrap();
+            let t = all.iter().find(|m| m.id == id).unwrap();
+            let under: Vec<&Memory> = all.iter().filter(|m| m.parent_id.as_deref() == Some(id.as_str())).collect();
+            crate::tools::memory::is_stale(t, &under)
+        };
+        let input = |id: Option<String>, content: &str, title: Option<&str>, parent: Option<&str>| MemoryInput {
+            id,
+            scope: "app".into(),
+            scope_id: None,
+            content: content.into(),
+            pinned: None,
+            source: None,
+            origin_chat_id: None,
+            parent_id: parent.map(String::from),
+            title: title.map(String::from),
+            label: None,
+        };
+        let topic = upsert(&db, input(None, "", Some("Release"), None)).await.unwrap();
+        let a = upsert(&db, input(None, "Signed on the Mac mini", None, Some(&topic.id))).await.unwrap();
+        let b = upsert(&db, input(None, "Notarised after", None, Some(&topic.id))).await.unwrap();
+        // The summary written after both facts: not stale.
+        let rewrite = |db: SqlitePool, id: String| async move {
+            sqlx::query("UPDATE memories SET content = 'Signed, then notarised', updated_at = ?2 WHERE id = ?1")
+                .bind(&id)
+                .bind(chrono::Utc::now().timestamp_millis() + 1000)
+                .execute(&db)
+                .await
+                .unwrap();
+        };
+        rewrite(db.clone(), topic.id.clone()).await;
+        assert!(!stale(db.clone(), topic.id.clone()).await);
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        move_to(&db, &a.id, "app", None, None).await.unwrap();
+        assert!(stale(db.clone(), topic.id.clone()).await, "a fact moved out");
+        rewrite(db.clone(), topic.id.clone()).await;
+        assert!(!stale(db.clone(), topic.id.clone()).await, "the summary rewritten");
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        sqlx::query("DELETE FROM memories WHERE id = ?1").bind(&b.id).execute(&db).await.unwrap();
+        assert!(stale(db.clone(), topic.id.clone()).await, "a fact deleted");
+    }
+
+    #[tokio::test]
     async fn a_fact_takes_a_short_title_and_the_list_derives_one_otherwise() {
         let db = pool().await;
         let input = |id: Option<String>, label: Option<&str>| MemoryInput {
