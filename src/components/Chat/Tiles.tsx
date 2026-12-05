@@ -596,6 +596,8 @@ function TabOverflow() {
       const g = groupOf(l, tab);
       return g ? focusGroup(activate(l, g.id, tab), g.id) : l;
     });
+    // The strip redraws under the menu, taking the » it would hand focus back to.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-trellis-part="tab"][data-view="${CSS.escape(tab)}"]`)?.focus());
   };
   return (
     <span ref={ref} className="flex shrink-0 items-center">
