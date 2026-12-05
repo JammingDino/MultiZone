@@ -150,9 +150,10 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenZone = u;
     });
-    // A chat started or stopped waiting out a usage limit (0.23.0).
+    // A chat started or stopped waiting out a usage limit (0.23.0), or a turn's end settled its plan.
     api.onLimitResumeChanged(({ chatId }) => {
       void useApp.getState().refreshTurnState(chatId);
+      void useApp.getState().loadPlanTree(chatId);
     }).then((u) => {
       if (cancelled) u();
       else unlistenLimit = u;

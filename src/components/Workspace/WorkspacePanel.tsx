@@ -243,7 +243,7 @@ function PlanSection({ chatId }: { chatId: string }) {
   const plans = useApp((s) => s.planTreeByChat[chatId]);
   const [planBusy, setPlanBusy] = useState(false);
   const updateTabLayout = useApp((s) => s.updateTabLayout);
-  const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "stopped"].includes(p.status));
+  const livePlans = (plans ?? []).filter((p) => ["approved", "executing", "paused", "stopped"].includes(p.status));
   const planMode = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.planMode);
   const setChatPlanMode = useApp((s) => s.setChatPlanMode);
   const planEntry = useApp((s) => s.chats.find((c) => c.id === chatId)?.planEntry ?? null);
@@ -276,7 +276,9 @@ function PlanSection({ chatId }: { chatId: string }) {
               ? "read-only until you approve a plan"
               : livePlans.some((p) => p.status === "approved" || p.status === "executing")
                 ? "your approved plan is running"
-                : "off · or type /plan"}
+                : livePlans.some((p) => p.status === "paused" || p.status === "stopped")
+                  ? "your plan stopped with steps left"
+                  : "off · or type /plan"}
           </span>
         </span>
         <Toggle label="Plan mode" checked={planMode} onChange={(on) => setChatPlanMode(chatId, on).catch(reportError("Couldn't switch plan mode"))} />

@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Minus,
   Pencil,
+  Play,
   Plus,
   Square,
   Trash2,
@@ -20,7 +21,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import type { Plan, PlanStep } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
-import { PLAN_APPROVED, systemTurnParts } from "@/lib/systemTurn";
+import { PLAN_APPROVED, PLAN_CONTINUE, systemTurnParts } from "@/lib/systemTurn";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
@@ -37,6 +38,16 @@ export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[
   await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
 }
 
+/** "Continue" on a plan a turn left unfinished: back on the task list, then a system turn to run it. */
+export async function continuePlanRun(chatId: string, plan: Plan) {
+  await api.continuePlan(plan.id);
+  await useApp.getState().loadPlanTree(chatId);
+  await api.sendMessage(chatId, systemTurnParts(PLAN_CONTINUE));
+}
+
+/** A turn ended with this plan's steps left (paused or stopped): it reads as stopped, and Continue picks it up. */
+export const planHalted = (plan: Plan) => plan.status === "paused" || plan.status === "stopped";
+
 /** "Comment" (was "Keep planning", BU 4): the plan stays waiting and the cursor goes to the chat's
  *  composer, since a reply is what the model revises from. It used to decline
  *  the plan, after which nothing happened (4 Dec plan-mode run). */
@@ -52,7 +63,7 @@ export function keepPlanning(chatId: string) {
 export function stripPlan(pending: Plan | null, tree: Plan[] | undefined, chatId: string, side: boolean): Plan | null {
   if (pending || side) return pending;
   const live = (tree ?? []).filter(
-    (p) => p.chatId === chatId && !p.parentPlanId && ["approved", "executing", "stopped"].includes(p.status),
+    (p) => p.chatId === chatId && !p.parentPlanId && ["approved", "executing", "paused", "stopped"].includes(p.status),
   );
   return live.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
 }
@@ -130,7 +141,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
       : "Waiting for you"
     : plan.stopRequested
       ? "Stopping after this step"
-      : plan.status === "stopped"
+      : planHalted(plan)
         ? "Stopped"
         : plan.approvedVia === "message"
           ? "Approved from your message"
@@ -231,6 +242,15 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 <Check size={11} /> {approveLabel(plan.editedByUser)}
               </button>
             </>
+          ) : planHalted(plan) ? (
+            <button
+              onClick={() => act(() => continuePlanRun(chatId, plan), "Couldn't continue the plan")}
+              disabled={busy || streaming}
+              title="Carry on with the steps left"
+              className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium ${PRIMARY_ACTION}`}
+            >
+              <Play size={10} /> Continue
+            </button>
           ) : (
             ["approved", "executing"].includes(plan.status) &&
             !plan.stopRequested && (

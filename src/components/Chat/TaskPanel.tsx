@@ -7,6 +7,7 @@ import {
   Circle,
   CircleDot,
   Minus,
+  Play,
   Plus,
   Square,
   Undo2,
@@ -18,6 +19,8 @@ import { parsePlanSteps } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { CodeSpans } from "@/components/common/CodeSpans";
+import { continuePlanRun, planHalted } from "./PlanStrip";
+import { reportError } from "@/lib/reportError";
 
 /**
  * The approved plan while it runs (0.12.1).
@@ -64,7 +67,7 @@ export function TaskPanel({
   const live = useMemo(
     () =>
       (plans ?? []).filter((p) =>
-        ["approved", "executing", "stopped"].includes(p.status),
+        ["approved", "executing", "paused", "stopped"].includes(p.status),
       ),
     [plans],
   );
@@ -125,6 +128,7 @@ export function TaskPanel({
         streaming={streaming}
         onStrike={strike}
         onStop={() => requestPlanStop(chatId, root.id)}
+        onContinue={() => continuePlanRun(chatId, root).catch(reportError("Couldn't continue the plan"))}
         adding={adding === root.id}
         draft={draft}
         setDraft={setDraft}
@@ -163,6 +167,7 @@ function PlanRows({
   streaming,
   onStrike,
   onStop,
+  onContinue,
   adding,
   draft,
   setDraft,
@@ -177,6 +182,8 @@ function PlanRows({
   streaming: boolean;
   onStrike: (plan: Plan, step: PlanStep) => void;
   onStop: () => void;
+  /** The leader's own plan only: a sub-agent's is continued from its own chat. */
+  onContinue?: () => void;
   adding: boolean;
   draft: string;
   setDraft: (v: string) => void;
@@ -223,7 +230,7 @@ function PlanRows({
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {done} of {steps.length} done
         </span>
-        {plan.status === "stopped" && (
+        {planHalted(plan) && (
           <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
             stopped
           </span>
@@ -235,7 +242,17 @@ function PlanRows({
               style={{ width: `${pct}%` }}
             />
           </div>
-          {streaming && plan.status !== "stopped" && (
+          {onContinue && planHalted(plan) && !streaming && (
+            <button
+              onClick={onContinue}
+              title="Carry on with the steps left"
+              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+            >
+              <Play size={8} />
+              Continue
+            </button>
+          )}
+          {streaming && !planHalted(plan) && (
             <button
               onClick={onStop}
               disabled={plan.stopRequested}

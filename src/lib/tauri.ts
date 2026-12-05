@@ -200,6 +200,7 @@ export const rejectPlan = (planId: string) =>
   invoke<void>("reject_plan", { planId });
 /** "Discard plan": decline the waiting plan and leave plan mode (`POST /api/plans/:id/discard`). */
 export const discardPlan = (planId: string) => invoke<Plan>("discard_plan", { planId });
+export const continuePlan = (planId: string) => invoke<Plan>("continue_plan", { planId });
 export const updatePlanSteps = (planId: string, steps: PlanStep[]) =>
   invoke<Plan>("update_plan_steps", { planId, steps });
 /** Skip a step of a plan, or bring it back (`POST /api/plans/:id/steps/:stepId/skip`). */
@@ -1068,7 +1069,7 @@ export function onChatZoneUpdated(
 export function onStudyChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("study-changed", () => handler());
 }
-/** A chat's turn state changed: a usage-limit wait started or ended (0.23.0), or a stopped turn finished unwinding (0.23.3). */
+/** A chat's turn state changed: a usage-limit wait started or ended (0.23.0), a stopped turn finished unwinding (0.23.3), or a turn's end settled its plan. */
 export function onLimitResumeChanged(handler: (e: { chatId: string }) => void): Promise<UnlistenFn> {
   return listen<{ chatId: string }>("turn-state-changed", (e) => handler(e.payload));
 }

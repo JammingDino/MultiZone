@@ -35,3 +35,6 @@ export function systemTurnNotice(parts: ContentPart[]): string | null {
 
 /** What the plan-approval turn tells the model to do. */
 export const PLAN_APPROVED = "Approved — carry out the plan.";
+
+/** What "Continue" on a plan a turn left unfinished tells the model. */
+export const PLAN_CONTINUE = "Continue the plan from where it stopped.";

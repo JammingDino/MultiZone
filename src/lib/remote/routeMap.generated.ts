@@ -43,6 +43,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   compact_chat: { method: "POST", path: "/api/chats/:id/compact" },
   compete_diff: { method: "GET", path: "/api/compete/:id/candidates/:k/diff" },
   connect_mcp_server: { method: "POST", path: "/api/mcp/servers/:id/connect" },
+  continue_plan: { method: "POST", path: "/api/plans/:id/continue" },
   create_chat: { method: "POST", path: "/api/chats" },
   delete_chat: { method: "DELETE", path: "/api/chats/:id" },
   delete_cloned_voice: { method: "DELETE", path: "/api/voice/cloned/:name" },

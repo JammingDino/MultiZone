@@ -746,8 +746,9 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Plan
     Ok(rows)
 }
 
-/// The plan a turn should be working through: the newest approved-or-executing
-/// one for this chat and participant. `None` for an ordinary unplanned turn.
+/// The plan a turn should be working through: the newest approved, executing
+/// or paused one for this chat and participant (paused: a turn ended with steps
+/// left, and a reply carries on with it as before; stopped plans wait for Continue). `None` for an ordinary unplanned turn.
 pub async fn active_plan(
     db: &SqlitePool,
     chat_id: &str,
@@ -757,7 +758,7 @@ pub async fn active_plan(
         "SELECT {PLAN_COLS} FROM plans
          WHERE chat_id = ?1
            AND (zone_id IS ?2 OR (zone_id IS NULL AND ?2 IS NULL))
-           AND status IN ('approved', 'executing')
+           AND status IN ('approved', 'executing', 'paused')
          ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(chat_id)
@@ -883,7 +884,7 @@ pub async fn approve(
 
 /// A replaced, declined or finished plan is a record, not something to change (sweep 10).
 fn ensure_live(plan: &Plan) -> AppResult<()> {
-    if matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "stopped") {
+    if matches!(plan.status.as_str(), "draft" | "approved" | "executing" | "paused" | "stopped") {
         return Ok(());
     }
     Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)))
@@ -913,6 +914,61 @@ pub async fn reject(db: &SqlitePool, id: &str) -> AppResult<Plan> {
     set_status(db, id, "rejected").await?;
     set_plan_mode(db, &plan.chat_id, true).await?;
     get(db, id).await
+}
+
+/// A turn is over. An approved plan it left with steps to do no longer reads as
+/// running (sweep 27: "Running 0/3" with nothing running): the user's Stop leaves
+/// it `stopped`, out of later turns until Continue; a turn that ended by itself or
+/// failed leaves it `paused`, still the next turn's task list, so a reply carries
+/// on as it did before. A step left in progress goes back to pending, since no
+/// turn is working on it. A plan with every step settled is done.
+/// → whether it changed a plan.
+pub async fn settle_after_turn(db: &SqlitePool, chat_id: &str, stopped: bool) -> AppResult<bool> {
+    let mut changed = false;
+    for plan in list_for_chat(db, chat_id).await? {
+        if !matches!(plan.status.as_str(), "approved" | "executing") {
+            continue;
+        }
+        changed = true;
+        let mut steps = plan.parsed_steps();
+        let settled = |s: &PlanStep| matches!(s.status.as_str(), "done" | "skipped" | "failed");
+        if !steps.is_empty() && steps.iter().all(settled) {
+            set_status(db, &plan.id, "done").await?;
+            continue;
+        }
+        if steps.iter().any(|s| s.status == "in_progress") {
+            steps.iter_mut().filter(|s| s.status == "in_progress").for_each(|s| s.status = "pending".into());
+            write_steps(db, &plan.id, &steps).await?;
+        }
+        set_status(db, &plan.id, if stopped { "stopped" } else { "paused" }).await?;
+    }
+    Ok(changed)
+}
+
+/// Continue a stopped or paused plan: it is the next turn's task list again.
+/// Like approving, nothing runs until a message follows.
+pub async fn resume_plan(db: &SqlitePool, id: &str) -> AppResult<Plan> {
+    let plan = get(db, id).await?;
+    match plan.status.as_str() {
+        "stopped" | "paused" => {}
+        "approved" | "executing" => return Ok(plan),
+        other => {
+            return Err(crate::error::AppError::Invalid(format!("that plan is {other}, so there is nothing to continue")))
+        }
+    }
+    clear_stop(db, id).await?;
+    set_status(db, id, "executing").await?;
+    get(db, id).await
+}
+
+/// Continuing a run the user stopped: the chat's newest plan, if Stop stopped it.
+pub async fn resume_latest_stopped(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    if let Some(plan) = list_for_chat(db, chat_id).await?.into_iter().max_by_key(|p| p.created_at) {
+        if plan.status == "stopped" {
+            resume_plan(db, &plan.id).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Skip one step of a plan, or bring it back (BU 1). A skipped step is not run: the task list marks it
@@ -1055,7 +1111,7 @@ pub async fn link_to_parent_plan(db: &SqlitePool, plan_id: &str, chat_id: &str) 
     // Whichever zone the leader's plan was filed under: this side cannot know it.
     let parent: Option<Plan> = sqlx::query_as(&format!(
         "SELECT {PLAN_COLS} FROM plans
-         WHERE chat_id = ?1 AND status IN ('approved', 'executing')
+         WHERE chat_id = ?1 AND status IN ('approved', 'executing', 'paused')
          ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(&parent_chat)
@@ -2060,6 +2116,42 @@ mod tests {
         assert!(reject(&db, &plan.id).await.is_err());
         assert!(!in_plan_mode(&db, "c1").await);
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "discarded");
+    }
+
+    /// A turn that ends with steps left pauses its plan (still the next turn's
+    /// task list); one Stop ended stops it (off the list until Continue). A step
+    /// left in progress goes back to pending; a plan with every step settled is done.
+    #[tokio::test]
+    async fn a_turn_that_ends_with_steps_left_pauses_or_stops_its_plan() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        approve(&db, &plan.id, None, false).await.unwrap();
+        let mut steps = plan.parsed_steps();
+        steps[0].status = "done".into();
+        steps[1].status = "in_progress".into();
+        write_steps(&db, &plan.id, &steps).await.unwrap();
+
+        settle_after_turn(&db, "c1", false).await.unwrap();
+        let paused = get(&db, &plan.id).await.unwrap();
+        assert_eq!(paused.status, "paused");
+        assert_eq!(paused.parsed_steps()[1].status, "pending");
+        assert_eq!(active_plan(&db, "c1", None).await.unwrap().id, plan.id, "a reply carries on");
+        settle_after_turn(&db, "c1", true).await.unwrap();
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "paused", "a settled plan is left alone");
+
+        assert_eq!(resume_plan(&db, &plan.id).await.unwrap().status, "executing");
+        settle_after_turn(&db, "c1", true).await.unwrap();
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "stopped");
+        assert!(active_plan(&db, "c1", None).await.is_none(), "Stop keeps it off later turns");
+        resume_latest_stopped(&db, "c1").await.unwrap();
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "executing");
+
+        let mut steps = get(&db, &plan.id).await.unwrap().parsed_steps();
+        steps[1].status = "skipped".into();
+        write_steps(&db, &plan.id, &steps).await.unwrap();
+        settle_after_turn(&db, "c1", false).await.unwrap();
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "done");
+        assert!(resume_plan(&db, &plan.id).await.is_err(), "nothing left to continue");
     }
 
     /// Only the waiting plan can be turned down (twice is once); an approved
