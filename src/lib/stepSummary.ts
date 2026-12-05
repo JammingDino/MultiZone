@@ -348,3 +348,10 @@ export function summarizeRun(steps: Step[]): RunSummary {
 
   return { current, errors, warnings, stopped, unanswered, toolCount, active, visualSteps: deduped };
 }
+
+/** How a stored tool result reads in the trace export: a declined approval is declined, a Stop stopped, other errors failed. */
+export function resultStatus(body: Record<string, unknown> | null): "ok" | "error" | "declined" | "stopped" {
+  if (!body || !("error" in body)) return "ok";
+  if (body.error_kind === "denied" || body.error_kind === "unanswered") return "declined";
+  return body.error_kind === "stopped" ? "stopped" : "error";
+}

@@ -530,7 +530,7 @@ function transcriptEntries(messages: Message[], who: string): ReplayEntry[] {
         const name = item.call.function.name;
         const at = item.timestamp + (item.durationMs ?? 0);
         const outcome =
-          item.status === "error" ? "failed" : item.status === "no-result" ? "no result" : "ok";
+          item.status === "error" ? "failed" : item.status === "no-result" ? "no result" : item.status === "stopped" ? "stopped" : "ok";
         out.push({
           id: id(),
           at,

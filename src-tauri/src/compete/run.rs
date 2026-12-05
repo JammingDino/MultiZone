@@ -506,10 +506,22 @@ pub fn test_files(stat: &DiffStat) -> Vec<String> {
 }
 
 /// The candidates and what they spent together, so a stopped run's header counts it too.
+/// Once the run is stopped, a candidate still working or testing is stored as stopped.
 async fn save(db: &SqlitePool, id: &str, cands: &[Candidate]) {
+    let stopped = get(db, id).await.is_ok_and(|r| r.status == "stopped");
+    let stored: Vec<Candidate> = cands
+        .iter()
+        .cloned()
+        .map(|mut c| {
+            if stopped && matches!(c.status.as_str(), "working" | "testing") {
+                c.status = "stopped".into();
+            }
+            c
+        })
+        .collect();
     let _ = sqlx::query("UPDATE compete_runs SET candidates = ?2, updated_at = ?3, tokens = ?4, cost_usd = ?5 WHERE id = ?1")
         .bind(id)
-        .bind(serde_json::to_string(cands).unwrap_or_else(|_| "[]".into()))
+        .bind(serde_json::to_string(&stored).unwrap_or_else(|_| "[]".into()))
         .bind(now_ts())
         .bind(cands.iter().map(|c| c.tokens).sum::<i64>())
         .bind(cands.iter().filter_map(|c| c.cost_usd).reduce(|a, b| a + b))
@@ -672,6 +684,8 @@ async fn compete(
         async move {
             let parts = vec![InputPart::Text { text: format!("Fix this issue in your copy of the project:\n\n{task}") }];
             let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &sub, parts).await;
+            // A turn that ended with the run already stopped was cut off by the Stop, not finished.
+            let cut = get(db, &run.id).await.is_ok_and(|r| r.status == "stopped");
             set(sink.app(), db, &run.id, &state, k, |c| c.status = "testing".into()).await;
             let diff = super::diff(&copy).await.unwrap_or_default();
             let tests = super::run_tests(&copy.dir, test_command, limit).await;
@@ -686,7 +700,7 @@ async fn compete(
                 c.test_tail = tests.tail.clone();
                 c.tokens = tokens;
                 c.cost_usd = cost;
-                c.status = if turn.is_ok() { "done".into() } else { "failed".into() };
+                c.status = if cut { "stopped".into() } else if turn.is_ok() { "done".into() } else { "failed".into() };
                 c.error = turn.err().map(|e| e.to_string());
             })
             .await;
@@ -1233,6 +1247,19 @@ mod tests {
         save(&db, &run.id, &cands).await; // a candidate's turn ends after the Stop
         let after = get(&db, &run.id).await.unwrap();
         assert_eq!((after.status.as_str(), after.tokens, after.cost_usd), ("stopped", 300, Some(1.0)));
+    }
+    #[tokio::test]
+    async fn after_a_stop_unfinished_candidates_read_stopped_and_finished_ones_done() {
+        let db = pool().await;
+        let run = arm(&db, "lead", "x").await.unwrap();
+        let cand = |k, status: &str| Candidate { k, status: status.into(), ..Default::default() };
+        let cands = [cand(1, "working"), cand(2, "testing"), cand(3, "done"), cand(4, "failed")];
+        save(&db, &run.id, &cands).await;
+        let st = |r: &Run| r.candidates.iter().map(|c| c.status.clone()).collect::<Vec<_>>();
+        assert_eq!(st(&get(&db, &run.id).await.unwrap()), ["working", "testing", "done", "failed"], "a live run keeps them");
+        stop_open(&db, "lead").await;
+        save(&db, &run.id, &cands).await; // another candidate's turn ends after the Stop
+        assert_eq!(st(&get(&db, &run.id).await.unwrap()), ["stopped", "stopped", "done", "failed"]);
     }
     #[tokio::test]
     async fn the_review_runs_while_a_quarter_of_the_spend_limit_is_left() {

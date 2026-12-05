@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeRun, redoneKeys } from "../src/lib/stepSummary.ts";
+import { summarizeRun, redoneKeys, resultStatus } from "../src/lib/stepSummary.ts";
 
 let n = 0;
 const step = (name, args, result) => ({
@@ -57,4 +57,12 @@ test("a call the user's Stop ended is stopped, not failed", () => {
   const s = summarizeRun([stoppedCall]);
   assert.deepEqual([s.errors, s.warnings, s.stopped], [0, 0, 1]);
   assert.equal(summarizeRun([stoppedCall, step("edit", { path: "a" }, { error: "bad" })]).errors, 1, "a real failure beside it still counts");
+});
+
+test("the trace export reads a Stop as stopped, a declined approval as declined, other errors as failed", () => {
+  assert.equal(resultStatus({ error: "Stopped by the user", error_kind: "stopped" }), "stopped");
+  assert.equal(resultStatus({ error: "no", error_kind: "denied" }), "declined");
+  assert.equal(resultStatus({ error: "boom" }), "error");
+  assert.equal(resultStatus({ output: "ok" }), "ok");
+  assert.equal(resultStatus(null), "ok");
 });

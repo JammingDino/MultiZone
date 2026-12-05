@@ -1063,7 +1063,7 @@ function renderToolCard(
   if (!visual && !NO_PREVIEW.has(name)) visual = renderPreview(item);
 
   const statusClass =
-    item.status === "error" ? "s-error" : item.status === "no-result" || item.status === "declined" ? "s-idle" : "s-ok";
+    item.status === "error" ? "s-error" : item.status === "no-result" || item.status === "declined" || item.status === "stopped" ? "s-idle" : "s-ok";
   const timing = [
     item.durationMs !== null ? formatDuration(item.durationMs) : null,
     fmtTime(item.timestamp),

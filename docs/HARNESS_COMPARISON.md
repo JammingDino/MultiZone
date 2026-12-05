@@ -903,22 +903,23 @@ Rounds, all Sonnet (`claude-sonnet-5-5`, Claude Code 2.1.332) unless noted:
 | 1204m | as 1204h2, bash ceiling set to 600 s | sympy-16597, twice |
 | 1205k | work/w5 at 95e6f55 (feat/0.21 merged: compete mode), release | one compete pair, set aside (below) |
 | 1205c, 1205cn | + 8938da6 (compete pick approval), release | the compete eval, below |
+| 1205w | feat/0.21 at 5d3a9b8 + 02f6cfa, 779687c (Stop fixes, not on the bench's path), release, w3 profile | the 10 tasks with one cell a side, once more |
 
 ### Results
 
-Fixed build (1204c, 1204t and 1204r, paired: 31 tasks, 54 cells a side):
+Fixed build (1204c, 1204t, 1204r and 1205w, paired: 31 tasks, 64 cells a side):
 
 | Harness | Tasks | Cells | Solved | Solve rate | Tasks solved ≥1 | Mean wall (s) | Median wall (s) | Mean $/cell | $/solved | Tool calls | Capped |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| mz | 31 | 54 | 52 | 96% | 29 | 163 | 70 | 0.18 | 0.18 | 13.6 | 1 |
-| cli | 31 | 54 | 49 | 91% | 29 | 134 | 67 | 0.15 | 0.17 | 10.5 | 0 |
+| mz | 31 | 64 | 59 | 92% | 29 | 147 | 67 | 0.18 | 0.19 | 13.3 | 1 |
+| cli | 31 | 64 | 57 | 89% | 29 | 128 | 61 | 0.15 | 0.17 | 10.3 | 0 |
 
-Every paired Sonnet cell since 2 Dec (all rounds, 31 tasks, 112 cells a side):
+Every paired Sonnet cell since 2 Dec (all rounds but the 1204m ceiling test, 31 tasks, 122 cells a side):
 
 | Harness | Cells | Solved | Solve rate | Tasks solved ≥1 | Mean wall (s) | Median wall (s) | Mean $/cell | $/solved | Tool calls | Capped |
 |---|---|---|---|---|---|---|---|---|---|---|
-| mz | 112 | 91 | 81% | 30 | 174 | 62 | 0.18 | 0.23 | 13.1 | 3 |
-| cli | 112 | 84 | 75% | 29 | 143 | 53 | 0.15 | 0.20 | 9.9 | 0 |
+| mz | 122 | 98 | 80% | 30 | 165 | 59 | 0.18 | 0.23 | 12.9 | 3 |
+| cli | 122 | 92 | 75% | 29 | 139 | 54 | 0.15 | 0.20 | 9.9 | 0 |
 
 Before the fix (1204, the 12 earlier tasks):
 
@@ -927,7 +928,7 @@ Before the fix (1204, the 12 earlier tasks):
 | mz | 12 | 12 | 11 | 92% | 332 | 71 | 0.24 | 0.27 | 14.3 |
 | cli | 12 | 12 | 8 | 67% | 130 | 59 | 0.19 | 0.28 | 11.8 |
 
-Per task on the fixed build (cells are solved/run · mean cost · mean wall; 19 tasks ran in 1204c and again in 1204r, sympy-16597 and -13878 three times):
+Per task on the fixed build (cells are solved/run · mean cost · mean wall; 19 tasks ran in 1204c and again in 1204r, the other 10 in 1204c and again in 1205w, sympy-16597 and -13878 three times):
 
 | Task | mz | cli | Better |
 |---|---|---|---|
@@ -950,31 +951,54 @@ Per task on the fixed build (cells are solved/run · mean cost · mean wall; 19 
 | sympy-13852 | 2/2 · $0.19 · 146s | 1/2 · $0.19 · 171s | mz |
 | sympy-14248 | 2/2 · $0.21 · 73s | 2/2 · $0.23 · 78s | tie |
 | sympy-17630 | 2/2 · $0.21 · 110s | 2/2 · $0.17 · 91s | tie |
-| django-11400 | 1/1 · $0.08 · 39s | 1/1 · $0.09 · 52s | tie |
-| django-11885 | 1/1 · $0.18 · 67s | 1/1 · $0.16 · 52s | tie |
-| django-13128 | 1/1 · $0.12 · 45s | 1/1 · $0.13 · 42s | tie |
-| django-15128 | 1/1 · $0.21 · 82s | 1/1 · $0.22 · 470s | tie |
-| django-15629 | 1/1 · $0.21 · 70s | 1/1 · $0.25 · 72s | tie |
-| django-16263 | 0/1 · $0.63 · 421s | 0/1 · $0.25 · 209s | neither |
-| django-16560 | 1/1 · $0.19 · 47s | 1/1 · $0.15 · 39s | tie |
-| pytest-10356 | 1/1 · $0.14 · 63s | 1/1 · $0.12 · 68s | tie |
-| pytest-5787 | 1/1 · $0.22 · 85s | 1/1 · $0.20 · 65s | tie |
+| django-11400 | 2/2 · $0.11 · 45s | 2/2 · $0.08 · 37s | tie |
+| django-11885 | 2/2 · $0.16 · 65s | 2/2 · $0.17 · 90s | tie |
+| django-13128 | 2/2 · $0.11 · 42s | 2/2 · $0.14 · 65s | tie |
+| django-15128 | 2/2 · $0.16 · 62s | 2/2 · $0.19 · 261s | tie |
+| django-15629 | 2/2 · $0.21 · 64s | 2/2 · $0.22 · 66s | tie |
+| django-16263 | 0/2 · $0.50 · 280s | 0/2 · $0.28 · 323s | neither |
+| django-16560 | 2/2 · $0.17 · 44s | 2/2 · $0.14 · 37s | tie |
+| pytest-10356 | 1/2 · $0.14 · 72s | 2/2 · $0.13 · 63s | cli |
+| pytest-5787 | 2/2 · $0.23 · 83s | 2/2 · $0.19 · 64s | tie |
 | sympy-13878 | 3/3 · $0.21 · 274s | 3/3 · $0.27 · 259s | tie |
 | sympy-16597 | 3/3 · $0.32 · 1180s (capped) | 2/3 · $0.18 · 896s | mz |
-| sympy-18199 | 0/1 · $0.06 · 36s | 0/1 · $0.07 · 27s | neither |
+| sympy-18199 | 0/2 · $0.06 · 33s | 0/2 · $0.07 · 29s | neither |
 
-Tasks: mz solved more 3, cli solved more 0, tied 26, neither solved 2.
-Cell pairs: only mz solved 3, only cli solved 0, both 49, neither 2.
+Tasks: mz solved more 3, cli solved more 1, tied 25, neither solved 2.
+Cell pairs: only mz solved 3, only cli solved 1, both 56, neither 4.
 
-**Headline.** On the fixed build mz solved 52 of 54 cells (96%) and the
-CLI 49 (91%). Three cell pairs went to mz alone (django-13344, sympy-13852,
-sympy-16597) and none to the CLI alone; both failed django-16263 and
-sympy-18199. Over every paired Sonnet cell since 2 Dec, mz solved 91 of 112
-(81%) and the CLI 84 (75%): only mz solved 12 cell pairs, only the CLI 5.
-mz still costs a little more per cell ($0.18 against $0.15) and about the
-same per solved task ($0.18 against $0.17). Its median time is 3 s longer
+**Headline.** On the fixed build mz solved 59 of 64 cells (92%) and the
+CLI 57 (89%); before the 1205w second runs it was 52 of 54 (96%) against
+49 (91%). Three cell pairs went to mz alone (django-13344, sympy-13852,
+sympy-16597) and one to the CLI alone (pytest-10356, in 1205w); both
+failed django-16263 and sympy-18199 every time. Over every paired Sonnet
+cell since 2 Dec, mz solved 98 of 122 (80%) and the CLI 92 (75%): only mz
+solved 12 cell pairs, only the CLI 6. mz still costs a little more per
+cell ($0.18 against $0.15) and a little more per solved task ($0.19
+against $0.17). Its median time is 3 s longer
 on the fixed build and 6 s shorter on the release-only round 1204r (see
 "Time").
+
+### Second runs of the one-run tasks (1205w, 5 Dec)
+
+The 10 tasks that had one cell a side on the fixed build (django-11400,
+-11885, -13128, -15128, -15629, -16263, -16560, pytest-10356, -5787,
+sympy-18199) ran once more a side, with `pair.sh` as before (two cells at
+once, alternating order), on a release build of feat/0.21 from the w3
+worktree and the w3 profile (bash ceiling 3600 s, the same settings as
+w5's apart from what the bench sets itself). The round alone: mz solved 7
+of 10 at a median 53 s and $0.17 a cell, the CLI 8 of 10 at 59 s and
+$0.16. Tool calls 11.6 against 9.5.
+
+One result flipped: **pytest-10356**, which mz solved in 1204c, mz lost
+this time and the CLI solved again. Both wrote nearly the same fix
+(collect `pytestmark` across the class's `__mro__`), but mz walked the MRO
+reversed (`reversed(obj.__mro__)`, base classes first) and the hidden
+`test_mark_mro` wants the class's own marks first. A model's choice
+between two readings of the issue, not the harness: the CLI chose the
+other order. Every other task repeated its first result, including both
+sides failing django-16263 and sympy-18199 again. django-15128's CLI mean
+(261 s) is one slow 1204c cell (470 s); this time it took 53 s.
 
 ### What changed in the app
 
