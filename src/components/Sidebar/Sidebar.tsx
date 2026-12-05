@@ -7,7 +7,7 @@ import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { getZoneIcon } from "@/lib/zoneIcons";
-import { usePersistentSet } from "@/lib/uiState";
+import { setUi, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
 import type { Project } from "@/lib/types";
 import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
@@ -78,7 +78,12 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   // the selected tags (union). Built from the flat chat↔tag link list.
   const tags = useApp((s) => s.tags);
   const chatTagLinks = useApp((s) => s.chatTagLinks);
-  const [tagFilter, setTagFilter] = useState<Set<string>>(new Set());
+  // In the `ui` row so the API can set it; a tag deleted since is dropped.
+  const tagFilterSet = usePersistentSet("sidebarTagFilter");
+  const tagFilter = useMemo(
+    () => new Set(tags.filter((t) => tagFilterSet.ids.has(t.id)).map((t) => t.id)),
+    [tags, tagFilterSet.ids],
+  );
   const tagIdsByChat = useMemo(() => {
     const m: Record<string, Set<string>> = {};
     for (const l of chatTagLinks) (m[l.chatId] ??= new Set()).add(l.tagId);
@@ -86,14 +91,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   }, [chatTagLinks]);
   const matchesTagFilter = (chatId: string) =>
     tagFilter.size === 0 || [...tagFilter].some((tid) => tagIdsByChat[chatId]?.has(tid));
-  function toggleTagFilter(tagId: string) {
-    setTagFilter((prev) => {
-      const next = new Set(prev);
-      if (next.has(tagId)) next.delete(tagId);
-      else next.add(tagId);
-      return next;
-    });
-  }
+  const toggleTagFilter = tagFilterSet.toggle;
 
   async function onNewChat(projectId?: string) {
     triggerNewChat(projectId ?? null);
@@ -194,7 +192,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <div className="flex items-center justify-between px-3 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
           Filter by tag
           {filtering && (
-            <button onClick={() => setTagFilter(new Set())} className="normal-case tracking-normal hover:text-[var(--color-text)]">
+            <button onClick={() => setUi("sidebarTagFilter", [])} className="normal-case tracking-normal hover:text-[var(--color-text)]">
               Clear
             </button>
           )}

@@ -17,6 +17,7 @@ const PREFIX = "ui.";
 export const UI_KEYS = [
   "collapsedProjects", // project ids folded in the sidebar
   "collapsedBranches", // chat ids whose branches are folded
+  "sidebarTagFilter", // tag ids the sidebar's chat list is filtered by (any of)
   "sidebarWidth", // px, default 288
   "workspaceWidth", // px, default 360
   "workspace.tab", // the workspace panel's section
@@ -128,6 +129,7 @@ function useUi(key: string): unknown {
  * which items are in a non-default view state (e.g. collapsed / expanded).
  */
 export function usePersistentSet(key: string): {
+  ids: ReadonlySet<string>;
   has: (id: string) => boolean;
   toggle: (id: string) => void;
   set: (id: string, present: boolean) => void;
@@ -148,7 +150,7 @@ export function usePersistentSet(key: string): {
     [ids, key],
   );
   const toggle = useCallback((id: string) => set(id, !ids.has(id)), [ids, set]);
-  return { has, toggle, set };
+  return { ids, has, toggle, set };
 }
 
 /** A single boolean persisted under `key` (default-aware). */
