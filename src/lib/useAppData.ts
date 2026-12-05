@@ -58,7 +58,13 @@ export function useAppData() {
       else if (path.startsWith("/api/mcp")) s.refreshMcpServers().catch(() => {});
       // A chat route can move a chat between projects or retag it, so the chat
       // list and its tag links both have to come back.
-      else if (path.startsWith("/api/chats")) { s.refreshChats(); s.refreshTags(); }
+      else if (path.startsWith("/api/chats")) {
+        s.refreshChats();
+        s.refreshTags();
+        // Perspectives added, removed or promoted to primary.
+        const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone)$/.exec(path);
+        if (zones) void s.loadChatZones(zones[1]);
+      }
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
     });

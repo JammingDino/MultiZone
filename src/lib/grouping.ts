@@ -263,6 +263,8 @@ export function groupMessages(
   messages: Message[],
   streaming: StreamingState | undefined,
   perspectiveStreams: Record<string, StreamingState> = {},
+  /** The chat's perspective zones in the order they were added: columns follow it, not who finished first. */
+  zoneOrder: string[] = [],
 ): RenderUnit[] {
   // Split primary (zone_id null) from perspective messages.
   const primaryMsgs = messages.filter((m) => !m.zoneId);
@@ -385,6 +387,14 @@ export function groupMessages(
       pt.streaming = st;
       pt.text = blocksText(pt.blocks);
     }
+  }
+
+  if (zoneOrder.length) {
+    const rank = (p: { zoneId: string }) => {
+      const i = zoneOrder.indexOf(p.zoneId);
+      return i < 0 ? zoneOrder.length : i;
+    };
+    for (const u of units) if (u.type === "bot" && u.perspectives.length > 1) u.perspectives.sort((a, b) => rank(a) - rank(b));
   }
 
   return units;

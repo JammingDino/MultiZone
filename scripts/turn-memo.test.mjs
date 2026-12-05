@@ -24,3 +24,18 @@ test("a tool result arriving re-renders the turn, with no stream state", () => {
 test("an unchanged turn still skips re-rendering", () => {
   assert.equal(sameBotTurn(bot(after), bot(after)), true);
 });
+
+test("perspective columns keep the chat's zone order, not the order answers were saved (sweep 35)", () => {
+  const text = (t) => JSON.stringify([{ type: "text", text: t }]);
+  const round = [
+    msg("u1", "user", { content: text("q") }),
+    msg("a2", "assistant", { content: text("primary") }),
+    msg("b3", "assistant", { zoneId: "zb", content: text("b") }),
+    msg("a4", "assistant", { zoneId: "za", content: text("a") }),
+  ];
+  const lanes = (order) => groupMessages(round, undefined, {}, order).find((t) => t.type === "bot").perspectives.map((p) => p.zoneId);
+  assert.deepEqual(lanes([]), ["zb", "za"]);
+  assert.deepEqual(lanes(["za", "zb"]), ["za", "zb"]);
+  // A zone no longer on the chat goes after the current ones.
+  assert.deepEqual(lanes(["za"]), ["za", "zb"]);
+});

@@ -38,6 +38,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const messagesLoaded = useApp((s) => s.messagesByChat[chatId] !== undefined);
   const streaming = useApp((s) => s.streamingByChat[chatId]);
   const perspectiveStreams = useApp((s) => s.perspectiveStreamsByChat[chatId] ?? EMPTY_PERSPECTIVE_STREAMS);
+  const chatZones = useApp((s) => s.chatZonesByChat[chatId]);
+  const zoneOrder = useMemo(() => (chatZones ?? []).map((z) => z.zoneId), [chatZones]);
   const loadMessages = useApp((s) => s.loadMessages);
   const layout = useApp((s) => s.appSettings.zoneLayout);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -53,8 +55,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const [jumpShown, setJumpShown] = useState(false);
 
   const units = useMemo(
-    () => groupMessages(messages, streaming, perspectiveStreams),
-    [messages, streaming, perspectiveStreams],
+    () => groupMessages(messages, streaming, perspectiveStreams, zoneOrder),
+    [messages, streaming, perspectiveStreams, zoneOrder],
   );
   // Index of the most recent bot turn — regenerate is only offered there so
   // re-running a participant always appends cleanly at the end of the chat.
