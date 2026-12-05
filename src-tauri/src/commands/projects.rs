@@ -107,7 +107,7 @@ pub fn preset_colors() -> Vec<String> {
     list.split('"').skip(1).step_by(2).map(str::to_string).collect()
 }
 
-fn normalize_color(raw: &str) -> AppResult<String> {
+pub(crate) fn normalize_color(raw: &str) -> AppResult<String> {
     let hex = raw.trim().trim_start_matches('#');
     let hex = match hex.len() {
         3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
@@ -123,7 +123,7 @@ fn normalize_color(raw: &str) -> AppResult<String> {
     Ok(format!("#{}", hex.to_ascii_lowercase()))
 }
 
-async fn check_icon(db: &SqlitePool, icon: &str) -> AppResult<()> {
+pub(crate) async fn check_icon(db: &SqlitePool, icon: &str) -> AppResult<()> {
     if shipped_icons().iter().any(|i| i == icon) {
         return Ok(());
     }

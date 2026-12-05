@@ -829,7 +829,46 @@ pub async fn upsert_zone(
     if let Some(raw) = body.tools_enabled.as_deref() {
         unknown_tools_check(raw)?;
     }
+    zone_fields_check(&st.db, &mut body).await?;
     Ok(Json(commands::zones::upsert_zone(app_state(&st), body).await?).into_response())
+}
+
+/// What the zone editor already holds a zone to, for a write over the API
+/// (sweep 30: a blank name, `temperature: 99`, a zone as its own fallback, a
+/// colour that is no colour and `toolConfig: "{oops"` were all stored). Only
+/// here, like `unknown_tools_check`: imports keep what they carry.
+async fn zone_fields_check(db: &sqlx::SqlitePool, z: &mut commands::zones::ZoneInput) -> Result<(), ApiError> {
+    let bad = |m: String| ApiError(crate::error::AppError::Invalid(m));
+    z.name = z.name.trim().to_string();
+    if z.name.is_empty() {
+        return Err(bad("a zone needs a name".into()));
+    }
+    if let Some(t) = z.temperature.filter(|t| !(0.0..=2.0).contains(t)) {
+        return Err(bad(format!("temperature {t} is out of range: 0 to 2")));
+    }
+    if let Some(p) = z.top_p.filter(|p| !(0.0..=1.0).contains(p)) {
+        return Err(bad(format!("topP {p} is out of range: 0 to 1")));
+    }
+    if let Some(m) = z.max_tokens.filter(|m| *m < 1) {
+        return Err(bad(format!("maxTokens {m} must be at least 1")));
+    }
+    if let Some(raw) = z.tool_config.as_deref().filter(|s| !s.trim().is_empty()) {
+        if !matches!(serde_json::from_str::<Value>(raw), Ok(Value::Object(_))) {
+            return Err(bad("toolConfig must be a JSON object, as a string".into()));
+        }
+    }
+    if z.fallback_zone_id.is_some() && z.fallback_zone_id == z.id {
+        return Err(bad("a zone can't be its own fallback".into()));
+    }
+    z.accent_color = match z.accent_color.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(c) => Some(crate::commands::projects::normalize_color(c)?),
+        None => None,
+    };
+    z.icon = z.icon.take().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(icon) = z.icon.as_deref() {
+        crate::commands::projects::check_icon(db, icon).await?;
+    }
+    Ok(())
 }
 
 /// Refuse a zone's `toolsEnabled` that names a tool group nothing offers
@@ -3439,6 +3478,33 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_zone_written_over_the_api_is_held_to_the_editors_limits() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let zone = |v: Value| -> commands::zones::ZoneInput {
+            let mut base = json!({ "id": "z1", "name": "Z", "model": "m" });
+            base.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
+            serde_json::from_value(base).unwrap()
+        };
+        for bad in [
+            json!({ "name": "   " }),
+            json!({ "temperature": 99.0 }),
+            json!({ "topP": 1.5 }),
+            json!({ "maxTokens": 0 }),
+            json!({ "toolConfig": "{oops" }),
+            json!({ "toolConfig": "[1]" }),
+            json!({ "fallbackZoneId": "z1" }),
+            json!({ "accentColor": "red; background:url(x)" }),
+            json!({ "icon": "nonexistent-icon" }),
+        ] {
+            assert!(zone_fields_check(&db, &mut zone(bad.clone())).await.is_err(), "{bad}");
+        }
+        let mut ok = zone(json!({ "name": " Tidy ", "temperature": 0.7, "accentColor": "#2C5", "icon": " ", "toolConfig": "{}", "fallbackZoneId": "z2" }));
+        assert!(zone_fields_check(&db, &mut ok).await.is_ok());
+        assert_eq!((ok.name.as_str(), ok.accent_color.as_deref(), ok.icon.as_deref()), ("Tidy", Some("#22cc55"), None));
+    }
 
     #[test]
     fn a_paired_device_never_reads_or_replaces_the_api_token() {
