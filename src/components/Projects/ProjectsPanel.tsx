@@ -192,10 +192,12 @@ function ProjectsTab({
               const Icon = getZoneIcon(p.icon);
               const color = p.accentColor ?? "var(--color-accent)";
               return (
-                <div
+                <button
+                  type="button"
                   key={p.id}
                   onClick={() => { setSelectedId(p.id); setIsNew(false); }}
-                  className={`flex cursor-pointer items-center gap-2 px-2 py-2 transition coarse:py-3 ${
+                  aria-current={isSelected || undefined}
+                  className={`flex w-full cursor-pointer items-center gap-2 px-2 py-2 text-left transition coarse:py-3 ${
                     isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                   }`}
                 >
@@ -205,7 +207,7 @@ function ProjectsTab({
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{p.name}</div>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -1013,14 +1015,16 @@ function TagsTab({
             {tags.map((t) => {
               const isSelected = t.id === selectedId && !isNew;
               return (
-                <div
+                <button
+                  type="button"
                   key={t.id}
                   onClick={() => { setSelectedId(t.id); setIsNew(false); }}
-                  className={`flex cursor-pointer items-center gap-2 px-2 py-2 transition coarse:py-3 ${isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"}`}
+                  aria-current={isSelected || undefined}
+                  className={`flex w-full cursor-pointer items-center gap-2 px-2 py-2 text-left transition coarse:py-3 ${isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"}`}
                 >
                   <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
                   <span className="truncate text-sm">{t.name}</span>
-                </div>
+                </button>
               );
             })}
           </div>
