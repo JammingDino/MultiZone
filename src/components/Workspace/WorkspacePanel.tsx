@@ -216,7 +216,8 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
   if (section === "terminals")
     return (
       <div className="flex min-h-0 flex-1 flex-col px-2.5 py-2.5 text-xs">
-        <TerminalPanel chatId={chatId} embedded />
+        {/* Keyed: another chat's half-typed command, error and terminal list don't carry over. */}
+        <TerminalPanel key={chatId} chatId={chatId} embedded />
       </div>
     );
   return (
