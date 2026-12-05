@@ -58,3 +58,33 @@ test("a tool step reads as one line: name, short args, outcome, short result", (
   assert.equal(toolLine("date", null, "ok", null), "date → ok");
   assert.match(toolLine("x", { a: 1, b: 2, c: 3 }, "ok", ""), /\(a=1, b=2, …\) → ok$/);
 });
+
+test("turns an edit removed fold into one muted line, not more of the turn before", async () => {
+  const { foldRemoved, REMOVED_KIND } = await import("../src/lib/replayModel.ts");
+  const e = (id, at, kind, label, detail) => ({ id, at, kind, label, detail: detail ?? null, turnId: null });
+  const entries = [
+    e("u1", 100, "user_message", "You: first"),
+    e("s1", 101, "turn_start", "Zone started a turn"),
+    e("f1", 102, "turn_end", "Turn finished"),
+    e("s2", 201, "turn_start", "Zone started a turn"),
+    e("f2", 202, "turn_end", "Turn finished"),
+    e("s3", 301, "turn_start", "Zone started a turn"),
+    e("f3", 302, "turn_end", "Turn finished"),
+    e("rm", 400, "messages_removed", "4 messages removed from here", JSON.stringify({ from: 200, count: 4 })),
+    e("u2", 401, "user_message", "You: second, edited"),
+    e("s4", 402, "turn_start", "Zone started a turn"),
+  ];
+  const out = foldRemoved(entries);
+  assert.deepEqual(out.map((x) => x.id), ["u1", "s1", "f1", "removed:rm", "u2", "s4"]);
+  const fold = out[3];
+  assert.equal(fold.kind, REMOVED_KIND);
+  assert.equal(fold.label, "2 turns removed by an edit");
+  assert.equal(fold.at, 201);
+  assert.equal(fold.body.split("\n").length, 4);
+  // Turn numbering: the fold does not start a turn, the edited message does.
+  assert.deepEqual(place(out).map((p) => p.turn), [1, 1, 1, 1, 2, 2]);
+  // No removal recorded (an older chat): unchanged. A removal with nothing logged in its range stays as itself.
+  assert.deepEqual(foldRemoved(entries.slice(0, 7)), entries.slice(0, 7));
+  const lone = [e("rm", 50, "messages_removed", "1 message removed from here", JSON.stringify({ from: 40 }))];
+  assert.deepEqual(foldRemoved(lone), lone);
+});

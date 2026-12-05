@@ -868,11 +868,24 @@ pub async fn delete_messages_from(
     let Some((ts,)) = row else {
         return Err(AppError::NotFound(format!("message {message_id}")));
     };
-    sqlx::query("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2")
+    let removed = sqlx::query("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2")
         .bind(&chat_id)
         .bind(ts)
         .execute(&state.db)
-        .await?;
+        .await?
+        .rows_affected();
+    // The log keeps the removed turns' events; this marks where they end, so
+    // the replay can show them as removed rather than as more of the turn before.
+    crate::events::record(
+        &state.db,
+        &chat_id,
+        None,
+        None,
+        "messages_removed",
+        format!("{removed} message{} removed from here", if removed == 1 { "" } else { "s" }),
+        Some(serde_json::json!({ "from": ts, "count": removed })),
+    )
+    .await;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now_ts())
         .bind(&chat_id)

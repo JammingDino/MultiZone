@@ -69,6 +69,48 @@ export interface Placed {
   step: number | null;
 }
 
+/** The folded line for turns an edit or resend removed. */
+export const REMOVED_KIND = "removed_turns";
+
+/**
+ * An edit or resend deletes the turns after it, but the log keeps their events,
+ * so they would read as more runs of the turn before. Each `messages_removed`
+ * event (detail `{from}`) folds the logged entries from `from` up to it into one
+ * muted line at the place they were. Entries outside any range pass through.
+ */
+export function foldRemoved(entries: ReplayEntry[]): ReplayEntry[] {
+  const ranges = entries
+    .filter((e) => e.kind === "messages_removed")
+    .map((e) => {
+      let from: unknown;
+      try { from = JSON.parse(e.detail ?? "{}").from; } catch { from = undefined; }
+      return { id: e.id, from: typeof from === "number" ? from : null, to: e.at, folded: [] as ReplayEntry[] };
+    })
+    .filter((r) => r.from !== null);
+  if (ranges.length === 0) return entries;
+  const out: ReplayEntry[] = [];
+  for (const e of entries) {
+    const r = e.kind === "messages_removed" ? undefined : ranges.find((x) => e.at >= x.from! && e.at < x.to);
+    if (!r) {
+      // The removal's own event stands only when nothing was folded for it.
+      if (!(e.kind === "messages_removed" && ranges.some((x) => x.id === e.id && x.folded.length > 0))) out.push(e);
+      continue;
+    }
+    if (r.folded.length === 0) out.push({ id: "removed:" + r.id, at: e.at, kind: REMOVED_KIND, label: "", turnId: null });
+    r.folded.push(e);
+  }
+  return out.map((e) => {
+    const r = e.kind === REMOVED_KIND ? ranges.find((x) => "removed:" + x.id === e.id) : undefined;
+    if (!r) return e;
+    const turns = r.folded.filter((f) => f.kind === "turn_start").length;
+    return {
+      ...e,
+      label: turns > 0 ? `${turns} turn${turns === 1 ? "" : "s"} removed by an edit` : "Removed by an edit",
+      body: r.folded.map((f) => f.label).join("\n"),
+    };
+  });
+}
+
 /** Number turns and steps. A turn is what followed one of your messages. */
 export function place(entries: ReplayEntry[]): Placed[] {
   let turn = 0;

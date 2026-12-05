@@ -29,6 +29,8 @@ import { ToolVisual, hasToolVisual } from "@/components/Message/visuals/ToolVisu
 import {
   CATEGORY_LABEL,
   categoryOf,
+  foldRemoved,
+  REMOVED_KIND,
   matches,
   place,
   runStats,
@@ -103,7 +105,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
     };
   }, [chatId]);
 
-  const placed = useMemo(() => place(mergeTimeline(events ?? [], messages, who)), [events, messages, who]);
+  const placed = useMemo(() => place(foldRemoved(mergeTimeline(events ?? [], messages, who))), [events, messages, who]);
   const stats = useMemo(() => runStats(placed), [placed]);
   const turns = useMemo(() => turnSummaries(placed), [placed]);
   const filtered = useMemo(
@@ -318,7 +320,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                           {elapsed(p.entry.at - start)}
                         </span>
                         <KindIcon kind={p.entry.kind} />
-                        <span className="min-w-0 flex-1 break-words text-[var(--color-text)]">
+                        <span className={`min-w-0 flex-1 break-words ${p.entry.kind === REMOVED_KIND ? "italic text-[var(--color-text-muted)]" : "text-[var(--color-text)]"}`}>
                           {p.step !== null && <span className="text-[var(--color-text-muted)]">{p.step}. </span>}
                           {p.entry.label}
                         </span>
