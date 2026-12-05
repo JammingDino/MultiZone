@@ -691,6 +691,12 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown pre {
   margin: 0.6em 0;
 }
+/* A fence drawn as a diagram or chart sits in react-markdown's <pre> too; its
+ * labels and buttons are UI text, not code. A plain or highlighted fence is code. */
+.markdown pre:not(:has(> code, > .mz-code)) {
+  font-family: inherit;
+  white-space: normal;
+}
 
 .markdown .katex {
   font-size: 1.05em;
@@ -737,6 +743,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 }
 .mz-sheet li,
 .mz-sheet table,
+.mz-sheet .mz-datatable,
 .mz-sheet pre,
 .mz-sheet blockquote,
 .mz-sheet .katex-display {

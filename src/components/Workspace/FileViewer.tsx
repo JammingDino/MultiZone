@@ -595,17 +595,16 @@ function PdfPage({ doc, n, total, zoom }: { doc: PdfDoc; n: number; total: numbe
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    let live = true;
+    const stop = new AbortController();
+    setFailed(false);
     // The canvas is laid out by CSS before anything is drawn, so its own width
     // is the width to render at — no measuring of ancestors, and correct
     // whatever the panel has been dragged to.
     const width = canvas.clientWidth || 700;
-    drawPdfPage(doc, n, canvas, width).catch(() => {
-      if (live) setFailed(true);
+    drawPdfPage(doc, n, canvas, width, stop.signal).catch(() => {
+      if (!stop.signal.aborted) setFailed(true);
     });
-    return () => {
-      live = false;
-    };
+    return () => stop.abort();
     // `zoom` is not read here — the container's width is — but it is what
     // changed that width, so it is what has to trigger the redraw.
   }, [doc, n, zoom]);

@@ -108,6 +108,8 @@ pub struct SkillInput {
 
 #[tauri::command]
 pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppResult<Skill> {
+    // The editor trims and refuses a blank name; the API does the same, out loud.
+    let name = skill_name(&skill.name)?;
     let id = crate::commands::id_or_new(skill.id);
     let now = now_ts();
     let content = skill.content.unwrap_or_default();
@@ -123,7 +125,7 @@ pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppR
            updated_at = excluded.updated_at",
     )
     .bind(&id)
-    .bind(&skill.name)
+    .bind(name)
     .bind(&skill.description)
     .bind(&content)
     .bind(enabled)
@@ -147,13 +149,28 @@ pub async fn set_skill_enabled(
     id: String,
     enabled: bool,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE skills SET enabled = ?1, updated_at = ?2 WHERE id = ?3")
+    set_enabled(&state.db, &id, enabled).await
+}
+
+async fn set_enabled(db: &sqlx::SqlitePool, id: &str, enabled: bool) -> AppResult<()> {
+    let hit = sqlx::query("UPDATE skills SET enabled = ?1, updated_at = ?2 WHERE id = ?3")
         .bind(enabled)
         .bind(now_ts())
-        .bind(&id)
-        .execute(&state.db)
+        .bind(id)
+        .execute(db)
         .await?;
+    if hit.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("skill {id}")));
+    }
     Ok(())
+}
+
+fn skill_name(name: &str) -> AppResult<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::Invalid("a skill's name can't be blank".into()));
+    }
+    Ok(name)
 }
 
 #[tauri::command]
@@ -182,5 +199,20 @@ mod tests {
         assert_eq!(skills_dir(&db, None, Some("blank")).await, None);
         assert_eq!(skills_dir(&db, None, Some("gone")).await, None);
         assert_eq!(skills_dir(&db, None, None).await, None);
+    }
+
+    #[test]
+    fn a_skill_name_is_trimmed_and_may_not_be_blank() {
+        assert_eq!(skill_name("  review  ").ok(), Some("review"));
+        assert!(matches!(skill_name("   "), Err(AppError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn turning_on_a_skill_that_is_not_there_is_not_found() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE skills (id TEXT PRIMARY KEY, enabled INTEGER, updated_at INTEGER)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO skills VALUES ('s', 1, 0)").execute(&db).await.unwrap();
+        assert!(set_enabled(&db, "s", false).await.is_ok());
+        assert!(matches!(set_enabled(&db, "gone", true).await, Err(AppError::NotFound(_))));
     }
 }

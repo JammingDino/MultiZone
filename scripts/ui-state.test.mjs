@@ -49,3 +49,8 @@ test("every literal key the components persist is a ui key", () => {
   assert.ok(keys.length >= 8, `found ${keys.length}`);
   for (const k of keys) assert.ok(UI_KEYS.includes(k), `${k} is not in UI_KEYS, so the API cannot reach it`);
 });
+
+test("the route docs name every ui key, so an agent can find them", () => {
+  const routes = readFileSync("src-tauri/src/api/routes.rs", "utf8");
+  for (const k of UI_KEYS) assert.ok(routes.includes(k), `${k} is missing from PATCH /api/settings/:key's docs`);
+});

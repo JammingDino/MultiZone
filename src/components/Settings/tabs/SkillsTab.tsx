@@ -140,7 +140,7 @@ export function SkillsTab() {
                     {s.authoredByZoneId && (
                       <span
                         className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-[10px] text-[var(--color-accent)]"
-                        title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt * 1000).toLocaleDateString()} — review before enabling`}
+                        title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt).toLocaleDateString()} — review before enabling`}
                       >
                         written by {zoneName(s.authoredByZoneId)}
                       </span>
@@ -150,8 +150,8 @@ export function SkillsTab() {
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
-                  <button onClick={() => { setCreating(null); setEditing(s); }} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
-                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
+                  <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
+                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete" aria-label={`Delete ${s.name}`}>
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -468,7 +468,10 @@ function SkillEditor({
         )}
         {skill ? (
           <>
-            {saveError ? (
+            {!name.trim() ? (
+              // Autosave skips a blank name, so say so rather than claim it saved.
+              <span className="text-[11px] text-[var(--color-danger)]">Not saved: a skill needs a name</span>
+            ) : saveError ? (
               <ErrorNote error={saveError} context="Not saved" className="text-[11px] text-[var(--color-danger)]" />
             ) : (
               <span className="text-[11px] text-[var(--color-text-muted)]">

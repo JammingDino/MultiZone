@@ -839,7 +839,7 @@ function printSheet(title: string, node: HTMLElement, cols: Cols, framed?: strin
   h1.sheet-title { font-size: 16px; margin: 0 0 8px; }
   .sheet { column-count: ${cols}; column-gap: 18px; }
   .sheet h2, .sheet h3 { break-after: avoid; }
-  .sheet li, .sheet table, .sheet pre, .sheet .katex-display { break-inside: avoid; }
+  .sheet li, .sheet table, .sheet .mz-datatable, .sheet pre, .sheet .katex-display { break-inside: avoid; }
   .sheet .markdown { font-size: 11px !important; color: #111 !important; }
 </style></head><body><h1 class="sheet-title">${escapeHtml(title)}</h1><div class="sheet">${node.innerHTML}</div></body></html>`);
   doc.close();

@@ -40,15 +40,22 @@ export async function openPdf(url: string) {
   return (await pdfjs()).getDocument({ url }).promise;
 }
 
-/** Draw one page into a canvas at `cssWidth`, sharp on a HiDPI screen. */
+/**
+ * Draw one page into a canvas at `cssWidth`, sharp on a HiDPI screen. Aborting
+ * `signal` cancels the draw and resolves quietly: pdf.js refuses a second draw
+ * into a canvas while one is still running, so a redraw (zoom, resize) must
+ * cancel the one before it.
+ */
 export async function drawPdfPage(
   doc: PdfJs.PDFDocumentProxy,
   n: number,
   canvas: HTMLCanvasElement,
   cssWidth: number,
+  signal?: AbortSignal,
 ): Promise<void> {
   const page = await doc.getPage(n);
   try {
+    if (signal?.aborted) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const base = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: (cssWidth * dpr) / base.width });
@@ -57,7 +64,16 @@ export async function drawPdfPage(
     canvas.style.aspectRatio = `${base.width} / ${base.height}`;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("could not create canvas context");
-    await page.render({ canvasContext: ctx, viewport } as any).promise;
+    const task = page.render({ canvasContext: ctx, viewport } as any);
+    const cancel = () => task.cancel();
+    signal?.addEventListener("abort", cancel);
+    try {
+      await task.promise;
+    } catch (e) {
+      if (!signal?.aborted) throw e;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
   } finally {
     page.cleanup();
   }
