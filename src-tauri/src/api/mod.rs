@@ -944,6 +944,7 @@ async fn set_chat_zone(
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
+    crate::commands::messages::require_chat(&st.db, &chat_id).await?;
     sqlx::query("UPDATE chats SET zone_id = ?1, updated_at = ?2 WHERE id = ?3")
         .bind(&body.zone_id)
         .bind(now_ts())
@@ -961,6 +962,7 @@ async fn add_perspective(
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
+    crate::commands::messages::require_chat(&st.db, &chat_id).await?;
     sqlx::query("INSERT OR IGNORE INTO chat_zones (chat_id, zone_id) VALUES (?1, ?2)")
         .bind(&chat_id)
         .bind(&body.zone_id)
@@ -975,6 +977,7 @@ async fn remove_perspective(
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
+    crate::commands::messages::require_chat(&st.db, &chat_id).await?;
     sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1 AND zone_id = ?2")
         .bind(&chat_id)
         .bind(&body.zone_id)
