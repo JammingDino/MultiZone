@@ -60,6 +60,11 @@ test("a plan's status says how many steps were skipped", () => {
   assert.equal(planCardStatus("draft", 0, 4, 2).label, "Waiting for you");
 });
 
+test("a plan whose turn ended with steps left reads as stopped, paused or stopped (sweep 27)", () => {
+  assert.deepEqual(planCardStatus("paused", 0, 3), { label: "Stopped at 0/3", live: false });
+  assert.deepEqual(planCardStatus("stopped", 1, 3), { label: "Stopped at 1/3", live: false });
+});
+
 test("steps with the same title are matched one to one", () => {
   const prev = [st("a", "Run tests"), st("b", "Fix bug"), st("c", "Run tests")];
   // A third "Run tests" is new; the other two match the two there were.

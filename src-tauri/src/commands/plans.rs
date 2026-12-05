@@ -152,6 +152,15 @@ pub async fn discard_plan(state: State<'_, AppState>, plan_id: String) -> AppRes
     Ok(plan)
 }
 
+/// "Continue" on a plan a turn left unfinished: it is the next turn's task list
+/// again. Nothing runs until a message follows, as with approving.
+#[tauri::command]
+pub async fn continue_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<Plan> {
+    let plan = plans::get(&state.db, &plan_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
+    plans::resume_plan(&state.db, &plan_id).await
+}
+
 /// Rewrite a plan's steps without changing its status — the user striking or
 /// adding a step mid-run (0.12.1).
 #[tauri::command]

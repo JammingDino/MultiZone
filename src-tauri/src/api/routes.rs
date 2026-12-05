@@ -139,11 +139,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the global default)"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
-    r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run"),
+    r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, stopped by Stop; both read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
     r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn the waiting plan down; the chat stays in plan mode. Twice is once; a plan that is approved, running, discarded or replaced answers 400 and keeps its status"),
     r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is marked discarded, the chat leaves plan mode, and the next plan is not marked as a revision of it"),
+    r("POST", "/api/plans/:id/continue", "Continue a plan a turn left unfinished (status stopped: the user's Stop ended its turn, and it waits for this; paused: the turn ended by itself or failed, and the next message carries on with it anyway): it becomes the next turn's task list again. Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Continue the plan from where it stopped.\"}]}. 400 for a plan that is done, discarded, turned down or replaced"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps}): a plan waiting, approved, running or stopped; 400 for one that was turned down, discarded, replaced or finished, or for no steps at all (discard the plan instead)"),
     r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
@@ -213,7 +214,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/checkpoints/since/:messageId", "Turns that changed files after a message"),
     r("POST", "/api/chats/:id/restore-to/:messageId", "Rewind the tree to how it stood at a message ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("POST", "/api/chats/:id/rewind-to/:messageId", "Rewind the tree to a message, reversibly ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
-    r("POST", "/api/chats/:id/rewind-forward", "Walk the most recent rewind forward again ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
+    r("POST", "/api/chats/:id/rewind-forward", "Walk the most recent rewind forward again ({force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found). A forward that left a conflict stays available, so the same call with force: true overwrites it; null when there is no rewind to walk forward"),
     r("GET", "/api/chats/:id/rewind-status", "Whether this chat has a rewind to walk forward"),
     r("POST", "/api/checkpoints/:id/restore", "Put a turn's files back ({paths?: only these, force?}; force: true overwrites a file changed since, which is otherwise reported as a conflict and left as found)"),
     r("GET", "/api/checkpoints/usage", "What the checkpoint store is holding"),
@@ -331,9 +332,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
     r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
     r("GET", "/api/settings/:key", "Read one settings row"),
-    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string)"),
+    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind is refused, as with PATCH"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\") is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact); a key left out is at its default"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -486,6 +487,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("plans::approve_plan", Route("POST /api/plans/:id/approve")),
     ("plans::reject_plan", Route("POST /api/plans/:id/reject")),
     ("plans::discard_plan", Route("POST /api/plans/:id/discard")),
+    ("plans::continue_plan", Route("POST /api/plans/:id/continue")),
     ("plans::update_plan_steps", Route("POST /api/plans/:id/steps")),
     ("plans::skip_plan_step", Route("POST /api/plans/:id/steps/:stepId/skip")),
     ("plans::request_plan_stop", Route("POST /api/plans/:id/stop")),
@@ -1337,6 +1339,13 @@ pub async fn discard_plan(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     Ok(Json(commands::plans::discard_plan(app_state(&st), id).await?).into_response())
+}
+
+pub async fn continue_plan(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::plans::continue_plan(app_state(&st), id).await?).into_response())
 }
 
 pub async fn skip_plan_step(
@@ -2661,6 +2670,9 @@ pub async fn set_setting(
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
     let value = required(&body, "value")?;
+    if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(&value) {
+        commands::settings::check_kinds(&key, &whole)?;
+    }
     if agent.is_some() && key == "app_settings" {
         let whole: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
@@ -2810,6 +2822,7 @@ pub async fn patch_setting(
             )))
         }
     };
+    commands::settings::check_kinds(&key, &patch)?;
     if agent.is_some() && key == "app_settings" {
         if let Some(v) = patch.get(crate::chat_lock::IDLE_KEY) {
             agent_idle_check(Some(v))?;

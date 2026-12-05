@@ -217,6 +217,45 @@ pub async fn patch_setting(
     Ok(value)
 }
 
+/// The kind of each `app_settings` field, from the window's defaults; the test
+/// scripts/setting-kinds.test.mjs keeps it in step with them.
+const SETTING_KINDS: &str = include_str!("setting_kinds.json");
+
+fn kind_of(v: &serde_json::Value) -> &'static str {
+    match v {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
+
+/// Refuse an `app_settings` write that gives a field the wrong kind
+/// (`fontSize: "huge"`). It used to be stored as sent, and the window then
+/// held a string where every reader expected a number. Null clears a field to
+/// its default, and fields the table does not know are let through.
+pub fn check_kinds(key: &str, fields: &serde_json::Map<String, serde_json::Value>) -> AppResult<()> {
+    if key != "app_settings" {
+        return Ok(());
+    }
+    static KINDS: std::sync::OnceLock<serde_json::Map<String, serde_json::Value>> = std::sync::OnceLock::new();
+    let kinds = KINDS.get_or_init(|| serde_json::from_str(SETTING_KINDS).unwrap_or_default());
+    let wrong: Vec<String> = fields
+        .iter()
+        .filter_map(|(k, v)| {
+            let want = kinds.get(k)?.as_str()?;
+            (!v.is_null() && kind_of(v) != want).then(|| format!("{k} takes a {want}, not a {}", kind_of(v)))
+        })
+        .collect();
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::error::AppError::Invalid(format!("nothing was saved: {}", wrong.join("; "))))
+    }
+}
+
 /// Read, merge and write the row as one step under [`WRITES`].
 async fn merge_row(
     db: &SqlitePool,
@@ -366,6 +405,16 @@ pub async fn reset_database(
 mod merge_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_field_of_the_wrong_kind_is_refused_and_null_or_unknown_ones_are_not() {
+        let m = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let err = check_kinds("app_settings", &m(json!({"fontSize": "huge", "autoTitle": true}))).unwrap_err().to_string();
+        assert!(err.contains("fontSize takes a number, not a string"), "{err}");
+        assert!(check_kinds("app_settings", &m(json!({"fontSize": 18, "sendKey": "enter", "approvals": {}}))).is_ok());
+        assert!(check_kinds("app_settings", &m(json!({"fontSize": null, "somethingNew": [1]}))).is_ok());
+        assert!(check_kinds("theme", &m(json!({"fontSize": "huge"}))).is_ok());
+    }
 
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();

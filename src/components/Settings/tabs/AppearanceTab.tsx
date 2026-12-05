@@ -109,6 +109,9 @@ export function AppearanceTab() {
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const [fontInput, setFontInput] = useState(appSettings.fontFamily ?? "");
+  // Follow a change made elsewhere (the API, app_control): a stale copy here was
+  // written back over it on the next blur.
+  useEffect(() => setFontInput(appSettings.fontFamily ?? ""), [appSettings.fontFamily]);
   usePresetFontPreviews();
 
   const fontSize = typeof appSettings.fontSize === "number" ? appSettings.fontSize : 14;

@@ -16,7 +16,7 @@ export function PlanTab({ tab }: { tab: string }) {
   const pending = useApp((s) => s.pendingPlanByChat[chatId] ?? null);
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
   const plans = useApp((s) => s.planTreeByChat[chatId]);
-  const live = (plans ?? []).some((p) => !p.parentPlanId && ["approved", "executing", "stopped"].includes(p.status));
+  const live = (plans ?? []).some((p) => !p.parentPlanId && ["approved", "executing", "paused", "stopped"].includes(p.status));
   const loadPendingPlan = useApp((s) => s.loadPendingPlan);
   const loadPlanTree = useApp((s) => s.loadPlanTree);
   const [busy, setBusy] = useState(false);

@@ -297,6 +297,10 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
         streams.insert(chat_id.to_string(), cancel.clone());
         i
     };
+    // Continuing a run the user stopped continues the plan that Stop stopped.
+    if i.reason == "stopped" {
+        crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;
+    }
     crate::events::record(
         &ctx.db,
         chat_id,
@@ -316,8 +320,8 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
     // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
     let ov = TurnOverride { note: Some(resume_note(&i)), ..Default::default() };
-    let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel).await;
-    super::end_turn(ctx, chat_id).await;
+    let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await;
+    super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }

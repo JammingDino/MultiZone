@@ -25,7 +25,7 @@ interface PlanLike {
 
 /** What the plan before can have been for this one to revise it: waiting
  *  (then replaced, or turned down with a reply) or approved. Not discarded. */
-const IN_CHAIN = ["superseded", "rejected", "approved", "executing", "stopped", "done"];
+const IN_CHAIN = ["superseded", "rejected", "approved", "executing", "paused", "stopped", "done"];
 
 /** The version a waiting plan revises: the chat's plan filed just before it
  *  (BU 3), if it was waiting or approved. A discarded plan ends the chain, so
@@ -80,6 +80,7 @@ export function planCardStatus(status: string | undefined, done: number, total: 
     case "approved":
     case "executing":
       return { label: `Running ${done}/${total}${left}`, live: true };
+    case "paused":
     case "stopped":
       return { label: `Stopped at ${done}/${total}${left}`, live: false };
     case "done":

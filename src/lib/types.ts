@@ -270,6 +270,8 @@ export interface Plan {
     | "approved"
     | "executing"
     | "done"
+    /** A turn ended with steps left: `paused` by itself or a failure (a reply carries on), `stopped` by Stop (waits for Continue). */
+    | "paused"
     | "stopped"
     | "rejected"
     /** "Discard plan": the user's "never mind"; ends the revision chain. */

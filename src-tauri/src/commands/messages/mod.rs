@@ -657,9 +657,17 @@ fn approval_key(chat_id: &str, persp_zone_id: Option<&str>) -> String {
 /// A turn is over: its stream entry goes, and so does any approval it left in
 /// the queue. Dropping the answer channel denies a call that is somehow still
 /// waiting, the way Stop does in `cancel_chat`.
-pub(crate) async fn end_turn(ctx: &EngineCtx, chat_id: &str) {
+/// `stopped`: the user's Stop ended it, which leaves an unfinished plan stopped
+/// rather than paused (see `plans::settle_after_turn`).
+pub(crate) async fn end_turn(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, stopped: bool) {
     ctx.active_streams.write().await.remove(chat_id);
     ctx.tool_approvals.lock().await.retain(|k, _| !approval_key_belongs_to_chat(k, chat_id));
+    match crate::plans::settle_after_turn(&ctx.db, chat_id, stopped).await {
+        // After the turn's Done, so the window re-reads the plan it changed.
+        Ok(true) => crate::limit_resume::changed(sink.app(), chat_id),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("couldn't settle the plan after a turn in {chat_id}: {e}"),
+    }
 }
 
 fn approval_key_belongs_to_chat(key: &str, chat_id: &str) -> bool {
@@ -986,7 +994,7 @@ pub async fn run_regenerate_entry(
 
     let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
 
-    end_turn(ctx, chat_id).await;
+    end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
 
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -1042,7 +1050,7 @@ pub async fn run_regenerate_participant_entry(
         None => run_agentic_loop(ctx, sink, chat_id, &TurnOverride::default(), cancel.clone()).await,
     };
 
-    end_turn(ctx, chat_id).await;
+    end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
 
     if let Err(e) = &result {
         sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::Error { message: e.to_string() });
@@ -1179,7 +1187,7 @@ pub async fn run_send_entry(
 
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
 
-        end_turn(ctx, chat_id).await;
+        end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
 
         if let Err(e) = &result {
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
