@@ -36,6 +36,8 @@ export function usePromptTokens(
     names,
     /** Skills only: what `skillParts` should look up. */
     skillNames: skills.names,
+    /** Turned-off skills, for the composer to say a `/name` of one won't run. */
+    offNames: skills.off,
     highlighted,
     /** The overlay's caret: set only while the menu is open for its `/word`. */
     caret: typingAt,
@@ -126,7 +128,7 @@ export function hasTokens(text: string, commands: Set<string>, paths: string[], 
 // One list per chat ("" for no chat: the app-wide one), refreshed when the
 // window regains focus — a skill installed in Settings or by an installer shows
 // up without a restart. A chat's list adds its project folder's own skills.
-type Command = { name: string; description: string };
+type Command = { name: string; description: string; off?: boolean };
 const cached = new Map<string, Command[]>();
 const inflight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
@@ -152,7 +154,7 @@ function load(key: string) {
  * screen has no chat yet and passes its chosen project (null for none) — or a
  * project skill typed there would be offered nowhere and sent as a plain word.
  */
-export function useSkillCommands(home?: string | null): { list: Command[]; names: Set<string> } {
+export function useSkillCommands(home?: string | null): { list: Command[]; names: Set<string>; off: Set<string> } {
   const chat = usePaneChatId();
   const key = home === undefined ? chat ?? "" : home ? "project:" + home : "";
   const [, bump] = useState(0);
@@ -165,8 +167,11 @@ export function useSkillCommands(home?: string | null): { list: Command[]; names
     return () => { listeners.delete(f); window.removeEventListener("focus", reload); };
   }, [key]);
   // Until the chat's own list arrives, the app-wide one stands in.
-  const list = cached.get(key) ?? cached.get("") ?? [];
-  return { list, names: new Set(list.map((c) => c.name.toLowerCase())) };
+  const all = cached.get(key) ?? cached.get("") ?? [];
+  const list = all.filter((c) => !c.off);
+  // Skills that exist but are turned off: `/name` of one says so instead of running.
+  const off = new Set(all.filter((c) => c.off).map((c) => c.name.toLowerCase()));
+  return { list, names: new Set(list.map((c) => c.name.toLowerCase())), off };
 }
 
 /**

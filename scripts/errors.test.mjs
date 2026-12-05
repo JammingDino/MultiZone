@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { friendlyError, rawError, errorText } from "../src/lib/errors.ts";
+import { friendlyError, rawError, errorText, plainError } from "../src/lib/errors.ts";
 
 const headline = (e) => friendlyError(e).headline;
 
@@ -54,4 +54,10 @@ test("rawError reads every shape a catch sees", () => {
   assert.equal(rawError({ message: "obj" }), "obj");
   assert.equal(rawError(undefined), "undefined");
   assert.equal(errorText("io error: Access is denied. (os error 5)").startsWith("Windows denied access. "), true);
+});
+
+test("plainError keeps a web page's 404 as said, not a missing model", () => {
+  const e = "invalid input: couldn't fetch http://x.example/gone: HTTP 404 — page not found.";
+  assert.equal(plainError(e), "Couldn't fetch http://x.example/gone: HTTP 404 — page not found.");
+  assert.equal(plainError(new Error("invalid input: Added, but not indexed: a.pdf: too large")), "Added, but not indexed: a.pdf: too large.");
 });

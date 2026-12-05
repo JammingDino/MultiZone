@@ -146,20 +146,29 @@ fn is_indexable(path: &Path) -> bool {
     }
 }
 
-/// Read a file's text. PDFs go through `pdf-extract`; everything else is read as
-/// UTF-8, or as Latin-1 when it isn't (an older text file, a Windows export), so
-/// its accented words are still found. A NUL byte means binary, whatever the
-/// name says: None, and the file is skipped.
+/// Read a file's text. PDFs go through `pdf-extract`; everything else is read by
+/// its byte-order mark (UTF-8, or UTF-16 as Windows Notepad saves "Unicode"),
+/// else as UTF-8, or as Windows-1252 when it isn't (an older text file, a
+/// Windows export), so its accented words and curly quotes are still found.
+/// A NUL byte in a file without a UTF-16 mark means binary, whatever the name
+/// says: None, and the file is skipped.
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX)
+}
+
 fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if ext == "pdf" {
         return pdf_extract::extract_text(path).ok().filter(|s| !s.trim().is_empty());
     }
     let bytes = std::fs::read(path).ok()?;
-    if bytes.contains(&0) {
+    let text = if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(&bytes) {
+        enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned()
+    } else if bytes.contains(&0) {
         return None;
-    }
-    let text = String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect());
+    } else {
+        String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned())
+    };
     if text.trim().is_empty() {
         None
     } else {
@@ -248,7 +257,8 @@ fn collect_files(root: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
         .map(|e| e.into_path())
         .filter(|p| is_indexable(p))
-        .filter(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_FILE_BYTES)
+        // An oversized PDF goes on, for the run to say why it isn't searchable.
+        .filter(|p| ext_lower(p).as_deref() == Some("pdf") || file_len(p) <= MAX_FILE_BYTES)
         .collect()
 }
 
@@ -512,6 +522,18 @@ pub async fn index_project(
                 .to_string_lossy()
                 .replace('\\', "/");
 
+            // A PDF is added to be read, so one too big to index says so.
+            // A file gone since the walk reads as nothing below and is pruned, not called too large.
+            let len = std::fs::metadata(&abs).map_or(0, |m| m.len());
+            if len > MAX_FILE_BYTES {
+                summary.failed += 1;
+                summary.errors.push(format!(
+                    "{rel}: too large to index ({:.1} MB; the limit is {} MB)",
+                    len as f64 / 1e6,
+                    MAX_FILE_BYTES / 1_000_000
+                ));
+                continue;
+            }
             // Seen only once it reads as text: a file emptied, made binary or gone
             // since the walk is pruned rather than left searchable as it was.
             let text = match read_document_text(&abs) {
@@ -887,6 +909,24 @@ mod index_tests {
         assert_eq!((s.indexed, docs(&db).await.len()), (10, 10), "the next run indexes everything with the new model");
     }
 
+    #[test]
+    fn text_is_read_by_its_byte_order_mark_or_as_windows_1252() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = |n: &str, b: &[u8]| {
+            std::fs::write(dir.path().join(n), b).unwrap();
+            read_document_text(&dir.path().join(n))
+        };
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend("café notes".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(f("u16.txt", &utf16).as_deref(), Some("café notes"), "UTF-16 with a mark is text, not binary");
+        let mut utf16be = vec![0xfe, 0xff];
+        utf16be.extend("tides".encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(f("u16be.txt", &utf16be).as_deref(), Some("tides"));
+        assert_eq!(f("bom.md", b"\xef\xbb\xbf# Notes").as_deref(), Some("# Notes"), "the mark is not part of the text");
+        assert_eq!(f("win.txt", b"\x93quoted\x94 caf\xe9").as_deref(), Some("\u{201c}quoted\u{201d} café"));
+        assert_eq!(f("bin.txt", b"text\0\x01"), None);
+    }
+
     #[tokio::test]
     async fn the_index_reads_latin1_skips_binary_prunes_emptied_files_and_follows_a_model_swap() {
         let dir = tempfile::tempdir().unwrap();
@@ -907,12 +947,16 @@ mod index_tests {
         std::fs::write(f("c.md"), b"looks like text\0\x01\x02").unwrap();
 
         std::fs::write(f("scan.pdf"), "%PDF-1.4 no text here").unwrap();
+        std::fs::write(f("book.pdf"), vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+        std::fs::write(f("huge.md"), vec![b'x'; MAX_FILE_BYTES as usize + 1]).unwrap();
 
         let s = index_project(&db, &http, "p").await.unwrap();
         assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
-        assert_eq!(s.failed, 1, "a PDF with no text is reported, the binary .md is not: {:?}", s.errors);
-        assert!(s.errors[0].starts_with("scan.pdf: no text could be read"), "{:?}", s.errors);
+        assert_eq!(s.failed, 2, "a PDF with no text or too big is reported, the binary or huge .md is not: {:?}", s.errors);
+        assert!(s.errors.iter().any(|e| e.starts_with("scan.pdf: no text could be read")), "{:?}", s.errors);
+        assert!(s.errors.iter().any(|e| e.starts_with("book.pdf: too large to index (2.0 MB; the limit is 2 MB)")), "{:?}", s.errors);
         std::fs::remove_file(f("scan.pdf")).unwrap();
+        std::fs::remove_file(f("book.pdf")).unwrap();
         let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();
         assert_eq!(latin, "crème brûlée");
 

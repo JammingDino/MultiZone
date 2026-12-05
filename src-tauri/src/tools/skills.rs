@@ -357,6 +357,21 @@ pub async fn run(args: &Value, db: &SqlitePool, project: Option<&Path>) -> AppRe
         }
     }
 
+    // A skill that exists but is turned off says so, and how to turn it on,
+    // rather than reading as unknown.
+    if !name.is_empty() && file.is_empty() {
+        if let Some((off_name, how)) = turned_off(db, project).await.into_iter().find(|(n, _)| {
+            n.eq_ignore_ascii_case(name) || command_name(n).eq_ignore_ascii_case(name)
+        }) {
+            return Ok(json!({
+                "status": "off",
+                "name": off_name,
+                "note": format!("{off_name} is turned off. Turn it on in Settings → Skills, or with {how}."),
+            })
+            .to_string());
+        }
+    }
+
     // No name, or no match — return the catalog so the model can pick one.
     let available: Vec<Value> = catalog_entries(db, project)
         .await
@@ -390,6 +405,31 @@ pub(crate) async fn catalog_entries(db: &SqlitePool, project: Option<&Path>) -> 
             continue;
         }
         out.push((pack.name, pack.description, pack.multi_file));
+    }
+    out
+}
+
+/// Skills that exist but are turned off, each with the API call that turns it
+/// on. A pack whose name an enabled skill already takes is left out.
+pub(crate) async fn turned_off(db: &SqlitePool, project: Option<&Path>) -> Vec<(String, String)> {
+    let on = catalog_entries(db, project).await;
+    let taken = |n: &str| on.iter().any(|(o, _, _)| o.eq_ignore_ascii_case(n));
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, name FROM skills WHERE enabled = 0 ORDER BY name")
+            .fetch_all(db)
+            .await
+            .unwrap_or_default();
+    let mut out: Vec<(String, String)> = rows
+        .into_iter()
+        .filter(|(_, n)| !taken(n))
+        .map(|(id, n)| (n, format!("POST /api/skills/{id}/enabled {{\"enabled\": true}}")))
+        .collect();
+    for pack in skillpacks::discover_in(db, project).await {
+        if pack.enabled || taken(&pack.name) || out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&pack.name)) {
+            continue;
+        }
+        let how = "PATCH /api/settings/app_settings, taking it out of disabledSkillPacks".to_string();
+        out.push((pack.name, how));
     }
     out
 }
@@ -438,6 +478,27 @@ mod tests {
         assert_eq!(command_name("  tidy   up  "), "tidy-up");
         assert_eq!(command_name("commit-conventions"), "commit-conventions");
         assert_eq!(command_name("a/b (draft)"), "a-b-draft");
+    }
+
+    #[tokio::test]
+    async fn a_turned_off_skill_says_so_and_how_to_turn_it_on() {
+        let (pool, _root) = fixture().await;
+        sqlx::query(
+            "INSERT INTO skills (id, name, description, content, enabled, created_at, updated_at)
+             VALUES ('s9', 'Release notes', 'd', 'Write them warmly.', 0, 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let out: Value =
+            serde_json::from_str(&run(&json!({ "name": "Release-notes" }), &pool, None).await.unwrap()).unwrap();
+        assert_eq!(out["status"], "off", "{out}");
+        let note = out["note"].as_str().unwrap();
+        assert!(note.starts_with("Release notes is turned off"), "{note}");
+        assert!(note.contains("/api/skills/s9/enabled"), "{note}");
+        // An unknown name still gets the catalog.
+        let out: Value = serde_json::from_str(&run(&json!({ "name": "nope" }), &pool, None).await.unwrap()).unwrap();
+        assert_eq!(out["status"], "catalog");
     }
 
     #[tokio::test]
@@ -612,7 +673,8 @@ mod tests {
         assert!(build_catalog(&db, None).await.unwrap().is_none());
         let res: Value =
             serde_json::from_str(&run(&json!({ "name": "impeccable" }), &db, None).await.unwrap()).unwrap();
-        assert_eq!(res["status"], "catalog", "a disabled pack must not load");
+        assert_eq!(res["status"], "off", "a disabled pack must not load, and says it is off");
+        assert!(res["note"].as_str().unwrap().starts_with("impeccable is turned off"));
 
         let _ = std::fs::remove_dir_all(root);
     }

@@ -731,7 +731,7 @@ export function HomeScreen() {
             </div>
           )}
           <DictationMeter dictation={dictation} />
-          <SkillQueue names={commandsIn(text, tokens.skillNames)} loading={sending} />
+          <SkillQueue names={commandsIn(text, tokens.skillNames)} off={commandsIn(text, tokens.offNames)} loading={sending} />
           <div className="relative">
           {tokens.slash !== null && (
             <SlashMenu

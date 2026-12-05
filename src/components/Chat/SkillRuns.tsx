@@ -4,6 +4,7 @@ import type { ContentPart } from "@/lib/types";
 import { commandName, commandsIn } from "@/lib/promptTokens";
 import { parseSkillPart, type SkillPart } from "@/lib/skillRuns";
 import { useSkillCommands } from "./PromptHighlight";
+import { useApp } from "@/store/app";
 
 /**
  * The skills a message ran, shown with it (0.21.0). A typed `/skill` is not a
@@ -110,16 +111,27 @@ function RunItem({ run, editorial }: { run: SkillRun; editorial: boolean }) {
  * The composer's skills before they run: what will load on send, and a spinner
  * while `skillParts` loads them — the only time a run is "loading".
  */
-export function SkillQueue({ names, loading }: { names: string[]; loading: boolean }) {
-  if (names.length === 0) return null;
+export function SkillQueue({ names, off = [], loading }: { names: string[]; off?: string[]; loading: boolean }) {
+  if (names.length === 0 && off.length === 0) return null;
   const Icon = loading ? Loader2 : Sparkles;
+  const turnOn = () => {
+    useApp.getState().setSettingsTab("skills");
+    useApp.getState().openSettings();
+  };
   return (
     <div className="mz-queue" aria-live="polite">
-      <span>{loading ? "Loading" : "Runs on send"}</span>
+      {names.length > 0 && <span>{loading ? "Loading" : "Runs on send"}</span>}
       {names.map((n) => (
         <span key={n} className="mz-queue-chip">
           <Icon size={11} className={loading ? "animate-spin" : undefined} />
           {n}
+        </span>
+      ))}
+      {off.map((n) => (
+        <span key={"off:" + n} className="mz-queue-chip">
+          <AlertCircle size={11} />
+          {n} is turned off
+          <button type="button" className="underline" onClick={turnOn}>Turn on</button>
         </span>
       ))}
     </div>
