@@ -727,6 +727,7 @@ impl IntoResponse for ApiError {
             // caller's mistake, not the server's (sweep 10: it answered 500).
             AppError::NotFound(_) | AppError::Db(sqlx::Error::RowNotFound) => StatusCode::NOT_FOUND,
             AppError::Invalid(_) => StatusCode::BAD_REQUEST,
+            AppError::Conflict(_) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (code, Json(json!({ "error": self.0.to_string() }))).into_response()
@@ -1357,6 +1358,12 @@ mod tests {
         use axum::response::IntoResponse;
         let res = super::ApiError(crate::error::AppError::Db(sqlx::Error::RowNotFound)).into_response();
         assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND);
+    }
+    #[test]
+    fn nothing_there_to_carry_it_out_is_a_409() {
+        use axum::response::IntoResponse;
+        let res = super::ApiError(crate::error::AppError::Conflict("no window".into())).into_response();
+        assert_eq!(res.status(), axum::http::StatusCode::CONFLICT);
     }
     use axum::{body::Body, http::Request, middleware, routing::get, Router};
     use tower::ServiceExt;
