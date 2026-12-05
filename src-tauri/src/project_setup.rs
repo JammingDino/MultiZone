@@ -412,7 +412,7 @@ pub async fn add_sources(
 ) -> AppResult<usize> {
     let dir = source_dir(db, app, project_id).await?;
 
-    let mut copied = 0;
+    let mut copied = Vec::new();
     for p in paths {
         let src = PathBuf::from(p);
         let Some(file_name) = src.file_name() else { continue };
@@ -425,10 +425,10 @@ pub async fn add_sources(
         let dest = free_name(&dir, file_name);
         std::fs::copy(&src, &dest)
             .map_err(|e| AppError::Invalid(format!("couldn't copy {}: {e}", src.display())))?;
-        copied += 1;
+        copied.push(dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
     }
-    index_sources(db, http, project_id).await?;
-    Ok(copied)
+    index_sources(db, http, project_id, &copied).await?;
+    Ok(copied.len())
 }
 
 /// Fetch a web page (readable text, as `smart_fetch` reads it), save it as a
@@ -462,8 +462,9 @@ pub async fn add_url_source(
     let content = content.strip_prefix(heading.as_str()).map(str::trim_start).unwrap_or(content);
     let body = format!("{heading}\n\nSource: {url}\nSaved: {}\n\n{content}\n", chrono::Local::now().format("%Y-%m-%d"));
     std::fs::write(&dest, body).map_err(|e| AppError::Invalid(format!("couldn't write {}: {e}", dest.display())))?;
-    index_sources(db, http, project_id).await?;
-    Ok(dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+    let name = dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    index_sources(db, http, project_id, std::slice::from_ref(&name)).await?;
+    Ok(name)
 }
 
 /// A file name from a page title: lowercase words joined by dashes, at most 60 characters.
@@ -524,7 +525,9 @@ async fn source_dir(db: &SqlitePool, app: &tauri::AppHandle, project_id: &str) -
 }
 
 /// Index the folder, giving a project with no embedding model the default one.
-async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str) -> AppResult<()> {
+/// A file just `added` that the index could not take is an error, so the
+/// caller is not told it was indexed.
+async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str, added: &[String]) -> AppResult<()> {
     let project = load_project(db, project_id).await?;
     // Embedding needs a provider and model; a project made before one was set
     // up globally has neither, and inherits them now if they exist.
@@ -539,18 +542,44 @@ async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str
                 .await?;
         } else {
             return Err(AppError::Invalid(
-                "Copied, but not indexed: choose an embedding model in Settings → Knowledge first.".into(),
+                "Added, but not indexed: choose an embedding model in Settings → Knowledge first.".into(),
             ));
         }
     }
-    crate::knowledge::index_project(db, http, project_id).await?;
+    let summary = crate::knowledge::index_project(db, http, project_id).await?;
     crate::knowledge::watcher::resync().await;
-    Ok(())
+    let failed = failures_of(&summary.errors, added);
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Invalid(format!("Added, but not indexed: {}", failed.join("; "))))
+    }
+}
+
+/// The index run's errors that are about the files just added (each error
+/// starts with its file's path, and added files sit at the top of the folder).
+fn failures_of(errors: &[String], added: &[String]) -> Vec<String> {
+    errors
+        .iter()
+        .filter(|e| added.iter().any(|n| e.strip_prefix(n.as_str()).is_some_and(|r| r.starts_with(": "))))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_added_files_failures_are_reported() {
+        let errors = vec![
+            "big.pdf: too large to index (2.6 MB; the limit is 2 MB)".to_string(),
+            "old scan.pdf: no text could be read".to_string(),
+            "big.pdf.md: x".to_string(),
+        ];
+        assert_eq!(failures_of(&errors, &["big.pdf".into(), "fine.md".into()]), [errors[0].clone()]);
+        assert!(failures_of(&errors, &["fine.md".into()]).is_empty());
+    }
 
     #[test]
     fn a_page_is_saved_under_its_title_without_overwriting() {
