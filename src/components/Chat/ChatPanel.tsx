@@ -949,7 +949,8 @@ function ToolApprovalBanner({
                 <select
                   value={chosenPrefix}
                   onChange={(e) => setRulePrefix(e.target.value)}
-                  className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 font-mono text-[11px]"
+                  // Its widest option is the whole command, which ran past the card.
+                  className="max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 font-mono text-[11px]"
                 >
                   {prefixes.map((p) => (
                     <option key={p} value={p}>
