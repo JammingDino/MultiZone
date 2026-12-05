@@ -14,6 +14,7 @@ import { IS_MAC } from "@/lib/shortcuts";
 import { batchable } from "@/lib/batchStore";
 import { PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { normalizeApprovals } from "@/lib/approvals";
+import { sameKindAsDefault } from "@/lib/settingKinds";
 import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText } from "@/lib/errors";
 import {
@@ -1208,7 +1209,7 @@ function saveBootSnapshot() {
  */
 function mergeAppSettings(...parts: Partial<AppSettings>[]): AppSettings {
   const defined = parts.map((part) =>
-    Object.fromEntries(Object.entries(part ?? {}).filter(([, v]) => v !== undefined)),
+    sameKindAsDefault(DEFAULT_APP_SETTINGS, Object.fromEntries(Object.entries(part ?? {}).filter(([, v]) => v !== undefined))),
   );
   const merged = Object.assign({ ...DEFAULT_APP_SETTINGS }, ...defined) as AppSettings;
   merged.approvals = normalizeApprovals(merged.approvals);
