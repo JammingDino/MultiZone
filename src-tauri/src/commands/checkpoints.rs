@@ -117,6 +117,8 @@ pub async fn rewind_forward(
     chat_id: String,
     force: Option<bool>,
 ) -> AppResult<Option<checkpoints::RestoreReport>> {
+    // A chat that isn't there is a 404, not "nothing to walk forward".
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     checkpoints::rewind_forward(&state.db, &chat_id, force.unwrap_or(false)).await
 }
 
@@ -126,6 +128,7 @@ pub async fn rewind_status(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<checkpoints::RewindStatus> {
+    crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     checkpoints::rewind_status(&state.db, &chat_id).await
 }
 

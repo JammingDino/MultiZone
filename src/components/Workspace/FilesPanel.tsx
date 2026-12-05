@@ -20,7 +20,8 @@ import { formatBytes } from "@/lib/format";
 import type { DirEntry } from "@/lib/types";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { isShowing } from "@/lib/tabLayout";
-import { useChatPaths } from "@/components/Chat/GrantChip";
+import { grantAll, pickFolders, useChatPaths } from "@/components/Chat/GrantChip";
+import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { Copy, Lock, MessageSquareShare, X } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
@@ -175,6 +176,34 @@ export function FilesPanel({ chatId }: { chatId: string }) {
   );
 }
 
+/**
+ * The chat's folder was moved or deleted (a finished bench run, a compete copy).
+ * Said plainly, with the way to another folder this chat already has: a project
+ * chat changes its project's folder, any other gets a folder of its own.
+ */
+function FolderGone() {
+  const chatId = useContext(PanelChat);
+  const projectId = useApp((s) => s.chats.find((c) => c.id === chatId)?.projectId ?? null);
+  const own = useApp((s) => !!s.chats.find((c) => c.id === chatId)?.parentChatId);
+  return (
+    <div className="px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+      <p>This chat's folder no longer exists.</p>
+      {projectId ? (
+        <button onClick={() => useApp.getState().openProjectsPanel(projectId)} className="mt-1 underline hover:text-[var(--color-text)]">
+          Choose another folder for its project
+        </button>
+      ) : !own && chatId && (!isRemote() || isLocalBrowser()) ? (
+        <button
+          onClick={() => { pickFolders().then((p) => grantAll(chatId, p, "picker")).catch(reportError("Couldn't open the folder picker")); }}
+          className="mt-1 underline hover:text-[var(--color-text)]"
+        >
+          Give it another folder
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** The last segment bright, the rest dim — a path reads from its end. */
 function RootLabel({ path }: { path: string }) {
   const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
@@ -227,6 +256,7 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
 
   if (!open) return null;
   const pad = { paddingLeft: `${depth * 14 + 26}px` };
+  if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
   if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-[10px] text-[var(--color-danger)]" /></div>;
   if (entries === null) return <div style={pad} className="py-0.5 text-[10px] text-[var(--color-text-muted)]">…</div>;
   if (entries.length === 0) return <div style={pad} className="py-0.5 text-[10px] italic text-[var(--color-text-muted)]">empty</div>;

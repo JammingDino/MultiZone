@@ -9,7 +9,7 @@
 use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 // ponytail: one copy for the one window; per-window copies if there are ever several.
 static LAST: Mutex<Option<Value>> = Mutex::new(None);
@@ -41,6 +41,24 @@ pub async fn get_layout() -> AppResult<Value> {
     Ok(json!({ "layout": LAST.lock().unwrap().clone(), "tabs": TABS }))
 }
 
+/// A layout change is a request to a window, and nothing keeps it for later: with
+/// the app window hidden or closed and no browser tab or phone on the event
+/// stream, it would be dropped while the route said 204.
+fn window_takes_it(app: &AppHandle) -> AppResult<()> {
+    let visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    refuse_unless(visible || crate::api::events::clients() > 0)
+}
+
+fn refuse_unless(open: bool) -> AppResult<()> {
+    if open {
+        Ok(())
+    } else {
+        Err(AppError::Conflict(
+            "no window is open to apply this: show the app window or open it in a browser tab, then ask again".into(),
+        ))
+    }
+}
+
 /// Replace the whole layout. The window checks its shape and ignores one it
 /// cannot trust, as it does a stored layout at launch.
 #[tauri::command]
@@ -48,6 +66,7 @@ pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
     if !layout.is_object() {
         return Err(AppError::Invalid("layout must be an object, as GET /api/layout returns it".into()));
     }
+    window_takes_it(&app)?;
     let _ = app.emit("layout-set", json!({ "layout": layout }));
     Ok(())
 }
@@ -112,12 +131,21 @@ pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppR
     if let Some(problem) = overlay_problem(&tab) {
         return Err(AppError::Invalid(problem));
     }
+    window_takes_it(&app)?;
     let _ = app.emit("show-tab", json!({ "tab": tab, "show": show }));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_change_with_no_window_to_take_it_is_refused_as_a_conflict() {
+        assert!(super::refuse_unless(true).is_ok());
+        let e = super::refuse_unless(false).unwrap_err();
+        assert!(matches!(e, crate::error::AppError::Conflict(_)));
+        assert!(e.to_string().starts_with("no window is open to apply this"));
+    }
+
     #[test]
     fn a_bare_id_is_not_a_tab() {
         for ok in ["chat:abc", "@settings", "@ws:files", "@ws:research", "study:set:1", "plan:abc", "/Users/a/b.md"] {

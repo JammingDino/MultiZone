@@ -4,6 +4,7 @@ import { Play, Pencil, Trash2, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { friendlyError } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
 import { Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -261,8 +262,11 @@ export function SchedulesTab() {
                     </div>
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{r.prompt}</div>
                     {r.lastRunAt && (
-                      <div className={`mt-1 text-[11px] ${r.lastError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}>
-                        Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${r.lastError}` : ""}
+                      <div
+                        className={`mt-1 text-[11px] ${r.lastError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}
+                        title={r.lastError ?? undefined}
+                      >
+                        Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}
                       </div>
                     )}
                     {r.notice && <div className="mt-1 text-[11px] text-amber-500">{r.notice}</div>}

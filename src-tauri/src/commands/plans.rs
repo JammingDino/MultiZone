@@ -116,8 +116,10 @@ pub async fn approve_plan(
 pub async fn reject_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<()> {
     let plan = plans::get(&state.db, &plan_id).await?;
     crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
-    plans::set_status(&state.db, &plan_id, "rejected").await?;
-    plans::set_plan_mode(&state.db, &plan.chat_id, true).await?;
+    if plan.status == "rejected" {
+        return Ok(());
+    }
+    plans::reject(&state.db, &plan_id).await?;
     crate::events::record(
         &state.db,
         &plan.chat_id,
@@ -162,7 +164,7 @@ pub async fn update_plan_steps(
     let current = plans::get(&state.db, &plan_id).await?;
     crate::chat_lock::ensure_open(&state.db, &current.chat_id).await?;
     let before = current.parsed_steps().len();
-    plans::write_steps(&state.db, &plan_id, &parsed).await?;
+    plans::rewrite_steps(&state.db, &plan_id, &parsed).await?;
     // An edit to a plan still waiting is the user's version of it (0.22.1:
     // the plan strip saves as it goes), so approving it later — by button or
     // in words — says the model is held to edited steps.

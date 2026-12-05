@@ -51,6 +51,10 @@ pub enum AppError {
     #[error("invalid input: {0}")]
     Invalid(String),
 
+    /// Right request, wrong moment: nothing is there to carry it out (HTTP 409).
+    #[error("{0}")]
+    Conflict(String),
+
     #[error("provider error: {0}")]
     Provider(String),
 

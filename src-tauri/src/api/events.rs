@@ -147,6 +147,25 @@ impl Drop for EventBridge {
 /// (src/lib/remote/stall.ts) knows the connection is dead. About 3 bytes per client each time.
 pub const KEEPALIVE_SECS: u64 = 5;
 
+/// Event streams open now: browser tabs and phones, each a window that carries
+/// out layout requests (`commands::layout`).
+static CLIENTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn clients() -> usize {
+    CLIENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+struct Client;
+impl Client {
+    fn join() -> Self {
+        CLIENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Client
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        CLIENTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let mut rx = st.events.subscribe();
     // Read now: the stream is polled after this handler has returned, outside
@@ -160,7 +179,9 @@ pub async fn events(State(st): State<ApiState>) -> Sse<impl futures_util::Stream
         _ => None,
     };
 
+    let client = Client::join();
     let stream = async_stream::stream! {
+        let _client = client; // counted while the stream lives
         // Named `ready` rather than left to the first real event: a client needs
         // to know the subscription is live before it starts fetching, or it
         // races its own initial load against the events it just missed.
