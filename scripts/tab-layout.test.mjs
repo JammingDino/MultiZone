@@ -233,6 +233,17 @@ test("the sidebar and workspace dock at the edges, and chats never open inside t
   assert.equal(dockPanel(l, [SIDEBAR_TAB], "left", 0.2), l);
 });
 
+test("docking the sections keeps the sidebar's width; the chats give the room", () => {
+  let l = dockPanel(navigate(initialLayout(), A), [SIDEBAR_TAB], "left", 0.2);
+  l = dockPanel(l, DEFAULT_SECTIONS.map(sectionTab), "right", 0.26);
+  const [side, chats, sections] = l.root.sizes;
+  assert.ok(Math.abs(side - 0.2) < 1e-9 && Math.abs(sections - 0.26) < 1e-9 && Math.abs(chats - 0.54) < 1e-9, String(l.root.sizes));
+  // With no chat to give room, everything gives in proportion, as before.
+  let p = dockPanel(initialLayout(), [SIDEBAR_TAB], "left", 0.2);
+  p = { ...p, root: { ...p.root, children: [p.root.children[0]], sizes: [1] } };
+  assert.deepEqual(dockPanel(p, [sectionTab("files")], "right", 0.26).root.sizes, [0.74, 0.26]);
+});
+
 test("closing the last chat leaves a new-chat pane beside the sidebar", () => {
   let l = ensureHome(navigate(dockPanel(initialLayout(), [SIDEBAR_TAB], "left", 0.2), A));
   l = ensureHome(closeTab(l, A));

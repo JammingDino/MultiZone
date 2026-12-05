@@ -366,6 +366,19 @@ export function floatTab(layout: TabLayout, tab: string, rect: Rect = { x: 0.52,
 }
 
 /**
+ * A row's sizes with `share` taken out for a new pane. The sidebar and the
+ * sections keep their width while the chats can give it: docking the sections
+ * at 0.26 used to shrink the sidebar to 0.15 too, under Trellis's 160 px
+ * icon-only threshold in any window narrower than about 1080 px.
+ */
+function makeRoom(children: TabNode[], sizes: number[], share: number): number[] {
+  const panel = children.map((c) => c.kind === "group" && c.tabs.length > 0 && c.tabs.every(isPanelTab));
+  const free = sizes.reduce((a, s, i) => (panel[i] ? a : a + s), 0);
+  if (free <= share) return sizes.map((s) => s * (1 - share));
+  return sizes.map((s, i) => (panel[i] ? s : (s * (free - share)) / free));
+}
+
+/**
  * Dock tabs as one new pane along the left or right edge of the whole window
  * (0.21.0), taking `share` of its width — where the sidebar and the workspace
  * open. Tabs already open somewhere stay where the user put them.
@@ -376,7 +389,7 @@ export function dockPanel(layout: TabLayout, tabs: string[], edge: "left" | "rig
   const g = group(add);
   const r = layout.root;
   const [children, sizes]: [TabNode[], number[]] =
-    r.kind === "split" && r.dir === "row" ? [r.children, r.sizes.map((s) => s * (1 - share))] : [[r], [1 - share]];
+    r.kind === "split" && r.dir === "row" ? [r.children, makeRoom(r.children, r.sizes, share)] : [[r], [1 - share]];
   const root: TabNode = {
     kind: "split",
     id: r.kind === "split" && r.dir === "row" ? r.id : uid(),
