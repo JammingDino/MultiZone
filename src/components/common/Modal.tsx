@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
@@ -67,6 +67,7 @@ export function Modal({
   useBackDismiss(true, onClose);
   const panelRef = useRef<HTMLDivElement>(null);
   useDialogFocus(panelRef);
+  const headerId = useId();
 
   // Portalled to the body (0.21): a modal opened from inside a pane (the
   // first-request viewer, a lock prompt) was inside the workspace's tiles,
@@ -80,12 +81,14 @@ export function Modal({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        // Named by its header ("Settings", "Projects", a zone's name).
+        aria-labelledby={headerId}
         tabIndex={-1}
         className={`flex max-h-[94vh] outline-none max-w-[96vw] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl ${MOBILE_SIZE} ${size === "workspace" ? WORKSPACE_SIZE : ""} ${className}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex h-14 short:h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-5">
-          <div className="flex min-w-0 items-center gap-2">{header}</div>
+          <div id={headerId} className="flex min-w-0 items-center gap-2">{header}</div>
           {actions && <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
           <button
             onClick={onClose}
