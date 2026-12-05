@@ -152,6 +152,10 @@ fn is_indexable(path: &Path) -> bool {
 /// Windows export), so its accented words and curly quotes are still found.
 /// A NUL byte in a file without a UTF-16 mark means binary, whatever the name
 /// says: None, and the file is skipped.
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX)
+}
+
 fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if ext == "pdf" {
@@ -253,7 +257,8 @@ fn collect_files(root: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
         .map(|e| e.into_path())
         .filter(|p| is_indexable(p))
-        .filter(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_FILE_BYTES)
+        // An oversized PDF goes on, for the run to say why it isn't searchable.
+        .filter(|p| ext_lower(p).as_deref() == Some("pdf") || file_len(p) <= MAX_FILE_BYTES)
         .collect()
 }
 
@@ -517,6 +522,17 @@ pub async fn index_project(
                 .to_string_lossy()
                 .replace('\\', "/");
 
+            // A PDF is added to be read, so one too big to index says so.
+            let len = file_len(&abs);
+            if len > MAX_FILE_BYTES {
+                summary.failed += 1;
+                summary.errors.push(format!(
+                    "{rel}: too large to index ({:.1} MB; the limit is {} MB)",
+                    len as f64 / 1e6,
+                    MAX_FILE_BYTES / 1_000_000
+                ));
+                continue;
+            }
             // Seen only once it reads as text: a file emptied, made binary or gone
             // since the walk is pruned rather than left searchable as it was.
             let text = match read_document_text(&abs) {
@@ -930,12 +946,16 @@ mod index_tests {
         std::fs::write(f("c.md"), b"looks like text\0\x01\x02").unwrap();
 
         std::fs::write(f("scan.pdf"), "%PDF-1.4 no text here").unwrap();
+        std::fs::write(f("book.pdf"), vec![b' '; MAX_FILE_BYTES as usize + 1]).unwrap();
+        std::fs::write(f("huge.md"), vec![b'x'; MAX_FILE_BYTES as usize + 1]).unwrap();
 
         let s = index_project(&db, &http, "p").await.unwrap();
         assert_eq!(docs(&db).await, ["a.md", "b.txt"], "Latin-1 is read, a NUL byte means binary");
-        assert_eq!(s.failed, 1, "a PDF with no text is reported, the binary .md is not: {:?}", s.errors);
-        assert!(s.errors[0].starts_with("scan.pdf: no text could be read"), "{:?}", s.errors);
+        assert_eq!(s.failed, 2, "a PDF with no text or too big is reported, the binary or huge .md is not: {:?}", s.errors);
+        assert!(s.errors.iter().any(|e| e.starts_with("scan.pdf: no text could be read")), "{:?}", s.errors);
+        assert!(s.errors.iter().any(|e| e.starts_with("book.pdf: too large to index (2.0 MB; the limit is 2 MB)")), "{:?}", s.errors);
         std::fs::remove_file(f("scan.pdf")).unwrap();
+        std::fs::remove_file(f("book.pdf")).unwrap();
         let latin: String = sqlx::query_scalar("SELECT text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.path = 'b.txt'").fetch_one(&db).await.unwrap();
         assert_eq!(latin, "crème brûlée");
 
