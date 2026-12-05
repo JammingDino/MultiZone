@@ -100,6 +100,16 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 /// Register (or drop) the shortcut to match the settings. Called at startup and
 /// after every `app_settings` write; a failure is kept for the status, never fatal.
+/// A shortcut string as the plugin reads it, or why it can't be one.
+pub fn parse_shortcut(keys: &str) -> Result<Shortcut, String> {
+    keys.parse::<Shortcut>().map_err(|e| {
+        // The parser's message ends by asking the user to report it upstream; drop that part.
+        let e = e.to_string();
+        let why = e.split(", if you feel").next().unwrap_or(&e);
+        format!("\"{keys}\" is not a shortcut this app can use: {why}")
+    })
+}
+
 pub async fn sync(app: &AppHandle, db: &SqlitePool) {
     let s = read_settings(db).await;
     let gs = app.global_shortcut();
@@ -108,13 +118,8 @@ pub async fn sync(app: &AppHandle, db: &SqlitePool) {
         hide(app);
         (None, None)
     } else {
-        match s.shortcut.parse::<Shortcut>() {
-            Err(e) => {
-                // The parser's message ends by asking the user to report it upstream; drop that part.
-                let e = e.to_string();
-                let why = e.split(", if you feel").next().unwrap_or(&e);
-                (None, Some(format!("\"{}\" is not a shortcut this app can use: {why}", s.shortcut)))
-            }
+        match parse_shortcut(&s.shortcut) {
+            Err(why) => (None, Some(why)),
             Ok(sc) => match gs.register(sc) {
                 Ok(()) => (Some(s.shortcut.clone()), None),
                 Err(e) => (

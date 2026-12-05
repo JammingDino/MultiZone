@@ -6,7 +6,7 @@ use crate::error::{AppError, AppResult};
 use crate::quick;
 use crate::state::AppState;
 use serde_json::json;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// The settings, whether the shortcut is held, and whether the window is up.
 #[tauri::command]
@@ -42,6 +42,12 @@ pub async fn quick_chat(app: AppHandle, state: State<'_, AppState>) -> AppResult
 pub async fn quick_open_in_main(app: AppHandle, chat_id: String) -> AppResult<()> {
     if chat_id.trim().is_empty() {
         return Err(AppError::Invalid("chatId is required".into()));
+    }
+    // An unknown id showed the main window on nothing and answered 204.
+    let db = &app.state::<AppState>().db;
+    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1)").bind(&chat_id).fetch_one(db).await?;
+    if !found {
+        return Err(AppError::NotFound(format!("chat {chat_id}")));
     }
     crate::tray::show_main(&app);
     let _ = app.emit("show-tab", json!({ "tab": format!("chat:{chat_id}"), "show": "tab" }));

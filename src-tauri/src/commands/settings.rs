@@ -260,6 +260,14 @@ pub fn check_kinds(key: &str, fields: &serde_json::Map<String, serde_json::Value
             }
         })
         .collect();
+    // A string the shortcut plugin can't read was saved, and showed only as an
+    // error in GET /api/quick while the old shortcut was already let go.
+    let mut wrong = wrong;
+    if let Some(keys) = fields.get("quickShortcut").and_then(|v| v.as_str()).map(str::trim).filter(|k| !k.is_empty()) {
+        if let Err(why) = crate::quick::parse_shortcut(keys) {
+            wrong.push(format!("quickShortcut {why} (e.g. CmdOrCtrl+Shift+Space)"));
+        }
+    }
     if wrong.is_empty() {
         Ok(())
     } else {
@@ -429,6 +437,10 @@ mod merge_tests {
         assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
+        let err = check_kinds("app_settings", &m(json!({"quickShortcut": "Alt+Nope"}))).unwrap_err().to_string();
+        assert!(err.contains("quickShortcut \"Alt+Nope\" is not a shortcut") && !err.contains("report"), "{err}");
+        assert!(check_kinds("app_settings", &m(json!({"quickShortcut": "CmdOrCtrl+Alt+Shift+J"}))).is_ok());
+        assert!(check_kinds("app_settings", &m(json!({"quickShortcut": ""}))).is_ok(), "blank: the default");
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": 80, "baseZoneId": null}))).is_ok());
     }
 
