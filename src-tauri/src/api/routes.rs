@@ -2695,11 +2695,49 @@ pub async fn vacuum_database(State(st): State<ApiState>) -> ApiResult<Response> 
     Ok(Json(commands::settings::vacuum_database(app_state(&st)).await?).into_response())
 }
 
+/// Whether a paired phone or tablet made this request.
+fn from_device(caller: &Option<axum::Extension<crate::remote::DeviceAuth>>) -> bool {
+    matches!(caller.as_ref().map(|c| &c.0), Some(crate::remote::DeviceAuth::Device(_)))
+}
+
+/// A paired device never reads or sets the static API token (sweep 32): a copy
+/// of it would keep working after the device is revoked.
+const API_TOKEN: &str = "apiToken";
+
+fn without_api_token(raw: &str) -> String {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Object(mut m)) => {
+            m.remove(API_TOKEN);
+            Value::Object(m).to_string()
+        }
+        _ => raw.to_string(),
+    }
+}
+
+/// A device's whole `app_settings` row, with the stored token in place of whatever it sent.
+fn with_stored_api_token(incoming: &str, stored: Option<&str>) -> String {
+    let token = stored.and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get(API_TOKEN).cloned());
+    match serde_json::from_str::<Value>(incoming) {
+        Ok(Value::Object(mut m)) => {
+            match token {
+                Some(t) => m.insert(API_TOKEN.into(), t),
+                None => m.remove(API_TOKEN),
+            };
+            Value::Object(m).to_string()
+        }
+        _ => incoming.to_string(),
+    }
+}
+
 pub async fn get_setting(
     State(st): State<ApiState>,
     Path(key): Path<String>,
+    caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
 ) -> ApiResult<Response> {
-    let value = commands::settings::get_setting(app_state(&st), key.clone()).await?;
+    let mut value = commands::settings::get_setting(app_state(&st), key.clone()).await?;
+    if key == "app_settings" && from_device(&caller) {
+        value = value.as_deref().map(without_api_token);
+    }
     Ok(Json(json!({ "key": key, "value": value })).into_response())
 }
 
@@ -2707,9 +2745,14 @@ pub async fn set_setting(
     State(st): State<ApiState>,
     Path(key): Path<String>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
+    caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
-    let value = required(&body, "value")?;
+    let mut value = required(&body, "value")?;
+    if key == "app_settings" && from_device(&caller) {
+        let stored = commands::settings::get_setting(app_state(&st), key.clone()).await?;
+        value = with_stored_api_token(&value, stored.as_deref());
+    }
     if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(&value) {
         commands::settings::check_kinds(&key, &whole)?;
     }
@@ -2852,8 +2895,15 @@ pub async fn patch_setting(
     State(st): State<ApiState>,
     Path(key): Path<String>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
+    caller: Option<axum::Extension<crate::remote::DeviceAuth>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    let device = key == "app_settings" && from_device(&caller);
+    if device && body.get(API_TOKEN).is_some() {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "a paired device cannot see or change the API token; change it on the desktop".into(),
+        )));
+    }
     let patch = match body {
         Value::Object(map) => map,
         _ => {
@@ -2869,9 +2919,14 @@ pub async fn patch_setting(
         }
         agent_settings_check(&st, &patch).await?;
     }
-    let value =
+    let mut value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
             .await?;
+    if device {
+        if let Some(m) = value.as_object_mut() {
+            m.remove(API_TOKEN);
+        }
+    }
     Ok(Json(json!({ "key": key, "value": value })).into_response())
 }
 
@@ -3384,6 +3439,18 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paired_device_never_reads_or_replaces_the_api_token() {
+        let stored = r#"{"apiToken":"secret","fontSize":15}"#;
+        let read: Value = serde_json::from_str(&without_api_token(stored)).unwrap();
+        assert_eq!(read, json!({"fontSize": 15}));
+        // The phone writes the whole row back with the default empty token.
+        let wrote: Value = serde_json::from_str(&with_stored_api_token(r#"{"apiToken":"","fontSize":16}"#, Some(stored))).unwrap();
+        assert_eq!(wrote, json!({"apiToken": "secret", "fontSize": 16}));
+        let none: Value = serde_json::from_str(&with_stored_api_token(r#"{"apiToken":"mine"}"#, None)).unwrap();
+        assert_eq!(none, json!({}));
+    }
 
     #[test]
     fn a_zone_naming_a_tool_group_nothing_offers_is_refused() {
