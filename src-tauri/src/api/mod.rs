@@ -887,49 +887,16 @@ struct CreateChatBody {
     zone_id: Option<String>,
     #[serde(default)]
     project_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
+/// The window's chat (project defaults, the knowledge default), titled when asked.
 async fn create_chat(
     State(st): State<ApiState>,
     Json(body): Json<CreateChatBody>,
 ) -> ApiResult<Json<Chat>> {
-    let id = new_id();
-    let now = now_ts();
-
-    // Mirror the GUI's create_chat: inherit default zone + context from project.
-    let (effective_zone_id, project_context_enabled) = match &body.project_id {
-        Some(pid) => {
-            let row: Option<(Option<String>, bool)> = sqlx::query_as(
-                "SELECT default_zone_id, default_context_enabled FROM projects WHERE id = ?1",
-            )
-            .bind(pid)
-            .fetch_optional(&st.db)
-            .await
-            .map_err(AppError::from)?;
-            let (proj_zone, proj_ctx) = row.unwrap_or((None, false));
-            (body.zone_id.clone().or(proj_zone), proj_ctx)
-        }
-        None => (body.zone_id.clone(), false),
-    };
-
-    sqlx::query(
-        "INSERT INTO chats (id, title, zone_id, project_id, project_context_enabled, created_at, updated_at)
-         VALUES (?1, 'New Chat', ?2, ?3, ?4, ?5, ?5)",
-    )
-    .bind(&id)
-    .bind(&effective_zone_id)
-    .bind(&body.project_id)
-    .bind(project_context_enabled)
-    .bind(now)
-    .execute(&st.db)
-    .await
-    .map_err(AppError::from)?;
-
-    let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
-        .bind(&id)
-        .fetch_one(&st.db)
-        .await
-        .map_err(AppError::from)?;
+    let chat = crate::commands::chats::insert_titled_chat(&st.db, body.zone_id, body.project_id, body.title.as_deref()).await?;
     Ok(Json(chat))
 }
 

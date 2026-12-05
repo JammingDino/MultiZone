@@ -49,6 +49,18 @@ pub async fn create_chat(
     insert_chat(&state.db, zone_id, project_id).await
 }
 
+/// `POST /api/chats`: the window's chat, with the title an agent gave it.
+pub async fn insert_titled_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project_id: Option<String>, title: Option<&str>) -> AppResult<Chat> {
+    let chat = insert_chat(db, zone_id, project_id).await?;
+    match title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => {
+            set_title(db, &chat.id, t, false).await?;
+            Ok(Chat { title: t.to_string(), ..chat })
+        }
+        None => Ok(chat),
+    }
+}
+
 /// `create_chat` without the Tauri state, for callers that hold only the pool
 /// (the quick assistant, 0.22.2).
 pub async fn insert_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project_id: Option<String>) -> AppResult<Chat> {
@@ -1523,6 +1535,23 @@ mod title_tests {
         // A rename the user asks for always lands.
         assert!(set_title(&db, "b", "Renamed", false).await.unwrap());
         assert_eq!(title("b").await, "Renamed");
+    }
+
+    /// The API made its own chats and missed the knowledge default the window's
+    /// chats take; it now makes the window's chat, titled when asked.
+    #[tokio::test]
+    async fn an_api_chat_takes_the_knowledge_default_and_its_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"knowledgeDefaultEnabled\": true}')
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value").execute(&db).await.unwrap();
+        let named = insert_titled_chat(&db, None, None, Some(" Fallback check ")).await.unwrap();
+        let plain = insert_titled_chat(&db, None, None, None).await.unwrap();
+        let stored = |id: String| { let db = db.clone(); async move {
+            sqlx::query_as::<_, (String, bool)>("SELECT title, knowledge_enabled FROM chats WHERE id = ?1").bind(id).fetch_one(&db).await.unwrap() } };
+        assert_eq!(stored(named.id.clone()).await, ("Fallback check".into(), true));
+        assert_eq!(named.title, "Fallback check");
+        assert_eq!(stored(plain.id).await, (UNTITLED.into(), true));
     }
 
     #[test]
