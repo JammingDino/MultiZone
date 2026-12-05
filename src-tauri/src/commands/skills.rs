@@ -64,15 +64,19 @@ pub async fn list_skill_commands(
     chat_id: Option<String>,
     project_id: Option<String>,
 ) -> AppResult<Vec<serde_json::Value>> {
+    use crate::tools::skills::{catalog_entries, command_name, turned_off};
     let dir = skills_dir(&state.db, chat_id.as_deref(), project_id.as_deref()).await;
-    Ok(crate::tools::skills::catalog_entries(&state.db, dir.as_deref())
+    let mut out: Vec<serde_json::Value> = catalog_entries(&state.db, dir.as_deref())
         .await
         .into_iter()
         // The name as typed after the slash, so one with spaces is still one word.
-        .map(|(name, description, _)| {
-            serde_json::json!({ "name": crate::tools::skills::command_name(&name), "description": description })
-        })
-        .collect())
+        .map(|(name, description, _)| serde_json::json!({ "name": command_name(&name), "description": description }))
+        .collect();
+    // Turned-off skills too, so `/name` of one can say it is off.
+    out.extend(turned_off(&state.db, dir.as_deref()).await.into_iter().map(
+        |(name, _)| serde_json::json!({ "name": command_name(&name), "description": "", "off": true }),
+    ));
+    Ok(out)
 }
 
 /// What `/name` in a prompt hands the model (0.20.1): exactly what `load_skill`

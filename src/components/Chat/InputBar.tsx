@@ -712,7 +712,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               ]}
             />
           )}
-          <SkillQueue names={commandsIn(text, tokens.skillNames)} loading={sending} />
+          <SkillQueue names={commandsIn(text, tokens.skillNames)} off={commandsIn(text, tokens.offNames)} loading={sending} />
           <div className="relative">
           {tokens.highlighted && (
             <PromptHighlight
