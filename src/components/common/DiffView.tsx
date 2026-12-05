@@ -37,13 +37,16 @@ export function DiffView({
 }) {
   const Icon = CHANGE_ICON[diff.change] ?? FilePen;
   const selectable = selected !== undefined && onToggleHunk !== undefined;
+  // A long path is cut in its folders, so the file's name always shows.
+  const cut = Math.max(diff.displayPath.lastIndexOf("/"), diff.displayPath.lastIndexOf("\\")) + 1;
 
   return (
     <div className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] text-[11px]">
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-2 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-        <span className="truncate font-mono text-[var(--color-text)]" title={diff.path}>
-          {diff.displayPath}
+        <span className="flex min-w-0 font-mono text-[var(--color-text)]" title={diff.path}>
+          <span className="truncate text-[var(--color-text-muted)]">{diff.displayPath.slice(0, cut)}</span>
+          <span className="shrink-0">{diff.displayPath.slice(cut)}</span>
         </span>
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {diff.change === "create" ? "new file" : diff.change}
@@ -89,6 +92,7 @@ function HunkView({
         {onToggle && (
           <button
             onClick={onToggle}
+            aria-pressed={taken}
             className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${
               taken
                 ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
