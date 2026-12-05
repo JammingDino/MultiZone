@@ -1092,8 +1092,8 @@ export function onShowTab(handler: (e: ShowTab) => void): Promise<UnlistenFn> {
 export function onLayoutSet(handler: (layout: unknown) => void): Promise<UnlistenFn> {
   return listen<{ layout: unknown }>("layout-set", (e) => handler(e.payload.layout));
 }
-export function reportLayout(layout: unknown): Promise<void> {
-  return invoke("report_layout", { layout });
+export function reportLayout(layout: unknown, folded: string[]): Promise<void> {
+  return invoke("report_layout", { layout, folded });
 }
 /** Emitted after an external edit to a mirrored `.md` was synced into the DB (0.7.2). */
 export function onChatFileSynced(
