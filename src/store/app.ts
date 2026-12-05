@@ -1130,8 +1130,16 @@ const DEFAULT_THEME: ThemePrefs = {
 
 const systemDark = typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
 
-/** The theme with `mode` brought in line with the system, when it follows it. */
-function withSystemMode(t: ThemePrefs): ThemePrefs {
+/**
+ * The theme with `mode` brought in line with the system, when it follows it.
+ * A theme set over the API is taken as it was stored, so an unknown mode reads
+ * as dark and an accent that is no colour as the default's (sweep 30: "purple"
+ * left the window neither light nor dark, and "zzz" blanked every accent).
+ */
+function withSystemMode(stored: ThemePrefs): ThemePrefs {
+  const sane: ThemePrefs["mode"] = stored.mode === "light" ? "light" : "dark";
+  const accent = typeof stored.accent === "string" && CSS.supports("color", stored.accent) ? stored.accent : DEFAULT_THEME.accent;
+  const t: ThemePrefs = sane === stored.mode && accent === stored.accent ? stored : { ...stored, mode: sane, accent };
   if (!t.followSystem || !systemDark) return t;
   const mode = systemDark.matches ? "dark" : "light";
   return t.mode === mode ? t : { ...t, mode };
@@ -1218,7 +1226,11 @@ function mergeAppSettings(...parts: Partial<AppSettings>[]): AppSettings {
 }
 
 function applyAppSettingsToDom(settings: AppSettings) {
-  const fs = typeof settings.fontSize === "number" ? settings.fontSize : 14;
+  // The Appearance sliders' ranges; a value set over the API outside them (0
+  // made message text invisible, "big" was applied raw) is held to them.
+  const within = (v: unknown, lo: number, hi: number, d: number) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+  const fs = within(settings.fontSize, 10, 24, 14);
   document.documentElement.style.setProperty("--font-size-message", `${fs}px`);
 
   // Interface size rides the root font size, which is what every rem-based
@@ -1227,9 +1239,7 @@ function applyAppSettingsToDom(settings: AppSettings) {
   const linked = !!settings.fontSizeLinked;
   const ui = linked
     ? Math.round((fs / 14) * 16)
-    : typeof settings.uiFontSize === "number"
-      ? settings.uiFontSize
-      : 16;
+    : within(settings.uiFontSize, 12, 22, 16);
   document.documentElement.style.fontSize = `${ui}px`;
 
   const family = settings.fontFamily?.trim();
