@@ -1,5 +1,8 @@
 {
- "agentsDefault": "string",
+ "agentsDefault": [
+  "auto",
+  "on_request"
+ ],
  "apiBindAddress": "string",
  "apiDiscovery": "boolean",
  "apiEnabled": "boolean",
@@ -9,13 +12,25 @@
  "apiToken": "string",
  "approvals": "object",
  "audioOverrides": "object",
- "autoApproveLevel": "string",
+ "autoApproveLevel": [
+  "none",
+  "safe",
+  "safe_moderate",
+  "all"
+ ],
  "autoReindex": "boolean",
  "autoResumeOnLimit": "boolean",
  "autoTitle": "boolean",
+ "baseZoneId": "string",
  "bashMaxTimeoutSecs": "number",
- "changedFilesShow": "string",
- "chatClickOpens": "string",
+ "changedFilesShow": [
+  "dropdown",
+  "tool"
+ ],
+ "chatClickOpens": [
+  "tab",
+  "replace"
+ ],
  "chatLockIdleMinutes": "number",
  "checkpointMaxMb": "number",
  "checkpointRetentionDays": "number",
@@ -48,16 +63,38 @@
  "ocrLanguage": "string",
  "onboardingSkipped": "boolean",
  "onboardingStarted": "boolean",
- "openIn": "string",
- "pdfExportDetail": "string",
+ "openIn": [
+  "window",
+  "browser"
+ ],
+ "pdfExportDetail": [
+  "steps",
+  "rails",
+  "text"
+ ],
  "pdfExportSessionLog": "boolean",
- "pdfExportTheme": "string",
- "pdfMode": "string",
- "perspectiveMode": "string",
+ "pdfExportTheme": [
+  "app",
+  "dark",
+  "light"
+ ],
+ "pdfMode": [
+  "images",
+  "text"
+ ],
+ "perspectiveMode": [
+  "sequential",
+  "parallel"
+ ],
  "planApproveByMessage": "boolean",
  "planAskedSkipsApproval": "boolean",
- "planEntry": "string",
+ "planEntry": [
+  "auto",
+  "ask",
+  "manual"
+ ],
  "planOfferFull": "boolean",
+ "planUsagePauseAt": "number",
  "projectInstructions": "boolean",
  "promptSections": "object",
  "protectGit": "boolean",
@@ -66,7 +103,10 @@
  "repairToolCalls": "boolean",
  "replyGuard": "boolean",
  "repoMapTokens": "number",
- "researchBudget": "string",
+ "researchBudget": [
+  "auto",
+  "fixed"
+ ],
  "researchExcerptChars": "number",
  "researchFetches": "number",
  "researchRequirement": "boolean",
@@ -76,31 +116,64 @@
  "reviewDefault": "object",
  "reviewQueue": "boolean",
  "rollingContextTokens": "number",
- "searchJumpOpens": "string",
+ "searchJumpOpens": [
+  "tab",
+  "click"
+ ],
  "seededLibrary": "boolean",
  "seededSkills": "boolean",
  "seededSkillsVersion": "number",
  "seededStarterZones": "boolean",
- "sendKey": "string",
- "settingsOpenIn": "string",
+ "sendKey": [
+  "enter",
+  "ctrl_enter"
+ ],
+ "settingsOpenIn": [
+  "dialog",
+  "tab"
+ ],
  "skillPackDirs": "array",
  "smartCompact": "object",
- "streamAnimation": "string",
+ "streamAnimation": [
+  "none",
+  "fade",
+  "rise",
+  "blur",
+  "grow"
+ ],
  "streamAnimationMs": "number",
  "streamSmoothingMs": "number",
- "streamUnit": "string",
- "sttActivationMode": "string",
+ "streamUnit": [
+  "char",
+  "word",
+  "adaptive"
+ ],
+ "sttActivationMode": [
+  "hold",
+  "toggle"
+ ],
  "sttAutoSendSilenceMs": "number",
- "sttInsertionMode": "string",
+ "sttInputDevice": "string",
+ "sttInsertionMode": [
+  "cursor",
+  "replace"
+ ],
  "sttLanguage": "string",
  "sttLivePartialMs": "number",
  "sttLocalGpu": "boolean",
  "sttModel": "string",
- "sttUploadInjection": "string",
+ "sttProviderId": "string",
+ "sttUploadInjection": [
+  "message",
+  "context"
+ ],
  "sttUploadMaxMb": "number",
  "sttUploadMaxMinutes": "number",
  "sttUploadMetadata": "boolean",
- "sttUploadMode": "string",
+ "sttUploadMode": [
+  "quick",
+  "review"
+ ],
  "subchatDepthLimit": "number",
  "teamContextMeter": "boolean",
  "thinkingOverrides": "object",
@@ -108,6 +181,7 @@
  "ttsAutoSummarize": "boolean",
  "ttsModel": "string",
  "ttsPrefetch": "number",
+ "ttsProviderId": "string",
  "ttsRate": "number",
  "ttsSummarizeThreshold": "number",
  "ttsSupportsCloning": "boolean",
@@ -121,8 +195,19 @@
  "videoOverrides": "object",
  "visionOverrides": "object",
  "voiceConversationEnabled": "boolean",
- "zoneAsk": "string",
- "zoneLayout": "string",
+ "zoneAsk": [
+  "concurrent",
+  "wait",
+  "off"
+ ],
+ "zoneLayout": [
+  "chronological",
+  "stacked",
+  "columns"
+ ],
  "zoneLibraryPageSize": "number",
- "zoneSnapshots": "string"
+ "zoneSnapshots": [
+  "live",
+  "keep"
+ ]
 }

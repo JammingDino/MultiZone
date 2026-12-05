@@ -217,8 +217,8 @@ pub async fn patch_setting(
     Ok(value)
 }
 
-/// The kind of each `app_settings` field, from the window's defaults; the test
-/// scripts/setting-kinds.test.mjs keeps it in step with them.
+/// The kind of each `app_settings` field, or its choices when it has fixed ones,
+/// generated from the window's types by scripts/gen-setting-kinds.mjs.
 const SETTING_KINDS: &str = include_str!("setting_kinds.json");
 
 fn kind_of(v: &serde_json::Value) -> &'static str {
@@ -245,8 +245,19 @@ pub fn check_kinds(key: &str, fields: &serde_json::Map<String, serde_json::Value
     let wrong: Vec<String> = fields
         .iter()
         .filter_map(|(k, v)| {
-            let want = kinds.get(k)?.as_str()?;
-            (!v.is_null() && kind_of(v) != want).then(|| format!("{k} takes a {want}, not a {}", kind_of(v)))
+            if v.is_null() {
+                return None;
+            }
+            match kinds.get(k)? {
+                serde_json::Value::Array(choices) => (!choices.contains(v)).then(|| {
+                    let list: Vec<&str> = choices.iter().filter_map(|c| c.as_str()).collect();
+                    format!("{k} is one of {}, not {v}", list.join(", "))
+                }),
+                want => {
+                    let want = want.as_str()?;
+                    (kind_of(v) != want).then(|| format!("{k} takes a {want}, not a {}", kind_of(v)))
+                }
+            }
         })
         .collect();
     if wrong.is_empty() {
@@ -414,6 +425,11 @@ mod merge_tests {
         assert!(check_kinds("app_settings", &m(json!({"fontSize": 18, "sendKey": "enter", "approvals": {}}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"fontSize": null, "somethingNew": [1]}))).is_ok());
         assert!(check_kinds("theme", &m(json!({"fontSize": "huge"}))).is_ok());
+        let err = check_kinds("app_settings", &m(json!({"sendKey": "s27"}))).unwrap_err().to_string();
+        assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
+        assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
+        assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
+        assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": 80, "baseZoneId": null}))).is_ok());
     }
 
     async fn pool() -> SqlitePool {
