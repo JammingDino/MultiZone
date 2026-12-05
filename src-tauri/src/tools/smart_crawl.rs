@@ -22,6 +22,9 @@ const DEFAULT_MAX_PAGES: u64 = 5;
 const HARD_MAX_PAGES: u64 = 15;
 const DEFAULT_MAX_CHARS: usize = 4000;
 const HARD_MAX_CHARS: usize = 15000;
+/// The whole crawl's time (sweep 34): pages are read one at a time, each up to
+/// 20 s, so a site that stops answering held a 15-page crawl for five minutes.
+const CRAWL_SECS: u64 = 60;
 
 pub fn definition() -> Tool {
     Tool {
@@ -73,6 +76,11 @@ pub fn definition() -> Tool {
 }
 
 pub async fn run(args: &Value) -> AppResult<String> {
+    crawl(args, std::time::Duration::from_secs(CRAWL_SECS)).await
+}
+
+async fn crawl(args: &Value, budget: std::time::Duration) -> AppResult<String> {
+    let started = std::time::Instant::now();
     let seed = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     if !super::web_util::is_http_link(&seed) {
         return Ok(json!({
@@ -127,7 +135,12 @@ pub async fn run(args: &Value) -> AppResult<String> {
     let mut pages: Vec<Value> = Vec::new();
     let mut errors = 0usize;
 
+    let mut out_of_time = false;
     while pages.len() < max_pages && !frontier.is_empty() {
+        if started.elapsed() >= budget {
+            out_of_time = true;
+            break;
+        }
         // Pop the highest-priority candidate (ties: earliest discovered).
         let best_idx = frontier
             .iter()
@@ -202,7 +215,7 @@ pub async fn run(args: &Value) -> AppResult<String> {
         }
     }
 
-    Ok(json!({
+    let mut out = json!({
         "seed": seed,
         "pages_read": pages.iter().filter(|p| p.get("error").is_none()).count(),
         "pages_errored": errors,
@@ -211,13 +224,46 @@ pub async fn run(args: &Value) -> AppResult<String> {
             Increase max_pages to go wider; give a query to steer which links are followed first.",
         "citation_instructions": "When you use information from a page, cite it inline with its \
             `ref` number in square brackets immediately after the claim. Only cite pages you used."
-    })
-    .to_string())
+    });
+    if out_of_time {
+        out["stopped_early"] = json!(format!(
+            "The crawl's {} s ran out (slow or unanswering pages), so {} queued link(s) were not visited. Fetch any that matter with smart_fetch.",
+            budget.as_secs(),
+            frontier.len()
+        ));
+    }
+    Ok(out.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sweep 34: a site whose pages are slow stops the crawl at its time, not after every page.
+    #[tokio::test]
+    async fn a_slow_site_stops_the_crawl_at_its_time() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 2048];
+                let _ = s.read(&mut req);
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                let body = (1..=9).map(|i| format!("<a href='/p{i}'>page {i}</a>")).collect::<String>();
+                let body = format!("<html><body><p>slow page</p>{body}</body></html>");
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        let args = json!({ "url": format!("http://127.0.0.1:{port}/"), "max_pages": 10 });
+        let v: Value = serde_json::from_str(&crawl(&args, std::time::Duration::from_millis(1000)).await.unwrap()).unwrap();
+        let read = v["pages_read"].as_u64().unwrap();
+        assert!((2..=4).contains(&read), "read {read} pages in 1 s of 400 ms pages: {v}");
+        assert!(v["stopped_early"].as_str().unwrap().contains("link(s) were not visited"), "{v}");
+        let all: Value = serde_json::from_str(&crawl(&json!({ "url": format!("http://127.0.0.1:{port}/"), "max_pages": 2 }), std::time::Duration::from_secs(30)).await.unwrap()).unwrap();
+        assert!(all.get("stopped_early").is_none() && all["pages_read"] == 2, "{all}");
+    }
 
     /// Live smoke test — shallow-crawls a real site through the emulated client.
     /// Run with: cargo test --lib smart_crawl::tests::live_crawl -- --ignored --nocapture
