@@ -2780,6 +2780,9 @@ pub async fn get_setting(
     Ok(Json(json!({ "key": key, "value": value })).into_response())
 }
 
+/// Settings rows that hold one JSON object, which PATCH merges into.
+const OBJECT_ROWS: [&str; 3] = ["app_settings", "theme", "ui"];
+
 pub async fn set_setting(
     State(st): State<ApiState>,
     Path(key): Path<String>,
@@ -2792,8 +2795,16 @@ pub async fn set_setting(
         let stored = commands::settings::get_setting(app_state(&st), key.clone()).await?;
         value = with_stored_api_token(&value, stored.as_deref());
     }
-    if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(&value) {
-        commands::settings::check_kinds(&key, &whole)?;
+    match serde_json::from_str::<Value>(&value) {
+        Ok(Value::Object(whole)) => commands::settings::check_kinds(&key, &whole)?,
+        // The window reads these rows as objects; anything else (sweep 30: a theme
+        // of "not json") left the theme unreadable and every change refused.
+        _ if OBJECT_ROWS.contains(&key.as_str()) => {
+            return Err(ApiError(crate::error::AppError::Invalid(format!(
+                "'{key}' holds a JSON object: send value as a JSON object, as a string"
+            ))))
+        }
+        _ => {}
     }
     if agent.is_some() && key == "app_settings" {
         let whole: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
