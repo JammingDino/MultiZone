@@ -327,8 +327,14 @@ export function MermaidBlock({
       return;
     }
 
-    // Off screen: the placeholder holds the slot until it scrolls near.
-    if (!near) return;
+    // Off screen: the placeholder holds the slot until it scrolls near. A block
+    // that mounted from the cache never showed it, so nothing was watching:
+    // show it now, or a changed source would wait behind the old diagram for good.
+    if (!near) {
+      setSvg("");
+      setLoading(true);
+      return;
+    }
 
     let cancelled = false;
     setLoading(true);
