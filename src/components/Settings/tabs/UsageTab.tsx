@@ -457,7 +457,7 @@ export function UsageTab() {
                 <div className="mb-2 grid max-w-xl grid-cols-3 gap-3">
                   <Headline label="Daily average" value={`${t.dailyAvgPct}%`} hint="of the weekly limit a day; recent days count most" />
                   <Headline label="Projected week" value={`${Math.round(t.projectedWeekPct)}%`} hint="if every day to the reset is average" />
-                  <Headline label="Headroom" value={`${Math.round(t.headroomPct ?? 0)}%`} hint="left for background and scheduled runs" />
+                  <Headline label="Headroom" value={`${Math.max(0, 100 - Math.round(t.projectedWeekPct))}%`} hint="left for background and scheduled runs" />
                 </div>
               )}
               <ul className="flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">
