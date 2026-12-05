@@ -727,11 +727,20 @@ impl IntoResponse for ApiError {
             // A row looked up by an id from the URL that isn't there is the
             // caller's mistake, not the server's (sweep 10: it answered 500).
             AppError::NotFound(_) | AppError::Db(sqlx::Error::RowNotFound) => StatusCode::NOT_FOUND,
+            // So is an id in the body that names nothing (a project, a tag): the
+            // insert or update fails its foreign key (sweep 30: it answered 500).
+            AppError::Db(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => StatusCode::NOT_FOUND,
             AppError::Invalid(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (code, Json(json!({ "error": self.0.to_string() }))).into_response()
+        let error = match &self.0 {
+            AppError::Db(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
+                "not found: an id in the request names nothing (a project, tag, zone or chat that isn't there)".to_string()
+            }
+            e => e.to_string(),
+        };
+        (code, Json(json!({ "error": error }))).into_response()
     }
 }
 
@@ -1325,6 +1334,17 @@ mod tests {
     fn a_missing_row_is_not_found() {
         use axum::response::IntoResponse;
         let res = super::ApiError(crate::error::AppError::Db(sqlx::Error::RowNotFound)).into_response();
+        assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND);
+    }
+    #[tokio::test]
+    async fn an_id_that_names_nothing_is_not_found() {
+        use axum::response::IntoResponse;
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
+        sqlx::query("CREATE TABLE p (id TEXT PRIMARY KEY)").execute(&db).await.unwrap();
+        sqlx::query("CREATE TABLE c (id TEXT, p TEXT REFERENCES p(id))").execute(&db).await.unwrap();
+        let e = sqlx::query("INSERT INTO c VALUES ('x', 'nope')").execute(&db).await.unwrap_err();
+        let res = super::ApiError(crate::error::AppError::Db(e)).into_response();
         assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND);
     }
     #[test]

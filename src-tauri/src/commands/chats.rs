@@ -119,7 +119,14 @@ pub async fn rename_chat(
     // sidebar, or an agent through the API) is not replaced by the first message.
     if_untitled: Option<bool>,
 ) -> AppResult<()> {
-    set_title(&state.db, &id, &title, if_untitled.unwrap_or(false)).await?;
+    // The sidebar trims and ignores a blank name; the API does the same, out loud.
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::Invalid("a chat's title can't be blank".into()));
+    }
+    if !set_title(&state.db, &id, title, if_untitled.unwrap_or(false)).await? {
+        crate::commands::messages::require_chat(&state.db, &id).await?;
+    }
     Ok(())
 }
 
@@ -185,12 +192,15 @@ pub async fn set_chat_project(
     chat_id: String,
     project_id: Option<String>,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET project_id = ?1, updated_at = ?2 WHERE id = ?3")
+    let moved = sqlx::query("UPDATE chats SET project_id = ?1, updated_at = ?2 WHERE id = ?3")
         .bind(&project_id)
         .bind(now_ts())
         .bind(&chat_id)
         .execute(&state.db)
         .await?;
+    if moved.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("chat {chat_id}")));
+    }
     Ok(())
 }
 
