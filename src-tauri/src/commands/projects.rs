@@ -83,6 +83,21 @@ pub struct ProjectInput {
     /// app_settings `reviewDefault`. See `reviewer::ReviewSetting`.
     #[serde(default, deserialize_with = "present")]
     pub review: Option<Option<Value>>,
+    /// Fields `GET /api/projects/:id` returns that a write doesn't set (the
+    /// knowledge index is set by `/knowledge/config`, the times by the app), taken
+    /// and ignored so a read-modify-write of a GET body works. Typos still fail.
+    #[serde(default, rename = "kbProviderId")]
+    _kb_provider_id: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "kbEmbeddingModel")]
+    _kb_embedding_model: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "kbDimensions")]
+    _kb_dimensions: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "kbIndexedAt")]
+    _kb_indexed_at: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "createdAt")]
+    _created_at: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "updatedAt")]
+    _updated_at: Option<serde::de::IgnoredAny>,
 }
 
 /// The icon ids the picker offers, read out of the frontend's own icon table
@@ -678,6 +693,32 @@ mod tests {
         let r = save_project(&db, input(json!({ "id": p.id, "directory": null, "approvals": {} }))).await.unwrap();
         assert!(r.directory.is_none() && r.approvals.is_none());
         assert_eq!(r.icon.as_deref(), Some("Code"));
+    }
+
+    /// What GET returns can be sent back as it is: the read-only fields are
+    /// ignored, the rest is checked and kept.
+    #[tokio::test]
+    async fn a_get_body_round_trips() {
+        let db = db().await;
+        let dir = std::env::temp_dir().to_string_lossy().to_string();
+        let p = save_project(&db, input(json!({ "name": "Round", "icon": "Leaf", "accentColor": "#2C5", "directory": dir, "approvals": { "planEntry": "manual" }, "spendLimit": 9 }))).await.unwrap();
+        sqlx::query("UPDATE projects SET kb_dimensions = 3, kb_indexed_at = 5 WHERE id = ?1").bind(&p.id).execute(&db).await.unwrap();
+        let mut body = serde_json::to_value(get_project(&db, &p.id).await.unwrap()).unwrap();
+        body["name"] = json!("Round two");
+        body["kbProviderId"] = json!("something else");
+        body["createdAt"] = json!(1);
+        body["kbDimensions"] = json!(99);
+        let q = save_project(&db, input(body.clone())).await.unwrap();
+        assert_eq!(q.name, "Round two");
+        assert_eq!((q.icon.as_deref(), q.accent_color.as_deref(), q.spend_limit), (Some("Leaf"), Some("#22cc55"), Some(9)));
+        assert!(q.approvals.as_deref().unwrap().contains("manual"));
+        assert_eq!((q.kb_provider_id.as_deref(), q.kb_dimensions, q.kb_indexed_at, q.created_at), (None, Some(3), Some(5), p.created_at), "read-only fields are not written");
+        // A bad value in a real field is still refused, and a typo still is.
+        body["accentColor"] = json!("blue");
+        assert!(save_project(&db, input(body.clone())).await.is_err());
+        body["accentColor"] = json!("#22cc55");
+        body["colour"] = json!("#fff");
+        assert!(serde_json::from_value::<ProjectInput>(body).is_err());
     }
 
     #[tokio::test]

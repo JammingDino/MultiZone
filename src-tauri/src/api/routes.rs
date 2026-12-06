@@ -82,9 +82,9 @@ pub const ROUTES: &[RouteDef] = &[
     // Projects & tags
     r("GET", "/api/projects", "All projects"),
     r("GET", "/api/projects/schema", "What a project write accepts: every field, the allowed icons, preset colours, zones, approval keys, and an example"),
-    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id"),
+    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, createdAt, updatedAt) are ignored"),
     r("GET", "/api/projects/:id", "One project"),
-    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews"),
+    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored"),
     r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats)"),
     r("GET", "/api/tags", "All tags"),
     r("POST", "/api/tags", "Create or update a tag"),
