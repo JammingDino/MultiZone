@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Check } from "lucide-react";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
-import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
+import "./codeTokens.css";
 import { MermaidBlock } from "./MermaidBlock";
 import { MathPlotBlock } from "./MathPlotBlock";
 import { ChartBlock } from "./ChartBlock";
@@ -47,15 +47,12 @@ export function CodeBlock({ language, code }: Props) {
 
 function RawCode({ language, code }: Props) {
   const [copied, setCopied] = useState(false);
-  const isLight = useIsLightMode();
 
   async function onCopy() {
     await navigator.clipboard.writeText(code);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
-
-  const theme = isLight ? oneLight : oneDark;
 
   return (
     <div className="mz-code my-2 overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] text-sm">
@@ -71,7 +68,9 @@ function RawCode({ language, code }: Props) {
       </div>
       <SyntaxHighlighter
         language={language || "text"}
-        style={theme}
+        // Classes, not an inline style per token: a long chat's code was thousands of style objects (codeTokens.css).
+        useInlineStyles={false}
+        className="mz-hl"
         customStyle={{
           margin: 0,
           background: "transparent",

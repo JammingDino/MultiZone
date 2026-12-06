@@ -1,0 +1,72 @@
+/* Code highlighting by class (6 Dec): the token colours of react-syntax-highlighter's
+   oneDark / oneLight, which CodeBlock used to set as an inline style on every token.
+   Generated from those two style objects, keeping only the keys the inline mode
+   matched (class names and their combinations); the text colour follows the theme, and comments take the theme's muted text
+   (oneDark's and oneLight's comment greys read under 3:1 on our panels). */
+.mz-hl { color: var(--color-text); text-align: left; white-space: pre; word-spacing: normal; word-break: normal; line-height: 1.5; tab-size: 2; hyphens: none; overflow: auto; }
+
+.mz-hl .comment { color: var(--color-text-muted); font-style: italic; }
+.mz-hl .prolog { color: var(--color-text-muted); }
+.mz-hl .cdata { color: var(--color-text-muted); }
+.mz-hl .doctype { color: hsl(220, 14%, 71%); }
+.mz-hl .punctuation { color: hsl(220, 14%, 71%); }
+.mz-hl .entity { color: hsl(220, 14%, 71%); cursor: help; }
+.mz-hl .attr-name { color: hsl(29, 54%, 61%); }
+.mz-hl .class-name { color: hsl(29, 54%, 61%); }
+.mz-hl .boolean { color: hsl(29, 54%, 61%); }
+.mz-hl .constant { color: hsl(29, 54%, 61%); }
+.mz-hl .number { color: hsl(29, 54%, 61%); }
+.mz-hl .atrule { color: hsl(29, 54%, 61%); }
+.mz-hl .keyword { color: hsl(286, 60%, 67%); }
+.mz-hl .property { color: hsl(355, 65%, 65%); }
+.mz-hl .tag { color: hsl(355, 65%, 65%); }
+.mz-hl .symbol { color: hsl(355, 65%, 65%); }
+.mz-hl .deleted { color: hsl(355, 65%, 65%); }
+.mz-hl .important { color: hsl(355, 65%, 65%); }
+.mz-hl .selector { color: hsl(95, 38%, 62%); }
+.mz-hl .string { color: hsl(95, 38%, 62%); }
+.mz-hl .char { color: hsl(95, 38%, 62%); }
+.mz-hl .builtin { color: hsl(95, 38%, 62%); }
+.mz-hl .inserted { color: hsl(95, 38%, 62%); }
+.mz-hl .regex { color: hsl(95, 38%, 62%); }
+.mz-hl .attr-value { color: hsl(95, 38%, 62%); }
+.mz-hl .variable { color: hsl(207, 82%, 66%); }
+.mz-hl .operator { color: hsl(207, 82%, 66%); }
+.mz-hl .function { color: hsl(207, 82%, 66%); }
+.mz-hl .url { color: hsl(187, 47%, 55%); }
+.mz-hl .bold { font-weight: bold; }
+.mz-hl .italic { font-style: italic; }
+.mz-hl .namespace { -opacity: 0.8; }
+
+html.light .mz-hl .comment { color: var(--color-text-muted); font-style: italic; }
+html.light .mz-hl .prolog { color: var(--color-text-muted); }
+html.light .mz-hl .cdata { color: var(--color-text-muted); }
+html.light .mz-hl .doctype { color: hsl(230, 8%, 24%); }
+html.light .mz-hl .punctuation { color: hsl(230, 8%, 24%); }
+html.light .mz-hl .entity { color: hsl(230, 8%, 24%); cursor: help; }
+html.light .mz-hl .attr-name { color: hsl(35, 99%, 36%); }
+html.light .mz-hl .class-name { color: hsl(35, 99%, 36%); }
+html.light .mz-hl .boolean { color: hsl(35, 99%, 36%); }
+html.light .mz-hl .constant { color: hsl(35, 99%, 36%); }
+html.light .mz-hl .number { color: hsl(35, 99%, 36%); }
+html.light .mz-hl .atrule { color: hsl(35, 99%, 36%); }
+html.light .mz-hl .keyword { color: hsl(301, 63%, 40%); }
+html.light .mz-hl .property { color: hsl(5, 74%, 59%); }
+html.light .mz-hl .tag { color: hsl(5, 74%, 59%); }
+html.light .mz-hl .symbol { color: hsl(5, 74%, 59%); }
+html.light .mz-hl .deleted { color: hsl(5, 74%, 59%); }
+html.light .mz-hl .important { color: hsl(5, 74%, 59%); }
+html.light .mz-hl .selector { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .string { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .char { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .builtin { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .inserted { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .regex { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .attr-value { color: hsl(119, 34%, 47%); }
+html.light .mz-hl .variable { color: hsl(221, 87%, 60%); }
+html.light .mz-hl .operator { color: hsl(221, 87%, 60%); }
+html.light .mz-hl .function { color: hsl(221, 87%, 60%); }
+html.light .mz-hl .url { color: hsl(198, 99%, 37%); }
+html.light .mz-hl .bold { font-weight: bold; }
+html.light .mz-hl .italic { font-style: italic; }
+html.light .mz-hl .namespace { -opacity: 0.8; }
