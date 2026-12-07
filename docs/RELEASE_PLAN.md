@@ -838,6 +838,28 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
   - *5 Dec, w3, cache writes and the lead's extra processes:* **Cache writes** were priced as plain input. Claude Code writes for an hour, which costs 2× input, so those writes were priced at half. Fixed (f2cf06b): the usage history keeps cache writes apart, with the 1-hour ones counted separately (migration 081). Without a price of their own, writes are priced at 1.25× input (5-minute or unknown) or 2× (an hour). A `modelPrices` row's `cacheWrite` / `cacheWrite1h` wins, and the Usage tab's editor keeps them. A real result line now prices to Claude Code's own $0.1041796. **Past days are not re-priced:** before 081 the writes weren't recorded apart, so their cost can't be split out, and they stay priced as input. **The lead's extra processes** weren't evictions (`MAX_PARKED` evicts idle runs first). A compete run changes the lead's tools and preamble at each step (armed → ranked → applied), so its run key changes and the next request starts a fresh process. The old one waits on a call that the new process was given the answer to, so it never counts as idle and lived until the app quit. Fixed (1ad5ec8): a fresh run ends the chat's parked runs whose pending calls the request answers. **Not done (a question):** reusing the process across those steps. It needs a tool list that can change in a live Claude Code process, and the preamble moved out of the system prompt. From the bench logs that would save the two fresh starts' cache writes, about 6k and 12k tokens, roughly $0.06 a run (about 8%).
 - [ ] **Workings inside MultiZone: three designs to pick from** *(BS)*: not an embedded frame. "I want to stop developing the other app and put all of its features within this app … still a nice lightweight way to do real-time drawing … stronger annotation alongside that." Before any build: an artifact, based on the current layout, showing three ways to integrate it, slightly interactive (open a board and land on the board screen), for the user to pick one. — *5 Dec, w3, audit (corrected):* the three designs are made: w4 published the artifact on 4 Dec (https://claude.ai/artifact/7FNgaWPWbav2K8MQkWBKd1), with the inventory in scratchpad `workings-inventory.md`. Waiting on the user's pick of A, B or C; then the build.
 
+### 0.23.3 — From the 7 Dec review
+
+*The user reviewed BV–CT on 7 Dec. Everything built is done and good. First: release 0.23.2. Then no new work until the user says so (the Workings pick is still to come). Each item below waits for that go.*
+
+- [ ] **Bench: MultiZone's speed** *(CS)*: wait for the week to reset (11 Dec). Then push the gains until they are clearly past noise.
+- [ ] **Bench: a local model** *(CE, BY 6)*: run the benchmarks against the model served at `http://192.168.1.3:8000/v1` (this Mac mini). The harness should still work for smaller, less capable models. Use this model, not Ornith.
+- [ ] **Shell time limit** *(BY 5)*: make the time limit clearer to the agent. Rework the tool's description and maybe the start of the system prompt, because agents still run into timing problems.
+- [ ] **Stragglers in compete** *(BZ 6)*: don't cut them off. Show where each candidate's time goes, and let the lead tell real work from a looping test and prompt that candidate to fix it.
+- [ ] **Compete, fully automatic** *(BX 2)*: a setting that lets the agent make the picks, for people who want to run fully automated.
+- [ ] **Middle-click a tab to close it** *(BW 3)*.
+- [ ] **Floating windows** *(CD)*: float everything, as now, not just the Study tab. Later: spread the app across several native windows, as many as the user wants. Noted, not scheduled.
+- [ ] **Export covers everything** *(CN, CH 1)*: a zone exported from one device works exactly the same on another. That includes its approval rules and the knowledge-base model.
+- [ ] **Transcribe a cloned voice's reference** *(CH 2)*: yes.
+- [ ] **MCP** *(CB)*: pick up new tools automatically (recommendation). Give a server on its first start a longer start-up wait, and known servers a shorter one. For huge results, the coordinator decides whether to keep the start or the end.
+- [ ] **Team lead's budget share** *(CA)*: go with the recommendation.
+- [ ] **Web tools keep cookies** *(CO)*: only if it's small and adds little to the app. The aim is better search.
+- [ ] **PDF viewer** *(CP)*: add text search across the pages.
+- [ ] **Review queue** *(CQ)*: give a review its own section only when it needs and expects a review.
+- [ ] **Accent on buttons** *(CR)*: go with the recommendations, including the "noted for later" items.
+- [ ] **Knowledge sources over the API** *(BY 7)*: allow it.
+- Dropped: flagging destructive commands *(CL)*, "not needed for now".
+
 ## 1.0.0 — Hardening & Public Release
 
 *How each open item below can actually be closed — including the three that a manual pass cannot honestly close at all — is worked through in [TEST_STRATEGY.md](TEST_STRATEGY.md). Summary: build the mock streaming provider first (it turns "no dropped tokens" from an unfalsifiable claim into a diff, and needs no provider, key or network), run `npm run build` and `cargo test --lib` on every change (37 files of Rust tests exist and nothing ran them; this is now a pair of git hooks rather than a CI job), and test the updater against a local two-build loop rather than the release pipeline, where a build is a publish.*
