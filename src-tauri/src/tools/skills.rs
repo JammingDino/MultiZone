@@ -447,23 +447,55 @@ pub async fn build_catalog(db: &SqlitePool, project: Option<&Path>) -> AppResult
          request matches one of the use cases below, call the `load_skill` tool with the \
          skill's name to get its full instructions, then follow them.\n",
     );
-    for (name, description, multi_file) in rows {
+    // Only what the model needs to decide to load one (9 Dec review): the full
+    // descriptions of a typical profile's 32 skills were ~4,400 tokens of every
+    // request. The whole description stays in the skill, the API and the UI,
+    // and `load_skill` says when a skill has further files.
+    for (name, description, _multi_file) in rows {
         out.push_str("\n- **");
         out.push_str(&name);
         out.push_str("**");
-        if !description.trim().is_empty() {
+        let trigger = trigger(&description);
+        if !trigger.is_empty() {
             out.push_str(" — ");
-            out.push_str(description.trim());
-        }
-        // Flag the multi-file ones so the model expects to keep reading rather
-        // than treating the first load as the whole skill.
-        if multi_file {
-            out.push_str(
-                " _(a multi-file skill — loading it returns a list of further files to read as its instructions direct)_",
-            );
+            out.push_str(&trigger);
         }
     }
     Ok(Some(out))
+}
+
+/// Longest trigger the catalog shows for one skill.
+const TRIGGER_MAX: usize = 150;
+
+/// A skill description cut to its trigger: the "Use when …" sentence if it has
+/// one, else its first sentence, capped at [`TRIGGER_MAX`] characters on a
+/// word boundary.
+fn trigger(description: &str) -> String {
+    let d = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = d.to_lowercase();
+    let start = ["use when", "use whenever", "use this when", "use this skill when", "use it when"]
+        .iter()
+        .filter_map(|p| lower.find(p))
+        .min()
+        .unwrap_or(0);
+    let rest = &d[start..];
+    // A sentence ends at ". ", "! " or "? ", but not after "e.g." / "i.e.".
+    let end = rest
+        .char_indices()
+        .find(|&(i, c)| {
+            matches!(c, '.' | '!' | '?')
+                && rest[i + 1..].starts_with(' ')
+                && !rest[..i + 1].ends_with("e.g.")
+                && !rest[..i + 1].ends_with("i.e.")
+        })
+        .map_or(rest.len(), |(i, _)| i + 1);
+    let sentence = &rest[..end];
+    if sentence.chars().count() <= TRIGGER_MAX {
+        return sentence.to_string();
+    }
+    let cut: String = sentence.chars().take(TRIGGER_MAX).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches(|c: char| c.is_ascii_punctuation() || c == '—' || c == ' '))
 }
 
 #[cfg(test)]
@@ -471,6 +503,23 @@ mod tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_catalog_shows_the_trigger_not_the_whole_description() {
+        // The "Use when" sentence, wherever it is.
+        assert_eq!(
+            trigger("How to write commits. Use whenever committing, or when asked to. More detail here."),
+            "Use whenever committing, or when asked to."
+        );
+        // No "Use when": the first sentence, "e.g." not ending it.
+        assert_eq!(trigger("Make charts, e.g. bars. Lots more."), "Make charts, e.g. bars.");
+        assert_eq!(trigger("  One line\n with   spaces  "), "One line with spaces");
+        assert_eq!(trigger(""), "");
+        // A long one is cut on a word, with an ellipsis and no dangling comma.
+        let long = format!("Use when {}, done.", "word ".repeat(60).trim());
+        let t = trigger(&long);
+        assert!(t.chars().count() <= TRIGGER_MAX + 1 && t.ends_with("word…"), "{t}");
+    }
 
     #[test]
     fn a_name_with_spaces_becomes_one_command_word() {
@@ -651,7 +700,8 @@ mod tests {
         let prompt = build_catalog(&db, None).await.unwrap().unwrap();
         assert!(prompt.contains("**impeccable**"), "{prompt}");
         assert!(prompt.contains("Design help."), "{prompt}");
-        assert!(prompt.contains("multi-file skill"), "{prompt}");
+        // The load_skill result says it has files (PACK_NOTE); the catalog need not.
+        assert!(!prompt.contains("multi-file skill"), "{prompt}");
 
         let _ = std::fs::remove_dir_all(root);
     }
