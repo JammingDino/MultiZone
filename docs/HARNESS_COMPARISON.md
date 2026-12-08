@@ -1307,3 +1307,5 @@ The user's local model (oMLX on the Mac mini, `mlx-community--Qwen4-35B-A3B-oQ4e
 - mz was faster on most tasks it solved (median about a third less), and needed up to 108 tool calls where the cap allowed it.
 
 Questions for the user: raise the default step cap (or scale it by model), and have the loop guard warn first (tell the model it already ran that call and what came back) instead of ending the turn.
+
+**The lean prompt, same model, both at 100 steps (1208s):** mz with the full prompt against `mzlean` (no skills catalog, no plan block, one-sentence tool descriptions; about 5k tokens lighter). Full 16/20, lean 13/20. Five tasks only the full prompt solved, two only the lean one. Where both solved, the time was the same (median 321 s vs 326 s) but the lean prompt took more tool calls (median 56 vs 34): the model used the tools worse with short descriptions. The three cuts were tested together, so which one costs the most isn't isolated; the tool descriptions are the likeliest. Across 1208t and 1208s, mz at 100 steps solved 32/40.
