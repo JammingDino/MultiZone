@@ -377,9 +377,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Max task length",
-    "description": "",
+    "description": "A backstop on how many tool steps one response may take. A response ends when the work is done, and a model repeating itself is warned and then stopped; Stop ends one at any time. The model is told the number only when you set one.",
     "keywords": [
-      "steps per response (4–200)"
+      "steps per response (4–1000)"
     ]
   },
   {

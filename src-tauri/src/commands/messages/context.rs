@@ -361,7 +361,7 @@ pub async fn build_system_snippets(
         snippets.push((
             SnippetKind::Continuity,
             crate::llm::continuity::multi_step_preamble(
-                max_tool_steps(db).await,
+                configured_tool_steps(db).await,
                 has("plan"),
                 has("context_usage"),
             ),

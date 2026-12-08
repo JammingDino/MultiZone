@@ -24,15 +24,17 @@
 //! and then called once with no tools at all, so every turn ends in an answer.
 
 /// Per-turn tool-step budget when the user hasn't set one. Each step is one
-/// assistant message, which may carry several parallel tool calls — so this is
-/// well over 30 tool calls in practice.
-pub const DEFAULT_MAX_STEPS: usize = 30;
+/// assistant message, which may carry several parallel tool calls. A backstop,
+/// not a budget (9 Dec review): at 30 every local-model SWE-bench failure was a
+/// turn that ran out of steps, so by default a turn ends when the work does,
+/// the loop guard catches a stuck one, and Stop is always there.
+pub const DEFAULT_MAX_STEPS: usize = 200;
 
 /// Bounds on the user-set budget. The floor keeps a misconfigured setting from
 /// disabling tool use entirely; the ceiling is a backstop against a model that
 /// has found a loop it likes (the cancel button is the real defence).
 pub const MIN_MAX_STEPS: usize = 4;
-pub const MAX_MAX_STEPS: usize = 200;
+pub const MAX_MAX_STEPS: usize = 1000;
 
 /// How many steps before the end the model is told to start wrapping up. One
 /// warned step, then the forced final answer.
@@ -183,17 +185,23 @@ pub fn stall_nudge(stall: Stall) -> &'static str {
 ///
 /// Deliberately short: the models that need it most are the ones that degrade
 /// fastest as the system prompt grows.
-pub fn multi_step_preamble(max_steps: usize, has_plan_tool: bool, has_context_tool: bool) -> String {
+///
+/// `limit` is the user's own `maxToolSteps`, when they set one. With none, the
+/// cap is the default backstop and the model is not given a number to plan
+/// around: a model told "up to 200 times" budgets its steps; one told nothing
+/// works until the job is done (9 Dec review).
+pub fn multi_step_preamble(limit: Option<usize>, has_plan_tool: bool, has_context_tool: bool) -> String {
     // The batching line and the loop line both describe what the runtime does
     // (0.18.1): calls in one message run in order within one step, and
     // `runaway` stops a turn on the fourth identical call or the third identical
     // error. Telling the model how it is parsed is worth more than telling it
     // to be efficient.
+    let times = limit.map(|n| format!(", up to {n} times this turn")).unwrap_or_default();
     let mut s = format!(
         "# Working through a task\n\
          You are running in a loop: every tool result comes back to you and you are called \
-         again, up to {max_steps} times this turn. Nothing ends the turn except you giving a \
-         final answer, so keep working until the task is actually done.\n\
+         again{times}. Nothing ends the turn except you giving a final answer, so keep working \
+         until the task is actually done.\n\
          - Never announce an action without taking it. If you say you will do something, make \
          the tool call in the same message — do not stop and wait to be told to continue.\n\
          - After a tool result, do the next thing or answer. Never reply with an empty message.\n\
@@ -264,8 +272,12 @@ pub fn final_step_nudge(max_steps: usize) -> String {
 /// has, which is exactly the thin plan this release exists to stop. Nothing here
 /// can change anything on disk, so the usual reason to be miserly does not
 /// apply; the ceiling and the cancel button remain the real limits.
+///
+/// Doubling stops at the default backstop: a user who set 30 gets 60 to plan
+/// with, but the 200 default (already more than a plan needs) is not doubled.
 pub fn plan_mode_steps(base: usize) -> usize {
     base.saturating_mul(2)
+        .min(base.max(DEFAULT_MAX_STEPS))
         .clamp(PLAN_MODE_MIN_STEPS, MAX_MAX_STEPS)
 }
 
@@ -400,8 +412,27 @@ mod tests {
     #[test]
     fn budget_is_clamped_both_ways() {
         assert_eq!(clamp_steps(0), MIN_MAX_STEPS);
-        assert_eq!(clamp_steps(1_000), MAX_MAX_STEPS);
+        assert_eq!(clamp_steps(100_000), MAX_MAX_STEPS);
         assert_eq!(clamp_steps(30), 30);
+        assert_eq!(clamp_steps(DEFAULT_MAX_STEPS), DEFAULT_MAX_STEPS);
+    }
+
+    /// The number is stated only when the user chose it; the default backstop is
+    /// not a budget for the model to plan around.
+    #[test]
+    fn the_preamble_names_a_limit_only_when_one_was_set() {
+        assert!(multi_step_preamble(Some(30), false, false).contains("up to 30 times this turn"));
+        let unset = multi_step_preamble(None, false, false);
+        assert!(!unset.contains("times this turn"), "{unset}");
+        assert!(unset.contains("called again. Nothing ends the turn"), "{unset}");
+    }
+
+    #[test]
+    fn planning_doubles_a_small_budget_but_not_the_backstop() {
+        assert_eq!(plan_mode_steps(30), 60);
+        assert_eq!(plan_mode_steps(4), PLAN_MODE_MIN_STEPS);
+        assert_eq!(plan_mode_steps(DEFAULT_MAX_STEPS), DEFAULT_MAX_STEPS);
+        assert_eq!(plan_mode_steps(500), 500);
     }
 
     /// The last two steps of any budget are the warned step and the forced

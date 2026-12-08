@@ -392,23 +392,26 @@ export function AgentsTab() {
   return (
     <div className="flex flex-col gap-6">
       <section>
-        <h3 className="mb-3 text-sm font-medium">Max task length</h3>
+        <h3 className="mb-1 text-sm font-medium">Max task length</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          A backstop on how many tool steps one response may take. A response ends when the work is done, and a model repeating itself is warned and then stopped; Stop ends one at any time. The model is told the number only when you set one.
+        </p>
         <div className="flex items-center gap-3">
           <input
             type="number"
             aria-label="Max task length"
             min={4}
-            max={200}
+            max={1000}
             value={appSettings.maxToolSteps}
             onChange={(e) => {
               const n = Number(e.target.value);
               if (Number.isFinite(n)) {
-                setAppSettings({ maxToolSteps: Math.min(200, Math.max(4, Math.round(n))) });
+                setAppSettings({ maxToolSteps: Math.min(1000, Math.max(4, Math.round(n))) });
               }
             }}
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
-          <span className="text-xs text-[var(--color-text-muted)]">steps per response (4–200)</span>
+          <span className="text-xs text-[var(--color-text-muted)]">steps per response (4–1000)</span>
         </div>
       </section>
       <section>

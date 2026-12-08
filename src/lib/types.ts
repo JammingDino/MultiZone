@@ -1872,7 +1872,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   restoreWindow: true,
   openIn: "window",
   chatLockIdleMinutes: 15,
-  maxToolSteps: 30,
+  maxToolSteps: 200,
   bashMaxTimeoutSecs: 3600,
   repairToolCalls: true,
   autoResumeOnLimit: true,

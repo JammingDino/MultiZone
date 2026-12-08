@@ -23,21 +23,23 @@ pub(crate) mod context;
 pub mod resume;
 pub use context::*;
 
-/// Per-turn tool-step budget, from the user's `maxToolSteps` setting. Falls back
-/// to the default when unset, and is clamped to the supported range either way.
-async fn max_tool_steps(db: &SqlitePool) -> usize {
+/// The user's own `maxToolSteps`, clamped, or `None` when they never set one.
+async fn configured_tool_steps(db: &SqlitePool) -> Option<usize> {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
         .fetch_optional(db)
         .await
         .ok()
         .flatten()
         .flatten();
-    let configured = raw
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.get("maxToolSteps").and_then(|n| n.as_u64()))
-        .map(|n| n as usize)
-        .unwrap_or(continuity::DEFAULT_MAX_STEPS);
-    continuity::clamp_steps(configured)
+        .map(|n| continuity::clamp_steps(n as usize))
+}
+
+/// Per-turn tool-step budget, from the user's `maxToolSteps` setting. Falls back
+/// to the default when unset, and is clamped to the supported range either way.
+async fn max_tool_steps(db: &SqlitePool) -> usize {
+    configured_tool_steps(db).await.unwrap_or(continuity::DEFAULT_MAX_STEPS)
 }
 
 /// Whether a project's own `AGENTS.md` / `CLAUDE.md` is read into the system
