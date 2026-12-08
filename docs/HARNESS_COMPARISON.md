@@ -1291,3 +1291,19 @@ That trade cut both ways in this round: it cost mz 40 minutes on
 sympy-16597, and the CLI's background-and-stop lost it django-13344.
 
 `ROUND=1206h,1206h2 node table.mjs` prints the tables.
+
+## A local model: Qwen4-35B-A3B, mz vs cli (2026-12-08)
+
+The user's local model (oMLX on the Mac mini, `mlx-community--Qwen4-35B-A3B-oQ4e-mtp`), the same for both sides: mz talks to its OpenAI endpoint, the CLI to its Anthropic one (`ANTHROPIC_BASE_URL`). No Claude plan use. Ten SWE-bench Verified tasks that Sonnet always solves or nearly always does (django-13837, -14007, -15503, -16631, -12708, -13449, -13128, -15629; sympy-12489; pytest-5787), each twice, paired and balanced as before (`pair.sh`). Graded the SWE-bench way. Cost columns mean nothing here: the CLI's figure is its own estimate for a model it doesn't know, and mz's is 0.
+
+| Round | mz | cli | Median time, tasks both solved | Total time |
+|---|---|---|---|---|
+| 1208r: mz at its default 30 steps a turn | 12/20 | 20/20 | mz 326 s, cli 606 s | mz 156 min, cli 218 min |
+| 1208t: mz at `maxToolSteps` 100 | 16/20 | 20/20 | mz 287 s, cli 420 s | mz 128 min, cli 221 min |
+
+- **At 30 steps, every mz failure ran out of steps** (several said so: "I ran out of tool steps before applying the edit"). Sonnet fits a task in 30; this model doesn't. The CLI has no step cap.
+- **At 100 steps, three of the four mz failures were the loop guard** (`llm::runaway`): the model re-ran an identical `grep` that had found nothing, and the turn was stopped ("I got stuck in a loop and the run was stopped"). The CLI lets the model carry on and it recovers.
+- **The fourth (django-15629, run 1) waited on an edit approval that never came**, in a bench project that approves every category with `editAllow: ["{project}"]`. Not yet explained.
+- mz was faster on most tasks it solved (median about a third less), and needed up to 108 tool calls where the cap allowed it.
+
+Questions for the user: raise the default step cap (or scale it by model), and have the loop guard warn first (tell the model it already ran that call and what came back) instead of ending the turn.
