@@ -346,7 +346,9 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                          a file actually contains. Text is returned as a string, and a long file \
                          arrives a window at a time: the result always reports the file's total \
                          line count and the range you got, so continue with `offset` rather than \
-                         answering from a fragment. Set `as_image` \
+                         answering from a fragment; when you know which lines you need, read just \
+                         those. No need to re-read a file to check an edit: its result is the diff \
+                         that landed. Set `as_image` \
                          for an image file to put it in your visual context. A `.pdf` is returned \
                          as page images (so you see tables, figures and scans) — page 1 plus the \
                          document's page count unless you ask for more via `pages`."
@@ -357,7 +359,9 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                          a file actually contains. Text is returned as a string, and a long file \
                          arrives a window at a time: the result always reports the file's total \
                          line count and the range you got, so continue with `offset` rather than \
-                         answering from a fragment. A `.pdf` is \
+                         answering from a fragment; when you know which lines you need, read just \
+                         those. No need to re-read a file to check an edit: its result is the diff \
+                         that landed. A `.pdf` is \
                          returned as extracted text — page 1 plus the document's page count \
                          unless you ask for more via `pages`."
                     )
@@ -366,7 +370,7 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                     json!({
                         "type": "object",
                         "properties": {
-                            "path": { "type": "string" },
+                            "path": { "type": "string", "description": "File or directory, relative to the working directory or absolute." },
                             "as_image": {
                                 "type": "boolean",
                                 "description": "Read png/jpg/gif/webp/bmp as an image instead of text. On a `.pdf` it renders the selected `pages` as images (the default anyway).",
@@ -403,7 +407,7 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                     json!({
                         "type": "object",
                         "properties": {
-                            "path": { "type": "string" },
+                            "path": { "type": "string", "description": "File or directory, relative to the working directory or absolute." },
                             "pages": {
                                 "type": "string",
                                 "description": "PDF pages to read: \"3\", \"1-4,9\", or \"all\" (capped at 30 per call).",
@@ -470,7 +474,7 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string" },
+                        "path": { "type": "string", "description": "The file to change. Required unless every `edits` block has its own." },
                         "old_text": { "type": "string", "description": "Text to replace. Must be unique in the file unless replace_all is set." },
                         "new_text": { "type": "string", "description": "Text to replace it with." },
                         "replace_all": {
@@ -483,7 +487,7 @@ pub fn definitions(_project_dir: Option<&str>, vision_capable: bool) -> Vec<Tool
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "path": { "type": "string" },
+                                    "path": { "type": "string", "description": "This block's file; defaults to the top-level `path`." },
                                     "old_text": { "type": "string" },
                                     "new_text": { "type": "string" }
                                 },
@@ -683,12 +687,13 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
                 description: format!(
                     "Call this to find where a specific name, string, or symbol appears — exact \
                      search, not semantic (that is `search_local_files`). Returns each match with \
-                     its path and line number. Narrow with `glob` when you can."
+                     its path and line number. Narrow with `glob` when you can. No matches is an \
+                     answer: change the pattern or `path` rather than running the same search again."
                 ),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "Treated as a regex unless `literal` is true." },
+                        "query": { "type": "string", "description": "A regex unless `literal` is true; alternatives are `a|b`, not `a\\|b`." },
                         "literal": { "type": "boolean", "description": "Match `query` as plain text.", "default": false },
                         "case_sensitive": { "type": "boolean", "default": false },
                         "glob": { "type": "string", "description": "Only search paths matching this glob, e.g. \"**/*.rs\"." },

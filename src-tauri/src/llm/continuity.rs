@@ -207,9 +207,10 @@ pub fn multi_step_preamble(limit: Option<usize>, has_plan_tool: bool, has_contex
          - After a tool result, do the next thing or answer. Never reply with an empty message.\n\
          - Put independent tool calls in one message; each step re-sends the whole conversation, \
          so one step with three calls costs a third of three steps with one.\n\
-         - If a call gives the same result or the same error again, change approach — a \
-         different query, path or command — or name the blocker. You will be warned when you \
-         repeat yourself, and the turn is stopped if you keep going.\n\
+         - When a result has told you something, act on it: do not re-run a search, read or \
+         test to check it again. An empty search is an answer too. If a call gives the same \
+         result or error twice, change approach — a different query, path or command — or name \
+         the blocker. You will be warned when you repeat yourself, and stopped if you keep going.\n\
          - Stop only when the work is finished, or when you need something only the user can \
          give you — then say plainly what you need.\n\
          - Finish with a written answer: what you did, what you found, and anything still \

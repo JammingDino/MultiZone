@@ -37,8 +37,9 @@ pub fn definition() -> Tool {
                  than {MAX_RETURN_CHARS} characters is cut to its tail and the full text saved to a \
                  file whose path is returned.\n\n\
                  This tool is for terminal operations — git, package managers, builds, tests, \
-                 scripts. Do NOT use it to read, write, edit or search files; the `read`, `write`, \
-                 `edit`, `glob` and `grep` tools do that and show the user what happened.\n\n\
+                 scripts. Do NOT use it to read, write or edit files; the `read`, `write` and \
+                 `edit` tools do that and show the user what happened. Search with `grep` and \
+                 `glob`; use a shell search only for what they cannot do.\n\n\
                  Git: only commit, push or open a PR when asked. Before committing, look at \
                  `git status` and `git diff`, stage only what you changed, never commit secrets, \
                  never skip hooks or force-push unless told to."
