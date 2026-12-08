@@ -1303,9 +1303,53 @@ The user's local model (oMLX on the Mac mini, `mlx-community--Qwen4-35B-A3B-oQ4e
 
 - **At 30 steps, every mz failure ran out of steps** (several said so: "I ran out of tool steps before applying the edit"). Sonnet fits a task in 30; this model doesn't. The CLI has no step cap.
 - **At 100 steps, three of the four mz failures were the loop guard** (`llm::runaway`): the model re-ran an identical `grep` that had found nothing, and the turn was stopped ("I got stuck in a loop and the run was stopped"). The CLI lets the model carry on and it recovers.
-- **The fourth (django-15629, run 1) waited on an edit approval that never came**, in a bench project that approves every category with `editAllow: ["{project}"]`. Not yet explained.
+- **The fourth (django-15629, run 1) waited on an edit approval that never came**, in a bench project that approves every category with `editAllow: ["{project}"]`. Explained 9 Dec: the model sent `edit` with one `edits[]` block and no `path` anywhere, and under an `editAllow` boundary a call whose path can't be read is asked about. Such a call is now refused as invalid arguments before approval.
 - mz was faster on most tasks it solved (median about a third less), and needed up to 108 tool calls where the cap allowed it.
 
 Questions for the user: raise the default step cap (or scale it by model), and have the loop guard warn first (tell the model it already ran that call and what came back) instead of ending the turn.
 
 **The lean prompt, same model, both at 100 steps (1208s):** mz with the full prompt against `mzlean` (no skills catalog, no plan block, one-sentence tool descriptions; about 5k tokens lighter). Full 16/20, lean 13/20. Five tasks only the full prompt solved, two only the lean one. Where both solved, the time was the same (median 321 s vs 326 s) but the lean prompt took more tool calls (median 56 vs 34): the model used the tools worse with short descriptions. The three cuts were tested together, so which one costs the most isn't isolated; the tool descriptions are the likeliest. Across 1208t and 1208s, mz at 100 steps solved 32/40.
+
+## System prompts: MultiZone vs Claude Code (2026-12-09)
+
+What each actually sends on the first request of a coding task. MultiZone: `POST /api/first-request` on a seeded profile (32 skills) for the bench's zone (zone prompt `bench-cc/zone-prompt.txt`, the 14 bench tool groups). Claude Code 2.1.332: `claude -p "say hi" --setting-sources "" --strict-mcp-config --no-session-persistence` with `ANTHROPIC_BASE_URL` pointed at a recorder that saves the body and answers 400. Tokens are chars/4, the estimate `first-request` itself uses.
+
+| | MultiZone (before) | Claude Code |
+|---|---|---|
+| System prompt | 5.7k: zone prompt 0.4k, loop rules 0.4k, trust 0.2k, plan offer 0.3k, skills catalog 4.4k, environment 0.1k | 1.7k system + 2.6k in two context messages (environment, agent types, skills list, git status) |
+| Tools | 28 tools, 6.7k | 12 tools and a `ToolSearch` for 11 deferred ones, 8k; 21 tools, 15k when the model id is unknown and nothing is deferred |
+| Search tools | `grep`, `glob` | none in this build: search goes through `Bash` (`grep`, `rg`) |
+
+**Structure.** Claude Code's system prompt is short and general (harness, safety, privacy, memory, "act when you know enough"); the coding rules live in the tool descriptions, with every parameter described. Ours puts more in the system prompt: the loop rules, the trust rules, the plan offer and, before today, every skill's whole description, which was three quarters of it.
+
+**Search.** Claude Code has no search tool here and its `Bash` says only to avoid `cat`/`head`/`sed`/`echo` "unless … a dedicated tool cannot accomplish your task"; the model greps in the shell. Ours forbade searching from the shell outright, and our `grep` takes a Rust regex, where `a\|b` (what a model used to GNU grep writes) is a literal pipe that matches nothing: one plausible source of the empty-grep repeats.
+
+**Reading and editing.** Claude Code's `Read`: "When you already know which part of the file you need, only read that part" and "Do NOT re-read a file you just edited to verify". Its results are `cat -n`, so line numbers come with every read. Ours returns the text without line numbers, inside JSON that repeats the path twice and a citation instruction on every read. Claude Code's `Edit` requires `file_path` in the schema; ours requires nothing (a multi-file edit puts `path` on each block) and gave `path` no description at all, which is how the 15629 call went out with none.
+
+**Tests and errors.** Claude Code: "Report outcomes faithfully: if tests fail, say so with the output". Ours says the same in the zone prompt and in `bash`'s `timeout` text ("Run the tests for the code you changed before a whole suite"). On a refusal both say "don't retry verbatim". On repeated failure Claude Code says nothing and has no guard; ours had a rule ("the turn is stopped if you repeat a call") and a guard that ended the turn on the first trip.
+
+**What Claude Code says that ours lacked:** "When you have enough information to act, act. Do not re-derive facts already established in the conversation", which is the 12489 failure exactly (the same test run nine times to re-check a result it had). And "you don't need to wrap up early", where ours tells the model to write down what a fresh start would need "before it is lost". **What ours has that Claude Code doesn't:** the never-announce-without-acting rule, the batching rule, "finish with a written answer", and the trust block; all cheap and aimed at small models.
+
+Recommendations, most useful first:
+
+1. **Applied.** Say "act on what a result told you; don't re-run a search, read or test to check it again; an empty search is an answer" in the loop rules, beside the (now warn-first) repeat rule. Same size as the line it replaces.
+2. **Applied.** Describe `edit`'s `path` (required unless every block has its own) and each block's `path`, and `read`'s `path`. The missing description is what let the 15629 call go out.
+3. **Applied.** `grep`: no matches is an answer, change the pattern or path rather than re-running it; alternatives are `a|b`, not `a\|b`.
+4. **Applied.** `read`: read just the lines you need when you know them; don't re-read a file to check an edit, its result is the diff. `bash`: no reading, writing or editing files from the shell, but a shell search is allowed for what `grep`/`glob` can't do.
+5. **Applied (points 3 and 1 of the brief).** Skills catalog cut to triggers (see the table below) and the step cap made a backstop the model isn't told about.
+6. **Not applied: line numbers in `read` results**, and dropping the citation instruction and the duplicate path from a code read. Probably worth more than any wording here for edit-heavy tasks, but it changes a result format the UI, the tests and `edit`'s lenient matching rely on. Next, with a bench pair.
+7. **Not applied: the zone prompt's "Restate the problem and confirm assumptions before writing a lot of code"** (the Code Companion starter). In a run nobody answers, "confirm" invites a stop. It is the user's zone text once seeded; change the starter for new installs after a bench pair.
+8. **Not applied: the context line** ("before it is lost") against Claude Code's "you don't need to wrap up early". Ours has no automatic compaction to promise, so the wording is true; revisit with rolling context on by default.
+
+Sizes, same profile and zone, before and after this round:
+
+| | Before | After |
+|---|---|---|
+| Skills catalog | 4,400 (32 skills, whole descriptions) | 1,181 (31 skills, triggers; `frontend-design` retired) |
+| Loop rules | 405 | 443 |
+| System prompt | 5,717 | 2,536 |
+| Tools | 6,657 | 6,794 (`read` +53, `edit` +39, `grep` +30, `bash` +14) |
+| First request, total | 12,378 | 9,334 |
+
+Not yet benched: the next local-model pair should run with all of this (200-step backstop, warn-first loop guard, the trimmed catalog and the wording).
+
