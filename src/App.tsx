@@ -27,6 +27,7 @@ import { usePdfReadBridge } from "./lib/usePdfReadBridge";
 import { seedCuratedLibrary, CURATED_LIBRARY_VERSION } from "./lib/zoneLibrary";
 import { seedDefaultZones } from "./lib/defaultZones";
 import { seedDefaultSkills, SKILL_SEED_VERSION } from "./lib/defaultSkills";
+import { retireDefaultSkills } from "./lib/retiredSkills";
 import { resolveBaseProvider } from "./lib/baseZone";
 import * as api from "./lib/tauri";
 import { installPerfHandle, mark, markInteractive } from "./lib/perf";
@@ -229,9 +230,9 @@ export default function App() {
         // later top-up is a different matter: the install has accepted the
         // built-ins before, so the ones added since are filled in by name.
         const theirs = !seededSkills && existing.length > 0;
-        if (!theirs && (await seedDefaultSkills(existing.map((s) => s.name))) > 0) {
-          await refreshSkills();
-        }
+        const retired = await retireDefaultSkills(existing, api.deleteSkill);
+        const seeded = theirs ? 0 : await seedDefaultSkills(existing.map((s) => s.name));
+        if (retired + seeded > 0) await refreshSkills();
         await setAppSettings({ seededSkills: true, seededSkillsVersion: SKILL_SEED_VERSION });
       } finally {
         skillsRef.current = false;

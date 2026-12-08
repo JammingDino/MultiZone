@@ -100,47 +100,6 @@ Grouped as Files, Web, Knowledge, Agents, System, and enabled per zone. Notes th
 Settings holds Providers, Chat (approvals, task length, default zone), Appearance (including chat export), Web search, Knowledge, Skills, MCP servers, Voice, and the local HTTP API. The API exposes chats and messages on \`127.0.0.1\` behind a bearer token, so scripts can drive the app the same way the window does.`,
   },
   {
-    name: "frontend-design",
-    description:
-      "Use when the user asks to build, design, restyle, or review a web UI — components, " +
-      "pages, layouts, design systems, or any HTML/CSS/React front-end work where visual " +
-      "quality, layout, or aesthetics matter. Load this before writing UI code.",
-    content: `# Frontend design
-
-Apply these principles whenever you produce or review front-end UI. The goal is interfaces that look intentional and considered, not default-template generic.
-
-## Hierarchy & layout
-- Establish a clear visual hierarchy with **size, weight, and spacing** before reaching for color. The most important thing on the screen should be unmistakable.
-- Use a consistent spacing scale — 4 / 8 / 12 / 16 / 24 / 32 / 48px. Never use arbitrary one-off values.
-- Give content room to breathe: generous whitespace reads as quality. Constrain line length to ~60–75 characters for body text.
-- Align everything to a grid. Inconsistent alignment is the most common tell of an amateur layout.
-
-## Typography
-- Pick one type family for UI; at most two. Establish a type scale (e.g. 12 / 14 / 16 / 20 / 24 / 32) and stick to it.
-- Use weight and size for hierarchy, not many colors. Body text 14–16px; don't go below 12px.
-- Set comfortable line-height (1.4–1.6 for body). Tighten it for large headings.
-
-## Color
-- Start from a neutral gray scale for surfaces, borders, and text; reserve a single accent for primary actions and focus.
-- Ensure text meets **WCAG AA** contrast (4.5:1 body, 3:1 large text). Check it, don't guess.
-- Convey state (success / warning / danger) with color *plus* an icon or label — never color alone.
-
-## Components & states
-- Design every interactive element's full state set: default, hover, focus-visible, active, disabled, loading, and empty — not just the happy path.
-- Always provide a visible **focus ring** for keyboard users and an accessible label for every control.
-- Keep components small and composable; lift state only as far as it needs to go. Name props by intent, not implementation.
-
-## Motion & polish
-- Use motion to clarify, not decorate: 150–250ms ease-out transitions on hover/state changes; respect \`prefers-reduced-motion\`.
-- Round corners, borders, and shadows consistently across the whole UI.
-
-## Responsiveness & accessibility
-- Design mobile-first; let layouts reflow rather than shrink. Test at narrow widths.
-- Use semantic HTML (\`button\`, \`nav\`, \`main\`, headings in order). Every image has alt text; every input has a label.
-
-When reviewing existing UI, call out specific violations of the above with the fix, rather than vague praise.`,
-  },
-  {
     name: "markdown-formatting",
     description:
       "Use when the user wants a written explanation, summary, report, or any longer prose " +
@@ -181,8 +140,10 @@ When asked for structured / JSON output:
  * anything added later.
  *
  * 1 — `about-this-app` (0.9.11).
+ * 2 — `frontend-design` retired (0.23.3); see `RETIRED_SKILLS` in retiredSkills.ts.
  */
-export const SKILL_SEED_VERSION = 1;
+export const SKILL_SEED_VERSION = 2;
+
 
 /**
  * Create the built-in skills the catalog doesn't already have, matched by name.

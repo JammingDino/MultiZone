@@ -1,0 +1,23 @@
+// frontend-design stops being a default (0.23.3): an unedited copy goes, an edited one stays, and no seed brings it back.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { retireDefaultSkills, skillHash, RETIRED_SKILLS } from "../src/lib/retiredSkills.ts";
+
+test("only a copy matching a shipped version is removed", async () => {
+  const shipped = { id: "a", name: "old-skill", description: "Use when x.", content: "# Body" };
+  const table = { "old-skill": [await skillHash(shipped.description, shipped.content)] };
+  const edited = { ...shipped, id: "b", content: "# Body, mine" };
+  const other = { ...shipped, id: "c", name: "kept" };
+  const gone = [];
+  const n = await retireDefaultSkills([shipped, edited, other], async (id) => gone.push(id), table);
+  assert.equal(n, 1);
+  assert.deepEqual(gone, ["a"]);
+});
+
+test("frontend-design is retired and no longer seeded", () => {
+  assert.equal(RETIRED_SKILLS["frontend-design"].length, 1);
+  const src = readFileSync(new URL("../src/lib/defaultSkills.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /name: "frontend-design"/);
+  assert.match(src, /SKILL_SEED_VERSION = 2/);
+});
