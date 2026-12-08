@@ -860,6 +860,17 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [ ] **Knowledge sources over the API** *(BY 7)*: allow it.
 - Dropped: flagging destructive commands *(CL)*, "not needed for now".
 
+### 0.23.3 — From the 9 Dec local-model review
+
+*From the 8 Dec local-model bench (Qwen4-35B-A3B, `docs/HARNESS_COMPARISON.md`): MultiZone 12/20 at 30 steps and 16/20 at 100, Claude Code 20/20.*
+
+- [x] **Step limit a backstop**: the default `maxToolSteps` is 200 (was 30) and the ceiling 1000 (was 200). The model is told the number only when the user set one; planning doubles a small budget but not the default.
+- [x] **Loop guard warns first**: the first repeat (4 identical calls, 3 identical errors, an A/B/A/B alternation) sends the model a note saying what it repeated and what came back, and the turn goes on. It is stopped only if it keeps going, at twice those counts.
+- [x] **Skills catalog trimmed**: each skill is listed by its "Use when" sentence or first sentence, at most 150 characters, without the multi-file note. 4,400 → 1,181 tokens on a 32-skill profile; full descriptions stay in the skill, the API and the UI.
+- [x] **`frontend-design` not a default**: new installs don't get it, an install's unedited copy is removed (matched by hash), an edited one stays, and no seed re-adds it.
+- [x] **The stray approval explained**: the model sent `edit` with an `edits[]` block and no `path`, and under `editAllow` a call whose path can't be read was asked about. Such a call is now refused as invalid arguments before approval.
+- [x] **System prompts, MultiZone vs Claude Code**: compared in `docs/HARNESS_COMPARISON.md`. Applied the low-risk wording: act on what a result told you, an empty search is an answer, `path` described on `read`/`edit`, `a|b` in `grep`, don't re-read after an edit, a shell search allowed where `grep`/`glob` can't. The first request went from 12.4k to 9.3k tokens.
+
 ## 1.0.0 — Hardening & Public Release
 
 *How each open item below can actually be closed — including the three that a manual pass cannot honestly close at all — is worked through in [TEST_STRATEGY.md](TEST_STRATEGY.md). Summary: build the mock streaming provider first (it turns "no dropped tokens" from an unfalsifiable claim into a diff, and needs no provider, key or network), run `npm run build` and `cargo test --lib` on every change (37 files of Rust tests exist and nothing ran them; this is now a pair of git hooks rather than a CI job), and test the updater against a local two-build loop rather than the release pipeline, where a build is a publish.*
