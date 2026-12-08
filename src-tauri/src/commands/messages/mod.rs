@@ -4230,6 +4230,25 @@ async fn run_participant_turn_inner(
         // request and much worse — it leaves the user with a stopped run and no
         // sentence, and it leaves a background sub-agent's parent with nothing at
         // all, since what the parent reads is the sub-agent's last message.
+        // The loop guard's first word is a warning (9 Dec review): what the
+        // model repeated and what came back, and the turn goes on. Dropped when
+        // the same step also tripped a stop, whose note says it all.
+        for note in loop_guard.take_warnings() {
+            if runaway.is_some() {
+                continue;
+            }
+            crate::events::record(
+                &ctx.db,
+                chat_id,
+                Some(&turn_id),
+                persp,
+                "nudge",
+                "Warned the model it was repeating itself".to_string(),
+                Some(serde_json::json!({ "kind": "loop_warning", "note": note })),
+            )
+            .await;
+            push_system_note(&mut api_messages, note);
+        }
         if runaway.is_some() {
             tracing::info!("runaway stopped at step {step}/{max_steps}: {}", runaway.label());
             report_runaway(ctx, sink, chat_id, &turn_id, persp, &zone.name, runaway.kind(), runaway.label()).await;

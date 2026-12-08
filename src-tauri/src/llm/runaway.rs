@@ -27,17 +27,28 @@
 //! transcript.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 
 /// How many recent calls are considered. Long enough to see an oscillation with
 /// a couple of unrelated calls mixed in, short enough that four repeats spread
 /// across a genuinely varied twenty-step run do not read as a loop.
 const WINDOW: usize = 12;
-/// Identical triples in the window before the turn is stopped.
-const REPEAT_LIMIT: usize = 4;
-/// Consecutive identical failures before the turn is stopped.
-const ERROR_LIMIT: usize = 3;
+/// Identical triples in the window before the model is warned (9 Dec review):
+/// a warning, not a stop, because a local model that re-ran a grep that found
+/// nothing usually recovers once told, as it does under Claude Code.
+const REPEAT_WARN: usize = 4;
+/// Identical triples in the window, after a warning, before the turn is stopped.
+const REPEAT_LIMIT: usize = 8;
+/// Consecutive identical failures before the model is warned.
+const ERROR_WARN: usize = 3;
+/// Consecutive identical failures, after a warning, before the turn is stopped.
+const ERROR_LIMIT: usize = 6;
+/// Length of an A, B, A, B tail that draws a warning, and the one that stops.
+const OSCILLATION_WARN: usize = 4;
+const OSCILLATION_LIMIT: usize = 8;
+/// Result text quoted back in a warning: enough to recognise, no more.
+const WARN_KEEP: usize = 200;
 /// Error text kept for the report. Enough to identify the failure, not enough to
 /// paste a stack trace into the next request.
 const ERROR_KEEP: usize = 400;
@@ -193,16 +204,50 @@ fn delegation_target(tool: &str, arguments: &str) -> Option<String> {
 
 /// Per-turn state. Created fresh for every turn — a repeat across two turns is
 /// the user asking twice, not an agent looping.
+///
+/// The repeat, stuck-error and oscillation rules warn first: the first time one
+/// trips, a note telling the model what it repeated and what came back is
+/// queued ([`LoopGuard::take_warnings`]) and the turn goes on. Only a model
+/// that keeps going after the warning, to about twice the warning's count, is
+/// stopped.
 #[derive(Debug, Default)]
 pub struct LoopGuard {
     recent: VecDeque<Step>,
     /// Delegation calls per target this turn.
     handoffs: HashMap<String, usize>,
+    /// The patterns already warned about, by key (see each rule).
+    warned: HashSet<u64>,
+    /// Warnings not yet handed to the loop.
+    warnings: Vec<String>,
+}
+
+fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
+    let mut h = DefaultHasher::new();
+    format!("{parts:?}").hash(&mut h);
+    h.finish()
 }
 
 impl LoopGuard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The warnings queued since the last call, as notes for the model.
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.warnings)
+    }
+
+    /// Warn the first time `key` reaches `warn_at`; stop once it has been warned
+    /// and reaches `stop_at`.
+    fn trip(&mut self, key: u64, times: usize, warn_at: usize, stop_at: usize, warning: impl FnOnce() -> String, stop: Runaway) -> Option<Runaway> {
+        if times < warn_at {
+            return None;
+        }
+        if self.warned.insert(key) {
+            self.warnings.push(warning());
+            return None;
+        }
+        (times >= stop_at).then_some(stop)
     }
 
     /// Record an executed call and say whether the turn should stop.
@@ -221,6 +266,7 @@ impl LoopGuard {
             triple: hasher.finish(),
             error: error.then(|| clip(result)),
         };
+        let brief = clip_to(result, WARN_KEEP);
 
         self.recent.push_back(step);
         while self.recent.len() > WINDOW {
@@ -228,7 +274,7 @@ impl LoopGuard {
         }
 
         self.stuck_error()
-            .or_else(|| self.repeat())
+            .or_else(|| self.repeat(&brief))
             .or_else(|| self.oscillation())
             .or_else(|| self.handoff(tool, arguments))
             .unwrap_or(Runaway::None)
@@ -251,46 +297,73 @@ impl LoopGuard {
 
     /// The same failure, consecutively. Checked first: when a call is both
     /// repeating and failing, the error is the more useful thing to report.
-    fn stuck_error(&self) -> Option<Runaway> {
+    /// Keyed by tool and error text, so the repeat rule can tell this failure
+    /// was already warned about and not warn about it twice.
+    fn stuck_error(&mut self) -> Option<Runaway> {
         let last = self.recent.back()?;
-        let error = last.error.as_ref()?;
+        let error = last.error.clone()?;
+        let tool = last.tool.clone();
         let times = self
             .recent
             .iter()
             .rev()
-            .take_while(|s| s.error.as_ref() == Some(error) && s.tool == last.tool)
+            .take_while(|s| s.error.as_ref() == Some(&error) && s.tool == tool)
             .count();
-        (times >= ERROR_LIMIT).then(|| Runaway::StuckError {
-            tool: last.tool.clone(),
-            error: error.clone(),
-            times,
-        })
+        let warning = || format!(
+            "# Same error again\n`{tool}` has failed {times} times in a row with the same error: {}\n\
+             Trying it the same way again will fail the same way. Read the error and change \
+             approach — a different command, path or tool — or, if it cannot work here, say so \
+             and carry on with the rest. If the same failure keeps coming back, this turn will be \
+             stopped.",
+            clip_to(&error, WARN_KEEP)
+        );
+        let stop = Runaway::StuckError { tool: tool.clone(), error: error.clone(), times };
+        self.trip(key_of(&[&"error", &tool, &error]), times, ERROR_WARN, ERROR_LIMIT, warning, stop)
     }
 
-    fn repeat(&self) -> Option<Runaway> {
+    fn repeat(&mut self, brief: &str) -> Option<Runaway> {
         let last = self.recent.back()?;
-        let times = self.recent.iter().filter(|s| s.triple == last.triple).count();
-        (times >= REPEAT_LIMIT).then(|| Runaway::Repeat {
-            tool: last.tool.clone(),
-            times,
-        })
+        let (triple, tool) = (last.triple, last.tool.clone());
+        // A repeated failure the error rule has already warned about.
+        let error_warned = last
+            .error
+            .as_ref()
+            .is_some_and(|e| self.warned.contains(&key_of(&[&"error", &tool, e])));
+        let times = self.recent.iter().filter(|s| s.triple == triple).count();
+        let shown = if brief.trim().is_empty() { "(nothing)".to_string() } else { brief.to_string() };
+        let warning = || format!(
+            "# Same call, same result\nYou have now made this exact `{tool}` call {times} times, \
+             with the same arguments, and got the same result each time: {shown}\n\
+             Running it again will return the same thing. Change approach: a different query, \
+             pattern, path or command. If what you are looking for is not there, take that as the \
+             answer and move on. Repeating the call again and again will stop this turn."
+        );
+        if error_warned {
+            self.warned.insert(triple);
+        }
+        let stop = Runaway::Repeat { tool: tool.clone(), times };
+        self.trip(triple, times, REPEAT_WARN, REPEAT_LIMIT, warning, stop)
     }
 
-    /// A, B, A, B over the last four calls. Requires the two triples to differ,
-    /// or this would fire on a plain repeat the other rule already owns.
-    fn oscillation(&self) -> Option<Runaway> {
-        if self.recent.len() < 4 {
+    /// A, B, A, B at the end of the window: warned at four, stopped at eight.
+    /// Requires the two triples to differ, or this would fire on a plain repeat
+    /// the other rule already owns.
+    fn oscillation(&mut self) -> Option<Runaway> {
+        let s: Vec<&Step> = self.recent.iter().rev().collect();
+        if s.len() < 4 || s[0].triple == s[1].triple {
             return None;
         }
-        let s: Vec<&Step> = self.recent.iter().rev().take(4).collect();
-        let (b, a) = (s[0], s[1]);
-        if a.triple == b.triple || s[2].triple != b.triple || s[3].triple != a.triple {
-            return None;
-        }
-        Some(Runaway::Oscillation {
-            a: a.tool.clone(),
-            b: b.tool.clone(),
-        })
+        let len = 2 + (2..s.len()).take_while(|&i| s[i].triple == s[i - 2].triple).count();
+        let (a, b) = (s[1].tool.clone(), s[0].tool.clone());
+        let key = key_of(&[&"osc", &s[0].triple.min(s[1].triple), &s[0].triple.max(s[1].triple)]);
+        let warning = || format!(
+            "# Going back and forth\nYou have been alternating between `{a}` and `{b}`, getting \
+             the same results each time round. Doing it again will not change them. Stop and \
+             rethink: read the last results closely, then try something different. Going round \
+             the same loop again will stop this turn."
+        );
+        let stop = Runaway::Oscillation { a: a.clone(), b: b.clone() };
+        self.trip(key, len, OSCILLATION_WARN, OSCILLATION_LIMIT, warning, stop)
     }
 }
 
@@ -478,10 +551,14 @@ pub fn tool_mismatch(names: &[String], offered: &[String], cli: Option<&str>) ->
 }
 
 fn clip(s: &str) -> String {
-    if s.chars().count() <= ERROR_KEEP {
+    clip_to(s, ERROR_KEEP)
+}
+
+fn clip_to(s: &str, keep: usize) -> String {
+    if s.chars().count() <= keep {
         return s.to_string();
     }
-    s.chars().take(ERROR_KEEP).collect::<String>() + "…"
+    s.chars().take(keep).collect::<String>() + "…"
 }
 
 #[cfg(test)]
@@ -503,19 +580,53 @@ mod tests {
         }
     }
 
-    /// Same file, same bytes, four times.
+    /// Same file, same bytes, four times: a warning naming the call and what
+    /// came back, and the turn goes on.
     #[test]
-    fn four_identical_calls_stop_the_turn() {
+    fn four_identical_calls_draw_one_warning() {
         let mut g = guard();
-        for _ in 0..3 {
+        for i in 0..REPEAT_LIMIT - 1 {
+            assert_eq!(g.observe("grep", "{\"pattern\":\"x\"}", "", false), Runaway::None, "call {i}");
+            let w = g.take_warnings();
+            if i + 1 == REPEAT_WARN {
+                assert_eq!(w.len(), 1, "warned on call {}", i + 1);
+                assert!(w[0].contains("`grep` call 4 times"), "{}", w[0]);
+                assert!(w[0].contains("(nothing)"), "{}", w[0]);
+                assert!(w[0].contains("Change approach"), "{}", w[0]);
+            } else {
+                assert!(w.is_empty(), "call {}: {w:?}", i + 1);
+            }
+        }
+    }
+
+    /// A model that keeps repeating after the warning is stopped, at twice the
+    /// warning's count.
+    #[test]
+    fn repeating_after_the_warning_stops_the_turn() {
+        let mut g = guard();
+        for _ in 0..REPEAT_LIMIT - 1 {
             assert_eq!(g.observe("read", "{\"path\":\"a\"}", "same", false), Runaway::None);
         }
         match g.observe("read", "{\"path\":\"a\"}", "same", false) {
             Runaway::Repeat { tool, times } => {
                 assert_eq!(tool, "read");
-                assert_eq!(times, 4);
+                assert_eq!(times, REPEAT_LIMIT);
             }
             other => panic!("expected a repeat, got {other:?}"),
+        }
+        assert_eq!(g.take_warnings().len(), 1, "one warning before the stop");
+    }
+
+    /// The warning gets the model to change approach: no stop follows.
+    #[test]
+    fn a_model_that_changes_approach_after_the_warning_carries_on() {
+        let mut g = guard();
+        for _ in 0..REPEAT_WARN {
+            g.observe("grep", "{\"pattern\":\"x\"}", "", false);
+        }
+        assert_eq!(g.take_warnings().len(), 1);
+        for i in 0..20 {
+            assert_eq!(g.observe("grep", &format!("{{\"pattern\":\"y{i}\"}}"), "hit", false), Runaway::None);
         }
     }
 
@@ -530,20 +641,38 @@ mod tests {
         }
     }
 
+    /// Three identical errors warn with the error; six stop the turn with it.
     #[test]
-    fn three_identical_errors_in_a_row_stop_the_turn_with_the_error() {
+    fn the_same_error_warns_at_three_and_stops_at_six() {
         let mut g = guard();
         let err = "{\"error\":\"cargo: command not found\"}";
-        assert_eq!(g.observe("bash", "{\"cmd\":\"cargo b\"}", err, true), Runaway::None);
-        assert_eq!(g.observe("bash", "{\"cmd\":\"cargo t\"}", err, true), Runaway::None);
+        for i in 0..ERROR_LIMIT - 1 {
+            assert_eq!(g.observe("bash", &format!("{{\"cmd\":\"cargo {i}\"}}"), err, true), Runaway::None);
+            let w = g.take_warnings();
+            assert_eq!(w.len(), usize::from(i + 1 == ERROR_WARN), "call {}: {w:?}", i + 1);
+            if let Some(w) = w.first() {
+                assert!(w.contains("failed 3 times") && w.contains("command not found"), "{w}");
+            }
+        }
         match g.observe("bash", "{\"cmd\":\"cargo r\"}", err, true) {
             Runaway::StuckError { tool, error, times } => {
                 assert_eq!(tool, "bash");
-                assert_eq!(times, 3);
+                assert_eq!(times, ERROR_LIMIT);
                 assert!(error.contains("command not found"));
             }
             other => panic!("expected a stuck error, got {other:?}"),
         }
+    }
+
+    /// One repeated failure is warned about once, by the error rule, not again
+    /// by the repeat rule a call later.
+    #[test]
+    fn a_repeated_failure_is_warned_about_once() {
+        let mut g = guard();
+        for _ in 0..ERROR_LIMIT - 1 {
+            assert_eq!(g.observe("bash", "same", "{\"error\":\"no\"}", true), Runaway::None);
+        }
+        assert_eq!(g.take_warnings().len(), 1);
     }
 
     /// Different arguments each time, so the repeat rule cannot see it — this is
@@ -569,10 +698,15 @@ mod tests {
     }
 
     #[test]
-    fn an_alternating_pair_is_caught() {
+    fn an_alternating_pair_is_warned_then_caught() {
         let mut g = guard();
-        g.observe("edit", "x", "wrote", false);
-        g.observe("bash", "test", "failed", false);
+        for _ in 0..OSCILLATION_LIMIT / 2 - 1 {
+            assert_eq!(g.observe("edit", "x", "wrote", false), Runaway::None);
+            assert_eq!(g.observe("bash", "test", "failed", false), Runaway::None);
+        }
+        let w = g.take_warnings();
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("alternating between `edit` and `bash`"), "{}", w[0]);
         g.observe("edit", "x", "wrote", false);
         match g.observe("bash", "test", "failed", false) {
             Runaway::Oscillation { a, b } => {
@@ -673,8 +807,10 @@ mod tests {
     fn a_long_error_is_clipped_before_it_is_repeated_back() {
         let mut g = guard();
         let err = "x".repeat(5000);
-        g.observe("t", "a", &err, true);
-        g.observe("t", "a", &err, true);
+        for _ in 0..ERROR_LIMIT - 1 {
+            g.observe("t", "a", &err, true);
+        }
+        assert!(g.take_warnings()[0].chars().count() < 1000, "the warning quotes it clipped too");
         match g.observe("t", "a", &err, true) {
             Runaway::StuckError { error, .. } => assert!(error.chars().count() <= ERROR_KEEP + 1),
             other => panic!("expected a stuck error, got {other:?}"),
