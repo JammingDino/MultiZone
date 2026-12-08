@@ -2489,6 +2489,17 @@ pub fn edit_groups(args: &Value) -> Vec<(String, Value)> {
     out
 }
 
+/// Why an `edit` call names no file for some of its changes, or `None`. Checked
+/// before approval: such a call cannot write anything, so asking the user about
+/// its "unreadable path" only waits on a question (9 Dec bench).
+pub fn edit_missing_path(args: &Value) -> Option<String> {
+    edit_groups(args).iter().any(|(p, _)| p.is_empty()).then(|| {
+        "`edit` needs the file's `path`: at the top level, or on every `edits[]` block that has \
+         none. Nothing was written — send the call again with the path."
+            .to_string()
+    })
+}
+
 /// Lines a stale edit may come within of someone else's change and still be
 /// applied on top of it.
 const REBASE_MARGIN: usize = 3;
@@ -3377,6 +3388,22 @@ mod tests {
     /// absent from the schema rather than present and fatal. A model reads an
     /// argument it can see as something it may use, and using this one ended the
     /// turn on a provider error about image content it could not accept.
+    /// The 9 Dec bench call: one `edits[]` block, no `path` anywhere.
+    #[test]
+    fn an_edit_with_no_path_is_refused_before_it_can_ask() {
+        let none = json!({ "edits": [{ "old_text": "a", "new_text": "b" }] });
+        assert!(edit_missing_path(&none).unwrap().contains("`path`"));
+        let some_blocks = json!({ "edits": [
+            { "path": "a.py", "old_text": "a", "new_text": "b" },
+            { "old_text": "c", "new_text": "d" },
+        ] });
+        assert!(edit_missing_path(&some_blocks).is_some(), "a block with no path and no top-level one");
+        assert!(edit_missing_path(&json!({ "path": "a.py", "edits": [{ "old_text": "a", "new_text": "b" }] })).is_none());
+        assert!(edit_missing_path(&json!({ "path": "a.py", "old_text": "a", "new_text": "b" })).is_none());
+        assert!(edit_missing_path(&json!({ "edits": [{ "path": "a.py", "old_text": "a", "new_text": "b" }] })).is_none());
+        assert!(edit_missing_path(&json!({ "old_text": "a", "new_text": "b" })).is_some());
+    }
+
     #[test]
     fn text_only_models_are_not_offered_image_reads() {
         let defs = definitions(Some(r"F:\Development\MultiZone2"), false);

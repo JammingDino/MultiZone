@@ -3284,6 +3284,20 @@ async fn run_participant_turn_inner(
             }
         }
 
+        // An `edit` that names no file (9 Dec bench: an `edits[]` block with
+        // no `path`, and none at the top) cannot write anything, but under an
+        // `editAllow` boundary its unreadable path was asked about, and a run
+        // nobody watches waited five minutes on it. Refused like any call that
+        // does not fit its schema, whether or not repair is on.
+        for tc in &agg.tool_calls {
+            if tc.function.name == "edit" && !invalid_calls.contains_key(&tc.id) {
+                let args = serde_json::from_str::<Value>(&tc.function.arguments).unwrap_or(Value::Null);
+                if let Some(why) = crate::tools::filesystem::edit_missing_path(&args) {
+                    invalid_calls.insert(tc.id.clone(), why);
+                }
+            }
+        }
+
         // Book the request against the chat before anything else can return
         // early. Every step of the turn re-sends the whole context, so this is
         // where the difference between "what the context costs" and "what the
