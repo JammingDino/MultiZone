@@ -871,6 +871,11 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 - [x] **The stray approval explained**: the model sent `edit` with an `edits[]` block and no `path`, and under `editAllow` a call whose path can't be read was asked about. Such a call is now refused as invalid arguments before approval.
 - [x] **System prompts, MultiZone vs Claude Code**: compared in `docs/HARNESS_COMPARISON.md`. Applied the low-risk wording: act on what a result told you, an empty search is an answer, `path` described on `read`/`edit`, `a|b` in `grep`, don't re-read after an edit, a shell search allowed where `grep`/`glob` can't. The first request went from 12.4k to 9.3k tokens.
 
+### Ideas from the 9 Dec evening (next week; order set on the review page's PLAN card)
+
+- [ ] **Leader and worker mode**: one smarter model (Claude) plans, orchestrates and checks; cheaper "grunt" workers do the edits and test runs, for example the local Qwen4-35B-A3B on the Mac mini. To experiment with, not yet designed.
+- [ ] **Harness Leaderboard placement** (parked by the user, 9 Dec): the Hugging Face board (harness-hub/harness-leaderboard) runs Terminal-Bench 2.1 + DeepSWE v1.1 through Harbor in Docker, 3 trials of 198 tasks per model; Qwen4-35B-A3B there is the official FP8 on SGLang, ours is the 4-bit MLX oQ4e with MTP. Placing MultiZone needs a container runtime on the Mac mini and a headless Linux MultiZone that runs inside the task container; a calibrated subset with Claude Code as the anchor (62.1 on that board) would place it. Maybe later.
+
 ## 1.0.0 — Hardening & Public Release
 
 *How each open item below can actually be closed — including the three that a manual pass cannot honestly close at all — is worked through in [TEST_STRATEGY.md](TEST_STRATEGY.md). Summary: build the mock streaming provider first (it turns "no dropped tokens" from an unfalsifiable claim into a diff, and needs no provider, key or network), run `npm run build` and `cargo test --lib` on every change (37 files of Rust tests exist and nothing ran them; this is now a pair of git hooks rather than a CI job), and test the updater against a local two-build loop rather than the release pipeline, where a build is a publish.*
