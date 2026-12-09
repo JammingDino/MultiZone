@@ -1353,3 +1353,15 @@ Sizes, same profile and zone, before and after this round:
 
 Not yet benched: the next local-model pair should run with all of this (200-step backstop, warn-first loop guard, the trimmed catalog and the wording).
 
+
+**After the 9 Dec changes (1209a):** the 200-step backstop, the loop guard that warns first, the trimmed skills catalog, the wording from the Claude Code comparison and the path-less edit fix (feat/0.21 at e7cf5fb), on the same tasks and model, four cells at once on the server (`run4.sh`). Each row now carries the server's tokens per second over the cell's window (`localTps`, all cells together); a time "at the median speed" is the wall time scaled by that over the round's median (19.8 tok/s, range 9.4–40.1).
+
+| | mz | cli |
+|---|---|---|
+| Solved | **19/20** | 18/20 |
+| Median time, both solved (17 pairs) | 351 s | 679 s |
+| The same at the median server speed | 381 s | 779 s |
+| Faster in | 12 of 17 pairs | 5 of 17 |
+| Total time | 188 min | 290 min |
+
+The CLI's two misses are the model's own (django-16631: it decided no change was needed; django-15629: half the fix). mz's one miss (django-13449, run 2) ran 45 minutes and 207 tool calls without settling: with the cap gone, a run that can't converge goes on until the backstop. From 12/20 at the old 30-step default to 19/20.
