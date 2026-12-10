@@ -21,6 +21,53 @@ export function smoothStep(raw: number[], sm: number[]): void {
   );
 }
 
+/** The radius, in screen px, a finished stroke is steadied over for the Smoothing setting `smooth` (0 to 1); as in the original app. */
+export const relaxPx = (smooth: number) => 1.5 + Math.min(1, Math.max(0, smooth)) * 24;
+
+/**
+ * A finished stroke, steadied (the original app's `relax`): the pointer's own last position is added (the live low-pass lags
+ * it, leaving a gap at the end), then each point becomes a gaussian average of the points within `radius` (board units) of
+ * it along the line. The window shrinks toward the ends so the stroke starts and stops where the pen did, and it never
+ * reaches past a sharp corner, so a 4 or a 7 keeps its points while the wobble between them goes. A mouse's whole-pixel
+ * steps, which show as wobble once zoomed in, go with it. Pressure is left as it was.
+ */
+export function settle(p: number[], rawEnd: number[] | undefined, radius: number): number[] {
+  const q = p.slice();
+  if (rawEnd && q.length >= 3 && Math.hypot(rawEnd[0] - q[q.length - 3], rawEnd[1] - q[q.length - 2]) > 0.05) q.push(rawEnd[0], rawEnd[1], rawEnd[2]);
+  const n = q.length / 3;
+  if (n < 5 || !(radius > 0)) return q;
+  const along = new Float64Array(n);
+  for (let i = 1; i < n; i++) along[i] = along[i - 1] + Math.hypot(q[i * 3] - q[i * 3 - 3], q[i * 3 + 1] - q[i * 3 - 2]);
+  const total = along[n - 1], span = Math.max(radius * 1.5, 1e-9), corner = new Uint8Array(n);
+  for (let i = 1, a = 0, b = 0; i < n - 1; i++) { // where the line turns hard over about a radius either side
+    while (a < i && along[i] - along[a] > span) a++;
+    while (b < n - 1 && along[b] - along[i] < span) b++;
+    const ax = q[i * 3] - q[a * 3], ay = q[i * 3 + 1] - q[a * 3 + 1], bx = q[b * 3] - q[i * 3], by = q[b * 3 + 1] - q[i * 3 + 1];
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (la > span * 0.5 && lb > span * 0.5 && (ax * bx + ay * by) / (la * lb) < 0.35) corner[i] = 1; // turned more than ~70 degrees
+  }
+  const out = q.slice(), sig = radius / 2.5;
+  for (let i = 1; i < n - 1; i++) {
+    if (corner[i]) continue;
+    const r = Math.min(radius, along[i], total - along[i]);
+    if (r <= 0) continue;
+    let sx = 0, sy = 0, sw = 0;
+    for (let j = i; j >= 0 && along[i] - along[j] <= r; j--) {
+      if (j !== i && corner[j]) break;
+      const d = (along[i] - along[j]) / sig, w = Math.exp(-0.5 * d * d);
+      sx += q[j * 3] * w; sy += q[j * 3 + 1] * w; sw += w;
+    }
+    for (let j = i + 1; j < n && along[j] - along[i] <= r; j++) {
+      if (corner[j]) break;
+      const d = (along[j] - along[i]) / sig, w = Math.exp(-0.5 * d * d);
+      sx += q[j * 3] * w; sy += q[j * 3 + 1] * w; sw += w;
+    }
+    out[i * 3] = Math.round((sx / sw) * 1000) / 1000;
+    out[i * 3 + 1] = Math.round((sy / sw) * 1000) / 1000;
+  }
+  return out;
+}
+
 export type Pressure = "light" | "normal" | "firm";
 export const PRESSURES: Pressure[] = ["light", "normal", "firm"];
 /** A pen's raw pressure (0–1) shaped by the hand: a light hand is boosted, a heavy one needs more push to widen. */
@@ -186,6 +233,8 @@ export function densify(xy: number[], gap: number): [number, number][] {
   return out;
 }
 
+/** The pen colours a board offers; "ink" follows the theme. */
+export const PEN_COLOURS = ["ink", "#e5484d", "#2563eb", "#16a34a", "#eab308", "#9333ea"];
 export const PAPERS = ["plain", "lined", "grid", "dots"] as const;
 /** Paper colours offered in the toolbar; "" is the theme's own. The API takes any CSS colour. */
 export const PAPER_COLOURS = ["", "#fffbe6", "#f1f5f9", "#e8f5e9", "#1e293b"];

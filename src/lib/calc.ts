@@ -137,7 +137,7 @@ class Parser {
   pow(): Q {
     let a = this.atom();
     for (const sup of ["²", "³"]) while (this.eat(sup)) a = pow(a, plain(sup === "²" ? 2 : 3));
-    if (this.eat("^")) a = pow(a, this.eat("-") ? { ...this.powArg(), v: -this.powArg().v } : this.powArg());
+    if (this.eat("^")) { const neg = this.eat("-"), e = this.powArg(); a = pow(a, neg ? { ...e, v: -e.v } : e); }
     return a;
   }
   private powArg(): Q { const save = this.i; const a = this.atom(); if (this.is("^")) { this.i = save; return this.pow(); } return a; }

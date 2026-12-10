@@ -351,6 +351,71 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Right click",
+    "description": "What the right mouse button does on a board, and a pen's barrel button. The middle button always pans, and the pen's eraser end always erases.",
+    "keywords": [
+      "Erase",
+      "Drag over drawing to rub it out, whatever tool is out.",
+      "Pan",
+      "Drag to move the board.",
+      "Select",
+      "Drag a box around items.",
+      "Open a menu",
+      "Undo, paste, select all, fit to content.",
+      "Nothing"
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Pen",
+    "description": "How a board opens, and how a line is drawn.",
+    "keywords": [
+      "Highlighter",
+      "Eraser",
+      "Select",
+      "Pan",
+      "Thin",
+      "Medium",
+      "Thick",
+      "A harder press draws a wider line. Off draws one width.",
+      "Smoothing",
+      "Least",
+      "Hold to snap to a shape",
+      "Off",
+      "Scribble to erase",
+      "Scrubbing over drawing rubs it out."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Moving around",
+    "description": "Ctrl with the wheel, or a pinch, always zooms.",
+    "keywords": [
+      "The wheel pans",
+      "The wheel zooms"
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "New boards",
+    "description": "Each board can still be changed from its own toolbar.",
+    "keywords": [
+      "Plain",
+      "Lined",
+      "Grid",
+      "Dots",
+      "One finger draws",
+      "Two fingers pan and zoom.",
+      "One finger pans",
+      "A pen still draws."
+    ]
+  },
+  {
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",

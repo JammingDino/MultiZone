@@ -23,6 +23,41 @@
  "autoTitle": "boolean",
  "baseZoneId": "string",
  "bashMaxTimeoutSecs": "number",
+ "boardColour": "string",
+ "boardHoldMs": "number",
+ "boardPaper": [
+  "plain",
+  "lined",
+  "grid",
+  "dots"
+ ],
+ "boardPaperColor": "string",
+ "boardPressure": "boolean",
+ "boardRightClick": [
+  "erase",
+  "pan",
+  "select",
+  "menu",
+  "none"
+ ],
+ "boardScribbleErase": "boolean",
+ "boardSize": "number",
+ "boardSmoothing": "number",
+ "boardTool": [
+  "pen",
+  "highlighter",
+  "eraser",
+  "select",
+  "pan"
+ ],
+ "boardTouch": [
+  "draw",
+  "pan"
+ ],
+ "boardWheel": [
+  "pan",
+  "zoom"
+ ],
  "changedFilesShow": [
   "dropdown",
   "tool"

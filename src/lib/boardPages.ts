@@ -44,3 +44,16 @@ export function replayAt(items: BoardItem[], ms: number): BoardItem[] {
     return [];
   });
 }
+
+/** What happened during a recording besides drawing: the page in front from `at` ms, or an item erased then. */
+export type RecEvent = { at: number; k: "page"; id: string } | { at: number; k: "erase"; page: string; item: BoardItem };
+
+/** The page (an index) and items on show `ms` into a recording: the page changes and erased items come back until they were erased. */
+export function replayFrame(lists: BoardItem[][], pages: BoardPage[], events: RecEvent[], ms: number, fallback: number): { page: number; items: BoardItem[] } {
+  let id: string | undefined;
+  for (const e of events) if (e.k === "page" && e.at <= ms) id = e.id;
+  const found = id === undefined ? -1 : pages.findIndex((p) => p.id === id);
+  const page = found >= 0 ? found : fallback;
+  const back = events.flatMap((e) => (e.k === "erase" && e.page === (pages[page]?.id ?? "") && ms < e.at ? [e.item] : []));
+  return { page, items: replayAt([...(lists[page] ?? []), ...back], ms) };
+}

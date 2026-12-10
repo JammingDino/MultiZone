@@ -168,15 +168,32 @@ function head(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number, 
   ctx.fill();
 }
 
-/** Text along a direction, kept upright (never upside down), centred on (x, y). */
-function labelAlong(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, ang: number, size: number, lift: number) {
+/** Boxes of the dimension and ruler labels placed so far in this pass; null outside one (nothing is nudged). */
+let placed: [number, number, number, number][] | null = null;
+export const startLabels = (on: boolean) => { placed = on ? [] : null; };
+
+/** Text along a direction, kept upright (never upside down), centred on (x, y). `nudge`: slide it out until it clears the labels placed before it. */
+function labelAlong(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, ang: number, size: number, lift: number, nudge = false) {
+  const a = Math.cos(ang) < 0 ? ang + Math.PI : ang;
+  ctx.font = `${size}px sans-serif`;
+  let k = 0;
+  if (nudge && placed) {
+    const w = ctx.measureText(text).width, [c, s] = [Math.cos(a), Math.sin(a)];
+    const hw = (Math.abs(c) * w + Math.abs(s) * size) / 2, hh = (Math.abs(s) * w + Math.abs(c) * size) / 2;
+    const at = (n: number): [number, number, number, number] => { // the label's box when slid n steps along its "up"
+      const d = lift + n * (size + 2), cx = x + s * d, cy = y - c * d;
+      return [cx - hw, cy - hh - size / 2, cx + hw, cy + hh - size / 2];
+    };
+    const clash = (b: [number, number, number, number]) => placed!.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+    while (k < 8 && clash(at(k))) k++;
+    placed.push(at(k));
+  }
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(Math.cos(ang) < 0 ? ang + Math.PI : ang);
-  ctx.font = `${size}px sans-serif`;
+  ctx.rotate(a);
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
-  ctx.fillText(text, 0, -lift);
+  ctx.fillText(text, 0, -(lift + k * (size + 2)));
   ctx.restore();
 }
 
@@ -197,7 +214,7 @@ function paintDim(ctx: CanvasRenderingContext2D, d: BoardDim, ink: string, u: Un
   const hs = Math.min(9 + d.w, g.len / 3);
   head(ctx, g.p[0], g.p[1], ang + Math.PI, hs);
   head(ctx, g.q[0], g.q[1], ang, hs);
-  labelAlong(ctx, d.s || fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4);
+  labelAlong(ctx, d.s || fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4, true);
 }
 
 function paintRuler(ctx: CanvasRenderingContext2D, r: BoardRuler, ink: string, u: Units) {
@@ -225,7 +242,7 @@ function paintRuler(ctx: CanvasRenderingContext2D, r: BoardRuler, ink: string, u
     const at = i * step * per;
     labelAlong(ctx, String(+(i * step).toFixed(6)), r.x1 + g.u[0] * at + g.n[0] * 0.7, r.y1 + g.u[1] * at + g.n[1] * 0.7 + g.u[1] * 0, ang, 10, -4);
   }
-  labelAlong(ctx, fmtLen(g.len, u), (g.c[0] + g.d[0]) / 2, (g.c[1] + g.d[1]) / 2, ang, 12, -4);
+  labelAlong(ctx, fmtLen(g.len, u), (g.c[0] + g.d[0]) / 2, (g.c[1] + g.d[1]) / 2, ang, 12, -4, true);
 }
 
 function paintAngle(ctx: CanvasRenderingContext2D, a: BoardAngle, ink: string) {

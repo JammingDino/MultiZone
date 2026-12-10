@@ -179,8 +179,8 @@ fn is_overlay(tab: &str) -> bool {
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
-const SETTINGS_PAGES: [&str; 19] = [
-    "providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns",
+const SETTINGS_PAGES: [&str; 20] = [
+    "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "savedRuns",
     "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data",
 ];
 
