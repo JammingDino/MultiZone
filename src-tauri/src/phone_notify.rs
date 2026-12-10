@@ -24,6 +24,7 @@ pub enum Kind {
 
 /// Whether a notice of this kind should be sent, from the stored settings blob.
 /// Both kinds default on, as in the window.
+#[cfg_attr(not(mobile), allow(dead_code))]
 fn wanted(settings: Option<&str>, kind: Kind) -> (bool, bool) {
     let v: serde_json::Value = settings.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
     let flag = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(true);
