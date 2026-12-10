@@ -5,7 +5,7 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { boardPng } from "./exportPng";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { PageStrip } from "./PageStrip";
@@ -13,8 +13,8 @@ import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
-import { PEN_COLOURS, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
+import { NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
+import { PEN_COLOURS, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
 import type { Board, BoardGraph, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -33,9 +33,9 @@ const inkOf = (cv: HTMLElement, paperColor: string) => {
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
 /** "ink" is the theme's text colour, so a board reads in light and dark. */
 const COLOURS = PEN_COLOURS;
-const SIZES = [2, 4, 8];
-const HIGHLIGHT = 5; // a highlighter is this many times the pen's width
-const ERASER_PX = 10;
+const SIZES = [1.2, 2.2, 4.2]; // thin, medium, thick: as wide as the original's 1.5, 3 and 5.5 draw with a mouse (its pressure curve is 0.75 there)
+const HIGHLIGHT = [10, 22, 40]; // the original's highlighter widths, by pen size
+const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 400;
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
@@ -90,6 +90,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const editIdx = useRef(-1);
   const eraseBase = useRef<BoardItem[]>([]);
+  const spaceRef = useRef(false);
+  const [space, setSpace] = useState(false); // Space held: drag to pan, as in the original
+  const eraseLast = useRef<[number, number] | null>(null);
   const raw = useRef<number[]>([]); // the pen's samples before smoothing
   const snap = useRef<BoardShape | null>(null); // the shape a held stroke turned into
   const holdTimer = useRef(0);
@@ -171,6 +174,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.lineCap = ctx.lineJoin = "round";
     const ink = inkOf(cv, metaRef.current.paperColor);
     const t0 = performance.now();
+    oldInk.smooth = prefs.current.boardSmoothing ?? 0.5;
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
     const live = snap.current ?? draft.current ?? shapeDraft.current;
     paintSettled(ctx, cv, shown, v, dpr, ink);
@@ -217,7 +221,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const sharpTimer = useRef(0);
   function paintSettled(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, items: BoardItem[], v: View, dpr: number, ink: string) {
     const m = metaRef.current;
-    const k = `${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${cv.width}x${cv.height}`;
+    const k = `${oldInk.smooth}|${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${cv.width}x${cv.height}`;
     let c = cache.current;
     const same = !!c && c.items === items && c.ink === ink && c.k === k && c.img === imgVer.current && c.edit === editIdx.current;
     const sameView = !!c && c.v.x === v.x && c.v.y === v.y && c.v.z === v.z;
@@ -543,7 +547,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const v = view.current, p = at(e);
       // A trackpad pinch arrives as a wheel with ctrl held.
       const zoom = e.ctrlKey || e.metaKey || (prefs.current.boardWheel === "zoom" && !e.shiftKey);
-      view.current = zoom ? zoomAt(v, p.x, p.y, Math.exp(-e.deltaY * 0.01)) : { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
+      view.current = zoom ? zoomAt(v, p.x, p.y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0035)) : { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
       redraw();
     };
     let scale = 1;
@@ -585,10 +589,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const addPoint = (s: Stroke, e: { clientX: number; clientY: number; pressure: number }, pen: boolean) => {
     const p = at(e);
     const [x, y] = toBoard(view.current, p.x, p.y);
-    // A pen's line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters); a highlighter is not.
-    if (s.e) { s.p.push(round(x, 1000), round(y, 1000), 0.5); return; }
-    raw.current.push(x, y, pen && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5);
-    smoothStep(raw.current, s.p);
+    // A line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters), more the slower the pen goes, as the original does.
+    const r = raw.current, n = r.length, z = view.current.z, pr = !s.e && pen && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5;
+    // A sample nearer the last than half a screen pixel, or than the nib can show, only takes the harder press.
+    if (n >= 3 && Math.hypot(x - r[n - 3], y - r[n - 2]) < Math.max(0.55 / z, s.w * 0.065)) { r[n - 1] = Math.max(r[n - 1], pr); return; }
+    r.push(x, y, pr);
+    smoothStep(r, s.p, r.length > 3 ? liveAmount(prefs.current.boardSmoothing ?? 0.5, Math.hypot(x - r[n - 3], y - r[n - 2]) * z) : undefined);
     for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], i % 3 === 2 ? 100 : 1000); // a thousandth of a board unit: a tenth shows as steps at 800%
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
@@ -833,7 +839,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (act === "menu") { setCtx(at(e)); return; }
       tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
     }
-    if (e.button === 1 || tl === "pan" || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
+    if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
     else if (tl === "select" || tl === "lasso") {
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
@@ -887,6 +893,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       sel.current = [];
       setSelN(0);
       gesture.current = "erase";
+      eraseLast.current = null;
       eraseBase.current = strokes.current;
       onMove(e);
     } else {
@@ -894,7 +901,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(0);
       gesture.current = "draw";
       const hl = tl === "highlighter";
-      draft.current = { t: "stroke", c: colour, w: hl ? size * HIGHLIGHT : size, p: [], ...(hl ? { e: true } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
+      draft.current = { t: "stroke", c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
       raw.current = [];
       snap.current = null;
       addPoint(draft.current, e, pen);
@@ -929,7 +936,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
     } else if (gesture.current === "erase") {
       const [x, y] = toBoard(view.current, p.x, p.y);
-      strokes.current = eraseAt(strokes.current, x, y, ERASER_PX / view.current.z);
+      const r = ERASER_PX / view.current.z, last = eraseLast.current, rub = prefs.current.boardEraser === "partial" ? erasePart : eraseAt;
+      // Along the way from the last position, so a fast rub leaves nothing between samples.
+      const steps = last ? Math.min(60, Math.ceil(Math.hypot(x - last[0], y - last[1]) / (r * 0.6))) : 1;
+      for (let k = 1; k <= steps; k++) strokes.current = rub(strokes.current, last ? last[0] + ((x - last[0]) * k) / steps : x, last ? last[1] + ((y - last[1]) * k) / steps : y, r);
+      eraseLast.current = [x, y];
       redraw();
     } else if (gesture.current === "move" || gesture.current === "resize") {
       const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
@@ -1085,6 +1096,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       e.preventDefault();
       return;
     }
+    if (e.key === " " && !edit && !(e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) { e.preventDefault(); if (!spaceRef.current) { spaceRef.current = true; setSpace(true); } return; }
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
     if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
     if (!(e.ctrlKey || e.metaKey)) {
@@ -1113,6 +1125,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   return (
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={-1} onKeyDown={onKey} onPaste={onPaste}
+      onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
+      onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
       onDrop={(e) => { const w = e.dataTransfer.getData("text/plain"); if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); } }}
       style={meta.paperColor ? { background: meta.paperColor } : undefined}
@@ -1121,7 +1135,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ref={canvasRef}
         aria-label="Drawing board"
         className="absolute inset-0 h-full w-full"
-        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : tool === "pan" ? "grab" : tool === "eraser" ? "cell" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
+        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : space || tool === "pan" ? "grab" : tool === "eraser" ? "cell" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}

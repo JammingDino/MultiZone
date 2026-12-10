@@ -24,6 +24,10 @@
  "baseZoneId": "string",
  "bashMaxTimeoutSecs": "number",
  "boardColour": "string",
+ "boardEraser": [
+  "object",
+  "partial"
+ ],
  "boardHoldMs": "number",
  "boardPaper": [
   "plain",

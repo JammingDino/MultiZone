@@ -1,7 +1,7 @@
 // A board's maths (`src/lib/board.ts`): zooming about a point, erasing, and what loads.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_ZOOM, cleanItems, eraseAt, toBoard, zoomAt } from "../src/lib/board.ts";
+import { MAX_ZOOM, cleanItems, eraseAt, erasePart, taperAt, toBoard, widthAt, zoomAt } from "../src/lib/board.ts";
 
 test("zooming keeps the point under the cursor still, within the limits", () => {
   const v = { x: 40, y: -20, z: 1.5 };
@@ -297,4 +297,19 @@ test("a replay follows page changes and brings an erased item back until it was 
   assert.deepEqual(at(2600), [1, []], "page two, its item not drawn yet");
   assert.deepEqual(at(3100), [1, ["on b"]]);
   assert.equal(replayFrame(lists, pages, [], 500, 1).page, 1, "no page events: the page the board is on");
+});
+
+test("the part eraser cuts a stroke in two where it touches, and takes other items whole", () => {
+  const line = { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 100, 0, 0.5] };
+  const out = erasePart([line], 50, 0, 5);
+  assert.equal(out.length, 2);
+  assert.ok(out[0].p[out[0].p.length - 3] < 50 && out[1].p[0] > 50, "a gap in the middle, the ends kept");
+  assert.equal(erasePart([line], 50, 40, 5)[0], line, "untouched: the same item");
+  assert.equal(erasePart([{ t: "note", x: 0, y: 0, w: 10, h: 10, s: "", bg: "#fff" }], 5, 5, 3).length, 0);
+});
+
+test("pressure draws the original's curve, middle pressure at the set width, and the ends taper", () => {
+  assert.ok(Math.abs(widthAt(4, 0.5) - 4) < 1e-9);
+  assert.ok(widthAt(4, 0) < widthAt(4, 0.5) && widthAt(4, 1) > widthAt(4, 0.5));
+  assert.ok(Math.abs(taperAt(0, 100, 4) - 0.6 * 1) < 1e-9 && taperAt(50, 100, 4) === 1);
 });

@@ -392,6 +392,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "boards",
     "tabLabel": "Boards",
+    "heading": "Eraser",
+    "description": "",
+    "keywords": [
+      "Takes the whole stroke",
+      "Rubs out only what it touches"
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
     "heading": "Moving around",
     "description": "Ctrl with the wheel, or a pinch, always zooms.",
     "keywords": [

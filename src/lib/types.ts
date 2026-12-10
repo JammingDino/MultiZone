@@ -1338,6 +1338,8 @@ export interface AppSettings {
   boardScribbleErase: boolean;
   /** The plain scroll wheel: pans (Ctrl or a pinch zooms), or zooms. */
   boardWheel: "pan" | "zoom";
+  /** The eraser takes whole strokes, or only the part it touches. */
+  boardEraser: "object" | "partial";
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -1929,6 +1931,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardHoldMs: 550,
   boardScribbleErase: true,
   boardWheel: "pan",
+  boardEraser: "object",
   boardPaper: "plain",
   boardPaperColor: "",
   boardTouch: "draw",

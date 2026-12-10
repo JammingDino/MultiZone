@@ -76,6 +76,14 @@ export function BoardsTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Eraser</h3>
+        <OptionCards
+          value={s.boardEraser}
+          onChange={(boardEraser) => set({ boardEraser })}
+          options={[["object", "Takes the whole stroke"], ["partial", "Rubs out only what it touches"]]}
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Moving around</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Ctrl with the wheel, or a pinch, always zooms.</p>
         <OptionCards
