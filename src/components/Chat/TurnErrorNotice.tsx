@@ -14,14 +14,16 @@ import { onConnectionChange } from "@/lib/remote/transport";
 const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
 /** Run `fn` when the network comes back or the app returns to the front. */
-function useWhenBackOnline(fn: () => void) {
+function useWhenBackOnline(fn: () => void, computerToo = false) {
   const ref = useRef(fn);
   ref.current = fn;
   useEffect(() => {
     const go = () => { if (document.visibilityState !== "hidden" && navigator.onLine !== false) ref.current(); };
     window.addEventListener("online", go);
     document.addEventListener("visibilitychange", go);
-    const off = onConnectionChange((s) => { if (s === "live") ref.current(); });
+    // The paired computer's link coming back (not its current state at mount).
+    let prev: string | null = null;
+    const off = computerToo ? onConnectionChange((s) => { if (s === "live" && prev && prev !== "live") ref.current(); prev = s; }) : () => {};
     return () => { window.removeEventListener("online", go); document.removeEventListener("visibilitychange", go); off(); };
   }, []);
 }
@@ -70,7 +72,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
   const [woke, setWoke] = useState<"idle" | "sent" | "failed">("idle");
   const [failed, setFailed] = useState(false);
   const send = () => { setFailed(false); flush(chatId).catch(() => setFailed(true)); };
-  useWhenBackOnline(send);
+  useWhenBackOnline(send, true);
   if (!unsent) return null;
   const mac = isPhoneApp() ? activeConnection()?.mac : undefined;
   const { headline, hint } = unreachableText({ kind: "computer", host: null, tailscale: false });
@@ -137,11 +139,16 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const unsent = useApp((s) => s.unsentByChat[chatId]);
 
   if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent) return null;
-  const modelDown = (errors ?? []).some((e) => e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model");
+  // The live error, or (after a reload, or coming back to the phone) the outage the run stopped on.
+  const outageDown = interrupted?.reason === "outage" && interrupted.error && classifyUnreachable(interrupted.error)?.kind === "model";
+  const modelDown = (errors ?? []).some((e) => e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model") || !!outageDown;
 
   return (
     <div className="flex flex-col gap-2">
       {unsent && <UnsentCard chatId={chatId} />}
+      {outageDown && !(errors ?? []).some((e) => classifyUnreachable(e.message)?.kind === "model") && (
+        <ModelDownCard chatId={chatId} message={interrupted!.error!} onDismiss={() => useApp.getState().dismissInterrupted(chatId)} />
+      )}
       {(errors ?? []).map((e, i) =>
         e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model" ? (
           <ModelDownCard key={i} chatId={chatId} message={e.message} onDismiss={() => dismiss(chatId)} />

@@ -24,7 +24,7 @@ export function isTailscaleHost(host: string): boolean {
 }
 
 /** The backend's wording for a provider it could not reach (error.rs, client.rs). */
-const MODEL_DOWN = /couldn't connect to (\S+?):? |timed out waiting for (\S+)|error sending request for url \(([^)]+)\)|connection (refused|reset|closed)|stream (dropped|ended)/i;
+const MODEL_DOWN = /couldn't connect to (\S+?):? |timed out waiting for (\S+)|error sending request for url \(([^)]+)\)|connection (refused|reset|closed)|the connection to .{1,80} dropped|error decoding response body/i;
 /** What a browser's fetch throws when the network is gone. */
 const FETCH_DOWN = /failed to fetch|load failed|networkerror|network request failed|the internet connection appears to be offline/i;
 

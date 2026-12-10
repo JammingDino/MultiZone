@@ -1121,7 +1121,7 @@ fn stream_failure(zone: &str, error: &str, reported: bool, kept: bool) -> String
     match (reported, kept) {
         (true, false) => format!("{zone} answered with an error: {error}"),
         (true, true) => format!("{zone} answered with an error part-way through: {error}. What had arrived is kept above, but it is unfinished."),
-        (false, false) => format!("The connection to {zone} dropped before it sent anything ({error}). Nothing was saved — send the message again."),
+        (false, false) => format!("The connection to {zone} dropped before it sent anything ({error}). No reply was saved. Retry carries on from your message."),
         (false, true) => format!(
             "The connection to {zone} dropped part-way through its answer ({error}). What had arrived is kept above, but it is unfinished."
         ),

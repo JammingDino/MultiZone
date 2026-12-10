@@ -20,6 +20,12 @@ test("other hosts do not mention Tailscale", () => {
   assert.equal(classifyUnreachable("error sending request for url (http://localhost:8801/v1)").host, "localhost");
 });
 
+test("a stream that drops mid-answer is the model, host unknown", () => {
+  const u = classifyUnreachable("provider error: The connection to Gemma dropped part-way through its answer (error decoding response body).");
+  assert.deepEqual(u, { kind: "model", host: null, tailscale: false });
+  assert.equal(unreachableText(u).headline, "Can't reach your model.");
+});
+
 test("a phone's failed fetch is the computer, not the model", () => {
   for (const m of ["Failed to fetch", "Load failed", new TypeError("NetworkError when attempting to fetch resource.")])
     assert.equal(classifyUnreachable(m)?.kind, "computer");

@@ -103,6 +103,9 @@ impl AppState {
 
         let http = reqwest::Client::builder()
             .user_agent("MultiZone/0.1.0")
+            // A host with no route (Tailscale off on the phone) otherwise hangs for the OS's
+            // minute-plus TCP timeout, with the chat stuck "running".
+            .connect_timeout(std::time::Duration::from_secs(10))
             .build()?;
 
         // Process-global MCP manager: owns live server connections + status, and
