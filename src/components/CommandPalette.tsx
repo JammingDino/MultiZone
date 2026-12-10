@@ -15,6 +15,7 @@ import {
   Keyboard,
   CornerDownLeft,
   Telescope,
+  Download,
 } from "lucide-react";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
@@ -142,6 +143,8 @@ function Palette() {
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },
       ...(phoneNow() ? [] : [{ id: "act:settings-tab", label: "Show Settings as a tab", detail: "Dock it beside a chat", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.showSettingsTab) }]),
+      { id: "act:import-chats", label: "Import chats…", detail: "From ChatGPT, Claude.ai, Claude Code or Codex", group: "Actions", icon: <Download size={14} />,
+        run: go(() => { useApp.setState({ settingsTab: "data" }); s.openSettings(); setTimeout(() => document.getElementById("import-chats")?.scrollIntoView(), 300); }) },
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },

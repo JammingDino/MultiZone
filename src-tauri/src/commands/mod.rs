@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod connectors;
 pub mod knowledge;
 pub mod mirror;
+pub mod chat_import;
 pub mod pending;
 pub mod terminals;
 pub mod workspace;

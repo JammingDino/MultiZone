@@ -1,0 +1,611 @@
+//! Import conversations from other apps (0.24): ChatGPT's and Claude.ai's data
+//! exports (`conversations.json`, bare or inside the export zip) and Claude Code
+//! and Codex session files (`.jsonl`). Each conversation becomes a chat with its
+//! messages, timestamps and title; pictures that the export carries (ChatGPT's
+//! zip) ride along. Importing the same file again adds nothing: a conversation is
+//! remembered by its id in `imported_chats`.
+use crate::commands::{new_id, now_ts};
+use crate::error::{AppError, AppResult};
+use crate::llm::types::{ContentPart, ImageUrl};
+use crate::state::AppState;
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::io::Read;
+use tauri::State;
+
+const MAX_IMAGE: u64 = 6 * 1024 * 1024;
+const MAX_IMAGES_TOTAL: u64 = 256 * 1024 * 1024;
+
+pub struct ImpMsg {
+    pub role: &'static str,
+    pub parts: Vec<ContentPart>,
+    /// Milliseconds since the epoch; 0 when the export has none.
+    pub ts: i64,
+}
+
+pub struct ImpChat {
+    pub source: &'static str,
+    pub external_id: String,
+    pub title: String,
+    pub created: i64,
+    pub updated: i64,
+    pub messages: Vec<ImpMsg>,
+}
+
+/// Pictures found next to the conversations (the ChatGPT zip), by file name.
+#[derive(Default)]
+pub struct Images(HashMap<String, Vec<u8>>);
+
+impl Images {
+    /// The picture whose file name contains `id` (ChatGPT names them `file-<id>-<name>.png`).
+    fn find(&self, id: &str) -> Option<ContentPart> {
+        if id.len() < 8 {
+            return None;
+        }
+        let (name, bytes) = self.0.iter().find(|(n, _)| n.contains(id))?;
+        use base64::Engine;
+        let ext = name.rsplit('.').next().unwrap_or("png").to_lowercase();
+        let mime = match ext.as_str() { "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", _ => "image/png" };
+        let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+        Some(ContentPart::ImageUrl { image_url: ImageUrl { url, detail: None } })
+    }
+}
+
+fn text(t: impl Into<String>) -> ContentPart {
+    ContentPart::Text { text: t.into() }
+}
+
+fn ms_from_secs(v: Option<&Value>) -> i64 {
+    v.and_then(Value::as_f64).map(|s| (s * 1000.0) as i64).unwrap_or(0)
+}
+
+fn ms_from_iso(v: Option<&Value>) -> i64 {
+    v.and_then(Value::as_str)
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0)
+}
+
+/// What the user first said, for naming a chat nobody named: not an attachment note.
+fn first_user_text(messages: &[ImpMsg]) -> &str {
+    messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .flat_map(|m| m.parts.iter())
+        .find_map(|p| match p {
+            ContentPart::Text { text } if !text.starts_with("[Attachment") && !text.starts_with("[File") => Some(text.as_str()),
+            _ => None,
+        })
+        .unwrap_or("")
+}
+
+fn title_or(first_user: &str, title: &str) -> String {
+    let t = title.trim();
+    if !t.is_empty() {
+        return t.to_string();
+    }
+    let line: String = first_user.lines().next().unwrap_or("").chars().take(60).collect();
+    if line.trim().is_empty() { "Imported chat".into() } else { line.trim().to_string() }
+}
+
+// ─── ChatGPT ─────────────────────────────────────────────────────────────────
+
+/// `conversations.json` of a ChatGPT export: a list of `{title, create_time,
+/// update_time, mapping, current_node, conversation_id}`; `mapping` is a tree of
+/// message nodes, and the chat as shown is the path from `current_node` to the root.
+pub fn parse_chatgpt(v: &Value, images: &Images) -> Vec<ImpChat> {
+    let mut out = Vec::new();
+    for c in v.as_array().into_iter().flatten() {
+        let Some(mapping) = c.get("mapping").and_then(Value::as_object) else { continue };
+        let mut path = Vec::new();
+        let mut cur = c.get("current_node").and_then(Value::as_str).map(String::from);
+        while let Some(id) = cur {
+            let Some(node) = mapping.get(&id) else { break };
+            path.push(node);
+            cur = node.get("parent").and_then(Value::as_str).map(String::from);
+            if path.len() > 100_000 {
+                break;
+            }
+        }
+        path.reverse();
+        let mut messages = Vec::new();
+        for node in path {
+            let Some(m) = node.get("message").filter(|m| m.is_object()) else { continue };
+            let role = match m.pointer("/author/role").and_then(Value::as_str) {
+                Some("user") => "user",
+                Some("assistant") => "assistant",
+                _ => continue,
+            };
+            if m.pointer("/metadata/is_visually_hidden_from_conversation").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let mut parts = Vec::new();
+            for p in m.pointer("/content/parts").and_then(Value::as_array).into_iter().flatten() {
+                match p {
+                    Value::String(s) if !s.trim().is_empty() => parts.push(text(s.clone())),
+                    Value::Object(_) if p.get("content_type").and_then(Value::as_str) == Some("image_asset_pointer") => {
+                        let ptr = p.get("asset_pointer").and_then(Value::as_str).unwrap_or("");
+                        let id = ptr.rsplit("://").next().unwrap_or(ptr);
+                        match images.find(id) {
+                            Some(img) => parts.push(img),
+                            None => parts.push(text("[An image that was in this conversation is not in the export]")),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for a in m.pointer("/metadata/attachments").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(n) = a.get("name").and_then(Value::as_str) {
+                    parts.push(text(format!("[Attachment: {n}]")));
+                }
+            }
+            if parts.is_empty() {
+                continue;
+            }
+            messages.push(ImpMsg { role, parts, ts: ms_from_secs(m.get("create_time")) });
+        }
+        if messages.is_empty() {
+            continue;
+        }
+        let first_user = first_user_text(&messages);
+        let id = c.get("conversation_id").or_else(|| c.get("id")).and_then(Value::as_str).unwrap_or("").to_string();
+        if id.is_empty() {
+            continue;
+        }
+        out.push(ImpChat {
+            source: "chatgpt",
+            external_id: id,
+            title: title_or(first_user, c.get("title").and_then(Value::as_str).unwrap_or("")),
+            created: ms_from_secs(c.get("create_time")),
+            updated: ms_from_secs(c.get("update_time")),
+            messages,
+        });
+    }
+    out
+}
+
+// ─── Claude.ai ───────────────────────────────────────────────────────────────
+
+/// `conversations.json` of a Claude.ai export: `{uuid, name, created_at,
+/// updated_at, chat_messages: [{sender: human|assistant, text, content: [...],
+/// created_at, attachments: [{file_name, extracted_content}], files}]}`.
+pub fn parse_claude_ai(v: &Value) -> Vec<ImpChat> {
+    let mut out = Vec::new();
+    for c in v.as_array().into_iter().flatten() {
+        let Some(msgs) = c.get("chat_messages").and_then(Value::as_array) else { continue };
+        let mut messages = Vec::new();
+        for m in msgs {
+            let role = match m.get("sender").and_then(Value::as_str) {
+                Some("human") => "user",
+                Some("assistant") => "assistant",
+                _ => continue,
+            };
+            let blocks: Vec<&str> = m
+                .get("content")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("text")).filter_map(|b| b.get("text").and_then(Value::as_str)).collect())
+                .unwrap_or_default();
+            let body = if blocks.is_empty() { m.get("text").and_then(Value::as_str).unwrap_or("").to_string() } else { blocks.join("\n\n") };
+            let mut parts = Vec::new();
+            for a in m.get("attachments").and_then(Value::as_array).into_iter().flatten() {
+                let name = a.get("file_name").and_then(Value::as_str).unwrap_or("attachment");
+                match a.get("extracted_content").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                    Some(t) => parts.push(text(format!("[Attachment: {name}]\n{t}"))),
+                    None => parts.push(text(format!("[Attachment: {name}]"))),
+                }
+            }
+            for f in m.get("files").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(n) = f.get("file_name").and_then(Value::as_str) {
+                    parts.push(text(format!("[File: {n}]")));
+                }
+            }
+            if !body.trim().is_empty() {
+                parts.push(text(body));
+            }
+            if parts.is_empty() {
+                continue;
+            }
+            messages.push(ImpMsg { role, parts, ts: ms_from_iso(m.get("created_at")) });
+        }
+        let Some(id) = c.get("uuid").and_then(Value::as_str) else { continue };
+        if messages.is_empty() {
+            continue;
+        }
+        let first_user = first_user_text(&messages);
+        out.push(ImpChat {
+            source: "claude_ai",
+            external_id: id.to_string(),
+            title: title_or(first_user, c.get("name").and_then(Value::as_str).unwrap_or("")),
+            created: ms_from_iso(c.get("created_at")),
+            updated: ms_from_iso(c.get("updated_at")),
+            messages,
+        });
+    }
+    out
+}
+
+// ─── Claude Code and Codex sessions (.jsonl) ─────────────────────────────────
+
+fn blocks_text(content: &Value, kinds: &[&str]) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str).map_or(false, |t| kinds.contains(&t)))
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        _ => String::new(),
+    }
+}
+
+/// A Claude Code session file: one JSON object per line, `type` user/assistant,
+/// `message.content` a string or blocks (tool calls and results are left out),
+/// `timestamp` ISO, `sessionId`.
+pub fn parse_claude_code(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
+    let mut messages = Vec::new();
+    let mut session = String::new();
+    for l in lines.lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        if session.is_empty() {
+            if let Some(s) = v.get("sessionId").and_then(Value::as_str) {
+                session = s.to_string();
+            }
+        }
+        let role = match v.get("type").and_then(Value::as_str) {
+            Some("user") => "user",
+            Some("assistant") => "assistant",
+            _ => continue,
+        };
+        if v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let body = blocks_text(v.pointer("/message/content").unwrap_or(&Value::Null), &["text"]);
+        // Slash-command echoes and the like are wrapped in tags, not something the user wrote.
+        if body.trim().is_empty() || (role == "user" && body.trim_start().starts_with('<')) {
+            continue;
+        }
+        messages.push(ImpMsg { role, parts: vec![text(body)], ts: ms_from_iso(v.get("timestamp")) });
+    }
+    session_chat("claude_code", if session.is_empty() { fallback_id.to_string() } else { session }, messages)
+}
+
+/// A Codex rollout file: `{timestamp, type: "session_meta"|"response_item", payload}`;
+/// messages are payloads of `type: "message"` with `input_text`/`output_text` blocks.
+pub fn parse_codex(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
+    let mut messages = Vec::new();
+    let mut session = String::new();
+    for l in lines.lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        if v.get("type").and_then(Value::as_str) == Some("session_meta") {
+            if let Some(s) = v.pointer("/payload/id").and_then(Value::as_str) {
+                session = s.to_string();
+            }
+            continue;
+        }
+        let p = v.get("payload").unwrap_or(&v);
+        if p.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let role = match p.get("role").and_then(Value::as_str) {
+            Some("user") => "user",
+            Some("assistant") => "assistant",
+            _ => continue,
+        };
+        let body = blocks_text(p.get("content").unwrap_or(&Value::Null), &["input_text", "output_text"]);
+        // The first user turn of a rollout is the environment context, in tags.
+        if body.trim().is_empty() || (role == "user" && body.trim_start().starts_with('<')) {
+            continue;
+        }
+        messages.push(ImpMsg { role, parts: vec![text(body)], ts: ms_from_iso(v.get("timestamp")) });
+    }
+    session_chat("codex", if session.is_empty() { fallback_id.to_string() } else { session }, messages)
+}
+
+fn session_chat(source: &'static str, id: String, messages: Vec<ImpMsg>) -> Vec<ImpChat> {
+    if messages.is_empty() {
+        return vec![];
+    }
+    let first_user = first_user_text(&messages);
+    let created = messages.iter().map(|m| m.ts).filter(|t| *t > 0).min().unwrap_or(0);
+    let updated = messages.iter().map(|m| m.ts).max().unwrap_or(0);
+    vec![ImpChat { source, external_id: id, title: title_or(first_user, ""), created, updated, messages }]
+}
+
+// ─── Reading a file ──────────────────────────────────────────────────────────
+
+/// Work out what a file is and parse it. `name` is its file name; a zip is
+/// searched for `conversations.json` and the pictures beside it.
+pub fn parse_file(name: &str, bytes: &[u8]) -> AppResult<Vec<ImpChat>> {
+    let lower = name.to_lowercase();
+    let (json_bytes, images) = if lower.ends_with(".zip") || bytes.starts_with(b"PK") {
+        read_zip(bytes)?
+    } else {
+        (bytes.to_vec(), Images::default())
+    };
+    let src = String::from_utf8_lossy(&json_bytes);
+    let trimmed = src.trim_start();
+    if trimmed.starts_with('[') {
+        let v: Value = serde_json::from_str(trimmed).map_err(|e| AppError::Invalid(format!("not valid JSON: {e}")))?;
+        let first = v.as_array().and_then(|a| a.first());
+        return Ok(match first {
+            Some(f) if f.get("mapping").is_some() => parse_chatgpt(&v, &images),
+            Some(f) if f.get("chat_messages").is_some() => parse_claude_ai(&v),
+            None => vec![],
+            _ => return Err(AppError::Invalid("this JSON is not a ChatGPT or Claude.ai conversations export".into())),
+        });
+    }
+    // Session files: JSON lines.
+    let stem = name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(".jsonl").to_string();
+    let probe = trimmed.lines().find(|l| !l.trim().is_empty()).and_then(|l| serde_json::from_str::<Value>(l).ok());
+    let Some(probe) = probe else {
+        return Err(AppError::Invalid("this file is not a conversation export or a session file".into()));
+    };
+    if probe.get("payload").is_some() {
+        Ok(parse_codex(trimmed, &stem))
+    } else if probe.get("type").is_some() || probe.get("sessionId").is_some() {
+        Ok(parse_claude_code(trimmed, &stem))
+    } else {
+        Err(AppError::Invalid("this file is not a conversation export or a session file".into()))
+    }
+}
+
+fn read_zip(bytes: &[u8]) -> AppResult<(Vec<u8>, Images)> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| AppError::Invalid(format!("not a readable zip: {e}")))?;
+    let mut json = None;
+    let mut images = Images::default();
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).map_err(|e| AppError::Invalid(format!("zip entry: {e}")))?;
+        let name = f.name().to_string();
+        let base = name.rsplit('/').next().unwrap_or(&name).to_string();
+        let low = base.to_lowercase();
+        if base == "conversations.json" && json.is_none() {
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map_err(|e| AppError::Invalid(format!("reading conversations.json: {e}")))?;
+            json = Some(b);
+        } else if [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| low.ends_with(e)) && f.size() <= MAX_IMAGE && total + f.size() <= MAX_IMAGES_TOTAL {
+            let mut b = Vec::new();
+            if f.read_to_end(&mut b).is_ok() {
+                total += b.len() as u64;
+                images.0.insert(base, b);
+            }
+        }
+    }
+    json.map(|j| (j, images)).ok_or_else(|| AppError::Invalid("no conversations.json in this zip".into()))
+}
+
+// ─── Writing ─────────────────────────────────────────────────────────────────
+
+#[derive(Serialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    /// Conversations found in the file.
+    pub found: usize,
+    pub imported: usize,
+    /// Already imported before.
+    pub skipped: usize,
+    pub source: Option<String>,
+    pub chat_ids: Vec<String>,
+}
+
+pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option<&str>, project_id: Option<&str>, dry_run: bool) -> AppResult<ImportReport> {
+    let mut rep = ImportReport { found: chats.len(), source: chats.first().map(|c| c.source.to_string()), ..Default::default() };
+    let now = now_ts();
+    for c in chats {
+        let known: Option<String> = sqlx::query_scalar(
+            "SELECT i.chat_id FROM imported_chats i JOIN chats c ON c.id = i.chat_id WHERE i.source = ?1 AND i.external_id = ?2",
+        )
+        .bind(c.source)
+        .bind(&c.external_id)
+        .fetch_optional(db)
+        .await?;
+        if known.is_some() {
+            rep.skipped += 1;
+            continue;
+        }
+        rep.imported += 1;
+        if dry_run {
+            continue;
+        }
+        let chat_id = new_id();
+        let created = if c.created > 0 { c.created } else { now };
+        let updated = if c.updated > 0 { c.updated } else { c.messages.iter().map(|m| m.ts).max().filter(|t| *t > 0).unwrap_or(created) };
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "INSERT INTO chats (id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6)",
+        )
+        .bind(&chat_id)
+        .bind(&c.title)
+        .bind(zone_id)
+        .bind(project_id)
+        .bind(created)
+        .bind(updated)
+        .execute(&mut *tx)
+        .await?;
+        let mut prev = created - 1;
+        for m in &c.messages {
+            // Strictly increasing, so a tie in the export cannot reorder the chat.
+            let ts = if m.ts > prev { m.ts } else { prev + 1 };
+            prev = ts;
+            let active_zone = if m.role == "assistant" { zone_id } else { None };
+            sqlx::query(
+                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL, ?5, ?6)",
+            )
+            .bind(new_id())
+            .bind(&chat_id)
+            .bind(m.role)
+            .bind(serde_json::to_string(&m.parts)?)
+            .bind(active_zone)
+            .bind(ts)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("INSERT OR REPLACE INTO imported_chats (source, external_id, chat_id, imported_at) VALUES (?1, ?2, ?3, ?4)")
+            .bind(c.source)
+            .bind(&c.external_id)
+            .bind(&chat_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        rep.chat_ids.push(chat_id);
+    }
+    Ok(rep)
+}
+
+pub async fn import_file(db: &SqlitePool, path: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
+    let bytes = std::fs::read(path).map_err(|e| AppError::Invalid(format!("read {path}: {e}")))?;
+    let chats = parse_file(path, &bytes)?;
+    import_parsed(db, chats, zone_id.as_deref().filter(|s| !s.is_empty()), project_id.as_deref().filter(|s| !s.is_empty()), dry_run).await
+}
+
+/// Import conversations from a ChatGPT or Claude.ai export (`.zip` or its
+/// `conversations.json`) or a Claude Code / Codex session file (`.jsonl`), as
+/// chats in `zone_id` and `project_id` when given. `dry_run` only counts.
+#[tauri::command]
+pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, path: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
+    let dry = dry_run.unwrap_or(false);
+    let rep = import_file(&state.db, &path, zone_id, project_id, dry).await?;
+    if rep.imported > 0 && !dry {
+        use tauri::Emitter;
+        let _ = app.emit("chats-changed", serde_json::json!({}));
+    }
+    Ok(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // Shapes as ChatGPT's export writes them: a `mapping` tree, the live branch ending at `current_node`.
+    fn chatgpt() -> Value {
+        json!([{
+            "title": "Trip to Taupo", "create_time": 1700000000.5, "update_time": 1700000100.0,
+            "conversation_id": "conv-1", "current_node": "n4",
+            "mapping": {
+                "root": {"id": "root", "message": null, "parent": null, "children": ["n1"]},
+                "n1": {"id": "n1", "parent": "root", "children": ["n2"], "message": {"id": "n1", "author": {"role": "system"}, "create_time": null,
+                    "content": {"content_type": "text", "parts": [""]}, "metadata": {"is_visually_hidden_from_conversation": true}}},
+                "n2": {"id": "n2", "parent": "n1", "children": ["n3", "n3b"], "message": {"id": "n2", "author": {"role": "user"}, "create_time": 1700000010.0,
+                    "content": {"content_type": "multimodal_text", "parts": ["What should I pack?", {"content_type": "image_asset_pointer", "asset_pointer": "file-service://file-ABCDEFGH1234", "width": 10, "height": 10}]}, "metadata": {}}},
+                "n3b": {"id": "n3b", "parent": "n2", "children": [], "message": {"id": "n3b", "author": {"role": "assistant"}, "create_time": 1700000020.0,
+                    "content": {"content_type": "text", "parts": ["An abandoned branch"]}, "metadata": {}}},
+                "n3": {"id": "n3", "parent": "n2", "children": ["n4"], "message": {"id": "n3", "author": {"role": "tool"}, "create_time": 1700000021.0,
+                    "content": {"content_type": "text", "parts": ["tool output"]}, "metadata": {}}},
+                "n4": {"id": "n4", "parent": "n3", "children": [], "message": {"id": "n4", "author": {"role": "assistant"}, "create_time": 1700000030.0,
+                    "content": {"content_type": "text", "parts": ["Pack a jacket."]}, "metadata": {}}}
+            }
+        }])
+    }
+
+    #[test]
+    fn chatgpt_follows_the_live_branch_and_keeps_pictures() {
+        let mut imgs = Images::default();
+        imgs.0.insert("file-ABCDEFGH1234-photo.png".into(), vec![137, 80, 78, 71]);
+        let c = &parse_chatgpt(&chatgpt(), &imgs)[0];
+        assert_eq!((c.source, c.external_id.as_str(), c.title.as_str()), ("chatgpt", "conv-1", "Trip to Taupo"));
+        assert_eq!(c.created, 1_700_000_000_500);
+        let roles: Vec<_> = c.messages.iter().map(|m| m.role).collect();
+        assert_eq!(roles, ["user", "assistant"]);
+        assert!(matches!(&c.messages[0].parts[1], ContentPart::ImageUrl { image_url } if image_url.url.starts_with("data:image/png;base64,")));
+        assert!(matches!(&c.messages[1].parts[0], ContentPart::Text { text } if text == "Pack a jacket."));
+        // Without the picture in the export, a note stands in for it.
+        let c = &parse_chatgpt(&chatgpt(), &Images::default())[0];
+        assert!(matches!(&c.messages[0].parts[1], ContentPart::Text { text } if text.contains("not in the export")));
+    }
+
+    fn claude() -> Value {
+        json!([{
+            "uuid": "u-1", "name": "", "created_at": "2024-05-01T10:00:00.000000Z", "updated_at": "2024-05-01T10:05:00.000000Z",
+            "account": {"uuid": "a"},
+            "chat_messages": [
+                {"uuid": "m1", "sender": "human", "text": "Summarise this file please", "created_at": "2024-05-01T10:00:01.000000Z",
+                 "content": [{"type": "text", "text": "Summarise this file please"}],
+                 "attachments": [{"file_name": "notes.txt", "file_size": 5, "file_type": "txt", "extracted_content": "hello"}], "files": []},
+                {"uuid": "m2", "sender": "assistant", "text": "Here you go.", "created_at": "2024-05-01T10:00:09.000000Z",
+                 "content": [{"type": "text", "text": "Here you go."}], "attachments": [], "files": []}
+            ]
+        }])
+    }
+
+    #[test]
+    fn claude_ai_keeps_text_attachments_and_dates_and_names_an_unnamed_chat() {
+        let c = &parse_claude_ai(&claude())[0];
+        assert_eq!((c.source, c.external_id.as_str()), ("claude_ai", "u-1"));
+        assert_eq!(c.title, "Summarise this file please");
+        assert_eq!(c.created, 1_714_557_600_000);
+        assert_eq!(c.messages.len(), 2);
+        assert!(matches!(&c.messages[0].parts[0], ContentPart::Text { text } if text == "[Attachment: notes.txt]\nhello"));
+    }
+
+    #[test]
+    fn claude_code_and_codex_sessions_read_their_messages_only() {
+        let cc = [
+            r#"{"type":"summary","summary":"x"}"#,
+            r#"{"type":"user","sessionId":"s-1","timestamp":"2024-05-01T10:00:00.000Z","message":{"role":"user","content":"fix the bug"}}"#,
+            r#"{"type":"assistant","sessionId":"s-1","timestamp":"2024-05-01T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Looking."},{"type":"tool_use","id":"t","name":"Read","input":{}}]}}"#,
+            r#"{"type":"user","sessionId":"s-1","timestamp":"2024-05-01T10:00:06.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"file"}]}}"#,
+        ].join("\n");
+        let c = &parse_claude_code(&cc, "f")[0];
+        assert_eq!((c.source, c.external_id.as_str(), c.messages.len()), ("claude_code", "s-1", 2));
+        let cx = [
+            r#"{"timestamp":"2024-05-01T10:00:00.000Z","type":"session_meta","payload":{"id":"r-1"}}"#,
+            r#"{"timestamp":"2024-05-01T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#,
+            r#"{"timestamp":"2024-05-01T10:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"add a test"}]}}"#,
+            r#"{"timestamp":"2024-05-01T10:00:03.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]}}"#,
+        ].join("\n");
+        let c = &parse_file("rollout-x.jsonl", cx.as_bytes()).unwrap()[0];
+        assert_eq!((c.source, c.external_id.as_str(), c.messages.len()), ("codex", "r-1", 2));
+    }
+
+    #[test]
+    fn a_file_that_is_neither_is_refused() {
+        assert!(parse_file("x.json", br#"[{"foo":1}]"#).is_err());
+        assert!(parse_file("x.txt", b"hello").is_err());
+    }
+
+    #[tokio::test]
+    async fn importing_twice_adds_nothing_and_a_deleted_chat_can_come_back() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&pool).await.unwrap();
+        let go = |p: &SqlitePool| {
+            let chats = parse_file("conversations.json", claude().to_string().as_bytes()).unwrap();
+            let p = p.clone();
+            async move { import_parsed(&p, chats, None, None, false).await.unwrap() }
+        };
+        let first = go(&pool).await;
+        assert_eq!((first.found, first.imported, first.skipped), (1, 1, 0));
+        let again = go(&pool).await;
+        assert_eq!((again.imported, again.skipped), (0, 1));
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages").fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 2);
+        let ts: Vec<i64> = sqlx::query_scalar("SELECT created_at FROM messages ORDER BY created_at").fetch_all(&pool).await.unwrap();
+        assert!(ts[0] < ts[1] && ts[0] > 1_714_000_000_000);
+        sqlx::query("DELETE FROM chats").execute(&pool).await.unwrap();
+        assert_eq!(go(&pool).await.imported, 1);
+    }
+
+    #[test]
+    fn a_zip_is_searched_for_conversations_and_pictures() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("conversations.json", o).unwrap();
+            z.write_all(chatgpt().to_string().as_bytes()).unwrap();
+            z.start_file("file-ABCDEFGH1234-photo.png", o).unwrap();
+            z.write_all(&[137, 80, 78, 71]).unwrap();
+            z.finish().unwrap();
+        }
+        let c = &parse_file("export.zip", buf.get_ref()).unwrap()[0];
+        assert!(matches!(&c.messages[0].parts[1], ContentPart::ImageUrl { .. }));
+    }
+}

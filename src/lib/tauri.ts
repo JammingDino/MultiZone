@@ -963,6 +963,11 @@ export const resetDatabase = () => invoke<void>("reset_database");
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
 export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
 export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
+/** What an import of conversations from another app found and did (`POST /api/import/chats`). */
+export interface ChatImportReport { found: number; imported: number; skipped: number; source: string | null; chatIds: string[] }
+/** Bring in a ChatGPT or Claude.ai export (.zip or conversations.json) or a Claude Code / Codex session (.jsonl) as chats. */
+export const importChats = (path: string, opts: { zoneId?: string | null; projectId?: string | null; dryRun?: boolean } = {}) =>
+  invoke<ChatImportReport>("import_chats", { path, zoneId: opts.zoneId ?? null, projectId: opts.projectId ?? null, dryRun: opts.dryRun ?? false });
 /** Read a mirrored `.md` file back into the DB as a new chat. */
 export const importChatFromMarkdown = (path: string) =>
   invoke<Chat>("import_chat_from_markdown", { path });

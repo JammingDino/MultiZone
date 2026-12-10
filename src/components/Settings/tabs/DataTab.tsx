@@ -8,6 +8,7 @@ import { ToggleRow } from "@/components/common/Toggle";
 import { PrivacyStatementLink } from "@/components/common/PrivacyStatement";
 import { saveTextFile } from "@/lib/saveFile";
 import { DEFAULT_EXPORT_SELECTION, type ExportSelection, buildSettingsBundle, bundleCounts, describeCounts, serializeSettingsBundle } from "@/lib/settingsBundle";
+import { ImportChatsSection } from "../ImportChatsSection";
 import { pickBundleFile } from "@/lib/importSettings";
 import type { CheckpointUsage, DbStats, LifetimeUsage, Provider } from "@/lib/types";
 import { formatBytes, formatCount, formatTokens } from "@/lib/format";
@@ -332,6 +333,7 @@ export function DataTab() {
       <CheckpointStorageSection />
 
       <SettingsTransferSection />
+      <ImportChatsSection />
 
       {/* Reset */}
       <section>
