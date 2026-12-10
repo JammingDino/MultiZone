@@ -202,9 +202,7 @@ measured. Not tried on real touch or a pen.
   a page change. Over the API: `PATCH {pages}` (dropping a page from the list drops its items when `items` are not
   sent too); `POST …/flowchart` and `…/pdf` take `page` (1-based); `board_write` takes `page` (a number, or a name
   that is made when new) and `board_read` marks lines on later pages `[p2]`. Send to chat sends the page in front.
-  `.dpo` import: two or more frames become one page each, named after the frame, an item on the page whose frame
-  holds its middle; what lies outside every frame goes on a first page named "Unframed". (A `.dpo` with one frame
-  or none is one page, as before.)
+  `.dpo` import: a frame stays a frame (see Frames below), on one page, as the original has them; before 0.23.5 two or more frames became one page each.
 - **Present.** The toolbar's presentation button, or `POST /api/boards/:id/present {page?, on?}` (the board's tab
   has to be open), makes the board fill the window, fitted to the page and enlarged to fit (up to 4x). Keys: right,
   down, Page Down, Space or Enter for next; left, up, Page Up or Backspace for previous; Home, End; `L` laser, `I`
@@ -348,6 +346,15 @@ Still not the same:
   fast pressure jump can show a step the outline would smooth. Nibs (chisel with an angle) are not here.
 - **Large zoom:** a PDF page is one texture up to 8192 px, not tiles, so past about 1000% it softens again; a window opened remotely
   (phone, browser) has no file scheme and keeps the 1568 px page.
-- **Selection:** smart guides, snap to grid, flip (Shift+H/V), nudge keys and favourites exist there only.
-- **Pan and zoom:** two-finger tap is undo, three redo there.
-- **Not here at all:** laser tool as a tool (we have it in present mode), frames, press menu (hold), repeat, stencils, search, links, zoom pad.
+- **Selection:** matched on 10 Dec (round four): smart guides to other items' edges and middles (Settings -> Boards -> Selection, `boardGuides`,
+  on; Ctrl or Alt while dragging places freely), snap to grid on grid or dots paper (`boardSnapGrid`, off), flip (Shift+H / V), arrow nudge
+  (Shift: 10), duplicate (Ctrl+D), bring to front / send to back (`]` `[`), group (Ctrl+G; a group is picked and copied whole, `g` on each item).
+  Not here: the equal-gap guides with their size labels, lock, align and distribute, turning by 90 degrees, favourites. Grid snap moves the
+  selection's corner (the original snaps each item's own position).
+- **Pan and zoom:** two-finger tap undoes and three-finger redoes (`boardTapUndo`, on). Not here: two fingers held still keep undoing.
+- **Frames:** `{t: "frame", x, y, w, h, s}`: a named rectangle drawn under the items (tool `F`, Shapes menu, or Shift+F around the selection;
+  double-click to name). Dragging one carries what lies inside it (by each item's middle); a box or lasso picks a frame only when it goes
+  right round it. Present steps frame by frame on a page that has them, then on to the next page. A `.dpo`'s frames import as frames. The
+  original's frames are also sheets with a paper size, ruling, PDF export per frame and a pages list: ours are plain rectangles (pages stay
+  separate), with no size presets and no per-frame export.
+- **Not here at all:** laser tool as a tool (we have it in present mode), press menu (hold), repeat, stencils, search, links, zoom pad.
