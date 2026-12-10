@@ -134,6 +134,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [moreOpen, setMoreOpen] = useState(false);
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number } | null>(null);
+  const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
   const rightDrag = useRef(false); // the selection being drawn is a right drag's: the select tool takes over when it is done
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
   const [pensOpen, setPensOpen] = useState(false);
@@ -204,6 +205,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const accent = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
     ctx.strokeStyle = ctx.fillStyle = accent;
     ctx.lineWidth = 1.5 / v.z;
+    ctx.setLineDash([5 / v.z, 4 / v.z]);
+    for (const it of shown) if (it.lk) { // a small padlock at the top right of what is locked
+      const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
+      ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
+    }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const sb = unionBox(sel.current.map((i) => strokes.current[i]).filter(Boolean));
     if (sb) {
@@ -918,6 +924,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const n = e.nativeEvent as MouseEvent & { pointerType?: string };
     if (n.isTrusted && n.pointerType !== "touch") return; // a real right click is handled on press
     if (prefs.current.boardHoldMenu === false) return;
+    const now = [...pointers.current.values()][0], d = downAt.current;
+    if (now && d && Math.hypot(now.x - d.x, now.y - d.y) > 4) return; // drew, then held: that is the snap to a shape, not the menu
     draft.current = snap.current = null;
     marquee.current = null;
     stopHold();
@@ -1129,6 +1137,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     e.currentTarget.setPointerCapture(e.pointerId);
     wrapRef.current?.focus({ preventScroll: true });
     pointers.current.set(e.pointerId, at(e));
+    downAt.current = at(e);
     if (e.pointerType === "touch" && pointers.current.size >= 2) {
       // A second finger: the stroke the first one started was the start of a pinch.
       draft.current = snap.current = null;

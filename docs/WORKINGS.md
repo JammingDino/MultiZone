@@ -383,7 +383,7 @@ N  calc blocks (a calculator written on the board that keeps answering); we have
 N  drawing aids: snapping to ends, corners and midpoints, arcs, regular polygons, hatching, arrow heads, the measure tool
 N  cropping a picture
 N  the action bar that follows a selection on touch (ours is the fixed arrange bar, and the long-press menu)
-N  a lock mark drawn on locked items (only the menu says so)
+P  a small padlock drawn on locked items
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync
 
