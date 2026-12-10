@@ -53,6 +53,7 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            applicationIdSuffix = ".dev"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             // A debug build installs beside the released app as "MultiZone Dev", with its own data.
             versionNameSuffix = "-dev"
