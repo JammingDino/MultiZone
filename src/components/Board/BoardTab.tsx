@@ -93,6 +93,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
   const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
+  const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View } | null>(null);
   const editIdx = useRef(-1);
   const eraseBase = useRef<BoardItem[]>([]);
   const spaceRef = useRef(false);
@@ -886,8 +887,35 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
 
+  /** Two fingers tapped together undo, three redo (the original's way): all down within 160 ms, up within 320, none moved. A pinch that began the same way is put back. */
+  const tapDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== "touch") { if (taps.current) taps.current.dead = true; return; }
+    if (prefs.current.boardTapUndo === false) return;
+    const t = performance.now(), s = (taps.current ??= { t0: t, fingers: new Map(), live: 0, most: 0, moved: false, dead: false, view: { ...view.current } });
+    if (t - s.t0 > 160) s.dead = true;
+    s.fingers.set(e.pointerId, at(e));
+    s.most = Math.max(s.most, ++s.live);
+  };
+  const tapMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const s = taps.current, f = s?.fingers.get(e.pointerId);
+    if (s && f && Math.hypot(at(e).x - f.x, at(e).y - f.y) > 14) s.moved = true;
+  };
+  const tapUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const s = taps.current;
+    if (!s || !s.fingers.delete(e.pointerId)) return;
+    if (e.type === "pointercancel") s.dead = true;
+    if (--s.live > 0) return;
+    taps.current = null;
+    if (s.dead || s.moved || performance.now() - s.t0 > 320 || (s.most !== 2 && s.most !== 3)) return;
+    view.current = s.view;
+    const back = s.most === 2;
+    if (back ? undo.current.length : redo.current.length) { step(back); setNote(back ? "Undo" : "Redo"); window.setTimeout(() => setNote((n) => (n === "Undo" || n === "Redo" ? null : n)), 900); }
+    else { setNote(back ? "Nothing to undo" : "Nothing to redo"); redraw(); }
+  };
+
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     setCtx(null);
+    tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -989,6 +1017,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    tapMove(e);
     if (presenting.current) { presentPointer(e, "move"); return; }
     const last = pointers.current.get(e.pointerId);
     if (!last) {
@@ -1073,6 +1102,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    tapUp(e);
     if (presenting.current) { presentPointer(e, "up"); return; }
     pointers.current.delete(e.pointerId);
     const g = gesture.current;
