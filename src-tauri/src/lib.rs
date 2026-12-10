@@ -307,6 +307,8 @@ pub fn run() {
                 // The window is created hidden (tauri.conf.json) so that browser
                 // mode (0.21) never flashes it. Without a tray icon there would be
                 // no way back to the window, so then it shows regardless.
+                // The extra windows open at the last quit, where they were (desktop).
+                commands::layout::windows::restore(&handle);
                 if browser && tray_ok {
                     remote::local::open_in_browser(&handle);
                 } else {
@@ -392,6 +394,16 @@ pub fn run() {
                 }
                 return;
             }
+            // An extra window (docs/MULTI_WINDOW.md): closed by the user, its tabs go back
+            // to the main window; moved or resized, its bounds are saved.
+            if window.label().starts_with(commands::layout::PREFIX) {
+                match event {
+                    tauri::WindowEvent::CloseRequested { .. } => commands::layout::windows::return_tabs(window.app_handle(), window.label()),
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => commands::layout::windows::save(window.app_handle()),
+                    _ => {}
+                }
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::hide_on_close() {
                     api.prevent_close();
@@ -424,6 +436,10 @@ pub fn run() {
             // else takes them down. On Windows a child is not killed with its
             // parent either, which would leave a dev server holding its port with
             // no window left to stop it from.
+            // Quitting keeps the extra windows for the next launch, rather than closing them one by one.
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                commands::layout::windows::quitting();
+            }
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(tools::terminal::shutdown_all());
                 // A chat left unlocked must not stay decrypted on disk after quitting.
@@ -596,6 +612,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::layout::get_layout,
         commands::layout::set_layout,
         commands::layout::show_tab,
+        commands::layout::open_window,
+        commands::layout::move_tab,
+        commands::layout::close_window,
         commands::quick::quick_status,
         commands::quick::quick_window,
         commands::window::get_window,

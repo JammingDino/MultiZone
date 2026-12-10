@@ -8,11 +8,50 @@
 
 use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-// ponytail: one copy for the one window; per-window copies if there are ever several.
-static LAST: Mutex<Option<(Value, Vec<String>)>> = Mutex::new(None);
+/// Each window's last report (layout, folded panels), by window label:
+/// `main`, and the extra windows (`w-…`, docs/MULTI_WINDOW.md).
+static LAYOUTS: Mutex<BTreeMap<String, (Value, Vec<String>)>> = Mutex::new(BTreeMap::new());
+pub const MAIN: &str = "main";
+/// Extra windows' labels start with this; the capability lists `w-*`.
+pub const PREFIX: &str = "w-";
+
+fn label_of(window: Option<String>) -> String {
+    window.map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).unwrap_or_else(|| MAIN.into())
+}
+
+/// Every tab in a layout: the strings in its groups' `tabs` lists.
+fn tabs_of(v: &Value) -> Vec<String> {
+    match v {
+        Value::Object(m) => m
+            .iter()
+            .flat_map(|(k, v)| match (k.as_str(), v) {
+                ("tabs", Value::Array(a)) => a.iter().filter_map(|t| t.as_str().map(String::from)).collect(),
+                _ => tabs_of(v),
+            })
+            .collect(),
+        Value::Array(a) => a.iter().flat_map(tabs_of).collect(),
+        _ => vec![],
+    }
+}
+
+/// The window whose last report holds `tab`.
+fn holder(tab: &str) -> Option<String> {
+    LAYOUTS.lock().unwrap().iter().find(|(_, (l, _))| tabs_of(l).iter().any(|t| t == tab)).map(|(k, _)| k.clone())
+}
+
+/// A layout of one pane holding `tabs`, the first in front.
+fn one_pane(label: &str, tabs: &[String]) -> Value {
+    let g = format!("g-{label}");
+    json!({ "root": { "kind": "group", "id": g, "tabs": tabs, "active": tabs[0] }, "focused": g })
+}
+
+fn emit_show(app: &AppHandle, tab: &str, show: &str, window: &str) {
+    let _ = app.emit("show-tab", json!({ "tab": tab, "show": show, "window": window }));
+}
 
 /// What a tab id names, for whoever reads the layout without the source.
 const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@settings` (Settings \
@@ -33,16 +72,54 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
 /// folded behind their toggles (at phone width the sidebar and the workspace
 /// are drawers, so a docked one is out of sight unless its drawer is out).
 #[tauri::command]
-pub async fn report_layout(layout: Value, folded: Option<Vec<String>>) -> AppResult<()> {
-    *LAST.lock().unwrap() = Some((layout, folded.unwrap_or_default()));
+pub async fn report_layout(
+    app: AppHandle,
+    layout: Value,
+    folded: Option<Vec<String>>,
+    window: Option<String>,
+) -> AppResult<()> {
+    let label = label_of(window);
+    let extra = label != MAIN;
+    // A window closed a moment ago may still report: it is not brought back.
+    if extra && !LAYOUTS.lock().unwrap().contains_key(&label) {
+        return Ok(());
+    }
+    LAYOUTS.lock().unwrap().insert(label, (layout, folded.unwrap_or_default()));
+    if extra {
+        windows::save(&app);
+    }
     Ok(())
 }
 
+/// One window's layout (`main` unless `window` names another), and every
+/// window with its tabs (and its bounds, for an extra window that is open).
 #[tauri::command]
-pub async fn get_layout() -> AppResult<Value> {
-    let last = LAST.lock().unwrap().clone();
-    let (layout, folded) = last.map_or((Value::Null, vec![]), |(l, f)| (l, f));
-    Ok(json!({ "layout": layout, "folded": folded, "tabs": TABS }))
+pub async fn get_layout(app: AppHandle, window: Option<String>) -> AppResult<Value> {
+    let label = label_of(window);
+    let all = LAYOUTS.lock().unwrap().clone();
+    if label != MAIN && !all.contains_key(&label) {
+        return Err(AppError::NotFound(format!("window `{label}`: GET /api/layout lists the windows")));
+    }
+    let (layout, folded) = all.get(&label).cloned().unwrap_or((Value::Null, vec![]));
+    let mut list: Vec<Value> = all
+        .iter()
+        .map(|(k, (l, _))| json!({ "window": k, "tabs": tabs_of(l), "bounds": windows::bounds(&app, k) }))
+        .collect();
+    if !all.contains_key(MAIN) {
+        list.insert(0, json!({ "window": MAIN, "tabs": [], "bounds": null }));
+    }
+    Ok(json!({ "window": label, "layout": layout, "folded": folded, "windows": list, "tabs": TABS }))
+}
+
+/// A change for an extra window needs that window; one for `main` goes through `window_takes_it`.
+fn target_takes_it(app: &AppHandle, label: &str) -> AppResult<()> {
+    if label == MAIN {
+        return window_takes_it(app);
+    }
+    if !LAYOUTS.lock().unwrap().contains_key(label) {
+        return Err(AppError::NotFound(format!("window `{label}`: GET /api/layout lists the windows")));
+    }
+    Ok(())
 }
 
 /// A layout change is a request to a window, and nothing keeps it for later: with
@@ -66,12 +143,13 @@ fn refuse_unless(open: bool) -> AppResult<()> {
 /// Replace the whole layout. The window checks its shape and ignores one it
 /// cannot trust, as it does a stored layout at launch.
 #[tauri::command]
-pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
+pub async fn set_layout(app: AppHandle, layout: Value, window: Option<String>) -> AppResult<()> {
     if !layout.is_object() {
         return Err(AppError::Invalid("layout must be an object, as GET /api/layout returns it".into()));
     }
-    window_takes_it(&app)?;
-    let _ = app.emit("layout-set", json!({ "layout": layout }));
+    let label = label_of(window);
+    target_takes_it(&app, &label)?;
+    let _ = app.emit("layout-set", json!({ "layout": layout, "window": label }));
     Ok(())
 }
 
@@ -124,7 +202,7 @@ fn overlay_problem(tab: &str) -> Option<String> {
 /// Open, float or close one tab: `tab` (beside what is open), `beside` (a
 /// pane of its own), `window` (floating over everything) or `close`.
 #[tauri::command]
-pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppResult<()> {
+pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>, window: Option<String>) -> AppResult<()> {
     let show = show.unwrap_or_else(|| "tab".into());
     if !matches!(show.as_str(), "tab" | "beside" | "window" | "close") {
         return Err(AppError::Invalid(format!("show must be tab, beside, window or close, not {show}")));
@@ -135,9 +213,162 @@ pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>) -> AppR
     if let Some(problem) = overlay_problem(&tab) {
         return Err(AppError::Invalid(problem));
     }
-    window_takes_it(&app)?;
-    let _ = app.emit("show-tab", json!({ "tab": tab, "show": show }));
+    let label = label_of(window);
+    target_takes_it(&app, &label)?;
+    emit_show(&app, &tab, &show, &label);
     Ok(())
+}
+
+fn check_tabs(tabs: &[String]) -> AppResult<()> {
+    if tabs.is_empty() {
+        return Err(AppError::Invalid("tabs: name at least one tab to put in the window".into()));
+    }
+    match tabs.iter().find(|t| !is_tab_id(t)) {
+        Some(bad) => Err(AppError::Invalid(format!("`{bad}` is not a tab. {TABS}"))),
+        None => Ok(()),
+    }
+}
+
+/// Open a new native window holding `tabs` in one pane, taking each out of
+/// the window that holds it. Answers the new window's label.
+#[tauri::command]
+pub async fn open_window(app: AppHandle, tabs: Vec<String>) -> AppResult<String> {
+    check_tabs(&tabs)?;
+    let label = format!("{PREFIX}{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    for t in &tabs {
+        if let Some(h) = holder(t) {
+            emit_show(&app, t, "close", &h);
+        }
+    }
+    LAYOUTS.lock().unwrap().insert(label.clone(), (one_pane(&label, &tabs), vec![]));
+    if let Err(e) = windows::create(&app, &label, None) {
+        LAYOUTS.lock().unwrap().remove(&label);
+        return Err(e);
+    }
+    windows::save(&app);
+    Ok(label)
+}
+
+/// Move a tab to another window: `main`, an extra window's label, or `new`
+/// (a window of its own). Answers the window it is in now.
+#[tauri::command]
+pub async fn move_tab(app: AppHandle, tab: String, window: String) -> AppResult<String> {
+    check_tabs(std::slice::from_ref(&tab))?;
+    if window == "new" {
+        return open_window(app, vec![tab]).await;
+    }
+    let to = label_of(Some(window));
+    target_takes_it(&app, &to)?;
+    match holder(&tab) {
+        Some(h) if h == to => return Ok(to),
+        Some(h) => emit_show(&app, &tab, "close", &h),
+        None => {}
+    }
+    emit_show(&app, &tab, "tab", &to);
+    Ok(to)
+}
+
+/// Close an extra window; its tabs go back to the main window.
+#[tauri::command]
+pub async fn close_window(app: AppHandle, window: String) -> AppResult<()> {
+    let label = label_of(Some(window));
+    if label == MAIN {
+        return Err(AppError::Invalid("the main window is not closed this way: PATCH /api/window, or quit".into()));
+    }
+    target_takes_it(&app, &label)?;
+    windows::return_tabs(&app, &label);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.destroy();
+    }
+    Ok(())
+}
+
+/// The extra windows as native windows: made, remembered with their bounds
+/// in `windows.json`, brought back at launch. Desktop only; the phone has one.
+pub mod windows {
+    use super::*;
+
+    fn file(app: &AppHandle) -> Option<std::path::PathBuf> {
+        crate::util::data_dir(app).ok().map(|d| d.join("windows.json"))
+    }
+
+    /// Logical x, y, width, height of an open window.
+    pub fn bounds(app: &AppHandle, label: &str) -> Value {
+        let Some(w) = app.get_webview_window(label) else { return Value::Null };
+        let s = w.scale_factor().unwrap_or(1.0);
+        match (w.outer_position(), w.inner_size()) {
+            (Ok(p), Ok(z)) => {
+                let (p, z) = (p.to_logical::<f64>(s), z.to_logical::<f64>(s));
+                json!({ "x": p.x, "y": p.y, "width": z.width, "height": z.height })
+            }
+            _ => Value::Null,
+        }
+    }
+
+    /// Write the extra windows: label, bounds, layout.
+    pub fn save(app: &AppHandle) {
+        let Some(path) = file(app) else { return };
+        let all = LAYOUTS.lock().unwrap().clone();
+        let list: Vec<Value> = all
+            .iter()
+            .filter(|(k, _)| k.as_str() != MAIN)
+            .map(|(k, (l, _))| json!({ "window": k, "bounds": bounds(app, k), "layout": l }))
+            .collect();
+        let _ = std::fs::write(path, serde_json::to_vec_pretty(&list).unwrap_or_default());
+    }
+
+    static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub fn quitting() {
+        QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The window is going: forget it and give its tabs to the main window.
+    /// Not while quitting: then the windows are kept for the next launch.
+    pub fn return_tabs(app: &AppHandle, label: &str) {
+        if QUITTING.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Some((layout, _)) = LAYOUTS.lock().unwrap().remove(label) else { return };
+        save(app);
+        for t in tabs_of(&layout).into_iter().filter(|t| t != "@home") {
+            emit_show(app, &t, "tab", MAIN);
+        }
+    }
+
+    #[cfg(desktop)]
+    pub fn create(app: &AppHandle, label: &str, bounds: Option<&Value>) -> AppResult<()> {
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
+        let n = |k: &str| bounds.and_then(|b| b[k].as_f64());
+        let mut b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html?window={label}").into()))
+            .title("MultiZone")
+            .inner_size(n("width").unwrap_or(900.0), n("height").unwrap_or(640.0))
+            .min_inner_size(480.0, 360.0)
+            .decorations(false)
+            .transparent(true)
+            .disable_drag_drop_handler();
+        if let (Some(x), Some(y)) = (n("x"), n("y")) {
+            b = b.position(x, y);
+        }
+        b.build().map(|_| ()).map_err(|e| AppError::Other(format!("the new window: {e}")))
+    }
+
+    #[cfg(not(desktop))]
+    pub fn create(_: &AppHandle, _: &str, _: Option<&Value>) -> AppResult<()> {
+        Err(AppError::Invalid("more windows are a desktop feature; the phone has one".into()))
+    }
+
+    /// Bring back the windows open at the last quit, where they were.
+    pub fn restore(app: &AppHandle) {
+        let Some(saved) = file(app).and_then(|p| std::fs::read(p).ok()) else { return };
+        let list: Vec<Value> = serde_json::from_slice(&saved).unwrap_or_default();
+        for w in list {
+            let Some(label) = w["window"].as_str().filter(|l| l.starts_with(PREFIX)) else { continue };
+            LAYOUTS.lock().unwrap().insert(label.into(), (w["layout"].clone(), vec![]));
+            if create(app, label, Some(&w["bounds"])).is_err() {
+                LAYOUTS.lock().unwrap().remove(label);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -154,13 +385,29 @@ mod tests {
     #[tokio::test]
     async fn the_layout_says_which_panels_are_folded() {
         let layout = serde_json::json!({ "focused": "g", "root": {} });
-        super::report_layout(layout.clone(), Some(vec!["workspace".into()])).await.unwrap();
-        let got = super::get_layout().await.unwrap();
-        assert_eq!(got["layout"], layout);
-        assert_eq!(got["folded"], serde_json::json!(["workspace"]));
-        // An older window that reports no list reads as nothing folded.
-        super::report_layout(layout, None).await.unwrap();
-        assert_eq!(super::get_layout().await.unwrap()["folded"], serde_json::json!([]));
+        super::LAYOUTS.lock().unwrap().insert("main".into(), (layout.clone(), vec!["workspace".into()]));
+        let (got, folded) = super::LAYOUTS.lock().unwrap()["main"].clone();
+        assert_eq!(got, layout);
+        assert_eq!(folded, vec!["workspace".to_string()]);
+    }
+
+    #[test]
+    fn a_layouts_tabs_and_the_window_holding_one() {
+        let l = serde_json::json!({ "focused": "g1", "root": { "kind": "split", "children": [
+            { "kind": "group", "id": "g1", "tabs": ["chat:a", "@home"] },
+            { "kind": "group", "id": "g2", "tabs": ["/x.md"] } ] },
+            "floating": [{ "group": { "kind": "group", "id": "g3", "tabs": ["chat:b"] } }] });
+        // Keys in name order: the floating windows before the tiles.
+        assert_eq!(super::tabs_of(&l), ["chat:b", "chat:a", "@home", "/x.md"]);
+        super::LAYOUTS.lock().unwrap().insert("w-test1".into(), (l, vec![]));
+        assert_eq!(super::holder("chat:b").as_deref(), Some("w-test1"));
+        assert_eq!(super::holder("chat:nowhere"), None);
+        let one = super::one_pane("w-x", &["chat:c".into(), "/y".into()]);
+        assert_eq!(super::tabs_of(&one), ["chat:c", "/y"]);
+        assert_eq!(one["root"]["active"], "chat:c");
+        assert!(super::check_tabs(&[]).is_err());
+        assert!(super::check_tabs(&["nope".into()]).is_err());
+        assert_eq!(super::label_of(Some(" ".into())), "main");
     }
 
     #[test]

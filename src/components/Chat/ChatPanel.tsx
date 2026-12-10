@@ -59,11 +59,22 @@ export function ChatPanel() {
   const tabLayout = useApp((s) => s.tabLayout);
   const sidebarOut = useApp((s) => s.sidebarOpen);
   const workspaceOut = useApp((s) => s.workspaceOpen);
+  // An extra window (docs/MULTI_WINDOW.md) takes its layout from the backend
+  // first, and reports nothing until then, so its empty start can't replace it.
+  const [loaded, setLoaded] = useState(api.WINDOW === "main");
   useEffect(() => {
+    if (loaded) return;
+    void api.getLayout().then((r) => {
+      const l = parseLayout(r.layout);
+      if (l) useApp.getState().updateTabLayout(() => l);
+    }).catch(() => {}).finally(() => setLoaded(true));
+  }, [loaded]);
+  useEffect(() => {
+    if (!loaded) return;
     const folded = foldedPanels(tabLayout, narrow, { sidebarOpen: sidebarOut, workspaceOpen: workspaceOut });
     const t = window.setTimeout(() => void api.reportLayout(tabLayout, folded).catch(() => {}), 300);
     return () => window.clearTimeout(t);
-  }, [tabLayout, narrow, sidebarOut, workspaceOut]);
+  }, [tabLayout, narrow, sidebarOut, workspaceOut, loaded]);
   const {
     settingsOpen,
     projectsPanelOpen,
