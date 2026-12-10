@@ -57,6 +57,8 @@ fn no_stream_options() -> &'static Mutex<HashSet<String>> {
 
 /// Attempts after the first, for one request.
 const MAX_RETRIES: u32 = 10;
+/// Attempts after the first when the host can't be connected to at all.
+const MAX_UNREACHABLE_RETRIES: u32 = 2;
 /// First backoff. Doubles each attempt, before jitter.
 const BASE_BACKOFF_MS: u64 = 500;
 /// Ceiling for a single wait. Long enough to let a busy provider recover,
@@ -379,6 +381,12 @@ impl<'a> LlmClient<'a> {
                         return Err(e);
                     }
                     attempt += 1;
+                    // A host that can't be reached (phone off Tailscale, server down) isn't a
+                    // blip: two quick retries, then say so. The chat's Retry and the
+                    // network-back retry take it from there.
+                    if attempt > MAX_UNREACHABLE_RETRIES && matches!(&e, AppError::Http(re) if re.is_connect()) {
+                        return Err(e);
+                    }
                     if attempt > MAX_RETRIES {
                         return Err(e);
                     }

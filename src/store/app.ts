@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
+import { createOutbox } from "@/lib/outbox";
+import type { InputPart } from "@/lib/types";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
 // Dictation goes through its own seam: the microphone is on this device, and
@@ -545,6 +547,12 @@ interface AppStore {
   resyncAfterReconnect: () => Promise<void>;
   /** Pick the chat's interrupted run up from its last completed step. */
   resumeRun: (chatId: string) => Promise<void>;
+  /** A message a phone could not hand to its computer: held and shown as "Will send when connected" (0.21). */
+  unsentByChat: Record<string, UnsentSend>;
+  holdUnsent: (chatId: string, item: UnsentSend) => void;
+  /** Send the held message now. Safe to call twice: it is taken out before it is sent. */
+  flushUnsent: (chatId: string) => Promise<boolean>;
+  dropUnsent: (chatId: string) => void;
   dismissInterrupted: (chatId: string) => void;
   /** Chats waiting for a usage limit to reset (0.23.0), from their turn state. */
   limitResumeByChat: Record<string, import("@/lib/types").LimitResume>;
@@ -1434,6 +1442,13 @@ function retryLoad(key: string, again: () => void) {
   if (n <= 5) setTimeout(again, 700 * n);
 }
 
+export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null }; text: string; at: number }
+
+const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
+  (chatId, u) => api.sendMessage(chatId, u.parts, u.opts),
+  (unsentByChat) => useApp.setState({ unsentByChat }),
+);
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
@@ -1466,6 +1481,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   errorsByChat: {},
   spendLimitByChat: {},
   interruptedByChat: {},
+  unsentByChat: {},
+  holdUnsent: (chatId, item) => outbox.hold(chatId, item),
+  flushUnsent: (chatId) => outbox.flush(chatId),
+  dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
   planUsage: {},
   pendingImport: null,

@@ -474,14 +474,28 @@ export async function invoke<T>(command: string, args: Record<string, any> = {})
   }
   const { method, url, body } = buildRequest(binding, command, args, session.baseUrl);
 
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${session.token}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    body,
-  });
+  // A send into a dead network would otherwise sit "sending" for the platform's
+  // minute-long TCP timeout. Only turn-starting commands are deadlined: they
+  // answer as soon as the run is spawned, where other commands may legitimately wait.
+  const controller = new AbortController();
+  const deadline = STREAMING.has(command) ? setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS) : null;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${session.token}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body,
+      signal: controller.signal,
+    });
+  } catch (e) {
+    // Worded as the browser words a dead network, which `classifyUnreachable` reads.
+    throw controller.signal.aborted ? new TypeError("Failed to fetch") : e;
+  } finally {
+    if (deadline) clearTimeout(deadline);
+  }
 
   // A turn is driven by the server, not by whoever asked for it: the route
   // spawns the run and streams a copy. The events we care about arrive on
