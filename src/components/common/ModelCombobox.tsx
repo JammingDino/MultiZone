@@ -163,7 +163,7 @@ export function ModelCombobox({ value, onChange, options, placeholder, className
               onMouseDown={(e) => e.preventDefault()}
               onMouseMove={() => setActive(i)}
               onClick={() => pick(opt)}
-              className={`block w-full cursor-pointer truncate px-3 py-1.5 text-left text-xs hover:bg-[var(--color-panel-hover)] ${
+              className={`block w-full cursor-pointer truncate px-3 py-1.5 coarse:min-h-10 text-left text-xs hover:bg-[var(--color-panel-hover)] ${
                 i === active ? "bg-[var(--color-panel-hover)]" : ""
               } ${opt === value ? "text-[var(--color-accent)]" : ""}`}
               title={opt}

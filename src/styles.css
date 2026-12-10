@@ -1403,6 +1403,16 @@ html.glass .mz-splash-tile {
   select {
     font-size: max(1rem, inherit);
   }
+
+  /* One-line fields: 40px, so a thumb lands in them. */
+  input:not([type]),
+  input[type="text"],
+  input[type="url"],
+  input[type="password"],
+  input[type="search"],
+  input[type="number"] {
+    min-height: 2.5rem;
+  }
 }
 
 /* Nothing on a touchscreen has a hover state a finger can produce, and leaving

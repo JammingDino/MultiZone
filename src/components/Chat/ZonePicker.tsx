@@ -146,7 +146,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
             onClick={() => pick(null)}
             role="menuitemradio"
             aria-checked={!smartRouting && currentZoneId === null}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
           >
             <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]">
               <Zap size={11} className="text-[var(--color-accent)]" />
@@ -161,7 +161,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
             onClick={pickSmart}
             role="menuitemradio"
             aria-checked={smartRouting}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
           >
             <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]">
               <Brain size={11} className="text-[var(--color-accent)]" />
@@ -183,7 +183,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
                 onClick={() => pick(z.id)}
                 role="menuitemradio"
                 aria-checked={!smartRouting && active}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
               >
                 <div
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded"
@@ -211,7 +211,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
               openZoneEditor(null);
             }}
             role="menuitem"
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
           >
             <Plus size={12} />
             New zone…
@@ -223,7 +223,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
                 openZoneEditor(current.id);
               }}
               role="menuitem"
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
             >
               <Layers size={12} />
               Edit "{current.name}"

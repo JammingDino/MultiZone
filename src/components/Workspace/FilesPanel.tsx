@@ -379,7 +379,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);
   const act = (f: () => Promise<unknown>, failed: string) => () => { onClose(); void f().catch(reportError(failed)); };
-  const item = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]";
+  const item = "flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]";
   return (
     <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
       className="min-w-[200px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">

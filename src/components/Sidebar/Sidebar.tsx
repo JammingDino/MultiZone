@@ -208,7 +208,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           <button
             key={t.id}
             onClick={() => toggleTagFilter(t.id)}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
           >
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
             <span className="min-w-0 flex-1 truncate">{t.name}</span>
@@ -397,13 +397,13 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           <div>
             <button
               onClick={() => { setProjectMenu(null); onNewChat(projectMenu.projectId); }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
             >
               <Plus size={14} /> New chat
             </button>
             <button
               onClick={() => { const id = projectMenu.projectId; setProjectMenu(null); openProjectsPanel(id); }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
             >
               <Pencil size={14} /> Edit project
             </button>
@@ -414,7 +414,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
                 setProjectMenu(null);
                 setDeleteConfirm(project);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[var(--color-danger)] hover:bg-[var(--color-panel-hover)]"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-danger)] hover:bg-[var(--color-panel-hover)]"
             >
               <Trash2 size={14} /> Delete project
             </button>
