@@ -76,14 +76,21 @@ export function isVisionCapable(model: string | null | undefined): boolean {
  * "on" = always send images, "off" = always OCR to text; absent = auto. */
 export type VisionOverrides = Record<string, "on" | "off">;
 
-/** Override-aware capability check — what the backend will actually do. */
+/** What providers' model lists said about image input (the `vision_detected` setting, filled when a model list is
+ *  fetched): model id -> true/false. Beats the name, loses to the user's override. */
+export type VisionDetected = Record<string, boolean>;
+
+/** Override-aware capability check — what the backend will actually do: the override, else what the provider's
+ *  own list said, else the name. */
 export function resolveVisionCapable(
   model: string | null | undefined,
   overrides: VisionOverrides | undefined,
+  detected?: VisionDetected,
 ): boolean {
   if (!model) return false;
   const ov = overrides?.[model];
   if (ov === "on") return true;
   if (ov === "off") return false;
-  return isVisionCapable(model);
+  const d = detected?.[model];
+  return typeof d === "boolean" ? d : isVisionCapable(model);
 }

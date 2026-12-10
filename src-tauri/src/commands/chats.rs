@@ -1366,12 +1366,7 @@ async fn build_title_context(
     // Same resolution order as an ordinary turn: the user's per-model override
     // beats the name heuristic, so a model they've marked vision-capable keeps
     // its images here too.
-    let vision_capable =
-        match crate::commands::messages::vision_override(db, &zone.model).await.as_deref() {
-            Some("on") => true,
-            Some("off") => false,
-            _ => crate::ocr::is_vision_capable(&zone.model),
-        };
+    let vision_capable = crate::commands::messages::model_vision_capable(db, &zone.model).await;
 
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut images_used = 0usize;

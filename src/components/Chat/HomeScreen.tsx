@@ -32,6 +32,7 @@ import {
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { resolveMediaCapable } from "@/lib/media";
 import { resolveVisionCapable } from "@/lib/vision";
+import { useVisionDetected } from "@/lib/useVisionDetected";
 import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
 import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
@@ -270,6 +271,7 @@ export function HomeScreen() {
   }, [text]);
   const isFirstNewChatTick = useRef(true);
   const visionOverrides = useApp((s) => s.appSettings.visionOverrides);
+  const visionDetected = useVisionDetected();
   const audioOverrides = useApp((s) => s.appSettings.audioOverrides);
   const videoOverrides = useApp((s) => s.appSettings.videoOverrides);
   const dragDepth = useRef(0);
@@ -391,7 +393,7 @@ export function HomeScreen() {
       ? effectiveLeaderZone?.model ?? null
       : selectedZone?.model ?? null;
   const ocrFallback =
-    effectiveModel != null && !resolveVisionCapable(effectiveModel, visionOverrides);
+    effectiveModel != null && !resolveVisionCapable(effectiveModel, visionOverrides, visionDetected);
   mediaCaps.audio = resolveMediaCapable(effectiveModel, "audio", audioOverrides);
   mediaCaps.video = resolveMediaCapable(effectiveModel, "video", videoOverrides);
   const hasVisualAttachment = pending.some((a) => a.fileType === "image" || a.fileType === "pdf" || a.fileType === "board");

@@ -239,8 +239,13 @@ impl<'a> LlmClient<'a> {
     }
 
     pub async fn list_models(&self) -> AppResult<Vec<String>> {
+        Ok(self.list_models_detailed().await?.into_iter().map(|m| m.id).collect())
+    }
+
+    /// The model list with what the server says about each model (a CLI provider's list has only ids).
+    pub async fn list_models_detailed(&self) -> AppResult<Vec<crate::llm::types::ModelEntry>> {
         if let Some(cli) = self.cli() {
-            return Ok(cli.models());
+            return Ok(cli.models().into_iter().map(|id| crate::llm::types::ModelEntry { id, extra: Default::default() }).collect());
         }
         let req = self.http.get(self.url("/models"));
         let res = self.auth(req).send().await?;
@@ -250,9 +255,9 @@ impl<'a> LlmClient<'a> {
             return Err(AppError::Provider(format!("models endpoint {status}: {body}")));
         }
         let list: ModelList = res.json().await?;
-        let mut ids: Vec<String> = list.data.into_iter().map(|m| m.id).collect();
-        ids.sort();
-        Ok(ids)
+        let mut models = list.data;
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(models)
     }
 
     /// Embed a batch of input strings via the OpenAI-compatible `/embeddings`

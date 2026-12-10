@@ -291,9 +291,58 @@ pub async fn ocr_data_url(data_url: String, lang: String) -> Option<String> {
         .flatten()
 }
 
+/// What a provider's own model listing says about image input, for servers whose model names hide it
+/// (a local VLM named after its quantisation). `Some(true)`: the server says it takes images. `Some(false)`:
+/// it lists the model's input kinds and images are not among them (or calls it a plain LLM). `None`: it says
+/// nothing, so the name heuristic decides. Shapes handled: oMLX `model_type: "vlm"`, LM Studio `type: "vlm"`,
+/// OpenRouter `architecture.input_modalities`, a top-level `input_modalities`/`modalities`, Ollama-style
+/// `capabilities: ["vision"]`, and `supports_vision: true`.
+pub fn vision_from_listing(entry: &serde_json::Map<String, serde_json::Value>) -> Option<bool> {
+    use serde_json::Value;
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_ascii_lowercase);
+    let has_image = |v: Option<&Value>| -> Option<bool> {
+        let a = v?.as_array()?;
+        Some(a.iter().filter_map(Value::as_str).any(|k| matches!(k.to_ascii_lowercase().as_str(), "image" | "images" | "vision")))
+    };
+    for k in ["model_type", "type"] {
+        match text(entry.get(k)).as_deref() {
+            Some("vlm") | Some("vision") | Some("multimodal") | Some("image-text-to-text") => return Some(true),
+            Some("llm") => return Some(false),
+            _ => {}
+        }
+    }
+    if entry.get("supports_vision").and_then(Value::as_bool) == Some(true) { return Some(true); }
+    // a modalities list is the whole answer; a `capabilities` list is features, so its silence on vision says nothing
+    let nested = entry.get("architecture").and_then(Value::as_object).and_then(|a| a.get("input_modalities"));
+    for v in [nested, entry.get("input_modalities"), entry.get("modalities")] {
+        if let Some(b) = has_image(v) { return Some(b); }
+    }
+    if has_image(entry.get("capabilities")) == Some(true) { return Some(true); }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_vision_capable;
+    use super::{is_vision_capable, vision_from_listing};
+
+    fn listing(j: &str) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::from_str(j).unwrap()
+    }
+
+    #[test]
+    fn a_servers_own_listing_says_whether_a_model_takes_images() {
+        // oMLX, the user's local Qwen: the name hides it, the listing does not.
+        assert_eq!(vision_from_listing(&listing(r#"{"model_type":"vlm","max_model_len":1048576}"#)), Some(true));
+        assert_eq!(vision_from_listing(&listing(r#"{"type":"vlm"}"#)), Some(true));
+        assert_eq!(vision_from_listing(&listing(r#"{"model_type":"llm"}"#)), Some(false));
+        assert_eq!(vision_from_listing(&listing(r#"{"architecture":{"input_modalities":["text","image"]}}"#)), Some(true));
+        assert_eq!(vision_from_listing(&listing(r#"{"architecture":{"input_modalities":["text"]}}"#)), Some(false));
+        assert_eq!(vision_from_listing(&listing(r#"{"capabilities":["completion","vision"]}"#)), Some(true));
+        assert_eq!(vision_from_listing(&listing(r#"{"supports_vision":true}"#)), Some(true));
+        // a features list without "vision" and a bare entry say nothing: the name heuristic decides
+        assert_eq!(vision_from_listing(&listing(r#"{"capabilities":["completion"]}"#)), None);
+        assert_eq!(vision_from_listing(&listing(r#"{"object":"model","owned_by":"x"}"#)), None);
+    }
 
     #[test]
     fn detects_vision_families_buried_in_long_names() {
