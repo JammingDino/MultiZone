@@ -77,7 +77,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_read".into(),
-                description: "Read a drawing board as text: its notes, text, shapes, connectors, dimensions, symbols, graphs and maths with positions (dimensions in the board's unit), and a summary of the pen strokes. Without board_id, list the boards.".into(),
+                description: "Read a drawing board as text: its items and positions, and a summary of the pen strokes. Without board_id, list the boards.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": { "board_id": { "type": "string" } }
@@ -88,21 +88,21 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a drawing board the user sees at once: sticky notes, boxes, diamonds (decisions) and arrows between them that stay attached when moved, a Mermaid flowchart, or engineering marks (dimension lines, rulers, angles, circuit and mechanics symbols, function graphs, typeset maths). Without x and y a node is laid out below what is already there. Give board_id, or title to make a new board.".into(),
+                description: "Add to a drawing board the user sees at once: sticky notes, boxes, diamonds and arrows between them, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths). Without x and y a node is laid out below what is there. Give board_id, or title to make a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "board_id": { "type": "string" },
-                        "title": { "type": "string", "description": "A new board's name, when no board_id." },
+                        "title": { "type": "string" },
                         "nodes": {
                             "type": "array",
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "id": { "type": "string", "description": "Names the node for edges." },
+                                    "id": { "type": "string" },
                                     "text": { "type": "string" },
-                                    "kind": { "type": "string", "enum": ["note", "box", "ellipse", "diamond", "text"], "description": "Default note. A diamond is a decision." },
-                                    "color": { "type": "string", "description": "A note's colour: yellow, green, blue, pink, orange, purple or a CSS colour." },
+                                    "kind": { "type": "string", "enum": ["note", "box", "ellipse", "diamond", "text"] },
+                                    "color": { "type": "string", "description": "Note colour name or CSS" },
                                     "x": { "type": "number" },
                                     "y": { "type": "number" }
                                 },
@@ -113,36 +113,19 @@ pub fn definitions() -> Vec<Tool> {
                             "type": "array",
                             "items": {
                                 "type": "object",
-                                "properties": { "from": { "type": "string" }, "to": { "type": "string" }, "label": { "type": "string" }, "route": { "type": "string", "enum": ["straight", "elbow"], "description": "Default straight." } },
+                                "properties": { "from": { "type": "string" }, "to": { "type": "string" }, "label": { "type": "string" }, "route": { "type": "string", "enum": ["straight", "elbow"] } },
                                 "required": ["from", "to"]
                             }
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Engineering marks, placed by coordinates in board units.",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math"] },
-                                    "x1": { "type": "number" }, "y1": { "type": "number" }, "x2": { "type": "number" }, "y2": { "type": "number" },
-                                    "offset": { "type": "number", "description": "dimension: how far its line sits to the side of what it measures (negative: above a left-to-right line). Default -28." },
-                                    "label": { "type": "string", "description": "dimension: text in place of the measured length; symbol: its name (R1)" },
-                                    "x": { "type": "number", "description": "angle: the vertex; symbol, graph, math: the top-left" }, "y": { "type": "number" },
-                                    "kind": { "type": "string", "description": "symbol: resistor, capacitor, inductor, diode, battery, source, switch, ground, and, or, not, spring, pin, wall or mass" },
-                                    "w": { "type": "number" }, "h": { "type": "number" },
-                                    "functions": { "type": "array", "items": { "type": "string" }, "description": "graph: up to 6 functions of x, e.g. [\"sin(x)\", \"x^2/4 - 3\"]" },
-                                    "x_range": { "type": "array", "items": { "type": "number" }, "description": "graph: [from, to], default [-10, 10]" },
-                                    "y_range": { "type": "array", "items": { "type": "number" }, "description": "graph: [from, to], default fitted to the curves" },
-                                    "tex": { "type": "string", "description": "math: TeX, typeset on the board" },
-                                    "size": { "type": "number", "description": "math: font size, default 24" }
-                                },
-                                "required": ["type"]
-                            }
+                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?}",
+                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math"] } }, "required": ["type"] }
                         },
-                        "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"], "description": "What the board's dimension lines read in." },
-                        "scale": { "type": "number", "description": "How many of unit one board unit is." },
-                        "direction": { "type": "string", "enum": ["down", "right"], "description": "How an auto layout flows. Default down." },
-                        "mermaid": { "type": "string", "description": "A flowchart or graph, TD or LR, added as boxes and arrows." }
+                        "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
+                        "scale": { "type": "number" },
+                        "direction": { "type": "string", "enum": ["down", "right"] },
+                        "mermaid": { "type": "string" }
                     }
                 }),
             },
