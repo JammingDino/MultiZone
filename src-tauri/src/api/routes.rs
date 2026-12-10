@@ -298,7 +298,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/tools", "Every callable tool function, with its safety level"),
     r("GET", "/api/tools/presets", "The tool presets a zone or a one-off sub-agent can take (built-in tools only)"),
     r("POST", "/api/first-request", "Dry run, never sent: the request a chat or zone would send next ({chatId?, zoneId?, draft?}) — each system-prompt section with its id and tokens, each tool with its size, the totals, and the exact JSON body. The section ids in `switchable` are what a zone's tool_config `prompt_sections` and the app setting `promptSections` (PATCH /api/settings/app_settings) switch off: {\"memory\": false}; `tool_descriptions: false` sends one-sentence tool descriptions"),
-    r("GET", "/api/layout", "What is open in the window's main column: panes, tabs and floating windows, and what a tab id names; `folded` lists the panels (sidebar, workspace) the layout holds but that are folded behind their toggles, as at phone width, where they are drawers"),
+    r("GET", "/api/layout", "What is open in the window's main column: panes, tabs and floating windows, and what a tab id names; `folded` lists the panels (sidebar, workspace) the layout holds but that are folded behind their toggles, as at phone width, where they are drawers; `?window=<label>` reads an extra window instead of the main one, and `windows` lists every window with its tabs and bounds"),
     r("PUT", "/api/layout", "Replace the main column's layout ({layout}, the shape GET returns). 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
     r("GET", "/api/window", "The app window itself, in logical pixels: {x, y, width, height, maximized, fullscreen, minimized, alwaysOnTop, focused, visible, monitor, monitors: [{name, x, y, width, height, scaleFactor}]}"),
     r("PATCH", "/api/window", "Move, resize or arrange the app window ({x?, y?, width?, height?, maximized?, fullscreen?, minimized?, alwaysOnTop?, focus?, visible?}); visible false puts it away to the tray as its close button does (it never quits), true brings it back as the tray's Open app window does; a new frame leaves maximised or full screen first, and the OS keeps it at least 900 by 600. Refused when the title bar would end up off every display. Returns the window as GET does, once it has settled: animations (minimise, maximise, full screen) are waited for, up to about three seconds. Not remembered: the next launch opens where it always has"),
@@ -325,6 +325,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
     r("POST", "/api/quick/open-in-main", "Continue a quick chat in the main window ({chatId}): shows the main window on that chat and hides the quick one"),
+    r("POST", "/api/layout/windows", "Open a new native window (desktop only) holding {tabs: [tab id, …]} in one pane; each tab leaves the window it was in. 201 {window: <label>}. A window is `main` or an extra window's label (`w-…`), as GET /api/layout lists them under `windows`; GET /api/layout?window=<label> reads one, and PUT /api/layout and POST /api/layout/show take {window} to act on one (default main). Extra windows and their bounds are kept across restarts"),
+    r("POST", "/api/layout/move", "Move a tab to another window ({tab, window}): `main`, an extra window's label, or `new` for a window of its own. Answers {window}"),
+    r("DELETE", "/api/layout/windows/:window", "Close an extra window; its tabs go back to the main window, as when the user closes it. 204"),
     r("POST", "/api/layout/show", "Open a tab, a pane beside, or a floating window, or close one ({tab, show: tab|beside|window|close}); `@settings` is Settings as a tab. A `@ws:` section or `@sidebar` that is folded (see GET `folded`) is unfolded: its drawer comes out, on that section. `@replay:<chat id>` (session replay), `@projects[:<project id>]` (the projects panel) and `@settings:<page>` (Settings on that page) open as the overlays they are. 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
@@ -541,6 +544,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::get_layout", Route("GET /api/layout")),
     ("layout::set_layout", Route("PUT /api/layout")),
     ("layout::show_tab", Route("POST /api/layout/show")),
+    ("layout::open_window", Route("POST /api/layout/windows -> window")),
+    ("layout::move_tab", Route("POST /api/layout/move -> window")),
+    ("layout::close_window", Route("DELETE /api/layout/windows/:window")),
     ("quick::quick_status", Route("GET /api/quick")),
     ("quick::quick_window", Route("POST /api/quick/window")),
     ("quick::quick_chat", Route("POST /api/quick/chat")),
@@ -2566,13 +2572,17 @@ pub async fn first_request(
     Ok(Json(out).into_response())
 }
 
-pub async fn get_layout() -> ApiResult<Response> {
-    Ok(Json(commands::layout::get_layout().await?).into_response())
+pub async fn get_layout(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(commands::layout::get_layout(st.app.clone(), q.get("window").cloned()).await?).into_response())
+}
+
+fn window_arg(body: &Value) -> Option<String> {
+    body.get("window").and_then(Value::as_str).map(str::to_string)
 }
 
 pub async fn set_layout(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let layout = body.get("layout").cloned().unwrap_or(Value::Null);
-    commands::layout::set_layout(st.app.clone(), layout).await?;
+    commands::layout::set_layout(st.app.clone(), layout, window_arg(&body)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -2587,7 +2597,26 @@ pub async fn set_window(State(st): State<ApiState>, Json(body): Json<Value>) -> 
 pub async fn show_tab(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let tab = body.get("tab").and_then(Value::as_str).unwrap_or("").to_string();
     let show = body.get("show").and_then(Value::as_str).map(str::to_string);
-    commands::layout::show_tab(st.app.clone(), tab, show).await?;
+    commands::layout::show_tab(st.app.clone(), tab, show, window_arg(&body)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn open_window(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let tabs: Vec<String> = serde_json::from_value(body.get("tabs").cloned().unwrap_or(Value::Null))
+        .map_err(|_| ApiError(crate::error::AppError::Invalid("tabs: a list of tab ids, as GET /api/layout names them".into())))?;
+    let window = commands::layout::open_window(st.app.clone(), tabs).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "window": window }))).into_response())
+}
+
+pub async fn move_tab(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let tab = required(&body, "tab")?;
+    let window = required(&body, "window")?;
+    let window = commands::layout::move_tab(st.app.clone(), tab, window).await?;
+    Ok(Json(json!({ "window": window })).into_response())
+}
+
+pub async fn close_window(State(st): State<ApiState>, Path(label): Path<String>) -> ApiResult<Response> {
+    commands::layout::close_window(st.app.clone(), label).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -2692,7 +2721,7 @@ pub async fn board_desk(State(st): State<ApiState>, Path(id): Path<String>, body
     commands::boards::get(&st.db, &id).await?;
     let tab = format!("board:{id}");
     let Some(source) = body.as_ref().and_then(|b| b.get("source")).and_then(Value::as_str) else {
-        commands::layout::show_tab(st.app.clone(), tab.clone(), Some("beside".into())).await?;
+        commands::layout::show_tab(st.app.clone(), tab.clone(), Some("beside".into()), None).await?;
         return Ok(Json(json!({ "tab": tab })).into_response());
     };
     if !std::path::Path::new(source).is_absolute() {
