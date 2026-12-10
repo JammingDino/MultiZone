@@ -22,3 +22,8 @@ test("the library's tool chips and the editor's presets use the phone filter", (
   assert.ok(lib.match(/parseTools\(entry\.toolsEnabled\)\.filter\(toolOnThisDevice\)/g).length === 2);
   assert.match(form, /phoneStandalone\(\) && p\.id === "code"/);
 });
+
+test("a standalone phone's library leaves out entries built around the shell", () => {
+  const lib = readFileSync(new URL("../src/components/Zones/ZoneLibrary.tsx", import.meta.url), "utf8");
+  assert.match(lib, /phoneStandalone\(\)\s*\?\s*all\.filter\(\(e\)\s*=>\s*!parseTools\(e\.toolsEnabled\)\.includes\("shell_exec"\)\s*&&\s*e\.team\s*!==\s*CODE_TEAM\)/);
+});
