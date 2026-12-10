@@ -10,6 +10,7 @@ import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
 import { notAZone } from "@/lib/zoneFile";
+import { importedApprovals, parseApprovals } from "@/lib/approvals";
 
 /** Bump when the shipped curated set changes so existing installs re-seed the
  * library (idempotent — stable ids overwrite, user snapshots are untouched). */
@@ -106,6 +107,8 @@ export async function exportZoneJson(zone: Zone): Promise<void> {
     thinkingEffort: zone.thinkingEffort,
     includeThinkingInContext: zone.includeThinkingInContext,
     isLeader: zone.isLeader,
+    // Its approval rules travel too (CN, CH 1), as an object; null when it overrides nothing.
+    approvals: zone.approvals ? parseApprovals(zone.approvals) : null,
   };
   const slug = zone.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "zone";
   await saveTextFile(`${slug}.json`, JSON.stringify(data, null, 2), [
@@ -152,6 +155,7 @@ export async function installEntry(entry: LibraryEntry, existingNames: string[])
     icon: entry.icon,
     accentColor: entry.accentColor,
     libraryEntryId: entry.id,
+    approvals: entry.approvals ?? null,
   });
 }
 
@@ -213,6 +217,7 @@ export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
     examples: [],
     curatedTeam: false,
     team: null,
+    approvals: zone.approvals,
     createdAt: 0,
   });
   // A zone linked to no entry is linked to its snapshot, or the library would
@@ -264,6 +269,7 @@ export async function importEntryFromJson(text: string, fallbackName: string): P
     examples: Array.isArray(raw.examples) ? raw.examples.map(String) : [],
     curatedTeam: false,
     team: typeof raw.team === "string" && raw.team.trim() ? raw.team.trim() : null,
+    approvals: importedApprovals(raw.approvals),
     createdAt: 0,
   });
 }

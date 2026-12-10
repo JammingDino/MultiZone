@@ -19,3 +19,19 @@ test("anything else is not a zone", () => {
     assert.match(notAZone(raw), /^Not a zone file/, JSON.stringify(raw));
   }
 });
+
+// CN, CH 1: an exported zone carries its approval rules; old files have none.
+import { importedApprovals } from "../src/lib/approvals.ts";
+test("a zone file's approval rules are read as an object or a string, and junk is dropped", () => {
+  const rules = { categories: { shell: false }, shellDeny: ["git push"], planEntry: "ask", competeAutoPick: true, extra: 1 };
+  const got = JSON.parse(importedApprovals(rules));
+  assert.deepEqual(got.categories, { shell: false });
+  assert.deepEqual(got.shellDeny, ["git push"]);
+  assert.equal(got.competeAutoPick, true);
+  assert.equal(got.extra, undefined, "unknown keys are not stored");
+  assert.deepEqual(JSON.parse(importedApprovals(JSON.stringify(rules))), got);
+  assert.equal(importedApprovals(undefined), null, "a file from before 0.23.3");
+  assert.equal(importedApprovals({}), null, "overrides nothing");
+  assert.equal(importedApprovals("not json"), null);
+  assert.equal(importedApprovals([1]), null);
+});

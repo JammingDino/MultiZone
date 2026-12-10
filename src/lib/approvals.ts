@@ -57,3 +57,11 @@ export function serializeApprovals(p: ApprovalPolicy): string | null {
     p.competeAutoPick === undefined;
   return empty ? null : JSON.stringify(p);
 }
+
+/** A file's approval rules as a zone stores them: an object or a JSON string,
+ * cut to the known fields; null for none or junk. Files from before 0.23.3 have none. */
+export function importedApprovals(v: unknown): string | null {
+  if (typeof v === "string") return serializeApprovals(parseApprovals(v));
+  if (v && typeof v === "object" && !Array.isArray(v)) return serializeApprovals(normalizeApprovals(v as Record<string, never>));
+  return null;
+}

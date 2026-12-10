@@ -185,6 +185,21 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
             v
         })
         .collect();
+    // The knowledge base's embedding model (CN, CH 1): the global index's provider and model,
+    // which new projects inherit. A setting that lives on a row, so the settings map lacks it.
+    let knowledge = if sel.preferences {
+        let kb: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT kb_provider_id, kb_embedding_model FROM projects WHERE id = ?1")
+                .bind(crate::knowledge::GLOBAL_KB_ID)
+                .fetch_optional(db)
+                .await?;
+        kb.filter(|(_, m)| m.is_some()).map(|(p, m)| {
+            note(p.as_deref());
+            json!({ "providerId": p, "embeddingModel": m })
+        })
+    } else {
+        None
+    };
     let app_settings = if sel.preferences {
         let s = settings.as_ref();
         note(s.and_then(|s| s.get("sttProviderId")).and_then(Value::as_str));
@@ -233,6 +248,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         "appVersion": app_version,
         "includesSecrets": sel.include_secrets && (!providers.is_empty() || !servers.is_empty()),
         "appSettings": app_settings,
+        "knowledge": knowledge,
         "theme": theme,
         "providers": providers,
         "zones": zones,
@@ -615,6 +631,24 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
         if let Err(e) = crate::commands::settings::patch_setting(app.clone(), app.state(), "app_settings".into(), s).await {
             r.failures.push(format!("preferences: {e}"));
         }
+        // Files before 0.23.3 carry none: the knowledge base keeps its own.
+        if let Some(kb) = bundle.get("knowledge").filter(|k| k.is_object()) {
+            let model = kb.get("embeddingModel").and_then(Value::as_str).map(str::to_string);
+            let provider = map_provider(kb.get("providerId").and_then(Value::as_str), "knowledge base embedding".into(), &mut r);
+            if provider.is_some() && model.is_some() {
+                let here: Option<(Option<String>, Option<String>)> =
+                    sqlx::query_as("SELECT kb_provider_id, kb_embedding_model FROM projects WHERE id = ?1")
+                        .bind(crate::knowledge::GLOBAL_KB_ID)
+                        .fetch_optional(&db)
+                        .await?;
+                // The same model here already: keep its index rather than rebuild it.
+                if here != Some((provider.clone(), model.clone())) {
+                    if let Err(e) = crate::commands::knowledge::set_global_kb_config(app.state(), provider, model).await {
+                        r.failures.push(format!("knowledge base embedding: {e}"));
+                    }
+                }
+            }
+        }
     }
     Ok(r)
 }
@@ -652,6 +686,25 @@ mod tests {
             sqlx::query(q).execute(&db).await.unwrap();
         }
         db
+    }
+
+    /// CN, CH 1: the knowledge base's embedding model goes with the preferences, its provider named.
+    #[tokio::test]
+    async fn an_export_carries_the_knowledge_bases_embedding_model() {
+        let db = db().await;
+        let b = build(&db, &ExportSelection::default(), None).await.unwrap();
+        assert_eq!(b["knowledge"], Value::Null, "none chosen yet");
+        crate::knowledge::ensure_global_project(&db).await.unwrap();
+        sqlx::query("UPDATE projects SET kb_provider_id = 'p1', kb_embedding_model = 'text-embedding-3-small' WHERE id = ?1")
+            .bind(crate::knowledge::GLOBAL_KB_ID)
+            .execute(&db)
+            .await
+            .unwrap();
+        let b = build(&db, &ExportSelection { provider_ids: Some(vec![]), ..Default::default() }, None).await.unwrap();
+        assert_eq!(b["knowledge"], json!({ "providerId": "p1", "embeddingModel": "text-embedding-3-small" }));
+        assert_eq!(b["providerNames"]["p1"], "OpenAI", "named, so an import can match it by name");
+        let none = build(&db, &ExportSelection { preferences: false, ..Default::default() }, None).await.unwrap();
+        assert_eq!(none["knowledge"], Value::Null);
     }
 
     #[test]

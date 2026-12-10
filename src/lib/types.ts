@@ -583,6 +583,8 @@ export interface SubchatNode {
  * ship with the app; the rest are user "Save to library" snapshots.
  */
 export interface LibraryEntry {
+  /** The zone's approval rules as JSON (CN, CH 1); absent in entries saved before 0.23.3. */
+  approvals?: string | null;
   id: string;
   name: string;
   curated: boolean;
