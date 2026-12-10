@@ -56,7 +56,7 @@ export const CHROME_OUTLINED = `border border-[var(--color-border)] text-[var(--
  * Layout is the caller's: these buttons are legitimately different sizes.
  */
 export const PRIMARY_ACTION =
-  "bg-[var(--color-accent)] text-white transition hover:bg-[var(--color-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50";
+  "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] disabled:cursor-not-allowed disabled:opacity-50";
 
 /**
  * A control that is currently on or open. Same accent as the hover state, held

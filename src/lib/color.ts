@@ -99,3 +99,28 @@ export function inkMix(accent: string, surface: string, text: string, max: numbe
   while (p > 0 && contrast(mixed(p), surface) < 4.5) p -= 5;
   return p;
 }
+
+/**
+ * The accent as text on `surface`: the accent itself when it reads at 4.5:1,
+ * else moved toward black on a light surface (white on a dark one) just far
+ * enough that it does. The accent is untouched wherever it is a fill or a line.
+ */
+export function accentInk(accent: string, surface: string): string {
+  if (!normalizeHex(accent) || !normalizeHex(surface)) return accent;
+  const toward = lum(surface) > 0.4 ? -1 : 1;
+  let ink = accent;
+  for (let k = 0.04; contrast(ink, surface) < 4.5 && k <= 1; k += 0.04) ink = shade(accent, toward * k);
+  return ink;
+}
+
+/** A filled button's colours for an accent: white text on the accent darkened
+ *  until it reads at 4.5:1 (as far as a third of the way to black, so the button
+ *  is still that colour), else dark text on the accent itself (yellow, green);
+ *  and the fill under the pointer. */
+export function accentButton(accent: string): { fill: string; ink: string; hover: string } {
+  let fill = normalizeHex(accent) ?? accent;
+  for (let k = 0.02; normalizeHex(accent) && contrast(fill, "#ffffff") < 4.5 && k <= 0.34; k += 0.02) fill = shade(accent, -k);
+  const white = !normalizeHex(accent) || contrast(fill, "#ffffff") >= 4.5;
+  if (!white) fill = normalizeHex(accent)!;
+  return { fill, ink: white ? "#ffffff" : "#111111", hover: shade(fill, white ? -0.12 : 0.12) };
+}
