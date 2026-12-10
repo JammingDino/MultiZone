@@ -14,7 +14,8 @@ import {
   presetForBaseUrl,
   type ProviderPreset,
 } from "@/lib/providerPresets";
-import { phoneStandalone } from "@/lib/remote/phone";
+import { pickModel } from "./pick";
+import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { OptionCards } from "@/components/Settings/controls";
@@ -56,10 +57,8 @@ export function Onboarding() {
   const [model, setModel] = useState("");
   // How zones use sub-agents (0.24). On a Claude Code or Codex plan the
   // suggestion is Only when I ask, shown chosen here; nothing is saved until Start.
-  const [agents, setAgents] = useState<AgentsMode>("auto");
   // Risky actions (4 Dec): a new install asks by default. Existing installs never
   // see this screen, so their autoApproveLevel stays as it was.
-  const [approve, setApprove] = useState<"safe_moderate" | "all">("safe_moderate");
   const baseUrlRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,15 +74,23 @@ export function Onboarding() {
     if (p.suggestedModel) setModel(p.suggestedModel);
   }
 
+  /** What to call a provider nobody named: its preset, else its host. */
+  function nameFor() {
+    // The placeholder name of the Ollama default is wrong for any other address.
+    if (name.trim() && !(name.trim() === "Local (Ollama)" && !baseUrl.includes(":11434"))) return name.trim();
+    if (selectedPreset) return selectedPreset.name;
+    try { return new URL(baseUrl.trim()).hostname; } catch { return "My model server"; }
+  }
+
   async function onConnect() {
-    if (!name.trim() || !baseUrl.trim()) return;
+    if (!baseUrl.trim()) return;
     setBusy(true);
     setError(null);
     try {
       // Save the provider first so we can query its model list.
       const saved = await api.upsertProvider({
         id: providerId ?? undefined,
-        name: name.trim(),
+        name: nameFor(),
         baseUrl: baseUrl.trim(),
         apiKey: apiKey.trim() || null,
         defaultModel: null,
@@ -95,11 +102,17 @@ export function Onboarding() {
       try {
         const list = await api.fetchModels(saved.id);
         setModels(list);
-        if (list.length > 0 && !model) setModel(list[0]);
+        // A list with a usable model is the whole setup: no second screen, no
+        // questions. Everything else it asked is in Settings, with the same defaults.
+        const pick = model && list.includes(model) ? model : pickModel(list, selectedPreset?.suggestedModel);
+        if (pick) {
+          setModel(pick);
+          await finish(saved.id, pick, isPlanProvider(baseUrl) ? "on_request" : "auto");
+          return;
+        }
       } catch (e: any) {
         setError(`Couldn't list this provider's models. ${errorText(e)} You can type a model name instead.`);
       }
-      setAgents(isPlanProvider(baseUrl) ? "on_request" : "auto");
       setStep("model");
     } catch (e: any) {
       setError(`Couldn't save the provider. ${errorText(e)}`);
@@ -112,20 +125,26 @@ export function Onboarding() {
     if (!providerId || !model.trim()) return;
     setBusy(true);
     setError(null);
+    await finish(providerId, model.trim(), isPlanProvider(baseUrl) ? "on_request" : "auto");
+  }
+
+  async function finish(id: string, chosen: string, agentsMode: AgentsMode) {
     try {
       await api.upsertProvider({
-        id: providerId,
-        name: name.trim(),
+        id,
+        name: nameFor(),
         baseUrl: baseUrl.trim(),
         apiKey: apiKey.trim() || null,
-        defaultModel: model.trim(),
+        defaultModel: chosen,
       });
       // Curated zones are no longer auto-created; they're seeded into the Zone
       // Library (by the app-level one-time seeder) for the user to install. The
       // home screen starts on Quick chat, so the user is productive immediately.
 
-      await setAppSettings({ agentsDefault: agents, autoApproveLevel: approve, onboardingStarted: false });
+      await setAppSettings({ agentsDefault: agentsMode, autoApproveLevel: "safe_moderate", onboardingStarted: false });
       await refreshProviders();
+      // Ready to type, on a screen with a keyboard of its own; a phone's would pop up unasked.
+      if (!isPhoneApp()) useApp.getState().focusComposer();
       // The gate condition (provider with default model) is now satisfied, so
       // this overlay unmounts on the next render.
     } catch (e: any) {
@@ -338,7 +357,7 @@ export function Onboarding() {
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
             <button
               onClick={onConnect}
-              disabled={busy || !name.trim() || !baseUrl.trim()}
+              disabled={busy || !baseUrl.trim()}
               className={`mt-1 flex items-center justify-center gap-1.5 rounded px-4 py-2 text-sm ${PRIMARY_ACTION}`}
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
@@ -361,38 +380,6 @@ export function Onboarding() {
                 ? `Found ${models.length} model${models.length === 1 ? "" : "s"}. Pick the one Quick chats should use — you can change it later in Settings.`
                 : "Type the model name your provider exposes. You can change it later in Settings."}
             </p>
-            <div>
-              <div className="mb-1 text-xs text-[var(--color-text-muted)]">How should zones use sub-agents?</div>
-              <OptionCards
-                value={agents}
-                onChange={setAgents}
-                options={[
-                  ["auto", "Automatically", "Zones start helper agents when they judge it useful. Faster on big tasks, uses more of your quota."],
-                  ["on_request", "Only when I ask", "Each chat stays one agent unless you ask (/agents). Shorter requests, easier on a smaller plan."],
-                ]}
-              />
-              {isPlanProvider(baseUrl) && (
-                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                  Suggested on a subscription plan: agents use it up fast. You can change this in Settings → Chat.
-                </p>
-              )}
-            </div>
-            {!ALONE && (
-            <div>
-              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Risky actions</div>
-              <OptionCards
-                value={approve}
-                onChange={setApprove}
-                options={[
-                  ["safe_moderate", "Ask before risky actions", "Deleting files, running commands outside the project, …"],
-                  ["all", "Run everything without asking", "Faster, with nothing to approve."],
-                ]}
-              />
-              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                Models sometimes get it wrong; asking lets you stop a bad step first. Change it in Settings → Approvals.
-              </p>
-            </div>
-            )}
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
             <div className="mt-1 flex gap-2">
               <button
@@ -528,3 +515,4 @@ function FreeTierRow({
     </div>
   );
 }
+
