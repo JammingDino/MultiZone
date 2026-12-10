@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check } from "lucide-react";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Search, Link2, Link2Off, ImageDown } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -8,6 +8,8 @@ import { plainError } from "@/lib/errors";
 import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide } from "@/lib/boardArrange";
 import { HIGHLIGHT, SIZES, alignItems, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { findText, type Hit } from "@/lib/boardSearch";
+import { openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
@@ -45,7 +47,7 @@ const SAVE_MS = 400;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+type Tool = "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
@@ -115,9 +117,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
   const penList = useApp((st) => st.appSettings.boardPens);
   const [tool, setTool] = useState<Tool>(() => prefs.current.boardTool ?? "pen");
+  const [nib, setNib] = useState<"round" | "chisel">(() => prefs.current.boardNib ?? "round");
+  const toolRef = useRef<Tool>("pen");
   const [colour, setColour] = useState(() => prefs.current.boardColour || COLOURS[0]);
   const [size, setSize] = useState(() => SIZES[prefs.current.boardSize] ?? SIZES[1]);
+  toolRef.current = tool;
   const [meta, setMeta] = useState<Meta>(META);
+  const [find, setFind] = useState<{ q: string; n: number; hits: Hit[] } | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
@@ -222,7 +228,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    if (presenting.current) paintPointer(ctx, dpr);
+    if (presenting.current || toolRef.current === "laser") paintPointer(ctx, dpr);
     syncMath(ink, shown);
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts
@@ -292,7 +298,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     ctx.globalAlpha = 1;
     const l = laser.current;
-    if (l && presentTool.current === "laser") {
+    if (l && (presenting.current ? presentTool.current === "laser" : toolRef.current === "laser")) {
       ctx.fillStyle = LASER;
       ctx.shadowColor = LASER;
       ctx.shadowBlur = 14;
@@ -926,6 +932,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setTool(pen.tool);
     setColour(pen.colour);
     setSize(SIZES[pen.size]);
+    setNib(pen.nib ?? "round");
     const patch: Partial<AppSettings> = {};
     if (pen.pressure !== undefined) patch.boardPressure = pen.pressure;
     if (pen.smoothing !== undefined) patch.boardSmoothing = pen.smoothing;
@@ -937,8 +944,48 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const keepPen = () => {
     const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as 0 | 1 | 2;
     if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
-    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, pressure: pr.boardPressure, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
+    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pr.boardPressure, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
     setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
+  };
+
+
+  // ---------------------------------------------------------------- search, links, copy as a picture
+  /** Take the view to hit `h` (page and place) and choose it. */
+  const goHit = (h: Hit) => {
+    if (h.page !== cur.current) goPage(h.page);
+    const it = strokes.current[h.i], cv = canvasRef.current;
+    if (!it || !cv) return;
+    const b = bounds(it), z = view.current.z;
+    view.current = { ...view.current, x: cv.clientWidth / 2 - ((b[0] + b[2]) / 2) * z, y: cv.clientHeight / 2 - ((b[1] + b[3]) / 2) * z };
+    sel.current = [h.i];
+    setSelN(1);
+    redraw();
+  };
+  /** Look for `q` on every page; the first hit at or after place `n` is shown. */
+  const runFind = (q: string, n = 0) => {
+    lists.current[cur.current] = strokes.current;
+    const hits = findText(lists.current, q), k = hits.length ? ((n % hits.length) + hits.length) % hits.length : 0;
+    setFind({ q, n: k, hits });
+    if (hits.length) goHit(hits[k]);
+  };
+  const openFind = () => setFind((f) => f ?? { q: "", n: 0, hits: [] });
+  /** The board a linked item points to, and a way to open it beside this one. */
+  const followLink = (id: string) => {
+    if (!useApp.getState().boards.some((b) => b.id === id)) { setNote("That board is gone."); return; }
+    useApp.getState().updateTabLayout((l) => openBeside(l, boardTab(id)));
+  };
+  /** The picture of what is chosen (a frame: what it frames) on the clipboard. */
+  const copyPicture = async () => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const one = chosen().length === 1 ? chosen()[0] : null, items = one?.t === "frame" ? [one, ...insideFrames(strokes.current, sel.current).map((i) => strokes.current[i])] : chosen();
+    const box = one?.t === "frame" ? ([one.x, one.y, one.x + one.w, one.y + one.h] as Box) : undefined;
+    try {
+      const png = await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current, box ? { box, maxSide: 2400 } : undefined);
+      if (!png) { setNote("There is nothing to copy."); return; }
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      setNote("Copied as a picture");
+    } catch (e) { setNote(`Could not copy the picture: ${plainError(e)}`); }
   };
 
   /** What the menu offers for what is chosen (or, on bare paper, for the board). */
@@ -975,13 +1022,29 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
+          ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem] : []),
+          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to a board…", Icon: Link2, sub: "link" } as MenuItem] : []),
+          ...(one?.ln ? [A("Follow the link", Link2, () => followLink(one.ln!)), A("Remove the link", Link2Off, () => applyAll((all, k) => all.map((it, i) => { if (!k.includes(i)) return it; const { ln: _l, ...rest } = it; return rest as BoardItem; })))] : []),
+          A("Copy as a picture", ImageDown, () => void copyPicture()),
           A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }),
           A("Send to chat", MessageSquarePlus, () => void sendToChat()),
         ] },
         redoUndo,
       );
       const al = (how: Align, label: string, Icon: MenuItem["Icon"], off = false) => A(label, Icon, () => applyAll((all, k) => alignItems(all, k, how)), { off });
-      return { title: "Selection", main, subs: { align: [
+      const boards = useApp.getState().boards.filter((b) => b.id !== boardId).slice(0, 14);
+      const PAPERS_SIZE: [string, number, number][] = [["A4", 794, 1123], ["A3", 1123, 1587], ["A5", 559, 794], ["Letter", 816, 1056], ["Slide 16:9", 1280, 720], ["Slide 4:3", 1024, 768], ["Square", 800, 800]];
+      const sized = (w: number, h: number) => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "frame" ? { ...it, w, h } : it)));
+      return { title: "Selection", main, subs: {
+        paper: [
+          { k: "title", text: "A frame's paper size (portrait)" },
+          { k: "rows", items: [...PAPERS_SIZE.map(([n, w, h]) => A(n, Frame, () => sized(w, h), { hint: `${w}×${h}` })), A("Turn sideways", Frame, () => { const f = one as { w: number; h: number }; sized(f.h, f.w); })] },
+        ],
+        link: [
+          { k: "title", text: "Link this to a board" },
+          { k: "rows", items: boards.length ? boards.map((b) => A(b.title || "Untitled", Link2, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) ? { ...it, ln: b.id } : it))), { on: one?.ln === b.id })) : [A("No other boards yet", Link2, () => undefined, { off: true })] },
+        ],
+        align: [
         { k: "tiles", items: [al("left", "Left", AlignStartHorizontal), al("hcentre", "Centre", AlignCenterHorizontal), al("right", "Right", AlignEndHorizontal), al("hspace", "Space across", AlignHorizontalSpaceAround, units < 3)] },
         { k: "tiles", items: [al("top", "Top", AlignStartVertical), al("vcentre", "Middle", AlignCenterVertical), al("bottom", "Bottom", AlignEndVertical), al("vspace", "Space down", AlignVerticalSpaceAround, units < 3)] },
       ] } };
@@ -992,12 +1055,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
+      { k: "tiles", items: [tl("Laser", "laser", Crosshair), tl("Lasso", "lasso", Lasso), tl("Text", "text", Type), tl("Note", "note", StickyNote)] },
       { k: "title", text: "Pen setups" },
       { k: "rows", items: [
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
   };
@@ -1072,6 +1136,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       return;
     }
     if (pointers.current.size > 1) return;
+    if (tool === "laser" && e.button !== 1 && !spaceRef.current) { laser.current = at(e); redraw(); return; } // a pointer to show with, nothing is drawn
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
     // The right button, or a pen's barrel button, does what Settings → Boards says; the middle button pans.
@@ -1084,6 +1149,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
     else if (tl === "select" || tl === "lasso") {
+      if (e.ctrlKey || e.metaKey) { // Ctrl or Cmd with a click follows a link
+        const hit = strokes.current[pickAt(bx, by)];
+        if (hit?.ln) { followLink(hit.ln); return; }
+      }
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
       const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
@@ -1146,7 +1215,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(0);
       gesture.current = "draw";
       const hl = tl === "highlighter";
-      draft.current = { t: "stroke", c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
+      draft.current = { t: "stroke", c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
       raw.current = [];
       snap.current = null;
       addPoint(draft.current, e, pen);
@@ -1159,6 +1228,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     tapMove(e);
     if (presenting.current) { presentPointer(e, "move"); return; }
+    if (tool === "laser") { laser.current = at(e); redraw(); }
     const last = pointers.current.get(e.pointerId);
     if (!last) {
       const a = anglePend.current;
@@ -1379,6 +1449,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === " " && !edit && !(e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) { e.preventDefault(); if (!spaceRef.current) { spaceRef.current = true; setSpace(true); } return; }
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
+    if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
@@ -1400,6 +1471,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       return;
     }
     const k = e.key.toLowerCase();
+    if (k === "f" && !edit && !e.shiftKey) { e.preventDefault(); openFind(); return; }
     if ((k === "c" || k === "x") && !edit && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
     if (k === "z" || k === "y") {
       e.preventDefault();
@@ -1428,12 +1500,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ref={canvasRef}
         aria-label="Drawing board"
         className="absolute inset-0 h-full w-full"
-        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : space || tool === "pan" ? "grab" : tool === "eraser" ? "cell" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
+        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : space || tool === "pan" ? "grab" : tool === "eraser" ? "cell" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
-        onPointerLeave={() => { if (presenting.current && !swipe.current) { laser.current = null; redraw(); } }}
+        onPointerLeave={() => { if ((presenting.current && !swipe.current) || tool === "laser") { laser.current = null; redraw(); } }}
         onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
       />
@@ -1446,6 +1518,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {toolButton("highlighter", "Highlighter", Highlighter)}
         {toolButton("eraser", "Eraser", Eraser)}
         {toolButton("pan", "Pan", Hand)}
+        {(!narrow || moreOpen) && toolButton("laser", "Laser pointer: a red dot to point with, nothing is drawn", Crosshair)}
         {toolButton("select", "Select (box)", BoxSelect)}
         {(!narrow || moreOpen) && (
         <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
@@ -1519,6 +1592,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
         <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board" onClick={fitNow}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
+        <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())}
+          className={`rounded p-1.5 ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search size={15} /></button>
         {divider}
         <button type="button" aria-label="Paper and pen" title="Paper and pen" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)}
           className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
@@ -1622,6 +1697,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {note && (
         <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
       )}
+      {find && (
+        <div role="search" aria-label="Search the board" className="pointer-events-auto flex w-80 max-w-full items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs shadow-md">
+          <Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
+          <input autoFocus aria-label="Search the board" placeholder="Find words on this board" value={find.q}
+            onChange={(e) => runFind(e.target.value)}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); runFind(find.q, find.n + (e.shiftKey ? -1 : 1)); } else if (e.key === "Escape") setFind(null); }}
+            className="min-w-0 flex-1 bg-transparent py-1 outline-none" />
+          <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{find.q.trim() ? (find.hits.length ? `${find.n + 1} of ${find.hits.length}` : "none") : ""}</span>
+          <button type="button" aria-label="Previous match" disabled={!find.hits.length} onClick={() => runFind(find.q, find.n - 1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={14} /></button>
+          <button type="button" aria-label="Next match" disabled={!find.hits.length} onClick={() => runFind(find.q, find.n + 1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={14} /></button>
+          <button type="button" aria-label="Close search" onClick={() => setFind(null)} className="rounded p-1"><X size={14} /></button>
+        </div>
+      )}
       {pensOpen && (
         <div role="group" aria-label="Pen setups" className="pointer-events-auto flex w-60 max-w-full flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-md">
           {pens.length === 0 && <p className="px-2 py-1 text-[var(--color-text-muted)]">No pens kept yet. Pick a colour and width, then keep the pen.</p>}
@@ -1632,6 +1720,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               <span className="min-w-0 flex-1 truncate">{q.name}</span><span className="text-[var(--color-text-muted)]">Alt+{n + 1}</span>
             </button>
           ))}
+          <button type="button" aria-pressed={nib === "chisel"} onClick={() => setNib(nib === "chisel" ? "round" : "chisel")} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]"><Pencil size={14} />Chisel nib{nib === "chisel" ? " (on)" : ""}</button>
           <button type="button" onClick={keepPen} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40"><BookmarkPlus size={14} />Keep this pen</button>
         </div>
       )}

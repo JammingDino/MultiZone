@@ -54,3 +54,12 @@ test("align lines up units; a group moves as one; space needs three", () => {
   assert.equal(alignItems([a, b], [0, 1], "hspace")[0], a, "two cannot be spaced");
   assert.equal(alignItems([a], [0], "left")[0], a);
 });
+
+import { findText } from "../src/lib/boardSearch.ts";
+test("search finds words on every page, ignoring case, and skips ink", () => {
+  const a = [{ t: "text", x: 0, y: 0, s: "Hello World", c: "ink", size: 20 }, { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5] }];
+  const b = [{ t: "note", x: 0, y: 0, w: 1, h: 1, s: "say hello", bg: "#fff" }, { t: "graph", c: "ink", x: 0, y: 0, w: 1, h: 1, fns: ["sin(x)"], x0: 0, x1: 1 }];
+  assert.deepEqual(findText([a, b], "HELLO"), [{ page: 0, i: 0 }, { page: 1, i: 0 }]);
+  assert.deepEqual(findText([a, b], "sin"), [{ page: 1, i: 1 }]);
+  assert.deepEqual(findText([a, b], "  "), []);
+});

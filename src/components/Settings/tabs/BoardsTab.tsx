@@ -62,6 +62,7 @@ export function BoardsTab() {
             onChange={(boardSize) => set({ boardSize })}
             options={[[0, "Thin"], [1, "Medium"], [2, "Thick"]]}
           />
+          <OptionCards value={s.boardNib} onChange={(boardNib) => set({ boardNib })} options={[["round", "Round nib"], ["chisel", "Chisel nib", "Thick across the nib, thin along it, like a calligraphy pen."]]} />
           <ToggleRow label="Pen pressure" description="A harder press draws a wider line. Off draws one width." checked={s.boardPressure} onChange={(boardPressure) => set({ boardPressure })} />
           <SliderRow
             label="Smoothing"
@@ -145,7 +146,7 @@ function PenSetups() {
             <span className="h-4 w-4 rounded-full border border-[var(--color-border)]" style={{ background: p.colour === "ink" ? "var(--color-text)" : p.colour }} />
             <input aria-label={`Name of pen ${n + 1}`} value={p.name} maxLength={40} onChange={(e) => put(p.id, { name: e.target.value })}
               className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
-            <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["thin", "medium", "thick"][p.size]}{p.pressure === false ? ", no pressure" : ""}</span>
+            <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["thin", "medium", "thick"][p.size]}{p.nib === "chisel" ? ", chisel" : ""}{p.pressure === false ? ", no pressure" : ""}</span>
             <button type="button" aria-label={`Forget ${p.name}`} onClick={() => set({ boardPens: pens.filter((q) => q.id !== p.id) })} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Forget</button>
           </li>
         ))}

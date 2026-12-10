@@ -15,6 +15,7 @@ export function cleanPens(v: unknown): BoardPen[] {
       id: typeof p.id === "string" && p.id ? p.id : `p${out.length}`,
       name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : `Pen ${out.length + 1}`,
       tool: p.tool, colour: p.colour.slice(0, 40), size: p.size === 0 || p.size === 2 ? p.size : 1,
+      ...(p.nib === "chisel" || p.nib === "round" ? { nib: p.nib } : {}),
       ...(typeof p.pressure === "boolean" ? { pressure: p.pressure } : {}),
       ...(num(p.smoothing) ? { smoothing: Math.min(1, Math.max(0, p.smoothing)) } : {}),
       ...(num(p.holdMs) ? { holdMs: Math.min(1500, Math.max(0, p.holdMs)) } : {}),
