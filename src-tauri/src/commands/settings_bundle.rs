@@ -297,6 +297,7 @@ pub fn parse(raw: Value) -> AppResult<Value> {
         "appVersion": app_version,
         "includesSecrets": b.get("includesSecrets") == Some(&json!(true)),
         "appSettings": app_settings,
+        "knowledge": b.get("knowledge").filter(|k| k.is_object()).cloned(),
         "keptLocal": kept_local,
         "theme": b.get("theme").filter(|t| t.is_object()).cloned().unwrap_or(json!({})),
         "providers": list("providers"),
@@ -703,6 +704,7 @@ mod tests {
         let b = build(&db, &ExportSelection { provider_ids: Some(vec![]), ..Default::default() }, None).await.unwrap();
         assert_eq!(b["knowledge"], json!({ "providerId": "p1", "embeddingModel": "text-embedding-3-small" }));
         assert_eq!(b["providerNames"]["p1"], "OpenAI", "named, so an import can match it by name");
+        assert_eq!(parse(b).unwrap()["knowledge"]["embeddingModel"], "text-embedding-3-small", "an import reads it");
         let none = build(&db, &ExportSelection { preferences: false, ..Default::default() }, None).await.unwrap();
         assert_eq!(none["knowledge"], Value::Null);
     }
