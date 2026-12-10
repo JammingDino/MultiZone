@@ -191,6 +191,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // Keeps the process alive while a chat works — see `keep_alive`.
         .plugin(crate::keep_alive::plugin())
+        // Share to MultiZone and the launcher shortcuts — see `share_intake`.
+        .plugin(crate::share_intake::plugin())
         .register_uri_scheme_protocol(crate::preview::SCHEME, |_ctx, request| crate::preview::serve(request))
         .setup(|app| {
             let handle = app.handle().clone();

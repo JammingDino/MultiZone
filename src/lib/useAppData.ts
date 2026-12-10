@@ -2,6 +2,9 @@ import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { loadUiRow } from "@/lib/uiState";
+import { planIntake, type ShareIntake } from "@/lib/shareIntake";
+import { reportError } from "@/lib/reportError";
+import { newBoard } from "@/components/Sidebar/BoardList";
 
 /**
  * Loads the app's lists and settings once, and keeps them current. It lives in
@@ -38,6 +41,29 @@ export function useAppData() {
       for (const id of Object.keys(useApp.getState().streamingByChat)) void useApp.getState().stopChat(id);
     };
     return () => document.removeEventListener("visibilitychange", resume);
+  }, []);
+
+  // A share from another app or a launcher shortcut (Android: ShareIntakePlugin): taken at start and whenever
+  // MainActivity says a new one came in. The backend answers empty everywhere else.
+  useEffect(() => {
+    const run = (p: ShareIntake | null) => {
+      const plan = planIntake(p);
+      const s = useApp.getState();
+      if (plan.kind === "chat" || plan.kind === "share") {
+        if (plan.kind === "share") {
+          s.triggerNewChat(null, { draft: plan.text });
+          useApp.setState({ incomingFiles: plan.files });
+          if (plan.note) reportError("Share to MultiZone")(new Error(plan.note));
+        } else s.triggerNewChat(null);
+        void s.setActiveChat(null);
+      } else if (plan.kind === "board") void newBoard().catch(reportError("Couldn't make the board"));
+    };
+    const take = () => void import("@tauri-apps/api/core").then((m) => m.invoke<ShareIntake>("take_share_intake")).then(run).catch(() => {});
+    const w = window as unknown as { __mzShareIntake?: () => void; __mzShareIntakeWith?: (p: ShareIntake) => void };
+    w.__mzShareIntakeWith = run; // the same path, for a browser to simulate a share
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    w.__mzShareIntake = take;
+    take();
   }, []);
 
   // A preference can now be changed from outside this window — over the HTTP

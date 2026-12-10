@@ -1,0 +1,91 @@
+package com.multizone.desktop
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.util.Base64
+import app.tauri.annotation.Command
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+
+/**
+ * What the app was opened for, handed to the page (share_intake.rs): a share from another app's share sheet, or a launcher
+ * shortcut. `take` returns it once and forgets it, so a page that reloads does not repeat a share.
+ */
+@TauriPlugin
+class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
+  @Command
+  fun take(invoke: Invoke) {
+    val i = MainActivity.pending
+    MainActivity.pending = null
+    if (i == null) { invoke.resolve(JSObject()); return }
+    // Reading the shared files is disk work; keep it off the caller's thread.
+    Thread {
+      try {
+        invoke.resolve(describe(i))
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: "could not read the shared content")
+      }
+    }.start()
+  }
+
+  private fun describe(i: Intent): JSObject {
+    val out = JSObject()
+    when (i.action) {
+      ACTION_NEW_CHAT -> out.put("action", "chat")
+      ACTION_NEW_BOARD -> out.put("action", "board")
+      else -> {
+        out.put("action", "share")
+        out.put("text", i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: "")
+        out.put("subject", i.getStringExtra(Intent.EXTRA_SUBJECT) ?: "")
+        val files = JSArray()
+        var skipped = 0
+        for (uri in streams(i)) {
+          val f = read(uri)
+          if (f == null) skipped++ else files.put(f)
+        }
+        out.put("files", files)
+        out.put("skipped", skipped)
+      }
+    }
+    return out
+  }
+
+  @Suppress("DEPRECATION")
+  private fun streams(i: Intent): List<Uri> {
+    if (i.action == Intent.ACTION_SEND_MULTIPLE) {
+      val l = if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+              else i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+      return l ?: emptyList()
+    }
+    val u = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+    return listOfNotNull(u)
+  }
+
+  /** One shared file as {name, mime, b64}; null when it cannot be read or is too big for the page to take. */
+  private fun read(uri: Uri): JSObject? {
+    val cr = activity.contentResolver
+    return try {
+      var name = uri.lastPathSegment ?: "shared"
+      cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0)?.let { name = it }
+      }
+      val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: return null
+      if (bytes.size > MAX_BYTES) return null
+      JSObject().put("name", name).put("mime", cr.getType(uri) ?: "").put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+    } catch (_: Exception) { null }
+  }
+
+  companion object {
+    const val ACTION_NEW_CHAT = "com.multizone.desktop.NEW_CHAT"
+    const val ACTION_NEW_BOARD = "com.multizone.desktop.NEW_BOARD"
+    // The page holds a file as a data URL; past this a phone's WebView runs out of memory.
+    const val MAX_BYTES = 25 * 1024 * 1024
+  }
+}

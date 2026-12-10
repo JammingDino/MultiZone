@@ -346,6 +346,15 @@ export function HomeScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newChatTimestamp]);
 
+  // Files shared in from another app: staged like picked ones, after the reset above.
+  const incomingFiles = useApp((s) => s.incomingFiles);
+  useEffect(() => {
+    if (!incomingFiles.length) return;
+    useApp.setState({ incomingFiles: [] });
+    tray.addFiles(incomingFiles);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingFiles]);
+
   const selectedZone =
     mode.type === "zone" ? zones.find((z) => z.id === mode.id) ?? null : null;
   const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;

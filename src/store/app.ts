@@ -881,6 +881,8 @@ interface AppStore {
    *  trip to another chat silently loses files the user had already picked.
    *  In memory only, like the text: never written to disk. */
   homeScreenAttachments: PendingAttachment[];
+  /** Files shared in from another app (Android), waiting for the new-chat composer to take them. */
+  incomingFiles: File[];
   setHomeScreenAttachments: (attachments: PendingAttachment[]) => void;
   refreshProjects: () => Promise<void>;
   refreshTags: () => Promise<void>;
@@ -1507,6 +1509,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   newChatTimestamp: 0,
   homeScreenDraft: "",
   homeScreenAttachments: [],
+  incomingFiles: [],
 
   dismissChatErrors(chatId) {
     set((s) => {

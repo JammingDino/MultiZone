@@ -11,13 +11,25 @@ import androidx.core.view.updatePadding
 class MainActivity : TauriActivity() {
   private var web: WebView? = null
 
+  companion object {
+    @Volatile var pending: Intent? = null
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     web = webView
+  }
+
+  // A share or a launcher shortcut is kept for the page to take (ShareIntakePlugin); a running page is told to look.
+  private fun stash(i: Intent?) {
+    if (i != null && (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE ||
+        i.action == ShareIntakePlugin.ACTION_NEW_CHAT || i.action == ShareIntakePlugin.ACTION_NEW_BOARD)) pending = i
   }
 
   // The notification's Stop: the page owns the runs, so it is asked to stop them all.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    stash(intent)
+    web?.evaluateJavascript("window.__mzShareIntake && window.__mzShareIntake()", null)
     if (intent.getBooleanExtra(KeepAliveService.EXTRA_STOP_ALL, false)) {
       web?.evaluateJavascript("window.__mzStopAll && window.__mzStopAll()", null)
     }
@@ -26,6 +38,8 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Not when the system recreates the activity or reopens it from recents: that intent was taken already.
+    if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) stash(intent)
     // Edge to edge (enforced from target SDK 35), `adjustResize` no longer
     // shrinks the window for the keyboard, so it slid over the composer
     // (0.21). The keyboard's height comes off the bottom of the content

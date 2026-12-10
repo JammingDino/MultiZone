@@ -41,6 +41,25 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
+            <!-- Share to MultiZone: text, a link, images or PDFs from another app's share sheet. MainActivity keeps the
+                 intent and the page takes it (ShareIntakePlugin), on a cold start and, as it is singleTask, on onNewIntent. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!-- Long-press the launcher icon: New chat, New board. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+
             <!-- The QR the desktop shows encodes `multizone://pair?host=…&amp;port=…&amp;code=…`,
                  which is what makes scanning it one tap rather than a copy and a
                  paste. Without this the link is inert and the fallback (paste it

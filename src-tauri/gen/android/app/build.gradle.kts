@@ -36,6 +36,8 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         applicationId = "com.multizone.desktop"
+        // The launcher shortcuts (res/xml/shortcuts.xml) name the package, which a resource file cannot take from the build.
+        resValue("string", "app_id", "com.multizone.desktop")
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -54,6 +56,7 @@ android {
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".dev"
+            resValue("string", "app_id", "com.multizone.desktop.dev")
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             // A debug build installs beside the released app as "MultiZone Dev", with its own data.
             versionNameSuffix = "-dev"
