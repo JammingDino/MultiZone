@@ -1463,6 +1463,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Import chats",
+    "description": "From ChatGPT (Settings → Data controls → Export), Claude.ai (Settings → Privacy → Export data), or a Claude Code or Codex session file. Pick the zip as it came, or the conversations.json inside it. Importing a file twice adds nothing.",
+    "keywords": [
+      "Zone",
+      "None",
+      "Project",
+      "Importing…",
+      "Choose a file…"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Reset",
     "description": "Deletes everything. The app exits and starts fresh.",
     "keywords": [

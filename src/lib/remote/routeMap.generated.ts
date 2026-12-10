@@ -111,6 +111,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   get_zone_snapshot: { method: "GET", path: "/api/chats/:id/zone-snapshot" },
   grant_chat_path: { method: "POST", path: "/api/chats/:id/paths" },
   import_chat_from_markdown: { method: "POST", path: "/api/mirror/import" },
+  import_chats: { method: "POST", path: "/api/import/chats" },
   import_connectors: { method: "POST", path: "/api/connectors/import" },
   import_dpo_board: { method: "POST", path: "/api/boards/import-dpo" },
   import_settings: { method: "POST", path: "/api/settings/import" },
