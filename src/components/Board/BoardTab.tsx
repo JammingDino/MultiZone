@@ -11,7 +11,7 @@ import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
-import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, wrap } from "./paint";
+import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
 import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
@@ -84,7 +84,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symbol, setSymbol] = useState("resistor");
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const editIdx = useRef(-1);
   const eraseBase = useRef<BoardItem[]>([]);
@@ -178,6 +178,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.setLineDash([]);
       for (const [x, y] of [[sb[0], sb[1]], [sb[2], sb[1]], [sb[2], sb[3]], [sb[0], sb[3]]]) ctx.fillRect(x - 4 / v.z, y - 4 / v.z, 8 / v.z, 8 / v.z);
     }
+    const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
+    if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) for (const [x, y] of [[one.x1, one.y1], [one.x2, one.y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 / v.z, 0, Math.PI * 2); ctx.fill(); } // its ends can be dragged off
     const m = marquee.current;
     if (m) {
       ctx.setLineDash([5 / v.z, 4 / v.z]);
@@ -226,10 +228,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const t = performance.now();
       bc.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
       bc.lineCap = bc.lineJoin = "round";
+      startLabels(true);
       const x0 = -v.x / v.z - 40, y0 = -v.y / v.z - 40, x1 = (cv.width / dpr - v.x) / v.z + 40, y1 = (cv.height / dpr - v.y) / v.z + 40;
-      const seen = (it: BoardItem) => { const b = itemBox(it); return b[2] >= x0 && b[0] <= x1 && b[3] >= y0 && b[1] <= y1; };
+      const seen = (it: BoardItem) => { if (it.t === "dim" || it.t === "ruler") return true; /* their labels nudge each other, so all are painted */ const b = itemBox(it); return b[2] >= x0 && b[0] <= x1 && b[3] >= y0 && b[1] <= y1; };
       for (const s of items) if (s.t === "stroke" && s.e && seen(s)) paintItem(bc, s, ink, m); // highlighter under the ink
       items.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && i !== editIdx.current && seen(s)) paintItem(bc, s, ink, m); }); // maths is typeset in the layer over the canvas
+      startLabels(false);
       c = cache.current = { bmp, items, ink, k, img: imgVer.current, edit: editIdx.current, v: { ...v }, ms: performance.now() - t };
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -793,8 +797,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     else if (tool === "select" || tool === "lasso") {
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
-      const corner = sb ? cornerAt(sb, bx, by, 10 / view.current.z) : -1;
-      if (sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]))) {
+      const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
+      const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : undefined) : undefined;
+      const corner = sb && !end ? cornerAt(sb, bx, by, r) : -1;
+      if (sb && end) { // a line's end: drag it off its item, or onto another
+        gesture.current = "move";
+        drag.current = { box: sb, corner: -1, from: [bx, by], moved: false, end };
+      } else if (sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]))) {
         gesture.current = corner >= 0 ? "resize" : "move";
         drag.current = { box: sb, corner, from: [bx, by], moved: false };
       } else {
@@ -885,8 +894,23 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (gesture.current === "move" || gesture.current === "resize") {
       const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
       d.moved = true;
-      const f = gesture.current === "move"
-        ? (it: BoardItem) => moveItem(it, x - d.from[0], y - d.from[1])
+      const ids = new Set(chosenSet.size ? [...chosenSet].flatMap((i) => { const it = eraseBase.current[i] as { id?: string } | undefined; return it?.id ? [it.id] : []; }) : []);
+      const f = gesture.current === "move" && d.end
+        ? (it: BoardItem) => {
+            if (it.t !== "shape") return it;
+            const n = d.end === 1 ? { ...it, x1: x, y1: y } : { ...it, x2: x, y2: y };
+            if (d.end === 1) delete n.a; else delete n.b;
+            return n;
+          }
+        : gesture.current === "move"
+        ? (it: BoardItem) => { // a connector moved without the items it is on lets go of them
+            const m = moveItem(it, x - d.from[0], y - d.from[1]);
+            if (m.t !== "shape" || !(m.a || m.b)) return m;
+            const n = { ...m };
+            if (n.a && !ids.has(n.a)) delete n.a;
+            if (n.b && !ids.has(n.b)) delete n.b;
+            return n;
+          }
         : (() => { const r = resizeBy(d.box, d.corner, x, y); return (it: BoardItem) => scaleItem(it, r.sx, r.sy, r.ox, r.oy); })();
       strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
       redraw();
@@ -940,7 +964,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const after = strokes.current, keep = sel.current;
       strokes.current = eraseBase.current;
       if (e.type === "pointercancel" || !drag.current.moved) { redraw(); return; }
-      commit(after);
+      const ix = keep[0];
+      commit(drag.current.end && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
