@@ -95,3 +95,21 @@ export function alignItems(items: BoardItem[], ix: number[], how: Align): BoardI
   }
   return items.map((it, i) => { const m = moves.get(i); return m ? moveItem(it, m[0], m[1]) : it; });
 }
+
+/** A look to copy from one item to others: colour, width, font size, a note's paper. */
+export interface Look { c?: string; w?: number; size?: number; bg?: string }
+export const lookOf = (it: BoardItem): Look => ({
+  ...(hasInk(it) ? { c: (it as { c: string }).c } : {}), ...(hasWidth(it) ? { w: (it as { w: number }).w } : {}),
+  ...(hasText(it) ? { size: (it as { size: number }).size } : {}), ...(it.t === "note" ? { bg: it.bg } : {}),
+});
+/** The items in `ix` given the parts of `look` that mean something to them. */
+export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardItem[] {
+  return some(items, ix, (it) => {
+    const n = { ...it } as Record<string, unknown>;
+    if (look.c !== undefined && hasInk(it)) n.c = look.c;
+    if (look.w !== undefined && hasWidth(it)) n.w = look.w;
+    if (look.size !== undefined && hasText(it)) n.size = look.size;
+    if (look.bg !== undefined && it.t === "note") n.bg = look.bg;
+    return n as unknown as BoardItem;
+  });
+}

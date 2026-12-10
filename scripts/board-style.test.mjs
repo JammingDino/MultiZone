@@ -1,7 +1,7 @@
 // What the board's right-click menu does to a selection (`src/lib/boardStyle.ts`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { alignItems, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken } from "../src/lib/boardStyle.ts";
+import { alignItems, lockItems, lookOf, paintLook, recolour, scaleBy, sharedInk, sizeTo, thicken } from "../src/lib/boardStyle.ts";
 import { bounds } from "../src/lib/board.ts";
 
 const line = { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 10, 0, 0.5] };
@@ -62,4 +62,13 @@ test("search finds words on every page, ignoring case, and skips ink", () => {
   assert.deepEqual(findText([a, b], "HELLO"), [{ page: 0, i: 0 }, { page: 1, i: 0 }]);
   assert.deepEqual(findText([a, b], "sin"), [{ page: 1, i: 1 }]);
   assert.deepEqual(findText([a, b], "  "), []);
+});
+
+test("a copied look goes only where it means something", () => {
+  const look = lookOf({ t: "shape", k: "rect", c: "#e5484d", w: 5, x1: 0, y1: 0, x2: 1, y2: 1 });
+  assert.deepEqual(look, { c: "#e5484d", w: 5 });
+  const [a, n, t] = paintLook([line, box(0, 0, 5, 5), { t: "text", x: 0, y: 0, s: "a", c: "ink", size: 20 }], [0, 1, 2], look);
+  assert.equal(a.c, "#e5484d"); assert.equal(a.w, 5);
+  assert.equal(n.bg, "#fde68a", "a note has no ink");
+  assert.equal(t.c, "#e5484d"); assert.equal(t.size, 20, "a font size is not a line width");
 });
