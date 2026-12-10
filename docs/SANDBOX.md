@@ -1,0 +1,58 @@
+# Agent sandbox: design for a yes or no
+
+*10 Dec 2026, w2. Design only; nothing is built. Deferred since 2 Dec ([RELEASE_PLAN](RELEASE_PLAN.md), "Deferred (decided 2 Dec): a sandbox for agent shell and code runs"). That entry holds no wording from you beyond "deferred", so the questions at the end are the real asks.*
+
+## What runs commands today
+
+Everything below starts a process with your full user rights. The only brakes are the approval policy ([approvals.rs](../src-tauri/src/approvals.rs): ask, or allow/deny by command prefix) and the working directory, which is where a command starts, not a fence.
+
+| Runs commands | Where | Note |
+|---|---|---|
+| `bash` | [tools/shell.rs](../src-tauri/src/tools/shell.rs) | The main one. Own process group, timeout, Stop. |
+| `execute_code` | [tools/code_exec.rs](../src-tauri/src/tools/code_exec.rs) | Its description says "sandboxed subprocess". It is not: same rights as `bash`. Fix the wording whatever you decide. |
+| `terminal_*` | [tools/terminal.rs](../src-tauri/src/tools/terminal.rs) | Long-lived shells. |
+| `wsl_exec` | [tools/wsl.rs](../src-tauri/src/tools/wsl.rs) | Windows only; Linux, but with the Windows drives mounted writable. |
+| MCP stdio servers | [mcp/mod.rs](../src-tauri/src/mcp/mod.rs) | `npx` and friends, trusted by what you installed. |
+| Claude / Codex CLI runs | [llm/cli.rs](../src-tauri/src/llm/cli.rs) | Codex already runs read-only-sandboxed by its own flag; Claude has its own permission model. Out of scope: they confine themselves. |
+
+## What a sandbox would protect against
+
+1. A wrong or hijacked command (a web page or file the agent read says "run this") deleting or overwriting files outside the project: `rm -rf ~`, `git clean` in the wrong place, editing `~/.zshrc`.
+2. Reading secrets the project does not need: `~/.ssh`, `~/.aws`, browser profiles, other projects.
+3. Long unattended runs (overnight, compete, plan mode) where no one is there to click Approve. Today the choice is "ask every time" or "allow and hope".
+
+It would **not** stop: data leaving over the network (unless the network is cut, which breaks most work), a command that does damage inside the project folder (git and checkpoints cover that), or an MCP server.
+
+## Options
+
+| Option | macOS | Linux | Windows |
+|---|---|---|---|
+| **A. Policy only** (today's allow/deny lists, plus a deny list of paths in the command text) | yes | yes | yes |
+| **B. OS file-and-process confinement** | `sandbox-exec` with a Seatbelt profile | `bubblewrap`, or Landlock (kernel 5.13+) | restricted token plus job object; AppContainer is the strict form |
+| **C. Container or VM** | Docker/Colima/Apple `container` | Docker/Podman | Docker Desktop or WSL2 |
+
+**A. Policy only.** Text matching cannot see `sh -c "$(curl ...)"`, a script that does the deletion, or `python -c`. It reduces accidents; it is not a boundary. Already built. Effort for the path deny list: about 3 h.
+
+**B. macOS, Seatbelt.** Wrap the shell as `sandbox-exec -p <profile> sh -c ...`: reads allowed broadly, writes allowed only in the working directory, the system temp folder and the tool caches (`~/.cargo`, `~/.npm`, `~/.cache`, `~/Library/Caches`, `target/`, `node_modules`), reads of `~/.ssh` and similar denied, network on. Apple marks `sandbox-exec` deprecated but it still ships and is what other agent tools use on macOS (Codex CLI uses Seatbelt; Claude Code's own sandbox does too). Children inherit it, so a build that spawns a compiler stays confined. Breaks: tools that write outside the allowed set (a first `brew`, `xcodebuild` into DerivedData, `git` global config writes), things that need the keychain (git credential helper, `gh auth`), Docker socket access. Each is fixed by adding a path, and a denied write names the path in the error, which the agent can report. About 2 days for `bash` plus `execute_code` plus `terminal`, with tests.
+
+**B. Linux.** `bwrap` mounts the filesystem read-only with the project and temp writable, optionally unshares the network. Needs `bwrap` installed (not shipped; I may not install software, and users may lack it), and user namespaces enabled (Ubuntu 24.04 restricts them by default). Landlock needs no helper and works for file rules only, from our own process before exec, but not on older kernels. Same breakage list as macOS. About 2 days, after macOS, and no Linux machine here to check it on.
+
+**B. Windows.** Job objects only limit resources and kill children; they do not stop file access. A restricted token or AppContainer does confine files and network, but the child then cannot read most of the system, so compilers, Node and Python installs and anything under `Program Files` need explicit grants one by one. This is the hardest of the three: about a week, and I cannot test it here. Cheaper and real: make `wsl_exec` the sandboxed route (mount only the project, not `/mnt/c`), and say in the docs that native Windows `bash` is policy-only.
+
+**C. Container or VM.** The only real boundary for network and the whole filesystem, and the right answer for "run untrusted agent output". But the project must be mounted in, the toolchain must exist inside the image (a Rust, Node, Python and Android build image is large), file ownership and watcher events are awkward on macOS, and it needs Docker or similar installed and running. Builds and `npm install` work but slowly on first run. About 2 weeks to do well, and a bad fit for a trusted-circle desktop app as a default. Worth keeping as an opt-in later (a zone that runs "in this image").
+
+## Recommendation
+
+Do **B on macOS for `bash` first**, as an opt-in zone setting that defaults to off, and add the path deny list from A. Leave Linux, Windows and containers until the macOS version has been used for a week and you know which paths it needs.
+
+First small step (about 1 day): a zone and global setting `shellSandbox`: `off` (today, the default) or `workspace` (Seatbelt: write only in the working directory, temp and tool caches; secrets folders unreadable; network on), settable over the API like everything else, the profile shown in Settings, and a denied write shown to the agent as "blocked by the sandbox: <path>, ask the user to allow it". With `workspace` on, the approval policy can treat shell as auto-approved for that zone, which is the real gain for overnight runs. Then `execute_code` and `terminal` the same way. Meanwhile, correct the `execute_code` description now so it stops saying "sandboxed".
+
+## Your call
+
+1. **Your call:** is a macOS-only first version fine, with Linux and Windows to follow only if you want them? (Windows would be policy-only plus the WSL route for a long while.)
+2. **Your call:** opt-in per zone and off by default, or on by default for compete, plan-run and scheduled runs (the unattended ones) with an off switch?
+3. **Your call:** network stays on in the sandbox (builds and installs work), or should a zone be able to turn it off (offline test runs, no exfiltration, but `npm install` fails)?
+4. **Your call:** should I fix the `execute_code` wording to "not sandboxed" now, ahead of any of this?
+5. **Your call:** is a container option ever wanted, or is the Seatbelt level enough for the circle you ship to?
+
+Not checked: that `sandbox-exec` still works on this macOS version for a build like `cargo build` (a short spike would show which paths it needs), Landlock and bubblewrap behaviour on a real Linux box, anything on Windows.
