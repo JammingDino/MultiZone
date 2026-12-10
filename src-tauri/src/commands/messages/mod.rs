@@ -3384,6 +3384,8 @@ async fn run_participant_turn_inner(
                 tc.function.name = canon.to_string();
             }
         }
+        // Sub-agents the model spawned side by side run side by side.
+        tools::subchat::fan_out(&mut agg.tool_calls);
         // Tool-call repair (0.22.0), before the call is persisted: what is
         // stored and replayed to the provider is the call that actually ran.
         // A call that cannot be repaired is answered with the schema problem

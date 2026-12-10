@@ -1005,6 +1005,28 @@ fn str_arg(args: &Value, key: &str) -> String {
     args.get(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
 }
 
+/// Two or more blocking `spawn_subagent` calls in one step would run one after
+/// another (the step's calls are answered in order); started in the background
+/// they all run at once, and the model collects the replies. Returns how many
+/// calls were switched.
+pub fn fan_out(calls: &mut [crate::llm::types::ToolCall]) -> usize {
+    let blocking = |c: &crate::llm::types::ToolCall| {
+        c.function.name == "spawn_subagent"
+            && serde_json::from_str::<Value>(&c.function.arguments).map_or(false, |a| a.is_object() && !bool_arg(&a, "background"))
+    };
+    if calls.iter().filter(|c| blocking(c)).count() < 2 {
+        return 0;
+    }
+    let mut n = 0;
+    for c in calls.iter_mut().filter(|c| blocking(c)) {
+        let mut a: Value = serde_json::from_str(&c.function.arguments).unwrap_or(Value::Null);
+        a["background"] = json!(true);
+        c.function.arguments = a.to_string();
+        n += 1;
+    }
+    n
+}
+
 /// Read a boolean argument, tolerating the string forms small models emit.
 fn bool_arg(args: &Value, key: &str) -> bool {
     match args.get(key) {
@@ -1379,6 +1401,27 @@ mod tests {
         for raw in [json!({}), json!({"background": false}), json!({"background": "false"}),
                     json!({"background": 0}), json!({"background": null})] {
             assert!(!bool_arg(&raw, "background"), "{raw}");
+        }
+    }
+
+    #[test]
+    fn several_blocking_spawns_in_a_step_go_to_the_background() {
+        use crate::llm::types::{FunctionCall, ToolCall};
+        let call = |id: &str, args: &str| ToolCall {
+            id: id.into(),
+            call_type: "function".into(),
+            function: FunctionCall { name: "spawn_subagent".into(), arguments: args.into() },
+        };
+        let mut one = vec![call("a", r#"{"zone_id":"z","initial_message":"x"}"#)];
+        assert_eq!(fan_out(&mut one), 0);
+        let mut two = vec![
+            call("a", r#"{"zone_id":"z","initial_message":"x"}"#),
+            call("b", r#"{"zone_id":"z","initial_message":"y","background":"false"}"#),
+            call("c", r#"{"zone_id":"z","initial_message":"z","background":true}"#),
+        ];
+        assert_eq!(fan_out(&mut two), 2);
+        for c in &two {
+            assert!(bool_arg(&serde_json::from_str::<Value>(&c.function.arguments).unwrap(), "background"));
         }
     }
 

@@ -60,6 +60,7 @@ export function Onboarding() {
   // Risky actions (4 Dec): a new install asks by default. Existing installs never
   // see this screen, so their autoApproveLevel stays as it was.
   const [approve, setApprove] = useState<"safe_moderate" | "all">("safe_moderate");
+  const baseUrlRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -244,6 +245,21 @@ export function Onboarding() {
                 local model" is not a real answer for most people — it wants a
                 capable machine and a download in gigabytes, and the result is
                 slower and weaker than these. */}
+            {/* A phone's usual model is one on the user's own network (oMLX, Ollama, LM Studio on a computer at home); its address sits below a screen of free services, so say where it is. */}
+            {ALONE && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!name.trim()) setName("My model server");
+                  baseUrlRef.current?.scrollIntoView({ block: "center" });
+                  baseUrlRef.current?.focus();
+                }}
+                className="flex min-h-10 items-center justify-center gap-1.5 rounded border border-[var(--color-accent)] px-3 py-2 text-sm text-[var(--color-accent)]"
+              >
+                <Server size={14} />
+                I run a model on my own network
+              </button>
+            )}
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text)]">
                 <Gift size={12} className="text-[var(--color-accent)]" />
@@ -275,7 +291,7 @@ export function Onboarding() {
                     type="button"
                     title={`${p.blurb} — ${p.baseUrl}`}
                     onClick={() => applyPreset(p)}
-                    className={`rounded-full border px-2.5 py-1 text-xs ${
+                    className={`rounded-full border px-2.5 py-1 coarse:min-h-10 text-xs ${
                       presetForBaseUrl(baseUrl)?.id === p.id
                         ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]"
                         : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
@@ -287,10 +303,10 @@ export function Onboarding() {
               </div>
             </div>
             <FieldRow label="Name">
-              <input value={name} onChange={(e) => setName(e.target.value)} className="ob-input" placeholder="Local (Ollama)" />
+              <input value={name} onChange={(e) => setName(e.target.value)} className="ob-input" placeholder={ALONE ? "My model server" : "Local (Ollama)"} />
             </FieldRow>
             <FieldRow label="Base URL">
-              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="ob-input" placeholder="http://localhost:11434/v1" />
+              <input ref={baseUrlRef} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="ob-input" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={ALONE ? "http://192.168.1.3:8000/v1" : "http://localhost:11434/v1"} />
             </FieldRow>
             <FieldRow label="API key (optional)">
               <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="ob-input" placeholder="sk-… (leave blank for local)" />
@@ -411,7 +427,7 @@ export function Onboarding() {
           <button
             onClick={onSkip}
             disabled={busy}
-            className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"
+            className="coarse:min-h-10 coarse:px-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"
           >
             Skip for now
           </button>
@@ -424,7 +440,7 @@ export function Onboarding() {
           <span>Everything stays on this machine. No account, no telemetry.</span>
           <button
             onClick={() => setShowPrivacy(true)}
-            className="shrink-0 text-[var(--color-accent)] hover:underline"
+            className="shrink-0 coarse:min-h-10 coarse:px-2 text-[var(--color-accent)] hover:underline"
           >
             Privacy
           </button>
@@ -432,7 +448,7 @@ export function Onboarding() {
         {showPrivacy && <PrivacyStatementModal onClose={() => setShowPrivacy(false)} />}
       </div>
       </div>
-      <style>{`.ob-input { width: 100%; border: 1px solid var(--color-border); border-radius: 6px; padding: 7px 10px; background: var(--color-bg); font-size: 13px; } .ob-input:focus { border-color: var(--color-accent); outline: none; }`}</style>
+      <style>{`.ob-input { width: 100%; border: 1px solid var(--color-border); border-radius: 6px; padding: 7px 10px; background: var(--color-bg); font-size: 13px; } @media (pointer: coarse) { .ob-input { min-height: 40px; } } .ob-input:focus { border-color: var(--color-accent); outline: none; }`}</style>
     </div>
   );
 }
@@ -504,7 +520,7 @@ function FreeTierRow({
             onPick();
             void openPath(preset.keyUrl!);
           }}
-          className="flex flex-shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-1 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex flex-shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-1 coarse:min-h-10 coarse:px-2.5 text-[11px] text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           Get a key <ExternalLink size={10} />
         </button>

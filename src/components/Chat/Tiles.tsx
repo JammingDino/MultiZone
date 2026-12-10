@@ -706,7 +706,7 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
               // Middle-click closes it, as on the strip, through the same guard as its ✕.
               onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
               onAuxClick={(e) => { if (e.button === 1) void ws.close(tab); }}
-              className="block w-full truncate px-3 py-1.5 text-left text-xs hover:bg-[var(--color-panel-hover)]"
+              className="block w-full truncate px-3 py-1.5 coarse:min-h-10 text-left text-xs hover:bg-[var(--color-panel-hover)]"
             >
               {nameOf(tab, useApp.getState())}
             </button>

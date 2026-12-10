@@ -139,7 +139,7 @@ export function ModelCombobox({ value, onChange, options, placeholder, className
         // Focus to the field, not the chevron, so the keys work after a click.
         onMouseDown={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
         onClick={() => (open ? close() : openList())}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 coarse:p-3 coarse:right-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"
       >
         <ChevronDown size={14} />
       </button>
@@ -163,7 +163,7 @@ export function ModelCombobox({ value, onChange, options, placeholder, className
               onMouseDown={(e) => e.preventDefault()}
               onMouseMove={() => setActive(i)}
               onClick={() => pick(opt)}
-              className={`block w-full cursor-pointer truncate px-3 py-1.5 text-left text-xs hover:bg-[var(--color-panel-hover)] ${
+              className={`block w-full cursor-pointer truncate px-3 py-1.5 coarse:min-h-10 text-left text-xs hover:bg-[var(--color-panel-hover)] ${
                 i === active ? "bg-[var(--color-panel-hover)]" : ""
               } ${opt === value ? "text-[var(--color-accent)]" : ""}`}
               title={opt}

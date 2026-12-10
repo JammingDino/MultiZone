@@ -1380,8 +1380,20 @@ html.glass .mz-splash-tile {
 
   /* Opt-in, for a control whose own height is incidental rather than load-bearing. */
   .mz-tap {
-    min-height: 2.25rem;
-    min-width: 2.25rem;
+    min-height: 2.5rem;
+    min-width: 2.5rem;
+  }
+
+  /* The board's tool strip and page strip lay their buttons out themselves
+     (they wrap on a narrow board), so they are grown here, by name, not
+     button by button. */
+  [role="toolbar"][aria-label="Board tools"] button,
+  [role="group"][aria-label="Pages"] button {
+    min-height: 2.5rem;
+    min-width: 2.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   /* iOS zooms the page in when a field with text under 16px is focused, and
@@ -1390,6 +1402,16 @@ html.glass .mz-splash-tile {
   textarea,
   select {
     font-size: max(1rem, inherit);
+  }
+
+  /* One-line fields: 40px, so a thumb lands in them. */
+  input:not([type]),
+  input[type="text"],
+  input[type="url"],
+  input[type="password"],
+  input[type="search"],
+  input[type="number"] {
+    min-height: 2.5rem;
   }
 }
 
