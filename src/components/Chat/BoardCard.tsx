@@ -16,7 +16,7 @@ export function BoardCard({ board, image, onOpen, align = "end" }: { board: Boar
       title="Click to enlarge"
       className={`group flex w-56 max-w-full flex-col overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] text-left hover:border-[var(--color-accent)] ${align === "end" ? "self-end" : ""}`}
     >
-      {image && <img src={image} alt={board.title} className="h-32 w-full bg-white object-contain" />}
+      {image && <img src={image} alt={board.title} className="block h-auto max-h-48 w-full bg-[var(--color-panel)] object-contain" />}
       <span className="flex items-center gap-1.5 px-2 py-1.5 text-xs">
         <LayoutDashboard size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <span className="min-w-0 flex-1 truncate font-medium">{board.title}</span>
