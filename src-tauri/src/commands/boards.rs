@@ -682,7 +682,7 @@ mod tests {
         let pool = pool().await;
         let b = create(&pool, &json!({ "title": "Big", "items": [{ "t": "text", "x": 0, "y": 0, "s": "now", "c": "ink", "size": 16 }] })).await.unwrap();
         for t in 1..=3 {
-            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, items) VALUES (?, ?, ?, replace(hex(zeroblob(8000000)), '0', 'a'))").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, items) VALUES (?, ?, ?, '[' || char(34) || replace(hex(zeroblob(8000000)), '0', 'a') || char(34) || ']')").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
         }
         let v = save_version(&pool, &b.id, "new").await.unwrap();
         assert_eq!(v["versions"].as_array().unwrap().len(), 3, "the oldest went: {v}");
