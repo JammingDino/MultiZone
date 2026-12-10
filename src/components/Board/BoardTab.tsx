@@ -394,6 +394,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
   const presentStep = (d: number) => goPage(cur.current + d, true);
+  // The top layer, so no pane's transform or clip can hold the page back from filling the window.
+  useEffect(() => {
+    const el = wrapRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!present || !el?.showPopover) return;
+    el.setAttribute("popover", "manual");
+    try { el.showPopover(); } catch { /* a browser without it keeps the fixed box */ }
+    return () => { try { el.hidePopover?.(); } catch { /* already hidden */ } el.removeAttribute("popover"); };
+  }, [present]);
   useEffect(() => {
     if (!present) return;
     // The wrapper grows to the whole window; fit the page once the canvas has its new size.
@@ -954,7 +962,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
       onDrop={(e) => { const w = e.dataTransfer.getData("text/plain"); if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); } }}
       style={meta.paperColor ? { background: meta.paperColor } : undefined}
-      className={`overflow-hidden bg-[var(--color-bg)] outline-none ${present ? "fixed inset-0 z-[70]" : "relative min-h-0 flex-1"}`}>
+      className={`overflow-hidden bg-[var(--color-bg)] outline-none ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
       <canvas
         ref={canvasRef}
         aria-label="Drawing board"

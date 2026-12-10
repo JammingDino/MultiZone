@@ -77,7 +77,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_read".into(),
-                description: "Read a drawing board as text: its items and positions, and a summary of the pen strokes. Without board_id, list the boards.".into(),
+                description: "Read a drawing board as text: items, positions, a summary of pen strokes. Without board_id, list boards.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": { "board_id": { "type": "string" } }
@@ -88,7 +88,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a drawing board the user sees at once: sticky notes, boxes, diamonds and arrows between them, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths). Without x and y a node is laid out below what is there. Give board_id, or title to make a new board.".into(),
+                description: "Add to a drawing board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths). Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -122,7 +122,7 @@ pub fn definitions() -> Vec<Tool> {
                             "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math"] } }, "required": ["type"] }
                         },
-                        "page": { "description": "A page of the board, by number (1 is the first) or by name; a name that is not there makes a new page. Default: the first.", "type": ["number", "string"] },
+                        "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
                         "scale": { "type": "number" },
                         "direction": { "type": "string", "enum": ["down", "right"] },
