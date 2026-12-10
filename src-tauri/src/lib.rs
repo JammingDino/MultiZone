@@ -43,6 +43,7 @@ mod repomap;
 mod runs;
 mod schedule;
 mod limit_resume;
+mod sync;
 mod usage_history;
 mod usage_review;
 mod zone_snapshot;
@@ -335,6 +336,8 @@ pub fn run() {
                 }
                 // Launch the HTTP API server if the user has enabled it.
                 commands::api::start_if_enabled(&handle).await;
+                // A phone on its own with a paired computer catches up (phase B).
+                sync::kick(&handle);
                 // Bring every enabled MCP server up (0.14.0). Returns as soon as
                 // the servers are read from the database — each connection runs
                 // in its own task, so npx starting three stdio servers is not in
@@ -439,6 +442,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         #[cfg(mobile)]
         mobile::discover_desktops,
+        sync::sync_now,
+        sync::sync_status,
         commands::providers::list_providers,
         commands::providers::upsert_provider,
         commands::providers::delete_provider,

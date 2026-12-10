@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -79,6 +79,7 @@ export function RemoteTab() {
         </div>
       )}
       {isPhoneApp() && <PhoneMode />}
+      {phoneStandalone() && <PhoneSync />}
       {/* The computer's own switches: nothing to set on a phone on its own. */}
       {!phoneStandalone() && (
         <>
@@ -111,6 +112,51 @@ function PhoneMode() {
         checked={on}
         onChange={(v) => void setPhoneMode(v ? "computer" : "standalone")}
       />
+    </section>
+  );
+}
+
+/**
+ * Sync with the paired computer (phase B, docs/PHONE_STANDALONE.md): chats,
+ * messages, tags, memories and plans, only while the phone reaches it. Also
+ * `POST /api/sync/now`, `GET /api/sync/status`, and `phoneSync` in app_settings.
+ */
+function PhoneSync() {
+  const enabled = useApp((s) => s.appSettings.phoneSync);
+  const setAppSettings = useApp((s) => s.setAppSettings);
+  const [st, setSt] = useState<api.SyncStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => void api.syncStatus().then((v) => live && setSt(v)).catch(() => {});
+    load();
+    const t = setInterval(load, 3000);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
+  const line = !st ? "" : st.running ? "Syncing…" : st.blocked && enabled
+    ? st.blocked
+    : st.lastError ? `Last try ${when(st.lastAttempt)}: ${st.lastError}` : `Last synced ${when(st.lastOk)}`;
+  return (
+    <section className="rounded-lg border border-[var(--color-border)] p-3">
+      <h3 className="mb-1 text-base font-medium">Sync with my computer</h3>
+      <ToggleRow
+        label="Sync chats"
+        description="When this phone can reach your paired computer (same network or Tailscale), chats, tags, memories and plans are copied both ways. Nothing goes through anyone else's servers. Providers and keys stay on each device."
+        checked={enabled}
+        onChange={(v) => void setAppSettings({ phoneSync: v })}
+      />
+      {enabled && (
+        <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+          <span className="min-w-0 flex-1" data-testid="sync-status">{line}</span>
+          <button
+            disabled={st?.running}
+            onClick={() => void api.syncNow().then(setSt).catch(reportError("Couldn't sync"))}
+            className="mz-tap rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
+          >
+            Sync now
+          </button>
+        </div>
+      )}
     </section>
   );
 }

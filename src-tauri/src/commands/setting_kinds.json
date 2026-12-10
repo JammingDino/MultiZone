@@ -88,6 +88,7 @@
   "sequential",
   "parallel"
  ],
+ "phoneSync": "boolean",
  "planApproveByMessage": "boolean",
  "planAskedSkipsApproval": "boolean",
  "planEntry": [

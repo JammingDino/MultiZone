@@ -907,6 +907,20 @@ export function onAppDataChanged(
 ): Promise<UnlistenFn> {
   return listen<{ method: string; path: string }>("app-data-changed", (e) => handler(e.payload));
 }
+/** Phone sync (phase B): when it last synced with the paired computer, or why not. */
+export interface SyncStatus {
+  lastOk: number | null;
+  lastAttempt: number | null;
+  lastError: string | null;
+  pulled: number;
+  pushed: number;
+  branched: number;
+  running: boolean;
+  blocked: string | null;
+}
+export const syncStatus = () => invoke<SyncStatus>("sync_status");
+/** Sync now (waits for it); returns the status. */
+export const syncNow = () => invoke<SyncStatus>("sync_now");
 export const getDbStats = () => invoke<DbStats>("get_db_stats");
 /** VACUUM + PRAGMA optimize; refused while any chat is running. */
 export const vacuumDatabase = () => invoke<VacuumResult>("vacuum_database");

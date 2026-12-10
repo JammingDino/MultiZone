@@ -1129,7 +1129,7 @@ pub async fn send_message(
     override_model: Option<String>,
 ) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
-    let sink = StreamSink::tauri(app);
+    let sink = StreamSink::tauri(app.clone());
     let ov = TurnOverride {
         zone_id: override_zone_id.filter(|s| !s.is_empty()),
         model: override_model.filter(|s| !s.trim().is_empty()),
@@ -1141,7 +1141,10 @@ pub async fn send_message(
         limit_attempt: 0,
         continues: false,
     };
-    run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
+    let done = run_send_entry(&ctx, &sink, &chat_id, parts, ov).await;
+    // A phone on its own sends its finished turn to the paired computer.
+    crate::sync::kick(&app);
+    done
 }
 
 /// Shared entry point for "send" used by both the Tauri command and the HTTP
