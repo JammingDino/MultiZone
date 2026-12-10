@@ -192,7 +192,7 @@ export function McpTab() {
                   <button
                     onClick={() => connect(s)}
                     disabled={busyId === s.id}
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     {busyId === s.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                     {s.status.state === "connected" ? "Refresh" : "Connect"}
@@ -201,7 +201,7 @@ export function McpTab() {
                     onClick={() => diagnose(s)}
                     disabled={busyId === s.id}
                     title="Run the checks in the order they can fail and report the first one that does"
-                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
                     <Stethoscope size={11} /> Diagnose
                   </button>
@@ -451,7 +451,7 @@ function ConnectorCatalogPanel({ onDone, onCancel }: { onDone: () => void; onCan
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       onClick={() => setChosen(e)}
-                      className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                      className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-[11px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
                     >
                       {catalog.installed[e.id] ? "Reinstall" : "Install"}
                     </button>

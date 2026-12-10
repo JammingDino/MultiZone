@@ -263,7 +263,7 @@ export function ChatTab() {
         <div className="flex items-center gap-2">
           <button
             onClick={pickDefaultDir}
-            className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             <FolderOpen size={13} /> Choose folder…
           </button>

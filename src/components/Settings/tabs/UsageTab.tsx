@@ -409,7 +409,7 @@ function ReviewButton() {
       onClick={review}
       disabled={busy}
       title="Start a chat in which an agent reviews your plan's use and projects, and builds a plan to make the most of it"
-      className="flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
+      className="flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10 text-xs hover:bg-[var(--color-panel-hover)] disabled:opacity-50"
     >
       <Sparkles size={13} className="text-[var(--color-accent)]" />
       {busy ? "Starting…" : "Review my usage"}

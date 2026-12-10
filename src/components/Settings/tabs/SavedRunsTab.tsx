@@ -154,7 +154,7 @@ export function SavedRunsTab() {
           <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
             <button
               onClick={() => set({ params: [...draft.params, { name: "" }] })}
-              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)]"
+              className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)]"
             >
               <Plus size={11} /> Parameter
             </button>
@@ -163,7 +163,7 @@ export function SavedRunsTab() {
                 key={n}
                 title="The prompt uses this blank but no parameter fills it"
                 onClick={() => set({ params: [...draft.params, { name: n }] })}
-                className="rounded border border-dashed border-[var(--color-accent)] px-2 py-1 font-mono text-[var(--color-accent)]"
+                className="rounded border border-dashed border-[var(--color-accent)] px-2 py-1 coarse:min-h-10 font-mono text-[var(--color-accent)]"
               >
                 + {`{{${n}}}`}
               </button>

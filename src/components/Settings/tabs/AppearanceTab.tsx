@@ -413,7 +413,7 @@ export function AppearanceTab() {
                 {fontInput && (
                   <button
                     onClick={() => applyFont("")}
-                    className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                    className="shrink-0 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
                   >
                     Reset
                   </button>

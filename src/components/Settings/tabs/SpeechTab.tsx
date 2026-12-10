@@ -283,7 +283,7 @@ function VoiceCloningSettings() {
             <div className="flex items-center gap-2">
               <button
                 onClick={pickAudio}
-                className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <FileUp size={12} /> Choose audio…
               </button>

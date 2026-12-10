@@ -193,7 +193,7 @@ export function DataTab() {
             data-vacuum
             onClick={compactDb}
             disabled={vacuumBusy}
-            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {vacuumBusy ? <Loader2 size={13} className="animate-spin" /> : <Database size={13} />}
             Compact the database
@@ -260,7 +260,7 @@ export function DataTab() {
         <div className="mt-2 flex items-center gap-2">
           <button
             onClick={pickMirrorDir}
-            className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             <FolderOpen size={13} /> Choose folder…
           </button>
@@ -309,7 +309,7 @@ export function DataTab() {
           <button
             onClick={runFullMirror}
             disabled={!mirrorOn || !mirrorDir || mirrorBusy}
-            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
             title={!mirrorDir ? "Choose a folder first." : "Re-write every chat to the folder now."}
           >
             {mirrorBusy ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
@@ -318,7 +318,7 @@ export function DataTab() {
           <button
             onClick={importMarkdown}
             disabled={importBusy}
-            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {importBusy ? <Loader2 size={13} className="animate-spin" /> : <FileUp size={13} />}
             Import from markdown…
@@ -477,7 +477,7 @@ function CheckpointStorageSection() {
         <button
           onClick={runPrune}
           disabled={busy}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
           Apply limits now
@@ -666,7 +666,7 @@ function SettingsTransferSection() {
         <button
           onClick={doExport}
           disabled={busy || nothingSelected}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
           Export settings…
@@ -674,7 +674,7 @@ function SettingsTransferSection() {
         <button
           onClick={pickImport}
           disabled={busy}
-          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? <Loader2 size={13} className="animate-spin" /> : <FileUp size={13} />}
           Import settings…
