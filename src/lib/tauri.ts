@@ -1097,20 +1097,47 @@ export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
 export function onChatsChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("chats-changed", () => handler());
 }
-export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close"; fromChatId?: string; source?: string };
+/**
+ * Which window this page is (docs/MULTI_WINDOW.md): `main`, or an extra
+ * window's label (`w-…`), from the native window or, in a browser, `?window=`.
+ */
+export const WINDOW: string = (() => {
+  if (typeof window === "undefined") return "main";
+  const q = new URLSearchParams(window.location.search).get("window");
+  try {
+    return q ?? (window as any).__TAURI_INTERNALS__?.metadata?.currentWindow?.label ?? "main";
+  } catch {
+    return q ?? "main";
+  }
+})();
+/** An event for one window; one that names none is the main window's. */
+const forMe = (w?: string) => (w ?? "main") === WINDOW;
+export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close"; fromChatId?: string; source?: string; window?: string };
 /**
  * Open, float or close a tab (0.21.0): asked for over the API, or by a model
  * for a sub-agent it started (`fromChatId` is then the chat that started it).
  */
 export function onShowTab(handler: (e: ShowTab) => void): Promise<UnlistenFn> {
-  return listen<ShowTab>("show-tab", (e) => handler(e.payload));
+  return listen<ShowTab>("show-tab", (e) => forMe(e.payload.window) && handler(e.payload));
 }
 /** A whole layout sent over the API (0.21.0); the window checks its shape. */
 export function onLayoutSet(handler: (layout: unknown) => void): Promise<UnlistenFn> {
-  return listen<{ layout: unknown }>("layout-set", (e) => handler(e.payload.layout));
+  return listen<{ layout: unknown; window?: string }>("layout-set", (e) => forMe(e.payload.window) && handler(e.payload.layout));
 }
 export function reportLayout(layout: unknown, folded: string[]): Promise<void> {
-  return invoke("report_layout", { layout, folded });
+  return invoke("report_layout", { layout, folded, window: WINDOW });
+}
+/** A window's layout as the backend last had it (an extra window starts from this). */
+export function getLayout(window: string = WINDOW): Promise<{ layout: unknown }> {
+  return invoke("get_layout", { window });
+}
+/** A new native window holding these tabs, taken from wherever they were; answers its label. */
+export function openWindow(tabs: string[]): Promise<string> {
+  return invoke("open_window", { tabs });
+}
+/** Move a tab to `main`, another window's label, or `new`. */
+export function moveTab(tab: string, window: string): Promise<string> {
+  return invoke("move_tab", { tab, window });
 }
 /** Emitted after an external edit to a mirrored `.md` was synced into the DB (0.7.2). */
 export function onChatFileSynced(

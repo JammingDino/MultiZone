@@ -19,6 +19,7 @@ import { paneTokens } from "@/lib/themes";
 import { Popover } from "@/components/common/Popover";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
@@ -252,14 +253,14 @@ export function Tiles({ renderTab, renderBar }: {
         tokens={tokens}
         defaultLayout={initial}
         // No Hide: the app has no tray to bring a hidden pane back from.
-        panelMenu={(entries) => entries
+        panelMenu={(entries, ctx) => [...entries
           .filter((e) => e === "separator" || e.id !== "hide")
           .map((e) =>
             e === "separator" ? e
             : e.id === "close" ? { ...e, shortcut: "Ctrl+W" }
             // The keymap entry is off (paneKeys has it), which took its hint with it.
             : e.id === "maximize" ? { ...e, shortcut: formatCombo("Mod+Shift+Enter") }
-            : e)}
+            : e), ...windowEntries(ctx.panelId, ctx.view.id)]}
         // F6 and the zoom toggle go through paneKeys instead, which stands
         // down while a dialog or a list is open; Trellis's own binding does not.
         keymap={{ "navigation.stepOut": null, "panel.next": null, "panel.previous": null, "frame.toggle": null }}
@@ -396,6 +397,23 @@ function sectionMenu(): MenuEntry[] {
     "separator",
     settingsEntry(),
     "separator",
+  ];
+}
+
+/**
+ * Moving a tab or a pane into a native window of its own, or back to the
+ * main one (docs/MULTI_WINDOW.md). Only in the desktop app: a browser tab or
+ * the phone has no second window to give.
+ */
+function windowEntries(panelId: string, tab: string): MenuEntry[] {
+  if (!("__TAURI_INTERNALS__" in window) || isRemote() || phoneNow()) return [];
+  const tabs = allGroups(useApp.getState().tabLayout).find((g) => g.id === panelId)?.tabs ?? [];
+  const warn = (e: unknown) => console.warn("window:", e);
+  return [
+    "separator",
+    { id: "window-tab", label: "Move tab to new window", run: () => void api.openWindow([tab]).catch(warn) },
+    ...(tabs.length > 1 ? [{ id: "window-pane", label: "Move pane to new window", run: () => void api.openWindow(tabs).catch(warn) }] : []),
+    ...(api.WINDOW !== "main" ? [{ id: "window-main", label: "Move tab to main window", run: () => void api.moveTab(tab, "main").catch(warn) }] : []),
   ];
 }
 

@@ -47,6 +47,8 @@ function panelFlags(l: TabLayout) {
   return { sidebarOpen: tabs.includes(SIDEBAR_TAB), workspaceOpen: tabs.some((t) => sectionOf(t) !== null) };
 }
 function readTabLayout(): TabLayout {
+  // An extra window's layout is the backend's (ChatPanel loads it): it starts empty.
+  if (api.WINDOW !== "main") return ensureHome(initialLayout());
   const stored = readStoredLayout();
   // Nothing usable stored (a new profile, cleared site data, a layout that no
   // longer parses): start with both panels docked. The migration above runs
@@ -68,6 +70,7 @@ function readStoredLayout(): TabLayout | null {
   }
 }
 function writeTabLayout(l: TabLayout) {
+  if (api.WINDOW !== "main") return;
   try { localStorage.setItem(TAB_LAYOUT_KEY, JSON.stringify(l)); } catch { /* storage off: in memory only */ }
 }
 
