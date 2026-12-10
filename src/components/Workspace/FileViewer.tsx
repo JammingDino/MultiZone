@@ -8,8 +8,7 @@ import { useApp } from "@/store/app";
 import { formatBytes } from "@/lib/format";
 import { Markdown } from "@/components/Renderers/Markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
-import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { useIsLightMode } from "@/components/Renderers/CodeBlock";
+import "@/components/Renderers/codeTokens.css";
 import { openPdf, drawPdfPage, type PdfDoc } from "@/lib/pdf";
 import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
@@ -729,7 +728,6 @@ function Editor({
   const gutterRef = useRef<HTMLDivElement>(null);
   const guideRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
-  const isLight = useIsLightMode();
   const lines = useMemo(() => value.split("\n").length, [value]);
   const numbers = useMemo(() => Array.from({ length: lines }, (_, i) => i + 1).join("\n"), [lines]);
   const guides = useMemo(() => indentGuides(value), [value]);
@@ -795,7 +793,8 @@ function Editor({
           <div ref={layerRef} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
             <SyntaxHighlighter
               language={language}
-              style={isLight ? oneLight : oneDark}
+              useInlineStyles={false}
+              className="mz-hl"
               customStyle={{ ...metrics, margin: 0, background: "transparent", overflow: "visible" }}
               codeTagProps={{ style: { ...metrics, padding: 0, background: "transparent" } }}
             >
