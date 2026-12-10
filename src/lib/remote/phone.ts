@@ -94,3 +94,15 @@ export async function syncPhoneMode() {
     await localSetting("set_setting", { key: PHONE_MODE_SETTING, value: phoneMode() }).catch(() => {});
   }
 }
+
+/** Tool groups (ids in `ALL_TOOLS`) whose functions need a computer, mirroring
+ *  `tools::needs_computer`. A phone on its own does not offer them in an editor. */
+const COMPUTER_TOOL_IDS = new Set([
+  "file_system", "file_search", "file_manage", "present_file", "code_exec", "shell_exec", "terminal",
+  "wsl_exec", "teamwork", "schedule", "app_control", "compete",
+]);
+
+/** False for a tool group a phone on its own cannot run (hidden, not errored). */
+export function toolOnThisDevice(id: string): boolean {
+  return !(phoneStandalone() && COMPUTER_TOOL_IDS.has(id));
+}

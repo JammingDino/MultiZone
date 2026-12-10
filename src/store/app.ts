@@ -9,10 +9,10 @@ import * as dictation from "@/lib/dictation";
 import type { SettingsBundle } from "@/lib/settingsBundle";
 import { clearAttention, finishedNotice, notifyWaiting } from "@/lib/notify";
 import { toolLabel } from "@/lib/stepSummary";
-import { shade } from "@/lib/color";
+import { accentButton, accentInk, shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
 import { batchable } from "@/lib/batchStore";
-import { PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
+import { BASE_PALETTE, PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
 import SETTING_KINDS from "../../src-tauri/src/commands/setting_kinds.json";
@@ -125,7 +125,7 @@ function readWorkspaceOpen(): boolean {
 const INITIAL_LAYOUT = readTabLayout();
 
 /** The sections of the workspace panel, for "open the panel on this one". */
-export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research";
+export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review";
 
 export type StreamPhase =
   | "thinking"
@@ -1293,6 +1293,15 @@ function applyThemeToDom(theme: ThemePrefs) {
     "--color-accent-hover",
     shade(theme.accent, theme.mode === "light" ? -0.14 : 0.14),
   );
+  // What the accent may colour once text has to read on it (AA, 4.5:1): a filled
+  // button's fill and ink, and the accent as text on the panel. Where the accent
+  // already reads these are the accent itself. Set from the panel below.
+  const button = accentButton(theme.accent);
+  html.style.setProperty("--color-accent-fill", button.fill);
+  html.style.setProperty("--color-on-accent", button.ink);
+  html.style.setProperty("--color-accent-fill-hover", button.hover);
+  const panel = ((theme.mode === "light" ? theme.colorsLight : theme.colorsDark) ?? {}).panel;
+  html.style.setProperty("--color-accent-ink", accentInk(theme.accent, /^#[0-9a-f]{6}$/i.test(panel ?? "") ? panel! : BASE_PALETTE[theme.mode].panel));
   html.classList.toggle("shadows", !!theme.shadowsEnabled);
   // The composer's tokens are pure CSS (PromptHighlight), so they follow the
   // message style through a class rather than each overlay reading the store.

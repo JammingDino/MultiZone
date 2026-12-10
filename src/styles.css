@@ -33,6 +33,13 @@
   --color-text-muted: #8b929e;
   --color-accent: #4f9cf9;
   --color-accent-hover: #6aaffa;
+  /* The accent where text has to read on it or on it as text (AA); the window
+     sets all four from the theme (store/app.ts, lib/color.ts). These are the
+     shipped dark theme's values, for the frame before it does. */
+  --color-accent-fill: #3c77bd;
+  --color-on-accent: #ffffff;
+  --color-accent-fill-hover: #3569a6;
+  --color-accent-ink: #4f9cf9;
   --color-danger: #ef4444;
   /* Categorical series for the workspace's bars (0.17.9): fixed order, one
      per entity, stepped for the dark surface. Light steps below. */
@@ -52,6 +59,10 @@ html.light {
   --color-text-muted: #5b6573;
   --color-accent: #2f80ed;
   --color-accent-hover: #1d6fdd;
+  --color-accent-fill: #2a73d5;
+  --color-on-accent: #ffffff;
+  --color-accent-fill-hover: #2565bb;
+  --color-accent-ink: #2971d1;
   --color-danger: #d63031;
   --viz-1: #2a78d6;
   --viz-2: #eb6834;
@@ -2019,3 +2030,14 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 @container mz-plan-card (max-width: 24rem) {
   .mz-plan-card-steps { display: none; }
 }
+
+
+/* The accent with text on it, and the accent as text (AA, 4.5:1). Buttons made
+   with PRIMARY_ACTION use the fill and ink variables directly; the rest of the
+   app writes `bg-[var(--color-accent)] text-white` and `text-[var(--color-accent)]`
+   in a hundred places, so those two shapes are set right here, once. A fill
+   with no text on it (a bar, a dot, a ring) keeps the accent itself. */
+.bg-\[var\(--color-accent\)\].text-white { background-color: var(--color-accent-fill); color: var(--color-on-accent); }
+.bg-\[var\(--color-accent\)\].text-white:hover:not(:disabled) { background-color: var(--color-accent-fill-hover); }
+.text-\[var\(--color-accent\)\], .hover\:text-\[var\(--color-accent\)\]:hover, .markdown a, .markdown .citation-ref,
+.markdown .citation-ref.citation-revealable:hover { color: var(--color-accent-ink); }

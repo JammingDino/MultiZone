@@ -8,6 +8,13 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inStudyProject, useApp } from "@/store/app";
+import { useStagedEdits } from "@/components/Chat/ReviewQueue";
+
+/** A dot on the Review tab while edits wait. */
+function ReviewBadge({ chatId }: { chatId: string }) {
+  useViewBadge(useStagedEdits(chatId).edits.length > 0 ? true : null);
+  return null;
+}
 import { paneTokens } from "@/lib/themes";
 import { Popover } from "@/components/common/Popover";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
@@ -91,7 +98,7 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
 }
 
 const SECTION_NAMES: Record<Section, string> = {
-  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research",
+  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review",
 };
 
 /**
@@ -376,7 +383,9 @@ function sectionMenu(): MenuEntry[] {
   const open = new Set(allGroups(s.tabLayout).flatMap((g) => g.tabs));
   // Study only belongs to study projects: listed while the active chat is in one, or once it is open. Research is opt-in, always listed.
   const study = open.has(sectionTab("study")) || inStudyProject(s);
-  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), "research" as const];
+  // Review only when it is open or the review queue is on (edits staged without it are rare and open it themselves).
+  const review = open.has(sectionTab("review")) || s.appSettings.reviewQueue;
+  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), ...(review ? ["review" as const] : []), "research" as const];
   return [
     ...shown.map((section): MenuEntry => {
       const tab = sectionTab(section);
@@ -587,6 +596,7 @@ function SectionView({ section }: { section: Section }) {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--color-panel)]">
+      {section === "review" && <ReviewBadge chatId={chatId} />}
       <SectionBody chatId={chatId} section={section} />
     </div>
   );

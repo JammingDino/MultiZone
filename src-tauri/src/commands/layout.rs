@@ -17,7 +17,7 @@ static LAST: Mutex<Option<(Value, Vec<String>)>> = Mutex::new(None);
 /// What a tab id names, for whoever reads the layout without the source.
 const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@settings` (Settings \
                     as a tab; one at most, and while it is open, opening Settings goes to it), \
-                    `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research>` \
+                    `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research|review>` \
                     (a workspace section), `study:set:<set id>`, \
                     `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), `board:<board id>` (a drawing board, GET /api/boards), or a file's absolute path. Three ids are overlays, \
                     not tabs, opened by any `show` but close: `@replay:<chat id>` (a chat's \
@@ -78,7 +78,7 @@ pub async fn set_layout(app: AppHandle, layout: Value) -> AppResult<()> {
 /// The `@` tabs and the workspace sections, as the window's tabLayout.ts lists
 /// them (AT_TABS, WS_SECTIONS); scripts/tab-layout.test.mjs reads these lines.
 const AT_TABS: [&str; 3] = ["home", "sidebar", "settings"];
-const WS_SECTIONS: [&str; 7] = ["chat", "plan", "study", "terminals", "files", "context", "research"];
+const WS_SECTIONS: [&str; 8] = ["chat", "plan", "study", "terminals", "files", "context", "research", "review"];
 
 /// A tab id as the window names them; anything else would open as a file that
 /// does not exist (a bare chat id did, 0.22).

@@ -10,6 +10,7 @@ import { IconPicker } from "@/components/common/IconPicker";
 import { ColorPicker } from "@/components/common/ColorPicker";
 import type { ApprovalPolicy, Provider, ToolFunctionInfo, ToolPreset, ToolUsage, Zone, ThinkingEffort, ThinkingProfile } from "@/lib/types";
 import { LEVEL_LABELS, applyPick, pickerOptions, pickerValue } from "@/lib/thinkingPicker";
+import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
 import { useApp } from "@/store/app";
 import { resolveZoneRun } from "@/lib/baseZone";
@@ -640,8 +641,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   // connected MCP server, so "all" really means all of what this zone can see.
   const allToolIds = useMemo(
     () => [
-      ...ALL_TOOLS.filter((t) => !t.hidden).map((t) => t.id),
-      ...mcpServers
+      ...ALL_TOOLS.filter((t) => !t.hidden && toolOnThisDevice(t.id)).map((t) => t.id),
+      ...(phoneStandalone() ? [] : mcpServers)
         .filter((s) => s.enabled)
         .flatMap((s) => s.tools.map((t) => mcpToolEnableId(s.id, t.name))),
     ],
@@ -655,7 +656,21 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   // tools are the user's own checklist — and a leader keeps its delegation.
   const [presets, setPresets] = useState<ToolPreset[]>([]);
   useEffect(() => {
-    api.listToolPresets().then(setPresets).catch(() => setPresets([]));
+    api
+      .listToolPresets()
+      .then((list) => {
+        // A phone on its own offers what it can run; a preset that then equals an earlier one goes.
+        const seen = new Set<string>();
+        setPresets(
+          list
+            .map((p) => ({ ...p, tools: p.tools.filter(toolOnThisDevice) }))
+            .filter((p) => {
+              const key = `${p.readOnly}:${[...p.tools].sort().join(",")}`;
+              return !seen.has(key) && !!seen.add(key);
+            }),
+        );
+      })
+      .catch(() => setPresets([]));
   }, []);
   const readOnly = (() => {
     try { return JSON.parse(toolConfig || "{}").read_only === true; } catch { return false; }
@@ -922,7 +937,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             {TOOL_CATEGORIES.map((category) => {
               // Hidden tools (e.g. legacy web_search) never appear in the picker;
               // a zone that still has one enabled keeps it, it's just not offered.
-              const inCategory = ALL_TOOLS.filter((t) => t.category === category && !t.hidden);
+              const inCategory = ALL_TOOLS.filter((t) => t.category === category && !t.hidden && toolOnThisDevice(t.id));
               if (inCategory.length === 0) return null;
               const ids = inCategory.map((t) => t.id);
               const on = ids.filter((id) => tools.includes(id)).length;
@@ -1075,7 +1090,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 carries its user-assigned danger badge; toggling adds/removes the
                 qualified `mcp__server__tool` id from this zone's enabled set. The
                 group header toggles every tool from that one server at once. */}
-            {mcpServers
+            {(phoneStandalone() ? [] : mcpServers)
               .filter((s) => s.enabled && s.tools.length > 0)
               .map((s) => {
                 const ids = s.tools.map((t) => mcpToolEnableId(s.id, t.name));

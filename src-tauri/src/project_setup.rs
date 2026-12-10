@@ -605,6 +605,111 @@ fn failures_of(errors: &[String], added: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A file sent by value: what the HTTP API adds, since a caller cannot name a
+/// path on this machine the way the file dialog does.
+pub struct SourceUpload {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Save uploaded files into the project's folder (a taken name gets " (2)") and
+/// index it. Returns the saved names.
+pub async fn add_uploaded_sources(
+    db: &SqlitePool,
+    http: &reqwest::Client,
+    app: &tauri::AppHandle,
+    project_id: &str,
+    files: Vec<SourceUpload>,
+) -> AppResult<Vec<String>> {
+    let mut named = Vec::new();
+    for f in files {
+        let name = Path::new(&f.name).file_name().map(|n| n.to_os_string()).filter(|n| !n.is_empty());
+        let Some(name) = name else {
+            return Err(AppError::Invalid(format!("\"{}\" is not a file name", f.name)));
+        };
+        named.push((name, f.bytes));
+    }
+    if named.is_empty() {
+        return Err(AppError::Invalid("send at least one file".into()));
+    }
+    let dir = source_dir(db, app, project_id).await?;
+    let mut saved = Vec::new();
+    for (name, bytes) in named {
+        let dest = free_name(&dir, &name);
+        std::fs::write(&dest, bytes)
+            .map_err(|e| AppError::Invalid(format!("couldn't save {}: {e}", dest.display())))?;
+        saved.push(dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    }
+    index_sources(db, http, project_id, &saved).await?;
+    Ok(saved)
+}
+
+/// One source as the API lists it: an indexed file, and the link it was saved from, if any.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceInfo {
+    pub id: String,
+    pub name: String,
+    pub link: Option<String>,
+    pub chunk_count: i64,
+    pub status: String,
+    pub error: Option<String>,
+    pub indexed_at: i64,
+}
+
+fn link_in(path: &Path) -> Option<String> {
+    if path.extension().is_none_or(|e| e != "md") {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().take(6).find_map(|l| l.strip_prefix("Source: ")).map(|s| s.trim().to_string())
+}
+
+/// The project's sources: what its index holds, newest first.
+pub async fn list_sources(db: &SqlitePool, project_id: &str) -> AppResult<Vec<SourceInfo>> {
+    let project = load_project(db, project_id).await?;
+    let dir = project.directory.as_deref().filter(|d| !d.trim().is_empty()).map(PathBuf::from);
+    let rows: Vec<(String, String, i64, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id, path, chunk_count, status, error, indexed_at FROM kb_documents
+         WHERE project_id = ?1 ORDER BY indexed_at DESC, path ASC",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, chunk_count, status, error, indexed_at)| SourceInfo {
+            link: dir.as_ref().and_then(|d| link_in(&d.join(&name))),
+            id, name, chunk_count, status, error, indexed_at,
+        })
+        .collect())
+}
+
+/// Take a source out of the index. In a study project, whose folder the app made
+/// for its sources, the file goes too (else the next index would bring it back);
+/// in any other project the folder is the user's own and its files stay.
+/// Returns whether the file was deleted.
+pub async fn remove_source(db: &SqlitePool, project_id: &str, document_id: &str) -> AppResult<bool> {
+    let project = load_project(db, project_id).await?;
+    let path: Option<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE id = ?1 AND project_id = ?2")
+        .bind(document_id)
+        .bind(project_id)
+        .fetch_optional(db)
+        .await?;
+    let path = path.ok_or_else(|| AppError::NotFound(format!("source {document_id}")))?;
+    sqlx::query("DELETE FROM kb_documents WHERE id = ?1").bind(document_id).execute(db).await?;
+    let mut deleted = false;
+    if project.study_mode {
+        if let Some(dir) = project.directory.as_deref().filter(|d| !d.trim().is_empty()) {
+            // A stored path is relative to the folder; one that climbs out of it is never touched.
+            let file = Path::new(dir).join(&path);
+            let inside = file.canonicalize().ok().zip(Path::new(dir).canonicalize().ok()).is_some_and(|(f, d)| f.starts_with(d));
+            deleted = inside && std::fs::remove_file(&file).is_ok();
+        }
+    }
+    Ok(deleted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,5 +802,44 @@ mod tests {
             assert!(sanitize_svg(bad).is_none(), "kept: {bad}");
         }
         assert!(sanitize_svg("<svg><defs><clipPath id=\"c\"/></defs><use href=\"#c\"/></svg>").is_some());
+    }
+
+    async fn memory_db() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn sources_list_with_their_link_and_leave_with_their_file_only_in_a_study_project() {
+        let db = memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tides.md"), "# Tides\n\nSource: https://example.com/tides\n\nText").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "hello").unwrap();
+        for (id, study) in [("study", 1), ("code", 0)] {
+            sqlx::query("INSERT INTO projects (id, name, directory, study_mode, created_at, updated_at) VALUES (?1, ?1, ?2, ?3, 0, 0)")
+                .bind(id).bind(dir.path().to_string_lossy().to_string()).bind(study).execute(&db).await.unwrap();
+            for (n, f) in [("a", "tides.md"), ("b", "notes.txt")] {
+                sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES (?1, ?2, ?3, ?3, 'h', 0)")
+                    .bind(format!("{id}-{n}")).bind(id).bind(f).execute(&db).await.unwrap();
+            }
+        }
+        let listed = list_sources(&db, "study").await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed.iter().find(|s| s.name == "tides.md").unwrap().link.as_deref(), Some("https://example.com/tides"));
+        assert_eq!(listed.iter().find(|s| s.name == "notes.txt").unwrap().link, None);
+
+        // Not this project's document: 404 and nothing touched.
+        assert!(matches!(remove_source(&db, "study", "code-b").await, Err(AppError::NotFound(_))));
+        assert!(dir.path().join("notes.txt").exists());
+        // A project of the user's own keeps the file.
+        assert!(!remove_source(&db, "code", "code-b").await.unwrap());
+        assert!(dir.path().join("notes.txt").exists());
+        assert_eq!(list_sources(&db, "code").await.unwrap().len(), 1);
+        // A study project's source takes its file.
+        assert!(remove_source(&db, "study", "study-b").await.unwrap());
+        assert!(!dir.path().join("notes.txt").exists());
+        assert_eq!(list_sources(&db, "study").await.unwrap().len(), 1);
     }
 }

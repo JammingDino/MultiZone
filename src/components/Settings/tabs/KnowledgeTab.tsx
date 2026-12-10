@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { RefreshCw, Loader2, Folder, FolderOpen } from "lucide-react";
@@ -157,7 +158,8 @@ export function KnowledgeTab() {
         )}
       </section>
 
-      {/* Default directory + global index */}
+      {/* Default directory + global index: a phone has no folders */}
+      {!phoneStandalone() && (
       <section>
         <div className="mb-1.5 text-xs font-medium">Global knowledge base</div>
         <div className="mb-2 flex items-center gap-2">
@@ -248,6 +250,7 @@ export function KnowledgeTab() {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

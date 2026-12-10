@@ -1,5 +1,6 @@
+import { phoneStandalone } from "@/lib/remote/phone";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
+import { ClipboardCheck, ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
@@ -14,7 +15,7 @@ import { CodeSpans } from "@/components/common/CodeSpans";
 import { openBeside, planTab } from "@/lib/tabLayout";
 import type { Plan, PlanEntry } from "@/lib/types";
 import { parsePlanSteps } from "@/lib/types";
-import { ReviewQueue } from "@/components/Chat/ReviewQueue";
+import { ReviewQueue, useReviewSection } from "@/components/Chat/ReviewQueue";
 import { ResearchSection, useResearchRuns } from "@/components/Chat/ResearchStrip";
 import { TerminalPanel } from "@/components/Chat/TerminalPanel";
 import { ContextPanel } from "./ContextPanel";
@@ -120,6 +121,8 @@ export const TABS: { id: WorkspaceSection; label: string; title: string; icon: R
   { id: "plan", label: "Plan", title: "Plans and the task list", icon: <ClipboardList size={13} /> },
   // Only shown in a study project; see `PanelBody`.
   { id: "study", label: "Study", title: "Flashcards due, decks and quizzes", icon: <GraduationCap size={13} /> },
+  // Only shown when edits are staged or the review queue is on; see `PanelBody`.
+  { id: "review", label: "Review", title: "Edits waiting for your review", icon: <ClipboardCheck size={13} /> },
   { id: "terminals", label: "Term", title: "Terminals", icon: <TerminalSquare size={13} /> },
   { id: "files", label: "Files", title: "The chat's working directory", icon: <FolderTree size={13} /> },
   { id: "context", label: "Ctx", title: "What is in the context window", icon: <Gauge size={13} /> },
@@ -152,8 +155,12 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
   const studyProjectId = useStudyProject(chatId);
   const studyDue = useStudyDue(studyProjectId);
   const researched = useResearchRuns(chatId).runs.length > 0;
-  const tabs = TABS.filter((t) => (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research"));
-  const tab: WorkspaceSection = savedTab === "study" && !studyProjectId ? "files" : savedTab;
+  // A phone on its own has no folders or terminals: those tabs are not offered.
+  const noComputer = (id: string) => phoneStandalone() && (id === "files" || id === "terminals");
+  const review = useReviewSection(chatId);
+  const tabs = TABS.filter((t) => !noComputer(t.id) && (t.id !== "review" || review.shown || savedTab === "review") && (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research"));
+  const shown: WorkspaceSection = savedTab === "study" && !studyProjectId ? "files" : savedTab;
+  const tab: WorkspaceSection = noComputer(shown) ? "chat" : shown === "review" && !review.shown ? "plan" : shown;
   const focus = useApp((s) => s.workspaceFocus);
   useEffect(() => {
     if (!focus) return;
@@ -192,7 +199,7 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
           >
             {t.icon}
             <span>{t.label}</span>
-            {((t.id === "plan" && pendingPlan) || (t.id === "study" && !!studyDue)) && (
+            {((t.id === "plan" && pendingPlan) || (t.id === "study" && !!studyDue) || (t.id === "review" && review.waiting > 0)) && (
               <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
             )}
           </button>
@@ -230,6 +237,9 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         ) : (
           <p className="text-[11px] text-[var(--color-text-muted)]">This chat is not in a study project.</p>
         ))}
+      {section === "review" && (
+        <ReviewQueue chatId={chatId} embedded empty={<p className="text-[11px] text-[var(--color-text-muted)]">Nothing is waiting for review. Edits this chat's zones make will be staged here for you to apply.</p>} />
+      )}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}
     </div>
@@ -338,7 +348,6 @@ function PlanSection({ chatId }: { chatId: string }) {
       <div className={pendingPlan ? "mt-2" : ""}>
         <TaskPanel chatId={chatId} streaming={isStreaming} full />
       </div>
-      <ReviewQueue chatId={chatId} embedded />
       {!pendingPlan && livePlans.length === 0 && (
         <p className="text-[11px] text-[var(--color-text-muted)]">
           No plan in progress. Ask for one, or type <span className="font-mono">/plan</span>.

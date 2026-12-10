@@ -260,7 +260,7 @@ export function TitleBar() {
         style={{ ...dragProps.style, color: "var(--color-text-muted)" }}
       >
         <span className="pointer-events-none flex items-center gap-2">
-          <span style={{ color: accent }} className="font-bold">Multi</span>
+          <span style={{ color: "var(--color-accent-ink)" }} className="font-bold">Multi</span>
           <span>Zone</span>
         </span>
       </div>
