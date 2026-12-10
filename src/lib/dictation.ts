@@ -18,10 +18,9 @@
  * Two honest differences from the desktop path, both surfaced rather than
  * papered over:
  *
- * - **No live partial transcript.** The desktop re-transcribes the utterance so
- *   far every couple of seconds; doing that over a LAN would upload the whole
- *   recording repeatedly. [`partial`] returns "" on a phone and the composer
- *   simply shows no preview.
+ * - **Partials re-upload the recording so far** (the chunks form a valid file),
+ *   on the user's `sttLivePartialMs` interval (off by default, so no extra
+ *   uploads unless asked), one request in flight at a time.
  * - **The level meter is local.** It comes from a `AnalyserNode` on the live
  *   stream rather than from the recorder, which is if anything more responsive.
  */
@@ -115,7 +114,8 @@ export async function start(deviceName: string | null): Promise<string> {
   analyser.fftSize = 512;
   audioContext.createMediaStreamSource(stream).connect(analyser);
 
-  recorder.start();
+  // A slice every 500 ms: the chunks so far are a playable file, which `partial` uploads.
+  recorder.start(500);
   const id = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   webSessions.set(id, { recorder, stream, chunks, audioContext, analyser, finished });
   return id;
@@ -183,14 +183,21 @@ export async function level(sessionId: string): Promise<number> {
  * composer shows no preview, which is honest, instead of a stale one.
  */
 export async function partial(sessionId: string): Promise<string> {
-  if (webSessions.has(sessionId)) return "";
+  const s = webSessions.get(sessionId);
+  if (s) {
+    if (s.chunks.length === 0) return "";
+    const blob = new Blob(s.chunks, { type: s.recorder.mimeType || "audio/webm" });
+    const { extension } = pickMimeType();
+    const r = await api.transcribeAudioUpload(`dictation.${extension}`, await toBase64(blob), false, null);
+    return r.text ?? "";
+  }
   return api.dictationPartial(sessionId);
 }
 
 /** Whether a live preview is available at all, so the UI can leave the space
  *  out instead of rendering an empty box that never fills. */
 export function supportsPartials(): boolean {
-  return !capturesLocally();
+  return true;
 }
 
 function teardown(session: WebSession) {

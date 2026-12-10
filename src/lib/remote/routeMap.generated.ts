@@ -281,6 +281,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   usage_review: { method: "POST", path: "/api/usage/review", unwrap: "chatId" },
   usage_trends: { method: "GET", path: "/api/usage/trends" },
   vacuum_database: { method: "POST", path: "/api/data/vacuum" },
+  wake_computer: { method: "POST", path: "/api/wake", unwrap: "sent" },
   write_study_scratchpad: { method: "PUT", path: "/api/projects/:id/scratchpad" },
   write_terminal: { method: "POST", path: "/api/chats/:id/terminals/:terminalId/input" },
   write_workspace_file: { method: "PUT", path: "/api/fs/file" },

@@ -44,6 +44,7 @@ mod runs;
 mod schedule;
 mod limit_resume;
 mod sync;
+mod wake;
 mod usage_history;
 mod usage_review;
 mod zone_snapshot;
@@ -459,6 +460,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         #[cfg(mobile)]
         mobile::discover_desktops,
         sync::sync_now,
+        wake::wake_computer,
         sync::sync_status,
         commands::providers::list_providers,
         commands::providers::upsert_provider,

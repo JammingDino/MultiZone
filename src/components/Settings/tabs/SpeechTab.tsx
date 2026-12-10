@@ -163,7 +163,7 @@ function SpeechSynthesisSettings() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Auto-speak</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive. With no speech provider set, the device's own voice reads each finished answer.</p>
         <ToggleRow
           label="Speak responses automatically"
           checked={appSettings.ttsAutoSpeak}

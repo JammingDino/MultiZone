@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, VolumeX } from "lucide-react";
 import { useApp, type StreamingState } from "@/store/app";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message } from "@/lib/types";
@@ -139,6 +139,20 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     return s.zones.find((z) => z.id === zid);
   });
   const autoSpokenIdRef = useRef<string | null>(null);
+  // No TTS provider (a phone on its own, say): speak the finished answer with
+  // the device's voice instead.
+  const deviceSpeech = autoSpeak && !ttsConfigured && typeof speechSynthesis !== "undefined";
+  const lastStreamRef = useRef<{ id: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!deviceSpeech) return;
+    if (streaming) lastStreamRef.current = { id: streaming.messageId, text: streaming.content };
+    else if (lastStreamRef.current) {
+      const l = lastStreamRef.current;
+      lastStreamRef.current = null;
+      useTts.getState().speakDevice(l.id, l.text);
+    }
+  }, [deviceSpeech, streaming]);
+  const ttsStatus = useTts((s) => s.status);
   useEffect(() => {
     if (!autoSpeak || !ttsConfigured) return;
     const tts = useTts.getState();
@@ -403,6 +417,18 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
           <div ref={endRef} />
         </div>
       </div>
+
+      {autoSpeak && ttsStatus !== "idle" && (
+        <button
+          onClick={() => useTts.getState().stop()}
+          style={{ bottom: bottomInset + 56 }}
+          className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)] shadow-lg"
+          title="Stop speaking"
+        >
+          <VolumeX size={12} className="text-[var(--color-accent)]" />
+          Stop speaking
+        </button>
+      )}
 
       {jumpShown && (
         <button

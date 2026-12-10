@@ -48,6 +48,7 @@ import {
   forgetConnection,
   hostOf,
   saveConnection,
+  setConnectionMac,
 } from "./connections";
 
 export { normalizeBaseUrl, parsePairingLink };
@@ -333,6 +334,7 @@ export interface PairResult {
   token: string;
   deviceId: string;
   deviceName: string;
+  mac?: string | null;
 }
 
 /**
@@ -388,11 +390,22 @@ export async function pair(opts: {
     token: grant.token,
     deviceName: grant.deviceName,
     label: hostOf(baseUrl),
+    mac: grant.mac ?? undefined,
   });
   session = fromSaved();
   closeEventStream();
   ensureEventStream();
   return session!;
+}
+
+/** Keep the computer's MAC current on the phone, for "Wake computer". Best effort. */
+async function refreshMac() {
+  if (!session) return;
+  try {
+    const res = await fetch(`${session.baseUrl}/api/health`, { headers: { Authorization: `Bearer ${session.token}` } });
+    const mac = ((await res.json()) as { mac?: string | null }).mac;
+    if (mac) setConnectionMac(session.deviceId, mac);
+  } catch {}
 }
 
 /** Rename this device on the desktop it is paired with. */
@@ -632,6 +645,7 @@ async function runEventStream() {
       if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
 
       setConnectionState("live");
+      void refreshMac();
       delay = 1000;
       await consumeEventStream(res.body);
     } catch {
