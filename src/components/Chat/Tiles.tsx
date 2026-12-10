@@ -189,6 +189,31 @@ export function Tiles({ renderTab, renderBar }: {
     return () => ro.disconnect();
   }, [ws, layout, narrow]);
 
+  // Middle-click (BW 3): Trellis closes a tab on it, through the same guard as its ✕. Here: no
+  // autoscroll from the press, and on a chat pane's empty strip a new chat tab, as browsers do.
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const down = (e: MouseEvent) => {
+      if (e.button === 1 && (e.target as Element).closest('[data-trellis-part="tabbar"]')) e.preventDefault();
+    };
+    const aux = (e: MouseEvent) => {
+      const t = e.target as Element;
+      if (e.button !== 1 || !t.closest('[data-trellis-part="tabbar"]') || t.closest('[data-trellis-part="tab"], button')) return;
+      const id = t.closest<HTMLElement>('[data-trellis-part="panel"]')?.dataset.panel;
+      const l = useApp.getState().tabLayout;
+      const g = allGroups(l).find((x) => x.id === id);
+      if (!g?.tabs.some((x) => x === HOME_TAB || chatOf(x))) return;
+      take(focusGroup(l, g.id));
+      const s = useApp.getState();
+      s.triggerNewChat(null);
+      void s.setActiveChat(null, "tab");
+    };
+    el.addEventListener("mousedown", down);
+    el.addEventListener("auxclick", aux);
+    return () => { el.removeEventListener("mousedown", down); el.removeEventListener("auxclick", aux); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Moving around the panes from the keyboard (0.21.0).
   useEffect(() => {
     if (!ws) return;
@@ -254,7 +279,7 @@ export function Tiles({ renderTab, renderBar }: {
             title={(v) => nameOf(v.id, useApp.getState())}
             icon={<TabIcon />}
             menu={MENUS[k]}
-            accessory={(v) => <>{v.selected && <TabOverflow />}{k === "chat" && renderBar(v.id)}</>}
+            accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} />}{k === "chat" && renderBar(v.id)}</>}
           >
             <Tile render={renderTab} />
           </ViewType>
@@ -572,7 +597,7 @@ function SectionView({ section }: { section: Section }) {
  * by name. Picking one makes it the pane's tab through the app's layout, the
  * same layout /api/layout reads and sets. Shown only while something is cut.
  */
-function TabOverflow() {
+function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
@@ -628,6 +653,9 @@ function TabOverflow() {
               key={tab}
               role="menuitem"
               onClick={() => pick(tab)}
+              // Middle-click closes it, as on the strip, through the same guard as its ✕.
+              onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+              onAuxClick={(e) => { if (e.button === 1) void ws.close(tab); }}
               className="block w-full truncate px-3 py-1.5 text-left text-xs hover:bg-[var(--color-panel-hover)]"
             >
               {nameOf(tab, useApp.getState())}

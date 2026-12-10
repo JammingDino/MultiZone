@@ -517,7 +517,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Automatic",
       "Zones start sub-agents and ask other zones when they judge it useful.",
-      "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter."
+      "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter.",
+      "Compete runs fully automatic",
+      "The lead picks the winner and its change is applied without asking you. The run's card still shows what happened, with Use this one instead and Restore. A project can set its own; a Never edit list still asks."
     ]
   },
   {

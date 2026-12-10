@@ -83,6 +83,23 @@ export function ApprovalsEditor({
             </select>
           </label>
         )}
+        {withPlanEntry && (
+          <label className="flex items-center gap-3 px-2 py-1.5">
+            <span className="min-w-0 flex-1 text-xs">Compete: apply the lead's pick</span>
+            <select
+              value={value.competeAutoPick === undefined ? "" : String(value.competeAutoPick)}
+              onChange={(e) => {
+                const competeAutoPick = e.target.value === "" ? undefined : e.target.value === "true";
+                onChange((p) => ({ ...p, competeAutoPick }));
+              }}
+              className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-[11px]"
+            >
+              <option value="">Inherit</option>
+              <option value="true">Without asking</option>
+              <option value="false">Ask as an edit</option>
+            </select>
+          </label>
+        )}
       </div>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         {([

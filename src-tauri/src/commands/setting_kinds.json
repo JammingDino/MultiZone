@@ -36,6 +36,8 @@
  "checkpointRetentionDays": "number",
  "closeToTray": "boolean",
  "compactSteps": "boolean",
+ "competeAutoPick": "boolean",
+ "competeStragglerReportSecs": "number",
  "correctiveNudge": "boolean",
  "defaultDirectory": "string",
  "disabledSkillPacks": "array",

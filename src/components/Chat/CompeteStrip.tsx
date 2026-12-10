@@ -44,6 +44,13 @@ function useCompeteRuns(chatId: string) {
   return { runs, heard };
 }
 
+/** "4m 05s": a candidate's time so far, or its turn's length once it ended. */
+const elapsed = (c: CompeteCandidate, now: number) => {
+  if (!c.startedAt) return null;
+  const s = Math.max(0, Math.round(((c.endedAt ?? now) - c.startedAt) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+};
+
 /** The test result a row shows: regressions in red, else whether the command passes. */
 function Tests({ c }: { c: CompeteCandidate }) {
   if (!c.tests) return <span className="text-[var(--color-text-muted)]">{c.status === "testing" ? "testing…" : "—"}</span>;
@@ -92,8 +99,9 @@ function DiffView({ runId, k }: { runId: string; k: number }) {
   );
 }
 
-function Row({ run, c, rank, lead }: { run: CompeteRun; c: CompeteCandidate; rank: number | null; lead: boolean }) {
+function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate; rank: number | null; lead: boolean; now: number }) {
   const setActiveChat = useApp((s) => s.setActiveChat);
+  const time = elapsed(c, now);
   const [diff, setDiff] = useState(false);
   const winner = run.winner === c.k;
   // The lead picks while its turn runs; afterwards (or after an apply) the user may.
@@ -115,8 +123,19 @@ function Row({ run, c, rank, lead }: { run: CompeteRun; c: CompeteCandidate; ran
         {!winner && rank === 1 && run.status === "ranked" && (
           <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 text-[10px] text-[var(--color-text-muted)]">Best ranked</span>
         )}
-        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" || run.status !== "running" ? "" : c.status}</span>
+        <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{c.status === "done" || c.status === "failed" || run.status !== "running" ? "" : c.stoppedByLead ? "stopped by the lead" : c.status}</span>
+        {time && (
+          <span className="shrink-0 tabular-nums text-[10px] text-[var(--color-text-muted)]" title={`${c.steps ?? 0} tool calls`} data-testid="compete-time">
+            {time}
+          </span>
+        )}
       </div>
+      {c.status === "working" && (c.activity || c.repeated) && (
+        <div className="mt-0.5 truncate pl-4 font-mono text-[10px] text-[var(--color-text-muted)]" data-testid="compete-activity" title={c.activity}>
+          {c.steps ?? 0} steps · {c.activity}
+          {c.repeated && <span className="text-[var(--color-danger)]"> · repeated ×{c.repeated[1]}: {c.repeated[0]}</span>}
+        </div>
+      )}
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[10px]">
         <Tests c={c} />
         {c.tests && (
@@ -151,6 +170,17 @@ function Row({ run, c, rank, lead }: { run: CompeteRun; c: CompeteCandidate; ran
   );
 }
 
+/** The time, each second while `on`, for the candidates' clocks. */
+function useNow(on: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
+
 // Cards hidden this session. shortcut: not stored, so a reload shows an open run's card again; keep it per run if that grates.
 const hidden = new Set<string>();
 
@@ -167,6 +197,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
   const run = runs[0];
   // An applied run stays (folded, unless it finished in view) so its pick can still be swapped.
   const [fold, setFold] = useState<{ id: string; open: boolean } | null>(null);
+  const now = useNow(run?.status === "running");
   if (!run || hidden.has(run.id) || (!open(run) && run.status !== "applied" && !heard.has(run.id))) return null;
   const expanded = fold?.id === run.id ? fold.open : open(run) || heard.has(run.id);
   const setExpanded = () => setFold({ id: run.id, open: !expanded });
@@ -230,7 +261,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
           {rows.length > 0 && (
             <ol className="space-y-1" data-testid="compete-candidates">
               {rows.map((c) => (
-                <Row key={c.k} run={run} c={c} rank={run.ranking.length ? run.ranking.indexOf(c.k) + 1 : null} lead={streaming} />
+                <Row key={c.k} run={run} c={c} rank={run.ranking.length ? run.ranking.indexOf(c.k) + 1 : null} lead={streaming} now={now} />
               ))}
             </ol>
           )}

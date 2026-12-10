@@ -69,6 +69,10 @@ pub struct LibraryEntry {
     /// a stand-alone zone.
     #[serde(default)]
     pub team: Option<String>,
+    /// The zone's approval rules (CN, CH 1), its `approvals` JSON string, so an
+    /// export saved or imported here installs with the rules it had.
+    #[serde(default)]
+    pub approvals: Option<String>,
     #[serde(default)]
     pub created_at: i64,
 }

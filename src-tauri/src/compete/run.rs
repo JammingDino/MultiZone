@@ -65,9 +65,28 @@ pub struct Candidate {
     pub diff: String,
     pub summary: String,
     pub error: Option<String>,
+    /// Where its time goes (BZ 6), for the strip and the lead's straggler report: when it
+    /// started and ended its turn (ms), its tool calls so far, the latest one, and the most
+    /// repeated one with its count once one repeats.
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default)]
+    pub ended_at: Option<i64>,
+    #[serde(default)]
+    pub steps: usize,
+    #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
+    pub repeated: Option<(String, usize)>,
+    /// Its own test run passed as its turn ended (before the baseline is known).
+    #[serde(default)]
+    pub passed: Option<bool>,
+    /// Stopped by the lead while the others went on: tested and ranked as it stands.
+    #[serde(default)]
+    pub stopped_by_lead: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,
@@ -363,6 +382,7 @@ pub async fn apply(db: &SqlitePool, chat_id: &str, tools: &mut Vec<Tool>) {
     match run.status.as_str() {
         "armed" => tools.push(definition()),
         "ranked" => tools.push(pick_definition()),
+        "running" => tools.push(wait_definition()),
         _ => {}
     }
 }
@@ -379,6 +399,11 @@ pub fn preamble(status: &str) -> Option<&'static str> {
              but don't change the project's files before calling `compete`: the copies are made from them, so a \
              change now (a shell command, a script) spoils the comparison.",
         ),
+        "running" => Some(
+            "The compete run's candidates are still working. Call `compete_wait` to wait for the ranking; with a \
+             candidate, it can first message that candidate or stop it. Don't end your turn while they work: that \
+             stops them. Don't change the project's files yourself.",
+        ),
         "ranked" => Some(
             "The compete run is ranked and waits for your pick. Read the comparison, look at a candidate's copy if \
              you need to, then call `compete_pick`. Don't change the project's files yourself, with the file tools or \
@@ -394,7 +419,11 @@ pub async fn refusal(db: &SqlitePool, chat_id: &str, name: &str) -> Option<Strin
         return None;
     }
     let run = open(db, chat_id).await?;
-    let next = if run.status == "armed" { "Call `compete` with your diagnoses" } else { "Pick a candidate with `compete_pick`" };
+    let next = match run.status.as_str() {
+        "armed" => "Call `compete` with your diagnoses",
+        "running" => "Wait for them with `compete_wait`",
+        _ => "Pick a candidate with `compete_pick`",
+    };
     Some(json!({
         "error": format!("`{name}` is held while a compete run is open: the candidates write the fix, in their own copies. {next}."),
         "error_kind": "not_offered",
@@ -588,22 +617,224 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
         .execute(db)
         .await?;
     announce_id(sink.app(), db, &run.id).await;
-    match compete(ctx, sink, caller_zone_id, &run, &ds, n, &test_command, Path::new(&project), &root, limit).await {
-        Ok(out) => Ok(out),
-        Err(e) => {
-            let _ = sqlx::query("UPDATE compete_runs SET status = 'failed', error = ?2, updated_at = ?3 WHERE id = ?1")
-                .bind(&run.id)
-                .bind(e.to_string())
-                .bind(now_ts())
-                .execute(db)
-                .await;
-            if let Ok(r) = get(db, &run.id).await {
-                discard_copies(&r).await;
-                announce(sink.app(), &r);
+    // The run goes on by itself, so the lead can hear about stragglers while it does (BZ 6).
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    waiters().lock().unwrap().insert(run.id.clone(), rx);
+    let (ctx, sink, zone, id) = (ctx.clone(), sink.clone(), caller_zone_id.map(String::from), run.id.clone());
+    tokio::spawn(async move {
+        let db = &ctx.db;
+        let out = match compete(&ctx, &sink, zone.as_deref(), &run, &ds, n, &test_command, Path::new(&project), &root, limit).await {
+            Ok(out) => out,
+            Err(e) => {
+                let _ = sqlx::query("UPDATE compete_runs SET status = 'failed', error = ?2, updated_at = ?3 WHERE id = ?1")
+                    .bind(&run.id)
+                    .bind(e.to_string())
+                    .bind(now_ts())
+                    .execute(db)
+                    .await;
+                if let Ok(r) = get(db, &run.id).await {
+                    discard_copies(&r).await;
+                    announce(sink.app(), &r);
+                }
+                json!({ "error": format!("The compete run failed: {e}. Fix it yourself, or ask the user to start another.") }).to_string()
             }
-            refuse(&format!("The compete run failed: {e}. Fix it yourself, or ask the user to start another."))
+        };
+        let _ = tx.send(Some(out));
+    });
+    wait(db, &id).await
+}
+
+// ── Stragglers (BZ 6): the run goes on; the lead hears where the slow ones are ──
+
+/// How often a candidate's activity is read while it works.
+const TICK: Duration = Duration::from_secs(10);
+
+type Waiter = tokio::sync::watch::Receiver<Option<String>>;
+
+/// Each running run's result, once it has one. shortcut: an entry stays when nobody collects it
+/// (the lead's turn stopped); one short string per run until the app restarts.
+fn waiters() -> &'static std::sync::Mutex<std::collections::HashMap<String, Waiter>> {
+    static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Waiter>>> = std::sync::OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// Seconds between straggler reports, from app setting `competeStragglerReportSecs`
+/// (default 120; 0 waits for every candidate silently, as before 0.23.3).
+async fn report_secs(db: &SqlitePool) -> u64 {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(db).await.ok().flatten();
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("competeStragglerReportSecs").and_then(Value::as_u64))
+        .unwrap_or(120)
+}
+
+/// Wait for the run's result, or, once a candidate has passed and others still work, for the
+/// next straggler report, whichever comes first.
+async fn wait(db: &SqlitePool, id: &str) -> AppResult<String> {
+    let Some(mut rx) = waiters().lock().unwrap().get(id).cloned() else {
+        return refuse("This compete run is not running.");
+    };
+    let every = report_secs(db).await;
+    let start = std::time::Instant::now();
+    loop {
+        let done = rx.borrow().clone();
+        if let Some(out) = done {
+            waiters().lock().unwrap().remove(id);
+            return Ok(out);
+        }
+        tokio::select! {
+            r = rx.changed() => if r.is_err() && rx.borrow().is_none() {
+                waiters().lock().unwrap().remove(id);
+                return refuse("The compete run ended without a result.");
+            },
+            _ = tokio::time::sleep(Duration::from_secs(5)) => if every > 0 && start.elapsed().as_secs() >= every {
+                if let Some(report) = stragglers(&get(db, id).await?) {
+                    return Ok(report);
+                }
+            },
         }
     }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Activity {
+    pub steps: usize,
+    /// The last few calls, oldest first, one line each.
+    pub last: Vec<String>,
+    /// The call made most often, when it was made more than twice.
+    pub repeated: Option<(String, usize)>,
+}
+
+/// One line for a tool call: its name and the argument that says what it did.
+fn call_line(name: &str, args: &str) -> String {
+    let v: Value = serde_json::from_str(args).unwrap_or(Value::Null);
+    let what = ["command", "path", "pattern", "query", "url"].iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("");
+    clip(&format!("{name} {}", what.split_whitespace().collect::<Vec<_>>().join(" ")), 120)
+}
+
+/// Where a candidate's turn has been, from its tool calls in order.
+pub fn activity_of(calls: &[(String, String)]) -> Activity {
+    let lines: Vec<String> = calls.iter().map(|(n, a)| call_line(n, a)).collect();
+    let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+    for l in &lines {
+        *counts.entry(l).or_default() += 1;
+    }
+    let repeated = counts.into_iter().filter(|(_, n)| *n > 2).max_by_key(|(_, n)| *n).map(|(l, n)| (l.to_string(), n));
+    Activity { steps: lines.len(), last: lines[lines.len().saturating_sub(5)..].to_vec(), repeated }
+}
+
+async fn activity(db: &SqlitePool, chat_id: &str) -> Activity {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT tool_calls FROM messages WHERE chat_id = ?1 AND tool_calls IS NOT NULL ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let calls: Vec<(String, String)> = rows
+        .iter()
+        .filter_map(|r| serde_json::from_str::<Vec<Value>>(r).ok())
+        .flatten()
+        .map(|c| {
+            let f = &c["function"];
+            (f["name"].as_str().unwrap_or("").to_string(), f["arguments"].as_str().unwrap_or("").to_string())
+        })
+        .collect();
+    activity_of(&calls)
+}
+
+/// The lead's report on the candidates still working once one has passed; None before then.
+pub fn stragglers(run: &Run) -> Option<String> {
+    let passed: Vec<usize> = run.candidates.iter().filter(|c| c.passed == Some(true)).map(|c| c.k).collect();
+    let working: Vec<Value> = run
+        .candidates
+        .iter()
+        .filter(|c| c.status == "working")
+        .map(|c| {
+            json!({
+                "candidate": c.k,
+                "diagnosis": c.diagnosis.as_ref().map_or("(finding its own)".to_string(), |d| d.title.clone()),
+                "secs": (now_ts() - c.started_at) / 1000,
+                "steps": c.steps,
+                "latest": c.activity,
+                "repeated": c.repeated.as_ref().map(|(l, n)| format!("{l} (×{n})")),
+                "subchat": c.subchat_id,
+            })
+        })
+        .collect();
+    if run.status != "running" || passed.is_empty() || working.is_empty() {
+        return None;
+    }
+    let done: Vec<Value> = run
+        .candidates
+        .iter()
+        .filter(|c| c.status != "working")
+        .map(|c| json!({ "candidate": c.k, "status": c.status, "testsPass": c.passed, "secs": (c.ended_at.unwrap_or_else(now_ts) - c.started_at) / 1000 }))
+        .collect();
+    Some(
+        json!({
+            "status": "running",
+            "passed": passed,
+            "finished": done,
+            "stillWorking": working,
+            "next": "Candidates above passed their tests; the ones still working are not cut off. Read where their \
+                     time goes (read_subchat on one for more): real progress is worth waiting for, a loop (the same \
+                     command again and again, a test that hangs) is not. Then call compete_wait: alone to keep \
+                     waiting, with `candidate` and `message` to tell one what to fix (it reads it at its next step), \
+                     or with `candidate` and `stop: true` to stop one, whose work so far is tested and ranked as it \
+                     stands. The ranking comes back when every candidate is done.",
+        })
+        .to_string(),
+    )
+}
+
+pub const WAIT: &str = "compete_wait";
+
+/// Candidates the lead stopped, until their job records it (the run's candidates live in its job).
+fn lead_stopped() -> &'static std::sync::Mutex<std::collections::HashSet<(String, usize)>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, usize)>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+pub fn wait_definition() -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: ToolFunction {
+            name: WAIT.into(),
+            description: "While the compete run's candidates work: keep waiting for the ranking (or the next report \
+                on the ones still working). First, optionally, send one candidate a message, or stop it."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "candidate": { "type": "integer", "description": "The candidate to message or stop." },
+                    "message": { "type": "string", "description": "What to tell it, e.g. that its test loops and how to break out." },
+                    "stop": { "type": "boolean", "description": "Stop this candidate; its work so far is tested and ranked." }
+                }
+            }),
+        },
+    }
+}
+
+/// Serve the lead's `compete_wait`: a message or a stop for one candidate, then the wait.
+pub async fn wait_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<String> {
+    let db = &ctx.db;
+    let Some(run) = open(db, chat_id).await.filter(|r| r.status == "running") else {
+        return refuse("No compete run is running in this chat.");
+    };
+    if let Some(k) = args.get("candidate").and_then(Value::as_u64).map(|k| k as usize) {
+        let Some(c) = run.candidates.iter().find(|c| c.k == k && c.status == "working") else {
+            return refuse(&format!("Candidate {k} is not working any more (or there is none): only a working one can be messaged or stopped."));
+        };
+        if args.get("stop").and_then(Value::as_bool) == Some(true) {
+            lead_stopped().lock().unwrap().insert((run.id.clone(), k));
+            crate::commands::messages::cancel_chat(sink.app(), &ctx.active_streams, &ctx.tool_approvals, &c.subchat_id).await;
+        } else if let Some(text) = args.get("message").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+            crate::commands::pending::push(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer);
+        } else {
+            return refuse("With `candidate`, give `message` or `stop: true`.");
+        }
+    }
+    wait(db, &run.id).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -670,7 +901,7 @@ async fn compete(
         .bind(copy.dir.to_string_lossy().as_ref())
         .execute(db)
         .await?;
-        cands.push(Candidate { k, diagnosis: own.cloned(), subchat_id: sub, copy: Some(copy), status: "working".into(), ..Default::default() });
+        cands.push(Candidate { k, diagnosis: own.cloned(), subchat_id: sub, copy: Some(copy), status: "working".into(), started_at: now, ..Default::default() });
     }
     save(db, &run.id, &cands).await;
     announce_id(sink.app(), db, &run.id).await;
@@ -686,7 +917,14 @@ async fn compete(
             let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &sub, parts).await;
             // A turn that ended with the run already stopped was cut off by the Stop, not finished.
             let cut = get(db, &run.id).await.is_ok_and(|r| r.status == "stopped");
-            set(sink.app(), db, &run.id, &state, k, |c| c.status = "testing".into()).await;
+            let act = activity(db, &sub).await;
+            set(sink.app(), db, &run.id, &state, k, |c| {
+                c.status = "testing".into();
+                c.ended_at = Some(now_ts());
+                c.activity = "running the tests".into();
+                (c.steps, c.repeated) = (act.steps, act.repeated);
+            })
+            .await;
             let diff = super::diff(&copy).await.unwrap_or_default();
             let tests = super::run_tests(&copy.dir, test_command, limit).await;
             let reply = crate::tools::subchat::last_response(db, &sub).await.unwrap_or_default();
@@ -700,7 +938,10 @@ async fn compete(
                 c.test_tail = tests.tail.clone();
                 c.tokens = tokens;
                 c.cost_usd = cost;
-                c.status = if cut { "stopped".into() } else if turn.is_ok() { "done".into() } else { "failed".into() };
+                c.passed = Some(tests.passed());
+                c.stopped_by_lead = lead_stopped().lock().unwrap().remove(&(run.id.clone(), k));
+                c.activity.clear();
+                c.status = if cut || c.stopped_by_lead { "stopped".into() } else if turn.is_ok() { "done".into() } else { "failed".into() };
                 c.error = turn.err().map(|e| e.to_string());
             })
             .await;
@@ -708,7 +949,31 @@ async fn compete(
         }
     });
     let baseline = async { super::run_tests(&base.dir, test_command, limit).await };
-    let (runs, baseline) = tokio::join!(futures_util::future::join_all(jobs), baseline);
+    // Where each candidate still at work is, every few seconds, for the strip and the lead (BZ 6).
+    let ticker = async {
+        loop {
+            tokio::time::sleep(TICK).await;
+            let working: Vec<(usize, String)> =
+                state.lock().await.iter().filter(|c| c.status == "working").map(|c| (c.k, c.subchat_id.clone())).collect();
+            let mut acts = Vec::new();
+            for (k, sub) in working {
+                acts.push((k, activity(db, &sub).await));
+            }
+            let mut all = state.lock().await;
+            for (k, a) in acts {
+                if let Some(c) = all.iter_mut().find(|c| c.k == k && c.status == "working") {
+                    (c.steps, c.activity, c.repeated) = (a.steps, a.last.last().cloned().unwrap_or_default(), a.repeated);
+                }
+            }
+            save(db, &run.id, &all).await;
+            drop(all);
+            announce_id(sink.app(), db, &run.id).await;
+        }
+    };
+    let (runs, baseline) = tokio::select! {
+        r = async { tokio::join!(futures_util::future::join_all(jobs), baseline) } => r,
+        _ = ticker => unreachable!("the ticker never ends"),
+    };
     super::remove(&base).await;
     let mut cands = state.lock().await.clone();
     for (c, r) in cands.iter_mut().zip(&runs) {
@@ -1076,6 +1341,41 @@ mod tests {
 
     fn tool(name: &str) -> Tool {
         Tool { tool_type: "function".into(), function: ToolFunction { name: name.into(), description: String::new(), parameters: json!({}) } }
+    }
+
+    #[test]
+    fn a_candidates_activity_names_its_latest_calls_and_a_repeated_one() {
+        let bash = |c: &str| ("bash".to_string(), json!({ "command": c }).to_string());
+        let mut calls = vec![("read".to_string(), json!({ "path": "calc.py" }).to_string())];
+        calls.extend(std::iter::repeat_with(|| bash("python3  test_calc.py")).take(4));
+        calls.push(bash("ls"));
+        let a = activity_of(&calls);
+        assert_eq!(a.steps, 6);
+        assert_eq!(a.last.len(), 5);
+        assert_eq!(a.last.last().unwrap(), "bash ls");
+        assert_eq!(a.repeated, Some(("bash python3 test_calc.py".to_string(), 4)), "spacing folded, counted");
+        assert_eq!(activity_of(&calls[..3]).repeated, None, "twice is not a loop");
+        assert_eq!(activity_of(&[]), Activity::default());
+    }
+
+    #[test]
+    fn stragglers_are_reported_only_once_a_candidate_has_passed() {
+        let cand = |k, status: &str, passed| Candidate { k, status: status.into(), passed, started_at: now_ts() - 300_000, ..Default::default() };
+        let mut run = Run { status: "running".into(), ..Default::default() };
+        run.candidates = vec![cand(1, "working", None), cand(2, "testing", None)];
+        assert!(stragglers(&run).is_none(), "nobody has passed");
+        run.candidates[1] = cand(2, "done", Some(true));
+        run.candidates[0].repeated = Some(("bash pytest".into(), 7));
+        let r: Value = serde_json::from_str(&stragglers(&run).unwrap()).unwrap();
+        assert_eq!(r["passed"], json!([2]));
+        assert_eq!(r["stillWorking"][0]["candidate"], 1);
+        assert_eq!(r["stillWorking"][0]["secs"], 300);
+        assert_eq!(r["stillWorking"][0]["repeated"], "bash pytest (×7)");
+        run.candidates[0].status = "testing".into();
+        assert!(stragglers(&run).is_none(), "nobody still working");
+        run.candidates[0].status = "working".into();
+        run.status = "stopped".into();
+        assert!(stragglers(&run).is_none());
     }
 
     #[test]

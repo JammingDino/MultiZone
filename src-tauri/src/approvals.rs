@@ -128,7 +128,7 @@ pub fn category_for(tool: &str) -> Category {
         // Reads of local state.
         "read" | "glob" | "grep"
         | "search_local_files" | "search_knowledge" | "read_memory" | "read_subchat"
-        | "list_subchats" | "collect_subagents" | "list_zones" | "team_status"
+        | "list_subchats" | "collect_subagents" | "compete_wait" | "list_zones" | "team_status"
         | "terminal_read" | "terminal_list" | "app_read" | "get_current_datetime"
         | "load_skill" | "present_file" | "plot_function" | "draw_diagram"
         | "ask_user" => Category::Read,
@@ -209,6 +209,10 @@ pub struct Policy {
     /// inside it changes nothing real until the lead picks, so it is not asked
     /// about. A deny rule and the `.git` guard still hold.
     pub(crate) scratch: Option<String>,
+    /// Compete, fully automatic (BX 2): the lead's `compete_pick` is applied
+    /// without asking. App setting `competeAutoPick`, a project's or zone's
+    /// `approvals.competeAutoPick` over it; off by default. A deny list still asks.
+    pub(crate) compete_auto_pick: bool,
 }
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
@@ -235,6 +239,9 @@ struct ApprovalConfig {
     /// Read from a project's policy only (0.20.0).
     #[serde(default)]
     plan_entry: Option<String>,
+    /// Overrides the global `competeAutoPick` setting (0.23.3).
+    #[serde(default)]
+    compete_auto_pick: Option<bool>,
 }
 
 fn parse_config(raw: Option<&str>) -> ApprovalConfig {
@@ -280,9 +287,11 @@ pub fn check_config(v: &Value) -> Result<(), String> {
                     return Err("approvals.planEntry must be \"auto\", \"ask\" or \"manual\"".into());
                 }
             }
+            "competeAutoPick" if !val.is_boolean() => return Err("approvals.competeAutoPick must be true or false".into()),
+            "competeAutoPick" => {}
             other => {
                 return Err(format!(
-                    "unknown approvals key `{other}`: use categories, shellAllow, shellDeny, editAllow, editDeny, planEntry"
+                    "unknown approvals key `{other}`: use categories, shellAllow, shellDeny, editAllow, editDeny, planEntry, competeAutoPick"
                 ))
             }
         }
@@ -362,6 +371,11 @@ impl Policy {
             plan_entry,
             granted: Vec::new(),
             scratch: None,
+            compete_auto_pick: zone
+                .compete_auto_pick
+                .or(project.compete_auto_pick)
+                .or_else(|| settings.get("competeAutoPick").and_then(Value::as_bool))
+                .unwrap_or(false),
         }
     }
 
@@ -376,6 +390,9 @@ impl Policy {
         project_dir: Option<&str>,
     ) -> Decision {
         let category = call_category(tool, arguments);
+        if tool == crate::compete::run::PICK && self.compete_auto_pick && self.edit_deny.is_empty() {
+            return Decision::Auto;
+        }
 
         if tool == "enter_plan_mode" {
             use crate::plans::PlanEntry;
@@ -1281,6 +1298,7 @@ mod tests {
             plan_entry: crate::plans::PlanEntry::Auto,
             granted: Vec::new(),
             scratch: None,
+            compete_auto_pick: false,
         }
     }
 
@@ -1319,6 +1337,32 @@ mod tests {
         assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Ask, "no boundary: the category decides");
         let p = path_policy(&[("edit", true)], &[&abs("other")], &[]);
         assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Ask, "project outside the boundary");
+    }
+
+    /// Compete, fully automatic (BX 2): the pick is applied unasked, from the setting or a project's
+    /// override, but never past a deny list; no other tool is touched.
+    #[tokio::test]
+    async fn compete_auto_pick_applies_the_pick_unasked() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        let pick = json!({ "candidate": 1, "reason": "smallest" }).to_string();
+        let proj = abs("proj");
+        let p = Policy::load(&pool, None, None).await;
+        assert!(!p.compete_auto_pick, "off by default");
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)")
+            .bind(json!({ "competeAutoPick": true, "approvals": { "categories": { "edit": false } } }).to_string())
+            .execute(&pool).await.unwrap();
+        let mut p = Policy::load(&pool, None, None).await;
+        assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Auto);
+        assert_eq!(p.decide("write", &json!({ "path": "a.py", "content": "x" }).to_string(), 1, Some(&proj)), Decision::Ask);
+        p.edit_deny = vec!["{project}/secrets".into()];
+        assert_eq!(p.decide("compete_pick", &pick, 1, Some(&proj)), Decision::Ask, "a deny list still asks");
+        let p = Policy::load(&pool, Some(r#"{"competeAutoPick":false}"#), None).await;
+        assert!(!p.compete_auto_pick, "a project's override wins");
+        let p = Policy::load(&pool, Some(r#"{"competeAutoPick":false}"#), Some(r#"{"competeAutoPick":true}"#)).await;
+        assert!(p.compete_auto_pick, "a zone's over the project's");
+        assert!(check_config(&json!({ "competeAutoPick": "yes" })).is_err());
+        assert!(check_config(&json!({ "competeAutoPick": true })).is_ok());
     }
 
     /// "Ask first" prompts even when every category is auto-approved, and
