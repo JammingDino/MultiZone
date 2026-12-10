@@ -968,6 +968,9 @@ export interface ChatImportReport { found: number; imported: number; skipped: nu
 /** Bring in a ChatGPT or Claude.ai export (.zip or conversations.json) or a Claude Code / Codex session (.jsonl) as chats. */
 export const importChats = (path: string, opts: { zoneId?: string | null; projectId?: string | null; dryRun?: boolean } = {}) =>
   invoke<ChatImportReport>("import_chats", { path, zoneId: opts.zoneId ?? null, projectId: opts.projectId ?? null, dryRun: opts.dryRun ?? false });
+/** The same for a file this device holds (a phone's picker): its bytes go along, base64. */
+export const importChatsUpload = (name: string, data: string, opts: { zoneId?: string | null; projectId?: string | null; dryRun?: boolean } = {}) =>
+  invoke<ChatImportReport>("import_chats_upload", { name, data, zoneId: opts.zoneId ?? null, projectId: opts.projectId ?? null, dryRun: opts.dryRun ?? false });
 /** Read a mirrored `.md` file back into the DB as a new chat. */
 export const importChatFromMarkdown = (path: string) =>
   invoke<Chat>("import_chat_from_markdown", { path });

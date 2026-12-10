@@ -112,6 +112,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   grant_chat_path: { method: "POST", path: "/api/chats/:id/paths" },
   import_chat_from_markdown: { method: "POST", path: "/api/mirror/import" },
   import_chats: { method: "POST", path: "/api/import/chats" },
+  import_chats_upload: { method: "POST", path: "/api/import/chats/upload" },
   import_connectors: { method: "POST", path: "/api/connectors/import" },
   import_dpo_board: { method: "POST", path: "/api/boards/import-dpo" },
   import_settings: { method: "POST", path: "/api/settings/import" },

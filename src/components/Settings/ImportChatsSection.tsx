@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { useRef, useState } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
@@ -20,17 +19,28 @@ export function ImportChatsSection() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  async function pick() {
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  /** The file's bytes as base64, in slices so a big zip does not overflow the call stack. */
+  async function toBase64(f: File) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  // The file is sent up rather than named by path: a phone's file is not on the computer it may be paired with.
+  async function run(f: File) {
     setBusy(true);
     setMsg(null);
     try {
-      const path = await open({ multiple: false, filters: [{ name: "Chat exports", extensions: ["zip", "json", "jsonl"] }] });
-      if (typeof path !== "string") return;
+      if (f.size > 180 * 1024 * 1024) return setMsg("That file is over 180 MB. Pick the conversations.json from inside the zip instead.");
+      const data = await toBase64(f);
       const opts = { zoneId: zoneId || null, projectId: projectId || null };
-      const peek = await api.importChats(path, { ...opts, dryRun: true });
+      const peek = await api.importChatsUpload(f.name, data, { ...opts, dryRun: true });
       if (peek.found === 0) return setMsg("No conversations found in that file.");
       if (peek.imported === 0) return setMsg(`All ${peek.found} conversation${peek.found === 1 ? " was" : "s were"} already imported.`);
-      const done = await api.importChats(path, opts);
+      const done = await api.importChatsUpload(f.name, data, opts);
       await refreshChats();
       setMsg(
         `Imported ${done.imported} ${SOURCES[done.source ?? ""] ?? ""} chat${done.imported === 1 ? "" : "s"}` +
@@ -68,12 +78,23 @@ export function ImportChatsSection() {
         </label>
       </div>
       <button
-        onClick={pick}
+        onClick={() => fileRef.current?.click()}
         disabled={busy}
         className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10 disabled:opacity-50"
       >
         {busy ? "Importing…" : "Choose a file…"}
       </button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".zip,.json,.jsonl,application/zip,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void run(f);
+        }}
+      />
       {msg && <p className="mt-2 text-xs text-[var(--color-text-muted)]">{msg}</p>}
     </section>
   );
