@@ -258,6 +258,70 @@ pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str) -> AppResult<Va
     Ok(json!({ "board": b, "added": added, "notCarriedOver": g.dropped }))
 }
 
+const PAGE_W: f64 = 800.0;
+const PAGE_GAP: f64 = 40.0;
+const PER_ROW: usize = 3;
+const MAX_PDF_BYTES: u64 = 80 * 1024 * 1024;
+
+/// Page pictures `(data URL, width, height)` as image items, `PAGE_W` wide, three to a row, below what is on the board.
+pub fn page_items(existing: &[Value], pages: &[(String, f64, f64)]) -> Vec<Value> {
+    let (ox, oy) = crate::tools::boards::extent(existing).map_or((40.0, 40.0), |e| (e[0], e[3] + 80.0));
+    let (mut x, mut y, mut row_h) = (ox, oy, 0.0f64);
+    let mut out = vec![];
+    for (i, (src, w, h)) in pages.iter().enumerate() {
+        if i > 0 && i % PER_ROW == 0 {
+            x = ox;
+            y += row_h + PAGE_GAP;
+            row_h = 0.0;
+        }
+        let ph = (PAGE_W * if *w > 0.0 { h / w } else { 1.4 }).round();
+        out.push(json!({ "t": "image", "x": x, "y": y, "w": PAGE_W, "h": ph, "src": src }));
+        row_h = row_h.max(ph);
+        x += PAGE_W + PAGE_GAP;
+    }
+    out
+}
+
+fn pdf_path(path: &str) -> AppResult<()> {
+    if !std::path::Path::new(path).is_absolute() || !path.to_lowercase().ends_with(".pdf") {
+        return Err(AppError::Invalid(format!("path must be a PDF's absolute path, not `{path}`")));
+    }
+    Ok(())
+}
+
+/// Put pages of a PDF on a board as pictures to write over. `pages` is a spec like "3" or "1-4,9" (default "1").
+/// `{board, placed, pageCount, truncated}`. The window rasterizes them (see `pdf_bridge`), so one has to be open.
+pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, pages: &str) -> AppResult<Value> {
+    pdf_path(path)?;
+    let p = std::path::Path::new(path);
+    let board = get(db, id).await?;
+    let len = tokio::fs::metadata(p).await.map_err(|e| AppError::Invalid(format!("cannot read {path}: {e}")))?.len();
+    if len > MAX_PDF_BYTES {
+        return Err(AppError::Invalid(format!("{path} is {} MB; at most {} MB", len >> 20, MAX_PDF_BYTES >> 20)));
+    }
+    super::layout::window_takes_it(app)?;
+    let bytes = tokio::fs::read(p).await.map_err(|e| AppError::Invalid(format!("cannot read {path}: {e}")))?;
+    let spec = if pages.trim().is_empty() { "1" } else { pages };
+    let r = crate::pdf_bridge::read_pdf(app, path, spec, crate::pdf_bridge::PdfReadMode::Images, &bytes)
+        .await
+        .map_err(AppError::Invalid)?;
+    let got: Vec<(u32, (String, f64, f64))> = r.pages.iter().filter_map(|pg| Some((pg.page, (pg.image.clone()?, pg.width.unwrap_or(0.0), pg.height.unwrap_or(0.0))))).collect();
+    if got.is_empty() {
+        return Err(AppError::Invalid(format!("no pages matched `{spec}`; the document has {} pages", r.page_count)));
+    }
+    let mut all: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    all.extend(page_items(&all.clone(), &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>()));
+    let b = update(db, id, &json!({ "items": all })).await?;
+    Ok(json!({ "board": b, "placed": got.iter().map(|(n, _)| n).collect::<Vec<_>>(), "pageCount": r.page_count, "truncated": r.truncated }))
+}
+
+#[tauri::command]
+pub async fn add_pdf_pages(app: AppHandle, state: State<'_, AppState>, board_id: String, path: String, pages: Option<String>) -> AppResult<Value> {
+    let out = place_pdf(&app, &state.db, &board_id, &path, pages.as_deref().unwrap_or("1")).await?;
+    announce(&app, &board_id, false, None);
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id: String, mermaid: String) -> AppResult<Value> {
     let out = flowchart(&state.db, &board_id, &mermaid).await?;
@@ -318,6 +382,25 @@ mod tests {
         assert_eq!(items[0], note, "the note stays when an old client writes strokes");
         let b = update(&pool, &b.id, &json!({ "paper": "dots" })).await.unwrap();
         assert_eq!((b.paper.as_str(), b.items.unwrap().as_array().unwrap().len()), ("dots", 2));
+    }
+
+    #[test]
+    fn pdf_pages_are_placed_three_to_a_row_below_what_is_there() {
+        let old = vec![json!({ "t": "note", "x": 10, "y": 0, "w": 100, "h": 100, "s": "", "bg": "#fff" })];
+        let pages: Vec<(String, f64, f64)> = (0..4).map(|_| ("data:image/jpeg;base64,AA".to_string(), 600.0, 800.0)).collect();
+        let items = page_items(&old, &pages);
+        assert_eq!(items.len(), 4);
+        assert_eq!((items[0]["x"].as_f64(), items[0]["y"].as_f64(), items[0]["h"].as_f64()), (Some(10.0), Some(180.0), Some(1067.0)));
+        assert_eq!(items[1]["x"], 850.0);
+        assert_eq!((items[3]["x"].as_f64(), items[3]["y"].as_f64()), (Some(10.0), Some(180.0 + 1067.0 + 40.0)), "the fourth starts a row");
+    }
+
+    #[test]
+    fn a_pdf_path_must_be_a_pdf_and_absolute() {
+        assert!(pdf_path("/tmp/Notes.PDF").is_ok());
+        for bad in ["notes.pdf", "/tmp/x.txt", ""] {
+            assert!(matches!(pdf_path(bad), Err(AppError::Invalid(_))), "{bad}");
+        }
     }
 
     #[tokio::test]

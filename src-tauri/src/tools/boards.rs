@@ -116,7 +116,7 @@ fn contains(r: &[f64; 4], x: f64, y: f64) -> bool {
     x >= r[0] - CLUSTER && x <= r[2] + CLUSTER && y >= r[1] - CLUSTER && y <= r[3] + CLUSTER
 }
 
-fn extent(items: &[Value]) -> Option<[f64; 4]> {
+pub fn extent(items: &[Value]) -> Option<[f64; 4]> {
     items.iter().filter_map(rect_of).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
 

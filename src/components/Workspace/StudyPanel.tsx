@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useState, type RefObject } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   NotebookText,
+  ImagePlus,
   PenLine,
   Play,
   Sparkles,
@@ -377,7 +378,7 @@ function StudyTools() {
  * The study desk (Workings phase 1): the source as a tab and its board beside
  * it, a board per source named after the file, made the first time.
  */
-async function openOnDesk(projectId: string, path: string) {
+async function openOnDesk(projectId: string, path: string, pages?: string) {
   const s = useApp.getState();
   const dir = s.projects.find((p) => p.id === projectId)?.directory;
   if (!dir) throw new Error("This project has no folder, so its sources cannot open.");
@@ -388,6 +389,8 @@ async function openOnDesk(projectId: string, path: string) {
     id = (await api.createBoard(name, projectId)).id;
     await s.loadBoards();
   }
+  // Pages of a PDF go on the board to write over, then the desk opens on it.
+  if (pages) await api.addPdfPages(id, abs, pages);
   const board = boardTab(id);
   s.updateTabLayout((l) => deskLayout(l, abs, board));
 }
@@ -395,6 +398,7 @@ async function openOnDesk(projectId: string, path: string) {
 function SourceList({ sources, projectId }: { sources: SourceCoverage[]; projectId: string }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [placing, setPlacing] = useState<{ path: string; pages: string } | null>(null);
   if (sources.length === 0) return null;
   const studied = sources.filter((s) => s.studied).length;
   const sorted = [...sources].sort((a, b) => Number(a.studied) - Number(b.studied));
@@ -411,7 +415,8 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
       {open && (
         <ul className="mt-1 flex flex-col">
           {sorted.map((s) => (
-            <li key={s.path} className="flex items-center gap-1.5 py-0.5 text-[11px]" title={s.path}>
+            <Fragment key={s.path}>
+            <li className="flex items-center gap-1.5 py-0.5 text-[11px]" title={s.path}>
               {s.studied
                 ? <CheckCircle2 size={11} className="shrink-0 text-[var(--color-accent)]" aria-label="studied" />
                 : <Circle size={11} className="shrink-0 text-[var(--color-text-muted)]" aria-label="not studied yet" />}
@@ -426,7 +431,24 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
                 className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
                 <PenLine size={11} />
               </button>
+              {/\.pdf$/i.test(s.path) && (
+                <button type="button" aria-label={`Put pages of ${s.path} on its board`} title="Put pages on the board to write over"
+                  onClick={() => setPlacing(placing?.path === s.path ? null : { path: s.path, pages: "1" })}
+                  className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
+                  <ImagePlus size={11} />
+                </button>
+              )}
             </li>
+            {placing?.path === s.path && (
+              <li className="flex items-center gap-1.5 pb-1 pl-4 text-[11px]">
+                <label className="text-[var(--color-text-muted)]" htmlFor="desk-pages">Pages</label>
+                <input id="desk-pages" value={placing.pages} onChange={(e) => setPlacing({ ...placing, pages: e.target.value })}
+                  placeholder="1, 2-4 or all" className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+                <button type="button" onClick={() => { setError(null); openOnDesk(projectId, s.path, placing.pages || "1").then(() => setPlacing(null)).catch((e) => setError(plainError(e))); }}
+                  className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Place and open</button>
+              </li>
+            )}
+            </Fragment>
           ))}
         </ul>
       )}

@@ -328,6 +328,8 @@ export const updateBoard = (boardId: string, patch: { title?: string; items?: Bo
   invoke<Board>("update_board", { boardId, ...patch, source });
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
 export const addFlowchart = (boardId: string, mermaid: string) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid });
+export const addPdfPages = (boardId: string, path: string, pages?: string) =>
+  invoke<{ board: Board; placed: number[]; pageCount: number; truncated: boolean }>("add_pdf_pages", { boardId, path, pages });
 /** A board was made, renamed, drawn on or deleted, here or over the API. */
 export function onBoardsChanged(handler: (e: { id: string; deleted: boolean; source: string | null }) => void): Promise<UnlistenFn> {
   return listen<{ id: string; deleted: boolean; source: string | null }>("boards-changed", (e) => handler(e.payload));

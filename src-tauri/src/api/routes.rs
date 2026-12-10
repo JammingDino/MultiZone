@@ -326,6 +326,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is there: {mermaid}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
+    r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is there. Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -569,6 +570,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::update_board", Route("PATCH /api/boards/:id")),
     ("boards::delete_board", Route("DELETE /api/boards/:id")),
     ("boards::add_flowchart", Route("POST /api/boards/:id/flowchart")),
+    ("boards::add_pdf_pages", Route("POST /api/boards/:id/pdf")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
     ("window::get_window", Route("GET /api/window")),
     ("window::set_window", Route("PATCH /api/window")),
@@ -2694,6 +2696,14 @@ pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) ->
 pub async fn board_flowchart(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let mermaid = body.get("mermaid").and_then(Value::as_str).unwrap_or("").to_string();
     let out = commands::boards::flowchart(&st.db, &id, &mermaid).await?;
+    commands::boards::announce(&st.app, &id, false, None);
+    Ok(Json(out).into_response())
+}
+
+pub async fn board_pdf(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let path = body.get("path").and_then(Value::as_str).unwrap_or("");
+    let pages = body.get("pages").map(|p| p.as_str().map(str::to_string).unwrap_or_else(|| p.to_string())).unwrap_or_else(|| "1".into());
+    let out = commands::boards::place_pdf(&st.app, &st.db, &id, path, &pages).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
 }

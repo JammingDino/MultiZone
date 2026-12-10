@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
@@ -76,6 +77,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
+  const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
@@ -315,6 +317,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
       view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
     } catch (e) { setFlow((f) => ({ code: f?.code ?? code, error: plainError(e) })); }
+  };
+  /** Pages of a PDF as pictures on the board to write over; the board reloads from the change. */
+  const placePdf = async () => {
+    if (!pdf?.path) return;
+    setPdf({ ...pdf, busy: true, error: undefined });
+    try {
+      if (saveTimer.current) save();
+      const r = await api.addPdfPages(boardId, pdf.path, pdf.pages || "1");
+      strokes.current = cleanItems(r.board.items);
+      const added = strokes.current.filter((i) => i.t === "image").slice(-r.placed.length);
+      view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+      redraw();
+      setPdf(null);
+      setNote(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
+    } catch (e) { setPdf((p) => p && { ...p, busy: false, error: plainError(e) }); }
   };
   /** A picture of the selection (or the whole board) and what it says, into the chat being written. */
   const sendToChat = async () => {
@@ -604,9 +621,27 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
         <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
           className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={15} /></button>
+        <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
+          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={15} /></button>
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={15} /></button>
       </div>
+      {pdf && (
+        <div role="group" aria-label="Place PDF pages" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => void pickFile({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] }).then((p) => typeof p === "string" && setPdf((c) => c && { ...c, path: p }))}
+              className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5">Choose a PDF</button>
+            <span className="min-w-0 flex-1 truncate text-[var(--color-text-muted)]" title={pdf.path}>{pdf.path.split(/[\\/]/).pop() || "none chosen"}</span>
+          </div>
+          <label className="flex items-center gap-1.5">Pages
+            <input aria-label="Pages" value={pdf.pages} onChange={(e) => setPdf({ ...pdf, pages: e.target.value })} onKeyDown={(e) => e.stopPropagation()} placeholder="1, 2-4 or all"
+              className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+          </label>
+          {pdf.error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{pdf.error}</p>}
+          <button type="button" disabled={!pdf.path || pdf.busy} onClick={() => void placePdf()}
+            className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50">{pdf.busy ? "Placing…" : "Place on the board"}</button>
+        </div>
+      )}
       {flow && (
         <div role="group" aria-label="Add a flowchart" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
           <textarea aria-label="Mermaid flowchart" value={flow.code} rows={6} spellCheck={false}

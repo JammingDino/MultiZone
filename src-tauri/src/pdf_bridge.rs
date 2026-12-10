@@ -52,6 +52,11 @@ pub struct PdfPage {
     pub image: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
+    /// The page's size in PDF points (image mode), so a board can keep its shape.
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub height: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
