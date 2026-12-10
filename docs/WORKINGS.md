@@ -166,8 +166,7 @@ measured. Not tried on real touch or a pen.
   tighter than `/`, `in` converts only before a unit name (use `to` for inches). No temperatures,
   complex numbers, matrices or calculus (Workings has them). Its lines are put on the board as plain text.
 - **Maths** is typeset with KaTeX, already a dependency (`rehype-katex`, loaded at start), in a
-  layer over the canvas, so it is not in a PNG of the board: Send to chat and PNG export show the TeX
-  source (the text part of the message carries it too).
+  layer over the canvas. (A PNG of the board has it typeset since phase 6.)
 - **Graphs.** `y = f(x)` for up to six functions, sampled 400 times over `x0` to `x1`, drawn on the canvas
   with a grid, ticks and a legend. Without `y0` and `y1` the y range is the 2nd to 98th percentile of the curves
   (so `tan` is readable); a curve breaks where it is not a number or leaps across the plot. `deg: true` makes trig take degrees.
@@ -184,7 +183,56 @@ measured. Not tried on real touch or a pen.
   shape it measures; angle and dimension handles do not exist, set `off` or the points over the API; symbols
   cannot be rotated and are stretched to their box; the calculator has no API route; none of it tried on touch or a pen.
 
-## Later phases (a proposal, not scheduled; 1 to 5 below are built)
+## Phase 6: pages, presenting, history, sound (built, 10 Dec)
+
+| Part | Where |
+| --- | --- |
+| Migration `092_board_pages.sql`: `pages` on `boards`, tables `board_versions` and `board_audio` | `src-tauri/migrations/` |
+| Pages: `lib/boardPages.ts` (split and join), the page strip `Board/PageStrip.tsx`, `pages` on `PATCH /api/boards/:id` | `BoardTab.tsx` (`goPage`, `setPageList`, `setAll`) |
+| Present mode | `BoardTab.tsx` (`startPresent`, `presentPointer`), `POST /api/boards/:id/present` |
+| History | `commands/boards.rs` (`snapshot`, `restore_version`), `Board/HistoryPanel.tsx`, `/api/boards/:id/versions…` |
+| Sound | `Board/useBoardSound.ts`, `commands/boards.rs` (`set_audio`), `/api/boards/:id/audio` |
+| Maths in a PNG | `Board/mathImage.ts`, `Board/exportPng.ts` |
+
+- **Pages.** A board has `pages: [{id, name}]` (empty is one page). An item's `pg` is its page's id; none means
+  the first page, so every old board is one page and nothing in the old data changes. The canvas holds only the
+  page in front, so every index in the canvas code is still an index into that page's items; the other pages wait
+  in a list and are put back together when it saves (the first page's items carry no `pg`). The strip under the
+  board: previous and next, one tab a page, add (after this one), rename (pencil or double-click), move earlier
+  or later, delete (asks first when the page has items). Each page keeps its own view; undo starts afresh on
+  a page change. Over the API: `PATCH {pages}` (dropping a page from the list drops its items when `items` are not
+  sent too); `POST …/flowchart` and `…/pdf` take `page` (1-based); `board_write` takes `page` (a number, or a name
+  that is made when new) and `board_read` marks lines on later pages `[p2]`. Send to chat sends the page in front.
+  `.dpo` import: two or more frames become one page each, named after the frame, an item on the page whose frame
+  holds its middle; what lies outside every frame goes on a first page named "Unframed". (A `.dpo` with one frame
+  or none is one page, as before.)
+- **Present.** The toolbar's presentation button, or `POST /api/boards/:id/present {page?, on?}` (the board's tab
+  has to be open), makes the board fill the window, fitted to the page and enlarged to fit (up to 4x). Keys: right,
+  down, Page Down, Space or Enter for next; left, up, Page Up or Backspace for previous; Home, End; `L` laser, `I`
+  ink; Esc leaves. A swipe of a finger or pen turns the page (not a mouse drag, which would flip pages while
+  pointing). The laser is a red dot that follows the pointer; ink is red, drawn with the pointer down, and fades
+  2.5 s after it lifts. Nothing drawn while presenting is kept. Leaving puts the view back.
+- **History.** Before the first save that follows five quiet minutes, the board as it was is kept (20 versions a
+  board, the oldest dropped; an unchanged board adds nothing). The History button lists them, newest first;
+  "Keep this" names the board as it is now. Restore puts a version back and first keeps the board as it was
+  ("Before a restore"), so a restore is undone by restoring that. Open tabs reload. Over the API:
+  `GET/POST /api/boards/:id/versions`, `POST …/versions/:versionId/restore`.
+- **Sound.** The microphone button records while you draw; each stroke (and anything else added) carries `at`,
+  ms into the sound (a stroke also `d`, how long it took). Stop saves the sound with the board (one a board, 24 MB;
+  `PUT /api/boards/:id/audio {src: data URL, ms}`, `GET` it back, `DELETE` it and the times). Play replays the
+  drawing in time with the sound: what was drawn later is not there yet and a stroke in progress grows as it was
+  drawn; a slider scrubs; the whole board is back when it stops. Drawing is off while it plays. The board answers
+  `recordingMs`. It uses `MediaRecorder` directly: the dictation recorder hands its audio to a transcriber and
+  keeps none. **Limits:** page changes and erasing during a recording are not replayed (an erased stroke is
+  simply gone from the start); an item moved while recording stays where it ended.
+- **Maths in a PNG** (Send to chat, `boardPng`): typeset by KaTeX in an SVG picture with its fonts inlined, drawn
+  over the board's other items. Where the webview taints a canvas holding such a picture (Safari), the PNG is made
+  again with the TeX as text, as before. A connector's label now sits beside a steep line, not through it. Dimension
+  labels were left alone: they already sit along and above their line.
+- **Not done:** merging a board changed on two machines; dimension labels are not moved off other items; the
+  versions of a board that has pictures can be large (20 whole copies); none of it tried on touch or a pen.
+
+## Later phases (a proposal, not scheduled; 1 to 6 below are built)
 
 Grouped from the Workings README. Each phase ships alone.
 
@@ -207,7 +255,7 @@ Grouped from the Workings README. Each phase ships alone.
    - Flow-chart nodes and connectors, and decision trees.
    - Dimensions, ruler and protractor, symbols.
    - The units calculator, typeset and handwritten maths, and graphs.
-6. **Pages, presenting, recording sound, board history**, and merging a board
-   changed on two machines.
+6. **Pages, presenting, recording sound, board history** (built, see Phase 6 above), and merging a board
+   changed on two machines (not built).
 
 Phases 3 and 4 above are built; `.dpo` files are read.
