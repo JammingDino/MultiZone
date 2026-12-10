@@ -326,7 +326,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (pointers.current.size > 1) return;
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
-    if (e.button === 1 || tool === "pan") gesture.current = "pan";
+    if (e.button === 1 || tool === "pan" || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
     else if (tool === "select" || tool === "lasso") {
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
@@ -571,6 +571,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
             {PAPER_COLOURS.map((c) => (
               <button key={c || "theme"} type="button" aria-label={c ? `Paper colour ${c}` : "Theme paper colour"} aria-pressed={meta.paperColor === c} onClick={() => setBoard({ paperColor: c })}
                 className={`h-5 w-5 rounded-full border-2 ${meta.paperColor === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c || "var(--color-bg)" }} />
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="w-14 text-[var(--color-text-muted)]">One finger</span>
+            {(["draw", "pan"] as const).map((t) => (
+              <button key={t} type="button" aria-pressed={meta.touch === t} onClick={() => setBoard({ touch: t })}
+                className={`rounded px-2 py-0.5 ${meta.touch === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{t === "draw" ? "Draws" : "Pans"}</button>
             ))}
           </div>
           <div className="flex items-center gap-1">
