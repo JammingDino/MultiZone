@@ -158,6 +158,11 @@ export async function extractPdfText(
 
 /** Rasterize one already-loaded page to a base64 JPEG at ~1568px on its long edge. */
 async function renderPage(page: PdfJs.PDFPageProxy): Promise<string> {
+  return (await renderSized(page)).image;
+}
+
+/** A page as a JPEG data URL, with its size in PDF points. */
+async function renderSized(page: PdfJs.PDFPageProxy): Promise<{ image: string; width: number; height: number }> {
   const base = page.getViewport({ scale: 1.0 });
   const scale = TARGET_LONG_EDGE / Math.max(base.width, base.height);
   const viewport = page.getViewport({ scale });
@@ -169,7 +174,7 @@ async function renderPage(page: PdfJs.PDFPageProxy): Promise<string> {
   if (!ctx) throw new Error("could not create canvas context");
 
   await page.render({ canvasContext: ctx, viewport } as any).promise;
-  return canvas.toDataURL("image/jpeg", JPEG_QUALITY);
+  return { image: canvas.toDataURL("image/jpeg", JPEG_QUALITY), width: base.width, height: base.height };
 }
 
 /** Plain text of one already-loaded page, whitespace-normalized. */
@@ -206,6 +211,9 @@ export interface PdfReadPage {
   page: number;
   /** Data URL, in image mode. */
   image?: string;
+  /** The page's size in PDF points, in image mode. */
+  width?: number;
+  height?: number;
   /** Extracted page text, in text mode. */
   text?: string;
 }
@@ -240,7 +248,7 @@ export async function readPdfPages(
         pages.push(
           mode === "text"
             ? { page: n, text: await pageText(page) }
-            : { page: n, image: await renderPage(page) },
+            : { page: n, ...(await renderSized(page)) },
         );
       } finally {
         page.cleanup();

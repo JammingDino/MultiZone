@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { PenLine, Pencil, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -17,6 +18,15 @@ export async function newBoard(title = "Untitled board", projectId?: string): Pr
   await useApp.getState().loadBoards();
   openBoard(b.id);
   return b.id;
+}
+
+/** Pick a Workings .dpo (or .board) file and open it as a new board; what could not come across is noted on the board. */
+export async function importWorkings(projectId?: string): Promise<void> {
+  const path = await pickFile({ multiple: false, filters: [{ name: "Workings board", extensions: ["dpo", "board", "json"] }] });
+  if (typeof path !== "string") return;
+  const r = await api.importDpoBoard(path, projectId);
+  await useApp.getState().loadBoards();
+  openBoard(r.board.id);
 }
 
 /** The sidebar's boards (Workings phase 1): open, rename (F2 or the pencil) and delete. */

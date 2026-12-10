@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, Pen, Redo2, StickyNote, Trash2, Type, Undo2 } from "lucide-react";
+import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
+import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { cleanItems, cornerAt, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { cleanItems, cornerAt, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { boardPng } from "./exportPng";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, wrap } from "./paint";
 import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
 import type { Board, BoardItem, BoardShape, BoardStroke } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke" };
+
+/** What "ink" is on this paper: the theme's text, or dark or light to suit a coloured sheet. */
+const inkOf = (cv: HTMLElement, paperColor: string) => {
+  const light = isLight(paperColor);
+  return light === null ? getComputedStyle(cv).getPropertyValue("--color-text").trim() || "#000" : light ? "#111827" : "#e5e7eb";
+};
 
 /** This window's name in `boards-changed`, so it skips reloading what it saved itself. */
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
@@ -21,6 +30,10 @@ type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "tex
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
 type Edit = { i: number; kind: "text" | "note"; x: number; y: number; w: number; h: number; s: string };
 const NOTE_BG = "#fde68a";
+/** A sticky note's pastels: yellow, green, blue, pink, orange, purple. */
+const NOTE_COLOURS = [NOTE_BG, "#bbf7d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#e9d5ff"];
+/** What Copy took, kept for the page so a paste can land on another board. */
+const clip = { items: [] as BoardItem[], n: 0 };
 const IMAGE_MAX = 1200; // longest side kept of a pasted picture, in pixels
 const IMAGE_SHOWN = 400; // longest side a pasted picture opens at, in board units
 type Pt = { x: number; y: number };
@@ -67,6 +80,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
+  const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
+  const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
+  const [noteColour, setNoteColour] = useState(NOTE_BG);
+  const noteBg = useRef(NOTE_BG);
+  const [note, setNote] = useState<string | null>(null);
+  const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
 
@@ -80,8 +99,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const v = view.current;
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
-    const light = isLight(metaRef.current.paperColor);
-    const ink = light === null ? getComputedStyle(cv).getPropertyValue("--color-text").trim() || "#000" : light ? "#111827" : "#e5e7eb";
+    const ink = inkOf(cv, metaRef.current.paperColor);
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
     const live = snap.current ?? draft.current;
     const all = live ? [...strokes.current, live] : strokes.current;
@@ -152,6 +170,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!live) return;
+        titleRef.current = b.title;
         strokes.current = cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const })));
         metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure };
         setMeta(metaRef.current);
@@ -259,7 +278,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       else {
         if (ctx) ctx.font = `${NOTE_FONT}px sans-serif`;
         const lines = ctx ? wrap(ctx, ed.s, ed.w - 2 * NOTE_PAD).length : 1;
-        item = { t: "note", x: ed.x, y: ed.y, w: ed.w, h: Math.max(ed.h, lines * NOTE_LINE + 2 * NOTE_PAD), s: ed.s, bg: old?.t === "note" ? old.bg : NOTE_BG };
+        item = { t: "note", x: ed.x, y: ed.y, w: ed.w, h: Math.max(ed.h, lines * NOTE_LINE + 2 * NOTE_PAD), s: ed.s, bg: old?.t === "note" ? old.bg : noteBg.current };
       }
     }
     const next = [...strokes.current];
@@ -293,15 +312,97 @@ export function BoardTab({ boardId }: { boardId: string }) {
     };
     img.src = src;
   };
+  /** A Mermaid flowchart becomes boxes and arrows below what is there; the board reloads from the change. */
+  const addFlowchart = async (code: string) => {
+    try {
+      if (saveTimer.current) save();
+      const r = await api.addFlowchart(boardId, code);
+      strokes.current = cleanItems(r.board.items);
+      setFlow(null);
+      setNote(r.notCarriedOver.length ? `Left out of the flowchart: ${r.notCarriedOver.join("; ")}` : null);
+      view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+      redraw();
+    } catch (e) { setFlow((f) => ({ code: f?.code ?? code, error: plainError(e) })); }
+  };
+  /** Pages of a PDF as pictures on the board to write over; the board reloads from the change. */
+  const placePdf = async () => {
+    if (!pdf?.path) return;
+    setPdf({ ...pdf, busy: true, error: undefined });
+    try {
+      if (saveTimer.current) save();
+      const r = await api.addPdfPages(boardId, pdf.path, pdf.pages || "1");
+      strokes.current = cleanItems(r.board.items);
+      const added = strokes.current.filter((i) => i.t === "image").slice(-r.placed.length);
+      view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+      redraw();
+      setPdf(null);
+      setNote(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
+    } catch (e) { setPdf((p) => p && { ...p, busy: false, error: plainError(e) }); }
+  };
+  /** A picture of the selection (or the whole board) and what it says, into the chat being written. */
+  const sendToChat = async () => {
+    const items = sel.current.length ? chosen() : strokes.current;
+    const cv = canvasRef.current;
+    const png = cv && (await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor)));
+    if (!png) { setNote("There is nothing on the board to send."); return; }
+    const file = new File([png], `${titleRef.current}.png`, { type: "image/png" });
+    const text = `Here is my board "${titleRef.current}"${sel.current.length ? " (the selected part)" : ""}. What it says:\n${itemsText(items)}`;
+    const app = useApp.getState();
+    if (app.activeChatId) app.setComposerDraft(text, "append", app.activeChatId, [file]);
+    else {
+      app.triggerNewChat(undefined, { draft: text });
+      const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(file); });
+      app.setHomeScreenAttachments([{ id: `board-${Date.now()}`, fileName: file.name, fileType: "image", payload: url }]);
+    }
+    setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
+  };
   const onPaste = (e: React.ClipboardEvent) => {
+    const words = e.clipboardData.getData("text/plain");
+    if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
-    if (!f) return;
+    if (!f) { if (!edit && !words && pasteClip()) e.preventDefault(); return; }
     e.preventDefault();
     const r = new FileReader();
     r.onload = () => addImage(String(r.result));
     r.readAsDataURL(f);
   };
 
+  const copySelection = (cut: boolean) => {
+    if (!sel.current.length) return;
+    clip.items = chosen();
+    clip.n = 0;
+    if (cut) deleteSelection();
+  };
+  /** The copied items again, a step down and right each time, and selected. */
+  const pasteClip = () => {
+    if (!clip.items.length) return false;
+    const off = 24 * ++clip.n;
+    const copies = clip.items.map((it) => moveItem(it, off, off));
+    const first = strokes.current.length;
+    commit([...strokes.current, ...copies]);
+    sel.current = copies.map((_, i) => first + i);
+    setSelN(copies.length);
+    setTool("select");
+    redraw();
+    return true;
+  };
+  const fitNow = () => {
+    view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+    redraw();
+  };
+  /** A colour for the next note, and for the notes selected now. */
+  const pickNoteColour = (bg: string) => {
+    noteBg.current = bg;
+    setNoteColour(bg);
+    const picked = new Set(sel.current);
+    if (picked.size && strokes.current.some((it, i) => picked.has(i) && it.t === "note")) {
+      const keep = sel.current;
+      commit(strokes.current.map((it, i) => (picked.has(i) && it.t === "note" ? { ...it, bg } : it)));
+      sel.current = keep;
+      setSelN(keep.length);
+      redraw();
+    }
+  };
   const deleteSelection = () => {
     if (!sel.current.length) return;
     const gone = new Set(sel.current);
@@ -492,6 +593,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape") { sel.current = []; setSelN(0); redraw(); return; }
     if (!(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
+    if ((k === "c" || k === "x") && !edit && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
     if (k === "z" || k === "y") {
       e.preventDefault();
       step(k === "z" && !e.shiftKey);
@@ -508,6 +610,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   return (
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={-1} onKeyDown={onKey} onPaste={onPaste}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
+      onDrop={(e) => { const w = e.dataTransfer.getData("text/plain"); if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); } }}
       style={meta.paperColor ? { background: meta.paperColor } : undefined}
       className="relative min-h-0 flex-1 overflow-hidden bg-[var(--color-bg)] outline-none">
       <canvas
@@ -533,6 +637,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {toolButton("lasso", "Lasso select", Lasso)}
         {toolButton("text", "Text", Type)}
         {toolButton("note", "Sticky note", StickyNote)}
+        {(tool === "note" || (selN > 0 && chosen().some((i) => i.t === "note"))) && (
+          <span role="group" aria-label="Note colour" className="flex items-center gap-0.5 px-0.5">
+            {NOTE_COLOURS.map((c) => (
+              <button key={c} type="button" aria-label={`Note colour ${c}`} aria-pressed={noteColour === c} onClick={() => pickNoteColour(c)}
+                className={`h-4 w-4 rounded-sm border ${noteColour === c ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c }} />
+            ))}
+          </span>
+        )}
         <button type="button" aria-label="Delete selection" title="Delete selection" disabled={!selN} onClick={deleteSelection}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Trash2 size={15} /></button>
         {divider}
@@ -555,10 +667,47 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 size={15} /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 size={15} /></button>
+        <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board" onClick={fitNow}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
         {divider}
         <button type="button" aria-label="Paper and pen" title="Paper and pen" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)}
           className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
+        <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
+          className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={15} /></button>
+        <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
+          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={15} /></button>
+        <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={15} /></button>
       </div>
+      {pdf && (
+        <div role="group" aria-label="Place PDF pages" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => void pickFile({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] }).then((p) => typeof p === "string" && setPdf((c) => c && { ...c, path: p }))}
+              className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5">Choose a PDF</button>
+            <span className="min-w-0 flex-1 truncate text-[var(--color-text-muted)]" title={pdf.path}>{pdf.path.split(/[\\/]/).pop() || "none chosen"}</span>
+          </div>
+          <label className="flex items-center gap-1.5">Pages
+            <input aria-label="Pages" value={pdf.pages} onChange={(e) => setPdf({ ...pdf, pages: e.target.value })} onKeyDown={(e) => e.stopPropagation()} placeholder="1, 2-4 or all"
+              className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+          </label>
+          {pdf.error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{pdf.error}</p>}
+          <button type="button" disabled={!pdf.path || pdf.busy} onClick={() => void placePdf()}
+            className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50">{pdf.busy ? "Placing…" : "Place on the board"}</button>
+        </div>
+      )}
+      {flow && (
+        <div role="group" aria-label="Add a flowchart" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+          <textarea aria-label="Mermaid flowchart" value={flow.code} rows={6} spellCheck={false}
+            onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => e.stopPropagation()}
+            className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
+          {flow.error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{flow.error}</p>}
+          <button type="button" onClick={() => void addFlowchart(flow.code)}
+            className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Add to the board</button>
+        </div>
+      )}
+      {note && (
+        <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
+      )}
       {paperMenu && (
         <div role="group" aria-label="Paper and pen"
           className="pointer-events-auto flex w-max max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
@@ -603,7 +752,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") e.currentTarget.blur(); }}
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent outline-none"
           style={edit.kind === "note"
-            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: NOTE_BG, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
+            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
             : { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, minWidth: 120 * view.current.z, height: Math.max(1, edit.s.split("\n").length) * (size * 4 + 8) * 1.25 * view.current.z, fontSize: (size * 4 + 8) * view.current.z, lineHeight: 1.25, color: colour === "ink" ? "var(--color-text)" : colour }}
         />
       )}

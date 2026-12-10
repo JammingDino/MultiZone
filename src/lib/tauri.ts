@@ -327,6 +327,11 @@ export const createBoard = (title: string, projectId?: string) => invoke<Board>(
 export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm" }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, source });
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
+export const addFlowchart = (boardId: string, mermaid: string) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid });
+export const addPdfPages = (boardId: string, path: string, pages?: string) =>
+  invoke<{ board: Board; placed: number[]; pageCount: number; truncated: boolean }>("add_pdf_pages", { boardId, path, pages });
+export const importDpoBoard = (path: string, projectId?: string) =>
+  invoke<{ board: Board; imported: number; dropped: Record<string, number> }>("import_dpo_board", { path, projectId });
 /** A board was made, renamed, drawn on or deleted, here or over the API. */
 export function onBoardsChanged(handler: (e: { id: string; deleted: boolean; source: string | null }) => void): Promise<UnlistenFn> {
   return listen<{ id: string; deleted: boolean; source: string | null }>("boards-changed", (e) => handler(e.payload));

@@ -84,11 +84,52 @@ board is made the first time. Over the API: `POST /api/boards/:id/desk`.
 - **One finger:** the paper menu's "One finger" is Draws (default) or Pans;
   two fingers always pan and zoom.
 
-**Not done:** triangle and diamond snaps, note colours in the UI (the API takes
-any `bg`), text boxes sized by an estimate not measured, no fit-to-content, no
-copy/paste of selections, `.dpo` import. Not tried on real touch or a pen.
+**Not done:** triangle and diamond snaps, text boxes sized by an estimate not
+measured. Not tried on real touch or a pen.
 
-## Later phases (a proposal, not scheduled; 1 and 2 below are built)
+## Phases 3–4 and the gaps (built, 10 Dec)
+
+| Part | Where |
+| --- | --- |
+| `board_read` / `board_write`, the `boards` tool group (moderate, in the Research and Code presets and Everything, in no other) | `src-tauri/src/tools/boards.rs` |
+| Mermaid `flowchart` / `graph` parser and layered layout | the same file; `POST /api/boards/:id/flowchart {mermaid}` |
+| Send to chat (PNG of the selection or board, plus its text) | toolbar button; `src/components/Board/exportPng.ts`, `composerDraft.files` in the store |
+| PDF pages on a board | toolbar button, the Study source list's picture button, `POST /api/boards/:id/pdf {path, pages}` |
+| `.dpo` / `.board` import | sidebar button, `POST /api/boards/import-dpo {path, projectId?}`; `commands/dpo_import.rs` |
+| Copy, cut and paste a selection; fit to content; note colours | `BoardTab.tsx`; `fitView` in `lib/board.ts` |
+
+- **The tools.** `board_read` with no id lists the boards; with one it gives a
+  board as lines: `#n note [colour] x,y WxH: text`, `#n text …`, shapes, and each
+  arrow as `#a -> #b` (the items its ends touch), with the pen strokes counted
+  and boxed. `board_write` takes `nodes` (`note`, `box`, `ellipse` or `text`,
+  with `x`/`y` when placed by hand), `edges` between node ids, a `direction`, or
+  `mermaid`; with `title` and no `board_id` it makes a board (in the chat's
+  project) and opens it beside the chat. Nodes without a position are laid out
+  below what is on the board: layers by longest path, loops' closing edges
+  ignored. Not a phone-only tool: boards are in the database, so the phone keeps
+  them (they are not in `needs_computer`).
+- **Mermaid** carries nodes in `[ ]`, `( )`, `(( ))`, `{ }`, edges `-->`, `---`,
+  `-.->`, `==>` with `|label|` or `-- label -->`, chains and `;`. Subgraphs,
+  `style`, `class`, `click` and anything else are listed as left out. A diamond
+  is an ellipse. Pasting or dropping a flowchart on a board works too.
+- **Send to chat** goes to the focused chat's composer, or to the new-chat
+  screen when none is open.
+- **PDF pages** are rendered by the app window (PDF.js; 1568 px on the long
+  edge as JPEG), laid out 800 units wide, three to a row, below what is there.
+  Over the API this needs the real window: a browser tab cannot answer, so the
+  call waits 45 s and fails. A board holds 8 MB of items, about 15 pages.
+- **`.dpo` import** maps strokes (a multiply or see-through stroke is a
+  highlighter), rect, ellipse, line and arrow, text, notes, pictures (from the
+  `.board` file, or beside a `.dpo` as `.dpo/<id>.bin`), flow-chart nodes and
+  edges (an arrow between the boxes), frames (an outline, its name, and the
+  first one's paper), and calculations and ink results as text. A pink note on
+  the new board lists what was left out: PDF pages, graphs, dimensions, symbols
+  (their labels stay), controls, other shape kinds, and fills, rotation, dashes
+  and arrowheads. Test file: `src-tauri/tests/fixtures/dpo-every-item.json`.
+- **Limits:** an arrow is a plain shape, not a connector, so moving a box leaves
+  its arrows; copy and paste keep to this page's memory, not the system clipboard.
+
+## Later phases (a proposal, not scheduled; 1 to 4 below are built)
 
 Grouped from the Workings README. Each phase ships alone.
 
@@ -114,5 +155,4 @@ Grouped from the Workings README. Each phase ships alone.
 6. **Pages, presenting, recording sound, board history**, and merging a board
    changed on two machines.
 
-Workings' own `.dpo` files are not read yet. Importing one is a small task
-once phase 2's item list exists.
+Phases 3 and 4 above are built; `.dpo` files are read.

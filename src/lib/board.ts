@@ -182,3 +182,32 @@ export function resizeBy(b: Box, corner: number, x: number, y: number): { sx: nu
   const k = (to: number, from: number, o: number) => Math.max(0.05, (to - o) / (from - o || 1) || 0.05);
   return { sx: k(x, cx, ox), sy: k(y, cy, oy), ox, oy };
 }
+
+/** The view that fits `items` in a w × h screen with a margin; the origin at 100% when there is nothing. */
+export function fitView(items: BoardItem[], w: number, h: number, margin = 40): View {
+  const b = unionBox(items);
+  if (!b || w <= margin * 2 || h <= margin * 2) return { x: 0, y: 0, z: 1 };
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((w - margin * 2) / Math.max(1, b[2] - b[0]), (h - margin * 2) / Math.max(1, b[3] - b[1]), 1)));
+  return { z, x: (w - (b[2] - b[0]) * z) / 2 - b[0] * z, y: (h - (b[3] - b[1]) * z) / 2 - b[1] * z };
+}
+
+const one = (s: string) => s.replace(/\n/g, " / ");
+
+/** What the words and shapes on a board say, as lines: for a chat that gets the picture too. Strokes are only counted. */
+export function itemsText(items: BoardItem[]): string {
+  const r = (b: Box) => `${Math.round(b[0])},${Math.round(b[1])}`;
+  const lines: string[] = [];
+  let strokes = 0;
+  items.forEach((it) => {
+    if (it.t === "stroke") strokes++;
+    else if (it.t === "note") lines.push(`- note at ${r(bounds(it))}: ${one(it.s)}`);
+    else if (it.t === "text") lines.push(`- text at ${r(bounds(it))}: ${one(it.s)}`);
+    else if (it.t === "shape") lines.push(it.k === "arrow" || it.k === "line" ? `- ${it.k} from ${Math.round(it.x1)},${Math.round(it.y1)} to ${Math.round(it.x2)},${Math.round(it.y2)}` : `- ${it.k} at ${r(bounds(it))}`);
+    else lines.push(`- picture at ${r(bounds(it))}`);
+  });
+  if (strokes) lines.push(`- ${strokes} pen stroke${strokes === 1 ? "" : "s"}`);
+  return lines.join("\n");
+}
+
+/** Whether pasted or dropped text is a Mermaid flowchart. */
+export const isFlowchart = (s: string) => /^\s*(flowchart|graph)\s+(TD|TB|BT|LR|RL)\b/i.test(s);

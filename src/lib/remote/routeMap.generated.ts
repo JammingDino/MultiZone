@@ -19,6 +19,8 @@ export interface RouteBinding {
 
 export const ROUTE_MAP: Record<string, RouteBinding> = {
   add_chat_tag: { method: "POST", path: "/api/chats/:id/tags" },
+  add_flowchart: { method: "POST", path: "/api/boards/:id/flowchart" },
+  add_pdf_pages: { method: "POST", path: "/api/boards/:id/pdf" },
   add_perspective_zone: { method: "POST", path: "/api/chats/:id/perspectives" },
   add_project_url: { method: "POST", path: "/api/projects/:id/sources/url", unwrap: "name" },
   answer_study_question: { method: "POST", path: "/api/study/questions/:id/answer" },
@@ -105,6 +107,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   grant_chat_path: { method: "POST", path: "/api/chats/:id/paths" },
   import_chat_from_markdown: { method: "POST", path: "/api/mirror/import" },
   import_connectors: { method: "POST", path: "/api/connectors/import" },
+  import_dpo_board: { method: "POST", path: "/api/boards/import-dpo" },
   import_settings: { method: "POST", path: "/api/settings/import" },
   index_global_knowledge: { method: "POST", path: "/api/knowledge/index" },
   index_project_knowledge: { method: "POST", path: "/api/projects/:id/knowledge/index" },
