@@ -28,6 +28,18 @@ export function useAppData() {
     s.refreshMcpServers().catch(() => {});
   }, []);
 
+  // Catch up when the screen comes back: events that fell in the gap are gone, so a finished answer must be read
+  // rather than waited for. (The backend keeps the process alive meanwhile: keep_alive.rs.)
+  useEffect(() => {
+    const resume = () => { if (document.visibilityState === "visible") void useApp.getState().resyncAfterReconnect(); };
+    document.addEventListener("visibilitychange", resume);
+    // The Android notification's Stop (MainActivity.onNewIntent) stops every run.
+    (window as unknown as { __mzStopAll?: () => void }).__mzStopAll = () => {
+      for (const id of Object.keys(useApp.getState().streamingByChat)) void useApp.getState().stopChat(id);
+    };
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, []);
+
   // A preference can now be changed from outside this window — over the HTTP
   // API, or by a model calling `app_control`. Re-read the key that changed so
   // "switch to dark mode" is a thing that happens rather than a row in the
