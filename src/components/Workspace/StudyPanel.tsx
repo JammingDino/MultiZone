@@ -23,7 +23,7 @@ import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { useApp } from "@/store/app";
 import type { SourceCoverage, StudyCard, StudyGrade, StudyOverview, StudySet, StudySetDetail } from "@/lib/types";
-import { studyReviewTab, studySetTab } from "@/lib/tabLayout";
+import { boardTab, deskLayout, studyReviewTab, studySetTab } from "@/lib/tabLayout";
 import {
   CheatsheetBlock,
   Flashcard,
@@ -258,7 +258,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
 
       <StudyTools />
 
-      <SourceList sources={overview.sources} />
+      <SourceList sources={overview.sources} projectId={projectId} />
       {probes.length > 0 && <SetList title="Level checks" icon={<GraduationCap size={12} />} sets={probes} empty="" />}
       <SetList title="Decks" icon={<Layers size={12} />} sets={decks} empty="Ask for flashcards to make one." />
       <SetList title="Quizzes" icon={<GraduationCap size={12} />} sets={quizzes} empty="Ask to be quizzed to make one." />
@@ -372,8 +372,28 @@ function StudyTools() {
 
 /** Which sources have been studied: a card or question made from it, or an
  *  answer that cited it. Unstudied ones first, since they are the gap. */
-function SourceList({ sources }: { sources: SourceCoverage[] }) {
+/**
+ * The study desk (Workings phase 1): the source as a tab and its board beside
+ * it, a board per source named after the file, made the first time.
+ */
+async function openOnDesk(projectId: string, path: string) {
+  const s = useApp.getState();
+  const dir = s.projects.find((p) => p.id === projectId)?.directory;
+  if (!dir) throw new Error("This project has no folder, so its sources cannot open.");
+  const abs = dir.replace(/[\\/]+$/, "") + (dir.includes("\\") ? "\\" : "/") + path;
+  const name = path.split(/[\\/]/).pop() || path;
+  let id = s.boards.find((b) => b.projectId === projectId && b.title === name)?.id;
+  if (!id) {
+    id = (await api.createBoard(name, projectId)).id;
+    await s.loadBoards();
+  }
+  const board = boardTab(id);
+  s.updateTabLayout((l) => deskLayout(l, abs, board));
+}
+
+function SourceList({ sources, projectId }: { sources: SourceCoverage[]; projectId: string }) {
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (sources.length === 0) return null;
   const studied = sources.filter((s) => s.studied).length;
   const sorted = [...sources].sort((a, b) => Number(a.studied) - Number(b.studied));
@@ -400,10 +420,16 @@ function SourceList({ sources }: { sources: SourceCoverage[] }) {
                   {[s.items && `${s.items} card${s.items === 1 ? "" : "s"}`, s.cited && `cited ${s.cited}×`].filter(Boolean).join(" · ")}
                 </span>
               )}
+              <button type="button" aria-label={`Open ${s.path} on the desk`} title="Open on the desk: the source with a board beside it"
+                onClick={() => { setError(null); openOnDesk(projectId, s.path).catch((e) => setError(plainError(e))); }}
+                className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]">
+                <PenLine size={11} />
+              </button>
             </li>
           ))}
         </ul>
       )}
+      {error && <p role="alert" className="mt-1 text-[11px] text-[var(--color-danger)]">{error}</p>}
     </div>
   );
 }

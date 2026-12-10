@@ -8,6 +8,8 @@ import { noteLocalSend } from "@/lib/stickToBottom";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
+  Board,
+  BoardStroke,
   InterruptedRun,
   TurnState,
   PlanUsage,
@@ -315,6 +317,19 @@ export const getStudyScratchpad = (projectId: string) =>
 /** Add a section to the scratchpad under `## title`, or with `replace` set the whole page. */
 export const writeStudyScratchpad = (projectId: string, content: string, title?: string, replace?: boolean) =>
   invoke<StudySetDetail>("write_study_scratchpad", { projectId, content, title, replace });
+
+// Boards (Workings phase 1): drawing canvases that open as `board:<id>` tabs.
+export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards", { projectId });
+export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
+export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
+/** `source` names the window that saved, so it skips reloading its own strokes. */
+export const updateBoard = (boardId: string, patch: { title?: string; strokes?: BoardStroke[] }, source?: string) =>
+  invoke<Board>("update_board", { boardId, ...patch, source });
+export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
+/** A board was made, renamed, drawn on or deleted, here or over the API. */
+export function onBoardsChanged(handler: (e: { id: string; deleted: boolean; source: string | null }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; deleted: boolean; source: string | null }>("boards-changed", (e) => handler(e.payload));
+}
 
 // Knowledge (RAG) — project-scoped, sourced from the project directory.
 export const setProjectKbConfig = (
@@ -1082,7 +1097,7 @@ export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
 export function onChatsChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("chats-changed", () => handler());
 }
-export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close"; fromChatId?: string };
+export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close"; fromChatId?: string; source?: string };
 /**
  * Open, float or close a tab (0.21.0): asked for over the API, or by a model
  * for a sub-agent it started (`fromChatId` is then the chat that started it).

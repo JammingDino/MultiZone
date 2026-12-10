@@ -9,8 +9,9 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
-import { chatOf, chatTab, closeTab, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
+import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { PlanTab } from "./PlanTab";
+import { BoardTab } from "@/components/Board/BoardTab";
 import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
@@ -111,6 +112,7 @@ export function ChatPanel() {
     let unlistenChats: (() => void) | undefined;
     let unlistenFileSync: (() => void) | undefined;
     let unlistenShow: (() => void) | undefined;
+    let unlistenBoards: (() => void) | undefined;
     let unlistenLayout: (() => void) | undefined;
     // Stream events arrive one per token, and applying each on arrival meant a
     // store write and a React pass per token — with two zones answering at once
@@ -171,6 +173,18 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenLimit = u;
     });
+    void useApp.getState().loadBoards().then((ok) => {
+      // A board deleted while no window was open leaves its tab behind.
+      const s = useApp.getState();
+      if (ok) s.updateTabLayout((l) => closeWhere(l, (t) => !!boardOf(t) && !s.boards.some((b) => b.id === boardOf(t))));
+    });
+    api.onBoardsChanged(({ id, deleted }) => {
+      void useApp.getState().loadBoards();
+      if (deleted) useApp.getState().updateTabLayout((l) => closeTab(l, `board:${id}`));
+    }).then((u) => {
+      if (cancelled) u();
+      else unlistenBoards = u;
+    });
     void useApp.getState().refreshPlanUsage();
     refreshLockStatus();
     watchIdle();
@@ -184,7 +198,7 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenChats = u;
     });
-    api.onShowTab(({ tab, show, fromChatId }) => {
+    api.onShowTab(({ tab, show, fromChatId, source }) => {
       // Over the API, or a sub-agent the model wants watched (0.21.0). A
       // sub-agent opens beside only next to the chat that started it, if that
       // is on screen, and the user's own chat keeps the composer and the
@@ -211,6 +225,8 @@ export function ChatPanel() {
       s.updateTabLayout((l) => {
         const next =
           show === "close" ? closeTab(l, tab)
+          // POST /api/boards/:id/desk: the source with its board beside it.
+          : source && boardOf(tab) ? deskLayout(l, source, tab)
           : show === "window" ? floatTab(l, tab)
           // A workspace tab goes back among the others, not into the chat's pane.
           : section && show !== "beside" ? revealSection(l, section)
@@ -251,6 +267,7 @@ export function ChatPanel() {
       unlistenChats?.();
       unlistenFileSync?.();
       unlistenShow?.();
+      unlistenBoards?.();
       unlistenLayout?.();
     };
     // Deliberately empty — see actionsRef comment above.
@@ -274,6 +291,7 @@ export function ChatPanel() {
           if (isStudyTab(tab)) return <StudyTab tab={tab} />;
           // A chat's plan is the chat's: behind the same unlock screen.
           if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
+          if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
           if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
           return (
             <div className="mz-view-in flex min-h-0 flex-1 flex-col">
