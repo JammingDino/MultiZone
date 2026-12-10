@@ -109,6 +109,22 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "Boards",
+    items: [
+      { keys: ["V", "P", "H", "E", "T", "K", "G", "F"], description: "Select, pen, highlighter, eraser, text, note, lasso, frame" },
+      { keys: ["Space", "drag"], description: "Pan the board" },
+      { keys: ["←", "→", "↑", "↓"], description: "Nudge the selection one unit; with Shift, ten" },
+      { keys: ["]", "["], description: "Bring the selection to the front, or send it to the back" },
+      { keys: [MOD, "D"], description: "Duplicate the selection" },
+      { keys: [MOD, "G"], description: "Group the selection, or ungroup it" },
+      { keys: ["Shift", "H"], description: "Flip the selection left to right; Shift+V top to bottom" },
+      { keys: ["Shift", "F"], description: "Put a frame around the selection" },
+      { keys: ["Ctrl or Alt", "drag"], description: "Move without lining up to other items or the grid" },
+      { keys: [MOD, "C"], description: "Copy the selection; Ctrl+X cuts, Ctrl+V pastes" },
+      { keys: ["Two fingers", "tap"], description: "Undo on touch; three fingers redo" },
+    ],
+  },
+  {
     title: "Scrolling",
     items: [
       { keys: ["↑", "↓", "PgUp", "PgDn", "Home", "End"], description: "Scroll the chat (unpins auto-scroll while streaming)" },

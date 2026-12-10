@@ -607,7 +607,7 @@ pub async fn import_dpo(db: &SqlitePool, path: &str, project_id: Option<&str>) -
         r.items.push(json!({ "t": "note", "x": x, "y": y, "w": 320, "h": 120, "s": format!("Imported from Workings. Left out: {list}."), "bg": "#fecaca" }));
     }
     let (unit, scale) = r.units.clone().map_or((None, None), |(u, k)| (Some(u), Some(k)));
-    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper, "unit": unit, "scale": scale, "pages": if r.pages.is_empty() { Value::Null } else { Value::Array(r.pages.clone()) } })).await?;
+    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper, "unit": unit, "scale": scale })).await?;
     Ok(json!({ "board": b, "imported": imported, "dropped": r.dropped }))
 }
 

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, Crosshair, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide } from "@/lib/boardArrange";
 import { boardPng } from "./exportPng";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { PageStrip } from "./PageStrip";
@@ -39,10 +40,12 @@ const SIZES = [1.2, 2.2, 4.2]; // thin, medium, thick: as wide as the original's
 const HIGHLIGHT = [10, 22, 40]; // the original's highlighter widths, by pen size
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 400;
+/** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
+const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
-const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph"] as const;
+type Tool = "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -88,8 +91,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symbol, setSymbol] = useState("resistor");
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
+  const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
+  const [frameN, setFrameN] = useState(-1); // the same, for the buttons
+  const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
+  const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View } | null>(null);
   const editIdx = useRef(-1);
   const eraseBase = useRef<BoardItem[]>([]);
   const spaceRef = useRef(false);
@@ -193,6 +200,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) for (const [x, y] of [[one.x1, one.y1], [one.x2, one.y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 / v.z, 0, Math.PI * 2); ctx.fill(); } // its ends can be dragged off
+    if (guides.current.length) {
+      ctx.strokeStyle = "#f0389b";
+      ctx.lineWidth = 1 / v.z;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      for (const g of guides.current) { if (g.axis === "x") { ctx.moveTo(g.v, g.lo - 6 / v.z); ctx.lineTo(g.v, g.hi + 6 / v.z); } else { ctx.moveTo(g.lo - 6 / v.z, g.v); ctx.lineTo(g.hi + 6 / v.z, g.v); } }
+      ctx.stroke();
+    }
     const m = marquee.current;
     if (m) {
       ctx.setLineDash([5 / v.z, 4 / v.z]);
@@ -308,7 +323,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           const n: [number, number] = [el0.offsetWidth, el0.offsetHeight], w = mathSizes.get(k);
           if (!n[0] || (w && w[0] === n[0] && w[1] === n[1])) return;
           mathSizes.set(k, n);
-          if (presenting.current) { const cv = canvasRef.current; view.current = fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); }
+          if (presenting.current) view.current = presentFit(strokes.current, frameAt.current, canvasRef.current);
           redraw();
         });
       }
@@ -418,11 +433,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     lists.current[cur.current] = strokes.current;
     views.current[cur.current] = view.current;
+    const back = i < cur.current;
     cur.current = i;
     setCurN(i);
     strokes.current = lists.current[i] ?? [];
     const cv = canvasRef.current;
-    view.current = !fit && views.current[i] ? views.current[i] : fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, fit ? 24 : 40, fit ? 4 : 1);
+    const nf = framesOf(strokes.current).length;
+    frameAt.current = fit && nf ? (back ? nf - 1 : 0) : -1;
+    setFrameN(frameAt.current); // stepping onto a page with frames starts at its first (or, going back, its last)
+    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, 1);
     sel.current = [];
     setSelN(0);
     undo.current = [];
@@ -432,7 +451,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setEdit(null);
     redraw();
     // Typeset maths on a page not drawn before is measured by that first draw: fit again with the real sizes.
-    if (fit) window.setTimeout(() => { if (presenting.current && cur.current === i) { view.current = fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); redraw(); } }, 80);
+    if (fit) window.setTimeout(() => { if (presenting.current && cur.current === i) { view.current = presentFit(strokes.current, frameAt.current, cv); redraw(); } }, 80);
   };
   /** Change the page list (and what is on the pages) and save it at once. */
   const setPageList = (ps: BoardPage[], order: number[], to: number) => {
@@ -497,7 +516,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (preView.current) view.current = preView.current;
     redraw();
   };
-  const presentStep = (d: number) => goPage(cur.current + d, true);
+  /** Next or previous: the next frame on this page if it has frames, else the next page. */
+  const presentStep = (d: number) => {
+    const n = frameAt.current + d, count = framesOf(strokes.current).length;
+    if (count && frameAt.current >= 0 && n >= 0 && n < count) { frameAt.current = n; setFrameN(n); view.current = presentFit(strokes.current, n, canvasRef.current); redraw(); }
+    else goPage(cur.current + d, true);
+  };
   // The top layer, so no pane's transform or clip can hold the page back from filling the window.
   useEffect(() => {
     const el = wrapRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
@@ -509,7 +533,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => {
     if (!present) return;
     // The wrapper grows to the whole window; fit the page once the canvas has its new size.
-    const id = window.setTimeout(() => { view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0, 24, 4); redraw(); }, 60);
+    const id = window.setTimeout(() => { frameAt.current = framesOf(strokes.current).length ? Math.max(0, frameAt.current) : -1; setFrameN(frameAt.current); view.current = presentFit(strokes.current, frameAt.current, canvasRef.current); redraw(); }, 60);
     return () => window.clearTimeout(id);
   }, [present, redraw]);
   useEffect(() => {
@@ -621,7 +645,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     let item: BoardItem | null = null;
     const old = ed.i >= 0 ? strokes.current[ed.i] : null;
     if (ed.kind === "label") {
-      if (old?.t === "shape") {
+      if (old?.t === "shape" || old?.t === "frame") {
         const { s: _gone, ...rest } = old;
         const next = [...strokes.current];
         next[ed.i] = ed.s.trim() ? { ...rest, s: ed.s } : rest;
@@ -792,6 +816,60 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const at = Math.round(performance.now() - recAt.current), left = new Set(after), page = pagesRef.current[cur.current].id;
     for (const item of before) if (!left.has(item)) recEvents.current.push({ at, k: "erase", page, item });
   };
+  /** The chosen items replaced by `f` of them, still chosen. */
+  const editChosen = (f: (items: BoardItem[]) => BoardItem[]) => {
+    const keep = sel.current, mine = f(keep.map((i) => strokes.current[i])), at = new Map(keep.map((i, k) => [i, k]));
+    commit(strokes.current.map((it, i) => (at.has(i) ? mine[at.get(i)!] : it)));
+    sel.current = keep;
+    setSelN(keep.length);
+    redraw();
+  };
+  const flipSel = (axis: "x" | "y") => {
+    const b = unionBox(chosen());
+    if (!b) return;
+    const ids = new Set(chosen().flatMap((it) => ("id" in it && it.id ? [it.id] : [])));
+    editChosen((items) => flipItems(items.map((it) => { // a connector let go of what is not flipped with it
+      if (it.t !== "shape" || !(it.a || it.b)) return it;
+      const n = { ...it };
+      if (n.a && !ids.has(n.a)) delete n.a;
+      if (n.b && !ids.has(n.b)) delete n.b;
+      return n;
+    }), axis, b));
+  };
+  const arrangeSel = (to: "front" | "back") => {
+    if (!sel.current.length) return;
+    const r = reorder(strokes.current, sel.current, to);
+    commit(r.items);
+    sel.current = r.sel;
+    setSelN(r.sel.length);
+    redraw();
+  };
+  const groupSel = () => {
+    if (!sel.current.length) return;
+    const keep = sel.current;
+    commit(toggleGroup(strokes.current, keep, Math.random().toString(36).slice(2, 8)));
+    sel.current = keep;
+    setSelN(keep.length);
+    redraw();
+  };
+  const duplicateSel = () => {
+    if (!sel.current.length) return;
+    const copies = cloneItems(chosen(), strokes.current).map((it) => moveItem(it, 24, 24)), first = strokes.current.length;
+    commit([...strokes.current, ...copies]);
+    sel.current = copies.map((_, i) => first + i);
+    setSelN(copies.length);
+    redraw();
+  };
+  const frameSel = () => {
+    const f = frameAround(chosen());
+    if (!f) return;
+    commit([f, ...strokes.current]); // under what it frames
+    sel.current = [0];
+    setSelN(1);
+    redraw();
+  };
+  const nudge = (dx: number, dy: number) => { if (sel.current.length) editChosen((items) => items.map((it) => moveItem(it, dx, dy))); };
+  const grouped = selN > 0 && chosen().some((i) => i.g);
   const deleteSelection = () => {
     if (!sel.current.length) return;
     const gone = new Set(sel.current);
@@ -821,8 +899,35 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
 
+  /** Two fingers tapped together undo, three redo (the original's way): all down within 160 ms, up within 320, none moved. A pinch that began the same way is put back. */
+  const tapDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== "touch") { if (taps.current) taps.current.dead = true; return; }
+    if (prefs.current.boardTapUndo === false) return;
+    const t = performance.now(), s = (taps.current ??= { t0: t, fingers: new Map(), live: 0, most: 0, moved: false, dead: false, view: { ...view.current } });
+    if (t - s.t0 > 160) s.dead = true;
+    s.fingers.set(e.pointerId, at(e));
+    s.most = Math.max(s.most, ++s.live);
+  };
+  const tapMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const s = taps.current, f = s?.fingers.get(e.pointerId);
+    if (s && f && Math.hypot(at(e).x - f.x, at(e).y - f.y) > 14) s.moved = true;
+  };
+  const tapUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const s = taps.current;
+    if (!s || !s.fingers.delete(e.pointerId)) return;
+    if (e.type === "pointercancel") s.dead = true;
+    if (--s.live > 0) return;
+    taps.current = null;
+    if (s.dead || s.moved || performance.now() - s.t0 > 320 || (s.most !== 2 && s.most !== 3)) return;
+    view.current = s.view;
+    const back = s.most === 2;
+    if (back ? undo.current.length : redo.current.length) { step(back); setNote(back ? "Undo" : "Redo"); window.setTimeout(() => setNote((n) => (n === "Undo" || n === "Redo" ? null : n)), 900); }
+    else { setNote(back ? "Nothing to undo" : "Nothing to redo"); redraw(); }
+  };
+
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     setCtx(null);
+    tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -861,7 +966,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         drag.current = { box: sb, corner: -1, from: [bx, by], moved: false, end };
       } else if (sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]))) {
         gesture.current = corner >= 0 ? "resize" : "move";
-        drag.current = { box: sb, corner, from: [bx, by], moved: false };
+        const carry = corner < 0 ? insideFrames(strokes.current, sel.current) : []; // a frame takes what is inside it along
+        drag.current = { box: sb, corner, from: [bx, by], moved: false, ...(carry.length ? { carry: new Set(carry) } : {}) };
       } else {
         gesture.current = "marquee";
         marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso" };
@@ -884,6 +990,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
       const link = tl === "connector" || tl === "elbow", [fx, fy] = [bx, by];
       makeDraft.current = ([x, y]) => {
+        if (tl === "frame") return { t: "frame", x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(1, Math.abs(x - fx)), h: Math.max(1, Math.abs(y - fy)) };
         if (tl === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
@@ -922,6 +1029,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    tapMove(e);
     if (presenting.current) { presentPointer(e, "move"); return; }
     const last = pointers.current.get(e.pointerId);
     if (!last) {
@@ -954,7 +1062,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
     } else if (gesture.current === "move" || gesture.current === "resize") {
       const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
+      if (gesture.current === "move" && d.carry) for (const i of d.carry) chosenSet.add(i);
       d.moved = true;
+      let mv: [number, number] = [x - d.from[0], y - d.from[1]];
+      guides.current = [];
+      if (gesture.current === "move" && !d.end && !(e.ctrlKey || e.metaKey || e.altKey)) { // Ctrl or Alt places freely
+        const gridded = prefs.current.boardSnapGrid && (metaRef.current.paper === "grid" || metaRef.current.paper === "dots");
+        if (gridded) { const g = snapGrid(d.box, mv[0], mv[1], GRID_STEP); mv = [g.dx, g.dy]; }
+        else if (prefs.current.boardGuides !== false) {
+          const cv = canvasRef.current!, z = view.current.z;
+          d.targets ??= guideTargets(strokes.current, chosenSet, [...toBoard(view.current, -cv.clientWidth / 2, -cv.clientHeight / 2), ...toBoard(view.current, cv.clientWidth * 1.5, cv.clientHeight * 1.5)] as Box);
+          const g = snapMove(d.box, d.targets, mv[0], mv[1], (e.pointerType === "touch" ? 11 : e.pointerType === "pen" ? 9 : 6) / z);
+          mv = [g.dx, g.dy];
+          guides.current = g.guides;
+        }
+      }
       const ids = new Set(chosenSet.size ? [...chosenSet].flatMap((i) => { const it = eraseBase.current[i] as { id?: string } | undefined; return it?.id ? [it.id] : []; }) : []);
       const f = gesture.current === "move" && d.end
         ? (it: BoardItem) => {
@@ -965,7 +1087,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           }
         : gesture.current === "move"
         ? (it: BoardItem) => { // a connector moved without the items it is on lets go of them
-            const m = moveItem(it, x - d.from[0], y - d.from[1]);
+            const m = moveItem(it, mv[0], mv[1]);
             if (m.t !== "shape" || !(m.a || m.b)) return m;
             const n = { ...m };
             if (n.a && !ids.has(n.a)) delete n.a;
@@ -992,6 +1114,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    tapUp(e);
     if (presenting.current) { presentPointer(e, "up"); return; }
     pointers.current.delete(e.pointerId);
     const g = gesture.current;
@@ -1025,6 +1148,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (g === "move" || g === "resize") {
       const after = strokes.current, keep = sel.current;
       strokes.current = eraseBase.current;
+      guides.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { redraw(); return; }
       const ix = keep[0];
       commit(drag.current.end && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
@@ -1041,6 +1165,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         } else if (tool === "symbol") {
           commit([...strokes.current, far && s ? s : { t: "symbol", kind: symbol, c: colour, x: from[0] - SYMBOL_W / 2, y: from[1] - SYMBOL_H / 2, w: SYMBOL_W, h: SYMBOL_H }]);
         } else if (s && far) {
+          if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
           const link = s.t === "shape" && s.k === "arrow";
           commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : all);
@@ -1063,7 +1188,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       } else if (m.lasso) found = inLasso(items, m.pts);
       else found = inBox(items, [Math.min(m.from[0], end[0]), Math.min(m.from[1], end[1]), Math.max(m.from[0], end[0]), Math.max(m.from[1], end[1])]);
       const set = new Set(found);
-      sel.current = items.flatMap((it, i) => (set.has(it) ? [i] : []));
+      sel.current = withGroups(items, items.flatMap((it, i) => (set.has(it) ? [i] : []))); // a group is picked whole
       setSelN(sel.current.length);
       redraw();
     }
@@ -1072,13 +1197,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (tool !== "select" && tool !== "lasso") return;
     const [x, y] = board(at(e));
-    const i = strokes.current.map((it) => it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
+    const i = strokes.current.map((it) => it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))) || (it.t === "frame" && hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
     const it = strokes.current[i];
-    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math")) return;
-    editIdx.current = it.t === "shape" ? -1 : i; // a shape stays drawn while its label is typed over it
+    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame")) return;
+    editIdx.current = it.t === "shape" || it.t === "frame" ? -1 : i; // a shape stays drawn while its label is typed over it
     sel.current = [];
     setSelN(0);
-    if (it.t === "shape") {
+    if (it.t === "frame") setEdit({ i, kind: "label", x: it.x, y: it.y - 26, w: Math.min(it.w, 260), h: 24, s: it.s ?? "" });
+    else if (it.t === "shape") {
       const [lx, ly] = labelPoint(it), closed = it.k !== "line" && it.k !== "arrow";
       const w = closed ? Math.abs(it.x2 - it.x1) : 140, h = closed ? Math.abs(it.y2 - it.y1) : 30;
       setEdit({ i, kind: "label", x: lx - w / 2, y: ly - h / 2, w, h, s: it.s ?? "" });
@@ -1109,11 +1235,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === " " && !edit && !(e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) { e.preventDefault(); if (!spaceRef.current) { spaceRef.current = true; setSpace(true); } return; }
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
     if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
+    const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
+    if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
+      const k = e.key.toLowerCase(), plain = !(e.ctrlKey || e.metaKey || e.altKey), n = e.shiftKey ? 10 : 1;
+      const done = plain && (k === "arrowleft" ? (nudge(-n, 0), true) : k === "arrowright" ? (nudge(n, 0), true) : k === "arrowup" ? (nudge(0, -n), true) : k === "arrowdown" ? (nudge(0, n), true)
+        : e.key === "]" ? (arrangeSel("front"), true) : e.key === "[" ? (arrangeSel("back"), true)
+        : e.shiftKey && k === "h" ? (flipSel("x"), true) : e.shiftKey && k === "v" ? (flipSel("y"), true) : e.shiftKey && k === "f" ? (frameSel(), true) : false);
+      if (done) { e.preventDefault(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === "d") { e.preventDefault(); duplicateSel(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === "g") { e.preventDefault(); groupSel(); return; }
+    }
     if (!(e.ctrlKey || e.metaKey)) {
       // The original's one-letter tools: V select, P or B pen, H highlighter, E eraser, T text, K note, G lasso; 1 to 6 pick a colour.
       const key = e.key.toLowerCase();
       if (edit || e.altKey || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
-      const to = ({ v: "select", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", g: "lasso" } as Record<string, Tool>)[key];
+      const to = ({ v: "select", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", g: "lasso", f: "frame" } as Record<string, Tool>)[key];
       if (to) { e.preventDefault(); setTool(to); } else if (/^[1-6]$/.test(key)) { e.preventDefault(); setColour(COLOURS[+key - 1]); }
       return;
     }
@@ -1161,6 +1297,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
             ["Undo", !hist.u, () => step(true)],
             ["Redo", !hist.r, () => step(false)],
             ["Paste", false, () => pasteClip()],
+            ["Bring to front", !selN, () => arrangeSel("front")],
+            ["Send to back", !selN, () => arrangeSel("back")],
+            ["Duplicate", !selN, duplicateSel],
+            [grouped ? "Ungroup" : "Group", !selN, groupSel],
+            ["Flip left to right", !selN, () => flipSel("x")],
+            ["Flip top to bottom", !selN, () => flipSel("y")],
+            ["Frame the selection", !selN, frameSel],
             ["Select all", !strokes.current.length, () => { sel.current = strokes.current.map((_, k) => k); setSelN(sel.current.length); setTool("select"); redraw(); }],
             ["Fit to content", false, () => fitNow()],
           ] as [string, boolean, () => void][]).map(([label, off, run]) => (
@@ -1196,6 +1339,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             {toolButton("ruler", "Ruler: drag a ticked strip", Ruler)}
             {toolButton("angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass)}
             {toolButton("graph", "Graph: drag a box, then type the functions", Activity)}
+            {toolButton("frame", "Frame: drag a named rectangle that holds what is inside it (F)", Frame)}
             {toolButton("math", "Typeset maths (TeX)", Sigma)}
             <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
               className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={15} /></button>
@@ -1331,6 +1475,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
             className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Add to the board</button>
         </div>
       )}
+      {selN > 0 && !present && (
+        <div role="group" aria-label="Arrange the selection" className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
+          {([
+            ["Bring to front (])", BringToFront, () => arrangeSel("front")],
+            ["Send to back ([)", SendToBack, () => arrangeSel("back")],
+            ["Duplicate (Ctrl+D)", Copy, duplicateSel],
+            [grouped ? "Ungroup (Ctrl+G)" : "Group (Ctrl+G)", grouped ? Ungroup : Group, groupSel],
+            ["Flip left to right (Shift+H)", FlipHorizontal2, () => flipSel("x")],
+            ["Flip top to bottom (Shift+V)", FlipVertical2, () => flipSel("y")],
+            ["Frame the selection (Shift+F)", Frame, frameSel],
+          ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
+            <button key={label} type="button" aria-label={label} title={label} onClick={run}
+              className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Icon size={15} /></button>
+          ))}
+        </div>
+      )}
       {note && (
         <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
       )}
@@ -1387,9 +1547,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {present && (
         <div role="toolbar" aria-label="Presenting"
           className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs opacity-70 shadow-md transition-opacity focus-within:opacity-100 hover:opacity-100">
-          <button type="button" aria-label="Previous page" disabled={curN === 0} onClick={() => presentStep(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={16} /></button>
-          <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}</span>
-          <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1} onClick={() => presentStep(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={16} /></button>
+          <button type="button" aria-label="Previous page" disabled={curN === 0 && frameN <= 0} onClick={() => presentStep(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={16} /></button>
+          <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}{frameN >= 0 && ` · frame ${frameN + 1} / ${framesOf(strokes.current).length}`}</span>
+          <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1 && (frameN < 0 || frameN >= framesOf(strokes.current).length - 1)} onClick={() => presentStep(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={16} /></button>
           {divider}
           <button type="button" aria-label="Laser pointer" title="Laser pointer (L)" aria-pressed={laserOn} onClick={() => { presentTool.current = "laser"; setLaserOn(true); }}
             className={`rounded p-1 ${laserOn ? "text-[var(--color-accent)]" : ""}`}><Crosshair size={15} /></button>

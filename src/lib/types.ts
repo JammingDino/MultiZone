@@ -1340,6 +1340,12 @@ export interface AppSettings {
   boardWheel: "pan" | "zoom";
   /** The eraser takes whole strokes, or only the part it touches. */
   boardEraser: "object" | "partial";
+  /** Dragging a selection lines it up with the edges and middles of what is near, with pink guide lines. */
+  boardGuides: boolean;
+  /** Dragging a selection puts its corner on the paper's grid or dots; plain and lined paper have none. */
+  boardSnapGrid: boolean;
+  /** Two fingers tapped together undo and three redo, on touch. */
+  boardTapUndo: boolean;
   /** Paper for new boards. */
   boardPaper: "plain" | "lined" | "grid" | "dots";
   /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
@@ -1933,6 +1939,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardScribbleErase: true,
   boardWheel: "pan",
   boardEraser: "object",
+  boardGuides: true,
+  boardSnapGrid: false,
+  boardTapUndo: true,
   boardPaper: "plain",
   boardPaperColor: "",
   boardTouch: "draw",
@@ -2978,7 +2987,7 @@ export interface BoardText { t: "text"; id?: string; x: number; y: number; s: st
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
-export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
+export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
 export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
@@ -2991,8 +3000,10 @@ export interface BoardSymbol { t: "symbol"; kind: string; c: string; x: number; 
 export interface BoardGraph { t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean }
 /** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */
 export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
-/** Any item: `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath) & { pg?: string; at?: number; d?: number };
+/** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
+export interface BoardFrame { t: "frame"; id?: string; x: number; y: number; w: number; h: number; s?: string }
+/** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number };
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

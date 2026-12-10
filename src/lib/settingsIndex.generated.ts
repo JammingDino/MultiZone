@@ -402,6 +402,20 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "boards",
     "tabLabel": "Boards",
+    "heading": "Selection",
+    "description": "",
+    "keywords": [
+      "Smart guides",
+      "Dragging lines up with the edges and middles of what is near, and draws a line to show it.",
+      "Snap to grid",
+      "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
+      "Tap to undo",
+      "On touch, two fingers tapped together undo and three redo."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
     "heading": "Moving around",
     "description": "Ctrl with the wheel, or a pinch, always zooms.",
     "keywords": [

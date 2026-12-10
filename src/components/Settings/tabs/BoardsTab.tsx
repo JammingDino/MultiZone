@@ -84,6 +84,14 @@ export function BoardsTab() {
         />
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Selection</h3>
+        <div className="flex flex-col gap-3">
+          <ToggleRow label="Smart guides" description="Dragging lines up with the edges and middles of what is near, and draws a line to show it." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
+          <ToggleRow label="Snap to grid" description="Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid." checked={s.boardSnapGrid} onChange={(boardSnapGrid) => set({ boardSnapGrid })} />
+          <ToggleRow label="Tap to undo" description="On touch, two fingers tapped together undo and three redo." checked={s.boardTapUndo} onChange={(boardTapUndo) => set({ boardTapUndo })} />
+        </div>
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Moving around</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Ctrl with the wheel, or a pinch, always zooms.</p>
         <OptionCards

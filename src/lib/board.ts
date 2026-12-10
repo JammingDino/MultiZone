@@ -101,6 +101,7 @@ export function bounds(it: BoardItem): Box {
       const r = Math.max(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y));
       return [Math.min(it.x, it.x1, it.x2), Math.min(it.y, it.y1, it.y2), Math.max(it.x, it.x1, it.x2), Math.max(it.y, it.y1, it.y2)].map((v, i) => v + (i < 2 ? -1 : 1) * Math.min(r, 14)) as Box;
     }
+    case "frame": return [it.x, it.y - FRAME_LABEL, it.x + it.w, it.y + it.h]; // with its name
     default:
       return [it.x, it.y, it.x + it.w, it.y + it.h];
   }
@@ -144,6 +145,9 @@ export function tickStep(u: Units, minGap = 8): number {
   return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw - 1e-12)!;
 }
 
+/** The height of a frame's name, above its top-left corner, in board units. */
+export const FRAME_LABEL = 22;
+
 /** Whether a circle of radius r at (x, y) touches the item (a shape by its outline, a note or picture anywhere on it). */
 export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
   if (it.t === "stroke") return touches(it, x, y, r);
@@ -166,6 +170,11 @@ export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
     const a = Math.max((x1 - x0) / 2, 0.01), b = Math.max((y1 - y0) / 2, 0.01);
     const d = Math.hypot((x - (x0 + x1) / 2) / a, (y - (y0 + y1) / 2) / b);
     return Math.abs(d - 1) * Math.min(a, b) <= reach; // shortcut: exact on a circle, close on a thin ellipse
+  }
+  if (it.t === "frame") { // only by its edge: inside, the pen and the box are for what is written there
+    if (y < it.y && y >= it.y - FRAME_LABEL && x >= it.x && x <= it.x + Math.max(it.w * 0.5, 120)) return true; // its name
+    const inside = x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h;
+    return within(it, x, y, r) && (!inside || Math.min(x - it.x, it.x + it.w - x, y - it.y, it.y + it.h - y) <= r + 2);
   }
   return within(it, x, y, r);
 }
@@ -259,11 +268,11 @@ const inPolygon = (poly: [number, number][], x: number, y: number) => {
 
 /** The items a lasso (a closed polygon) encloses: those with a point inside it. */
 export const inLasso = (items: BoardItem[], poly: [number, number][]) =>
-  poly.length < 3 ? [] : items.filter((it) => samples(it).some(([x, y]) => inPolygon(poly, x, y)));
+  poly.length < 3 ? [] : items.filter((it) => (it.t === "frame" ? samples(it).slice(0, 4).every(([x, y]) => inPolygon(poly, x, y)) : samples(it).some(([x, y]) => inPolygon(poly, x, y))));
 
 /** The items a rectangle touches. */
 export const inBox = (items: BoardItem[], b: Box) =>
-  items.filter((it) => { const q = bounds(it); return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
+  items.filter((it) => { const q = bounds(it); if (it.t === "frame") return q[0] >= b[0] && q[2] <= b[2] && q[1] >= b[1] && q[3] <= b[3]; /* a frame only when boxed whole, so a box drawn inside one picks what is in it */ return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const str = (v: unknown) => typeof v === "string";
@@ -284,6 +293,7 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
       case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1));
       case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
+      case "frame": return [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.s === undefined || str(i.s));
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
       default: return false;
     }
@@ -441,11 +451,12 @@ export function ensureId(items: BoardItem[], i: number): [BoardItem[], string] {
 
 /** Copies of `items` with fresh ids; a connector keeps the ends that are among the copies and lets go of the rest. */
 export function cloneItems(items: BoardItem[], all: BoardItem[]): BoardItem[] {
-  const taken = idsOf(all), map = new Map<string, string>();
+  const taken = idsOf(all), map = new Map<string, string>(), groups = new Map<string, string>();
   for (const it of items) if ("id" in it && it.id) { const id = newId(taken); taken.add(id); map.set(it.id, id); }
   return items.map((it) => {
     const c = { ...it } as BoardItem & { id?: string };
     if (c.id) c.id = map.get(c.id);
+    if (c.g) { if (!groups.has(c.g)) groups.set(c.g, newId(taken)); c.g = groups.get(c.g); } // a copy of a group is a group of its own
     if (c.t === "shape") {
       if (c.a) { const m = map.get(c.a); if (m) c.a = m; else delete c.a; }
       if (c.b) { const m = map.get(c.b); if (m) c.b = m; else delete c.b; }

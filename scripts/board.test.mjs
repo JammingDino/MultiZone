@@ -313,3 +313,76 @@ test("pressure draws the original's curve, middle pressure at the set width, and
   assert.ok(widthAt(4, 0) < widthAt(4, 0.5) && widthAt(4, 1) > widthAt(4, 0.5));
   assert.ok(Math.abs(taperAt(0, 100, 4) - 0.6 * 1) < 1e-9 && taperAt(50, 100, 4) === 1);
 });
+
+// ── arranging a selection (src/lib/boardArrange.ts) ──
+const noteAt = (x, y, w, h) => ({ t: "note", x, y, w, h, s: "", bg: "#fff" });
+
+test("a drag is drawn onto another item's edge or middle, with a line to show it", async () => {
+  const { snapMove, guideTargets } = await import("../src/lib/boardArrange.ts");
+  const items = [noteAt(0, 0, 100, 50), noteAt(300, 200, 100, 50), { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 9, 9, 0.5] }];
+  const targets = guideTargets(items, new Set([1]), [-1000, -1000, 1000, 1000]);
+  assert.equal(targets.length, 1, "loose ink is not something to line up with, and the moving item is not its own target");
+  const r = snapMove([300, 200, 400, 250], targets, -2, -148, 6);
+  assert.equal(r.dx, -2, "nothing to line up with near x 298: unchanged");
+});
+
+test("a drag within range snaps and names the line it lined up on", async () => {
+  const { snapMove } = await import("../src/lib/boardArrange.ts");
+  const r = snapMove([0, 100, 100, 150], [[0, 0, 100, 50]], 3, 0, 6);
+  assert.equal(r.dx, 0, "3 to the right of the left edges meeting: back to 0");
+  assert.equal(r.dy, 0, "100 is far from 50, 25, 0");
+  assert.ok(r.guides.some((g) => g.axis === "x" && g.v === 0 && g.lo === 0 && g.hi === 150), "a vertical line from the target's top to the moved box's bottom");
+  assert.equal(snapMove([0, 100, 100, 150], [[0, 0, 100, 50]], 30, 0, 6).dx, 30, "out of range: free");
+});
+
+test("snap to grid puts the corner on a grid point", async () => {
+  const { snapGrid } = await import("../src/lib/boardArrange.ts");
+  assert.deepEqual(snapGrid([10, 10, 50, 50], 20, 7, 32), { dx: 22, dy: 22 }, "30 -> 32 and 17 -> 32");
+});
+
+test("flip mirrors in the middle of the box; twice is the same", async () => {
+  const { flipItems } = await import("../src/lib/boardArrange.ts");
+  const line = { t: "shape", k: "line", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 4 };
+  const b = [0, 0, 100, 50];
+  const f = flipItems([line, noteAt(0, 0, 20, 10), { t: "image", x: 0, y: 0, w: 10, h: 10, src: "x" }], "x", b);
+  assert.deepEqual([f[0].x1, f[0].x2, f[0].y2], [100, 90, 4]);
+  assert.equal(f[1].x, 80, "a note is carried across, not mirrored");
+  assert.equal(f[2].fx, true);
+  assert.deepEqual(flipItems(flipItems([line], "y", b), "y", b), [line]);
+  const d = flipItems([{ t: "dim", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 0, off: 5 }], "y", b)[0];
+  assert.equal(d.off, -5, "mirrored: the line stays on the same side of what it measures");
+});
+
+test("front and back keep the order of what moves; groups select together and copy as groups", async () => {
+  const { reorder, withGroups, toggleGroup } = await import("../src/lib/boardArrange.ts");
+  const { cloneItems } = await import("../src/lib/board.ts");
+  const a = noteAt(0, 0, 1, 1), b = noteAt(1, 0, 1, 1), c = noteAt(2, 0, 1, 1), d = noteAt(3, 0, 1, 1);
+  const front = reorder([a, b, c, d], [0, 2], "front");
+  assert.deepEqual(front.items, [b, d, a, c]);
+  assert.deepEqual(front.sel, [2, 3]);
+  assert.deepEqual(reorder([a, b, c, d], [1, 3], "back").items, [b, d, a, c]);
+  const grouped = toggleGroup([a, b, c], [0, 2], "G");
+  assert.deepEqual(withGroups(grouped, [2]), [0, 2], "picking one picks the group");
+  assert.equal(toggleGroup(grouped, [0, 2], "H")[2].g, undefined, "any grouped: all let go");
+  const copies = cloneItems([grouped[0], grouped[2], b], grouped);
+  assert.equal(copies[0].g, copies[1].g);
+  assert.notEqual(copies[0].g, "G", "a copy is a group of its own");
+  assert.equal(copies[2].g, undefined);
+});
+
+test("a frame is hit by its edge or name, and holds what lies inside", async () => {
+  const { hits, cleanItems } = await import("../src/lib/board.ts");
+  const { insideFrames, framesOf } = await import("../src/lib/boardArrange.ts");
+  const f = { t: "frame", x: 0, y: 100, w: 400, h: 300, s: "Intro" };
+  assert.ok(hits(f, 200, 100, 3), "its top edge");
+  assert.ok(hits(f, 10, 90, 3), "its name");
+  assert.ok(!hits(f, 200, 250, 3), "inside is for what is written there");
+  assert.equal(cleanItems([f, { t: "frame", x: 0, y: 0, w: 0, h: 5 }]).length, 1);
+  const { inBox } = await import("../src/lib/board.ts");
+  assert.deepEqual(inBox([f, noteAt(50, 150, 40, 40)], [40, 140, 100, 200]).map((i) => i.t), ["note"], "a box inside a frame picks what is in it, not the frame");
+  assert.equal(inBox([f], [-10, 60, 500, 500]).length, 1, "boxed whole, the frame is picked");
+  const inner = noteAt(50, 150, 40, 40), outer = noteAt(500, 150, 40, 40);
+  assert.deepEqual(insideFrames([f, inner, outer], [0]), [1]);
+  const g = { ...f, y: 600 };
+  assert.deepEqual(framesOf([g, f]), [f, g], "down the board");
+});
