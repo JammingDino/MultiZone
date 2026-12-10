@@ -1,4 +1,5 @@
 import type * as PdfJs from "pdfjs-dist";
+import { findInItems, type PdfMatch } from "./pdfSearch.ts";
 
 /**
  * pdf.js is fetched the first time a PDF is opened, not at startup: most
@@ -252,4 +253,21 @@ export async function readPdfPages(
   } finally {
     await doc.destroy();
   }
+}
+
+/** Every hit for `query` on pages 1..`upTo`, in reading order. Aborting `signal` stops it. */
+export async function findInPdf(doc: PdfDoc, query: string, upTo: number, signal?: AbortSignal): Promise<PdfMatch[]> {
+  const out: PdfMatch[] = [];
+  for (let n = 1; n <= Math.min(upTo, doc.numPages); n++) {
+    if (signal?.aborted) break;
+    const page = await doc.getPage(n);
+    try {
+      const { width, height } = page.getViewport({ scale: 1 });
+      const content = await page.getTextContent();
+      out.push(...findInItems(content.items as any[], query, width, height, n));
+    } finally {
+      page.cleanup();
+    }
+  }
+  return out;
 }

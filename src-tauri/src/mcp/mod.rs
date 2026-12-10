@@ -33,6 +33,10 @@ use tokio::sync::{oneshot, Mutex};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 const REQUEST_TIMEOUT_SECS: u64 = 60;
+/// The handshake of a server that has never started here: `npx -y` may be
+/// downloading it. Once it has started before, a hang is a hang.
+const FIRST_START_TIMEOUT_SECS: u64 = 300;
+const KNOWN_START_TIMEOUT_SECS: u64 = 30;
 
 // ---------------------------------------------------------------------------
 // Qualified tool names
@@ -151,6 +155,14 @@ impl Connection {
         }
     }
 
+    /// Like `request` with its own wait. An HTTP request keeps the client's timeout.
+    async fn request_within(&self, method: &str, params: Value, secs: u64) -> AppResult<Value> {
+        match self {
+            Connection::Stdio(c) => c.request_within(method, params, secs).await,
+            Connection::Http(c) => c.request(method, params).await,
+        }
+    }
+
     async fn notify(&self, method: &str, params: Value) -> AppResult<()> {
         match self {
             Connection::Stdio(c) => c.notify(method, params).await,
@@ -205,6 +217,10 @@ impl StdioConn {
     }
 
     async fn request(&self, method: &str, params: Value) -> AppResult<Value> {
+        self.request_within(method, params, REQUEST_TIMEOUT_SECS).await
+    }
+
+    async fn request_within(&self, method: &str, params: Value, secs: u64) -> AppResult<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
@@ -216,7 +232,7 @@ impl StdioConn {
             stdin.write_all(line.as_bytes()).await?;
             stdin.flush().await?;
         }
-        let resp = match tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), rx).await {
+        let resp = match tokio::time::timeout(Duration::from_secs(secs), rx).await {
             Err(_) => return Err(AppError::Other(self.with_stderr("MCP request timed out").await)),
             Ok(Err(_)) => {
                 // The reader task cleared the pending map: the child's stdout is
@@ -464,13 +480,39 @@ impl Manager {
             "capabilities": {},
             "clientInfo": { "name": "MultiZone", "version": env!("CARGO_PKG_VERSION") },
         });
-        conn.request("initialize", init_params).await?;
+        let known = self.started_before(&server.id).await;
+        let wait = if known { KNOWN_START_TIMEOUT_SECS } else { FIRST_START_TIMEOUT_SECS };
+        conn.request_within("initialize", init_params, wait).await?;
         conn.notify("notifications/initialized", json!({})).await?;
+        let _ = sqlx::query("INSERT OR IGNORE INTO mcp_started (server_id) VALUES (?1)")
+            .bind(&server.id)
+            .execute(&self.db)
+            .await;
 
+        // In place before listing: a change notice can arrive right behind the list.
+        self.conns.lock().await.insert(server.id.clone(), conn.clone());
+        list_tools(&conn).await
+    }
+
+    /// Whether this server has finished a handshake before (see `mcp_started`).
+    async fn started_before(&self, server_id: &str) -> bool {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mcp_started WHERE server_id = ?1")
+            .bind(server_id)
+            .fetch_one(&self.db)
+            .await
+            .map(|n| n > 0)
+            .unwrap_or(false)
+    }
+
+    /// The server said its tool list changed: read it again, save it, and the
+    /// next model request offers the new set (tool definitions come from the
+    /// saved rows). A tool the server drops is offered no more; a new one is
+    /// there to switch on, at the default danger level.
+    pub async fn refresh_tools(&self, server_id: &str) -> AppResult<()> {
+        let conn = self.conns.lock().await.get(server_id).cloned();
+        let Some(conn) = conn else { return Ok(()) };
         let tools = list_tools(&conn).await?;
-
-        self.conns.lock().await.insert(server.id.clone(), conn);
-        Ok(tools)
+        crate::commands::mcp::sync_tools(&self.db, server_id, &tools).await
     }
 
     async fn open(&self, server: &McpServer) -> AppResult<Connection> {
@@ -641,6 +683,7 @@ impl Manager {
 
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let reader_pending = pending.clone();
+        let server_id = server.id.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -648,6 +691,16 @@ impl Manager {
                     continue;
                 }
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if v.get("method").and_then(Value::as_str) == Some("notifications/tools/list_changed") {
+                        // Off the reader: listing needs this loop free to read the answer.
+                        let id = server_id.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = manager().refresh_tools(&id).await {
+                                tracing::warn!("MCP: could not re-read tools after a change: {e}");
+                            }
+                        });
+                        continue;
+                    }
                     if let Some(id) = v.get("id").and_then(Value::as_i64) {
                         if let Some(tx) = reader_pending.lock().await.remove(&id) {
                             let _ = tx.send(v);
@@ -948,6 +1001,19 @@ fn render_prompt_messages(result: &Value) -> String {
 /// hundreds of thousands of tokens re-sent on every step of the turn. A model
 /// that can't see gets a line naming the image instead, as does any other
 /// binary part (audio, blob resources).
+/// The first and last halves of the cap with a marker between them saying how
+/// much was left out and where the whole text is.
+fn cut_middle(text: &str, file: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let keep = crate::tools::shell::MAX_RETURN_CHARS / 2;
+    let head: String = chars[..keep].iter().collect();
+    let tail: String = chars[chars.len() - keep..].iter().collect();
+    format!(
+        "{head}\n\n[... {} characters cut from the middle; the full text is saved to {file}; `read` it with offset/limit for the rest ...]\n\n{tail}",
+        chars.len() - 2 * keep
+    )
+}
+
 fn render_tool_result(result: &Value, can_see: bool) -> String {
     let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
     let mut text = String::new();
@@ -1000,14 +1066,10 @@ fn render_tool_result(result: &Value, can_see: bool) -> String {
     if is_error {
         text = format!("Tool reported an error: {text}");
     }
-    // The same cap as the shell's: a server returning megabytes would otherwise
-    // put all of it into the context.
-    if let (kept, Some(file)) = crate::tools::shell::spill(&text, "mcp") {
-        text = format!(
-            "{kept}\n\n[The result was longer than {} characters: only the tail is shown. \
-             The full text is saved to {file}; `read` it with offset/limit for the rest.]",
-            crate::tools::shell::MAX_RETURN_CHARS
-        );
+    // The same cap as the shell's, but a result's start (what it is) and end
+    // (where it finished) both matter, so the middle is what goes.
+    if let (_, Some(file)) = crate::tools::shell::spill(&text, "mcp") {
+        text = cut_middle(&text, &file);
     }
     if images.is_empty() {
         return text;
@@ -1238,11 +1300,54 @@ mod tests {
         let _ = std::fs::remove_file(&script);
     }
 
+    /// A stdio server that announces a changed tool list: the saved tools follow
+    /// without a restart, and it counts as started before afterwards.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tools_list_changed_notice_refreshes_the_saved_tools() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        init(db.clone(), reqwest::Client::new());
+        let script = std::env::temp_dir().join(format!("mz-mcp-changed-{}.sh", std::process::id()));
+        std::fs::write(
+            &script,
+            "read l; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nread l; read l\n\
+             echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"a\"}]}}'\n\
+             echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}'\n\
+             read l; echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"a\"},{\"name\":\"b\"}]}}'\nsleep 5\n",
+        )
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at)
+             VALUES ('feed0000-0000', 'fake', 'stdio', ?1, 1, 1, 1)",
+        )
+        .bind(format!("sh {}", script.display()))
+        .execute(&db)
+        .await
+        .unwrap();
+        let server: McpServer = sqlx::query_as(&format!("SELECT {SERVER_COLS} FROM mcp_servers"))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!(!manager().started_before(&server.id).await);
+        manager().connect(&server).await.unwrap();
+        assert!(manager().started_before(&server.id).await);
+        let mut names = Vec::new();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            names = sqlx::query_scalar::<_, String>("SELECT name FROM mcp_tools ORDER BY name").fetch_all(&db).await.unwrap();
+            if names.len() == 2 { break; }
+        }
+        assert_eq!(names, ["a", "b"]);
+        let _ = std::fs::remove_file(&script);
+    }
+
     #[test]
     fn a_huge_result_is_cut_and_parked_on_disk() {
         let big = "x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3);
         let out = render_tool_result(&json!({ "content": [{ "type": "text", "text": big }] }), false);
         assert!(out.chars().count() < crate::tools::shell::MAX_RETURN_CHARS + 400, "{}", out.len());
+        assert!(out.contains("characters cut from the middle"), "{out}");
         let path = out.split("saved to ").nth(1).and_then(|r| r.split(';').next()).unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), big);
         let _ = std::fs::remove_file(path);
