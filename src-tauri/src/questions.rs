@@ -50,10 +50,13 @@ pub fn skipped_result(why: &str) -> String {
 pub fn open(chat_id: &str, questions: Value) -> (String, oneshot::Receiver<Reply>) {
     let (tx, rx) = oneshot::channel();
     let id = crate::commands::new_id();
-    GATE.lock().unwrap().insert(
+    let mut gate = GATE.lock().unwrap();
+    gate.retain(|_, p| !p.tx.is_closed()); // a turn dropped before it could close its question must not leave it here for good
+    gate.insert(
         id.clone(),
         Pending { chat_id: chat_id.to_string(), questions, requested_at: crate::commands::now_ts(), tx },
     );
+    drop(gate);
     (id, rx)
 }
 
@@ -149,6 +152,14 @@ mod tests {
         cancel_chats(&["chat-q3".to_string()]);
         assert!(matches!(rx.await, Ok(Reply::Skipped)));
         assert!(skipped_result("Nobody is at the window.").contains("Decide yourself"));
+    }
+
+    #[test]
+    fn a_question_whose_turn_vanished_is_swept_by_the_next_one() {
+        let (id, rx) = open("chat-q4", json!([]));
+        drop(rx); // the turn was dropped without closing it
+        let (_id2, _rx2) = open("chat-q5", json!([]));
+        assert!(!GATE.lock().unwrap().contains_key(&id));
     }
 
     #[test]
