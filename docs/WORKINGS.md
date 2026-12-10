@@ -255,7 +255,33 @@ Grouped from the Workings README. Each phase ships alone.
    - Flow-chart nodes and connectors, and decision trees.
    - Dimensions, ruler and protractor, symbols.
    - The units calculator, typeset and handwritten maths, and graphs.
-6. **Pages, presenting, recording sound, board history** (built, see Phase 6 above), and merging a board
-   changed on two machines (not built).
+6. **Pages, presenting, recording sound, board history** (built, see Phase 6 above).
+7. **Boards on the phone** (built, 10 Dec, w3): see "On the phone" below.
 
 Phases 3 and 4 above are built; `.dpo` files are read.
+
+## On the phone
+
+*10 Dec 2026 (w3).* The standalone phone (`?phone=1`, 390 px) opens boards from the sidebar like the
+computer. In a pane narrower than 560 px the toolbar keeps pen, highlighter, eraser, pan, select, undo
+and redo, and puts everything else (lasso, text, notes, shapes, colours, sizes, paper, flowchart, PDF,
+send to chat, present, history, sound) behind a "More tools" button (`aria-label="More tools"`), so the
+toolbar is one row instead of five. One finger draws (or pans, by the board's One finger setting), two
+fingers pan and zoom, and the page strip fits and scrolls its tabs. "Import a Workings board" is not
+offered on the phone (it needs a file path from a native dialog).
+
+**Sync.** Boards ride the phone sync (migration 093; rules in
+[PHONE_STANDALONE.md](PHONE_STANDALONE.md#phase-b-sync)). A board is one row (title, items, pages, paper,
+touch, pressure, unit, scale), so its pages and items travel with it.
+
+- A delete wins over an edit on the other side and never comes back.
+- A board changed **differently** on both sides keeps the computer's version as the board and saves the
+  phone's as a copy "<title> (this phone)" on both devices (the chat rule, mirrored). The same change on
+  both sides is not a clash. A board changed on one side just arrives.
+- **Not synced:** board versions (per-device history, up to 20 per board) and board audio (up to 24 MB).
+  A synced board keeps strokes' `at` stamps, but the sound stays where it was recorded, so the replay
+  slider is only there on that device. A board whose row is over 16 MB (pasted images) is not sent.
+- Pushes are batched at about 1 MB like every other row; a board's own limit is the 8 MB of items the
+  API already enforces, so one board is one batch.
+- An open board tab reloads when a sync changes it (`boards-changed`, source `sync`); a tab being saved
+  at that moment keeps its own edit and syncs it next time.
