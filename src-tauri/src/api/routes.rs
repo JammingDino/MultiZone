@@ -324,13 +324,20 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
     r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
     r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?, pressure?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
-    r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\"} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|capacitor|inductor|diode|battery|source|switch|ground|and|or|not|spring|pin|wall|mass, c, x, y, w, h, s?} | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
-    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
+    r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\"} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|capacitor|inductor|diode|battery|source|switch|ground|and|or|not|spring|pin|wall|mass, c, x, y, w, h, s?} | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
+    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (an outline and its name; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
+    r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
+    r("POST", "/api/boards/:id/versions", "Keep the board as it is now as a named version: {label?}. Answers {versions}; nothing new when it matches the last one"),
+    r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 404 for an unknown version"),
+    r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL)}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
+    r("PUT", "/api/boards/:id/audio", "Set a board's recording: {src: a data URL (data:audio/webm;base64,…), ms}. At most 24 MB. Answers the board (`recordingMs`)"),
+    r("DELETE", "/api/boards/:id/audio", "Drop the recording and the strokes' `at` times. Answers the board"),
+    r("POST", "/api/boards/:id/present", "Show a board full-window in Present mode in the open window: {page?: 1-based, default the one in front, on?: false to leave Present mode}. The board's tab has to be open (POST /api/layout/show first). 409 when no window is open"),
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
-    r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is there: {mermaid}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
-    r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is there. Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
+    r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is on that page: {mermaid, page?: 1-based, default the first}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
+    r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is on the page ({page?} 1-based, default the first). Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -585,6 +592,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::add_flowchart", Route("POST /api/boards/:id/flowchart")),
     ("boards::layout_board_tree", Route("POST /api/boards/:id/tree")),
     ("boards::add_pdf_pages", Route("POST /api/boards/:id/pdf")),
+    ("boards::list_board_versions", Route("GET /api/boards/:id/versions")),
+    ("boards::save_board_version", Route("POST /api/boards/:id/versions")),
+    ("boards::restore_board_version", Route("POST /api/boards/:id/versions/:versionId/restore")),
+    ("boards::get_board_audio", Route("GET /api/boards/:id/audio")),
+    ("boards::set_board_audio", Route("PUT /api/boards/:id/audio")),
+    ("boards::delete_board_audio", Route("DELETE /api/boards/:id/audio")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
     ("window::get_window", Route("GET /api/window")),
     ("window::set_window", Route("PATCH /api/window")),
@@ -2745,9 +2758,48 @@ pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) ->
     Ok(NO_CONTENT)
 }
 
+pub async fn board_versions(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::boards::list_versions(&st.db, &id).await?).into_response())
+}
+
+pub async fn board_save_version(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let label = body.as_ref().and_then(|b| b.get("label")).and_then(Value::as_str).unwrap_or("");
+    Ok(Json(commands::boards::save_version(&st.db, &id, label).await?).into_response())
+}
+
+pub async fn board_restore_version(State(st): State<ApiState>, Path((id, version_id)): Path<(String, String)>) -> ApiResult<Response> {
+    let b = commands::boards::restore_version(&st.db, &id, &version_id).await?;
+    commands::boards::announce(&st.app, &id, false, None);
+    Ok(Json(b).into_response())
+}
+
+pub async fn board_get_audio(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::boards::get_audio(&st.db, &id).await?).into_response())
+}
+
+pub async fn board_set_audio(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let b = commands::boards::set_audio(&st.db, &id, &body).await?;
+    commands::boards::announce(&st.app, &id, false, body.get("source").and_then(Value::as_str));
+    Ok(Json(b).into_response())
+}
+
+pub async fn board_delete_audio(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let b = commands::boards::delete_audio(&st.db, &id).await?;
+    commands::boards::announce(&st.app, &id, false, None);
+    Ok(Json(b).into_response())
+}
+
+pub async fn board_present(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    commands::boards::get(&st.db, &id).await?;
+    commands::layout::window_takes_it(&st.app)?;
+    let b = body.map_or(json!({}), |b| b.0);
+    let _ = st.app.emit("board-present", json!({ "id": id, "on": b.get("on").and_then(Value::as_bool).unwrap_or(true), "page": b.get("page").and_then(Value::as_u64) }));
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
 pub async fn board_flowchart(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let mermaid = body.get("mermaid").and_then(Value::as_str).unwrap_or("").to_string();
-    let out = commands::boards::flowchart(&st.db, &id, &mermaid).await?;
+    let out = commands::boards::flowchart(&st.db, &id, &mermaid, body.get("page").and_then(Value::as_u64).unwrap_or(0) as usize).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
 }
@@ -2769,7 +2821,7 @@ pub async fn board_import_dpo(State(st): State<ApiState>, Json(body): Json<Value
 pub async fn board_pdf(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let path = body.get("path").and_then(Value::as_str).unwrap_or("");
     let pages = body.get("pages").map(|p| p.as_str().map(str::to_string).unwrap_or_else(|| p.to_string())).unwrap_or_else(|| "1".into());
-    let out = commands::boards::place_pdf(&st.app, &st.db, &id, path, &pages).await?;
+    let out = commands::boards::place_pdf(&st.app, &st.db, &id, path, &pages, body.get("page").and_then(Value::as_u64).unwrap_or(0) as usize).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
 }

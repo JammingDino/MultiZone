@@ -2951,7 +2951,8 @@ export interface BoardSymbol { t: "symbol"; kind: string; c: string; x: number; 
 export interface BoardGraph { t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean }
 /** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */
 export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
-export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath;
+/** Any item: `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath) & { pg?: string; at?: number; d?: number };
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */
@@ -2971,6 +2972,10 @@ export interface Board {
   /** What a dimension line reads in, and how many of it one board unit is. */
   unit: BoardUnit;
   scale: number;
+  /** `[]` is one page. */
+  pages: { id: string; name: string }[];
+  /** Length of the sound recorded with the board, when there is one. */
+  recordingMs?: number;
   items?: BoardItem[];
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];

@@ -30,11 +30,13 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     const closed = s.k !== "line" && s.k !== "arrow", size = s.size ?? 15, [lx, ly] = labelPoint(s);
     ctx.fillStyle = ctx.strokeStyle;
     ctx.font = `${size}px sans-serif`;
-    ctx.textAlign = "center";
+    // A steep connector's label sits beside it: centred above, a vertical line would run through the words.
+    const steep = !closed && s.r !== "elbow" && Math.abs(s.y2 - s.y1) > Math.abs(s.x2 - s.x1) * 1.2;
+    ctx.textAlign = steep ? "left" : "center";
     ctx.textBaseline = "middle";
     const room = closed ? (x1 - x0) * (s.k === "rect" ? 0.94 : s.k === "diamond" ? 0.62 : 0.8) : 160;
     const lines = wrap(ctx, s.s, room);
-    lines.forEach((l, i) => ctx.fillText(l, lx, ly + (i - (lines.length - 1) / 2) * size * 1.25 - (closed ? 0 : size * 0.8)));
+    lines.forEach((l, i) => ctx.fillText(l, lx + (steep ? 8 : 0), ly + (i - (lines.length - 1) / 2) * size * 1.25 - (closed || steep ? 0 : size * 0.8)));
     ctx.textAlign = "start";
   }
 }

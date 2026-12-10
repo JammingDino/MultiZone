@@ -32,6 +32,11 @@ pub struct Board {
     pub unit: String,
     /// How many `unit`s one board unit is (a drawing scale); 1 for px.
     pub scale: f64,
+    /// `[{id, name}]`; empty means one page. An item's `pg` names its page, none = the first.
+    pub pages: Value,
+    /// Length in ms of the sound recorded with the board, if any (`GET /api/boards/:id/audio` has it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_ms: Option<i64>,
     /// Left out of lists: only `get` and writes carry items and strokes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Value>,
@@ -40,10 +45,10 @@ pub struct Board {
     pub strokes: Option<Value>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64);
+type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>);
 
 fn board(r: Row, with_items: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale) = r;
+    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms) = r;
     let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
@@ -67,12 +72,14 @@ fn board(r: Row, with_items: bool) -> Board {
         pressure,
         unit,
         scale,
+        pages: serde_json::from_str(&pages).unwrap_or_else(|_| json!([])),
+        recording_ms,
         strokes: if with_items { strokes.map(Value::Array) } else { None },
         items: with_items.then_some(items),
     }
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
@@ -152,6 +159,23 @@ fn scale_of(body: &Value) -> AppResult<Option<f64>> {
     }
 }
 
+/// `pages`: `[{id, name}]`, at most 100, ids unique. `[]` is one unnamed page.
+fn pages_text(body: &Value) -> AppResult<Option<String>> {
+    let Some(p) = body.get("pages").filter(|p| !p.is_null()) else { return Ok(None) };
+    let bad = || AppError::Invalid("pages must be an array of {id, name}: at most 100, each id 1 to 40 characters and unique".into());
+    let a = p.as_array().filter(|a| a.len() <= 100).ok_or_else(bad)?;
+    let mut ids = std::collections::HashSet::new();
+    let clean: Vec<Value> = a
+        .iter()
+        .map(|x| {
+            let id = x["id"].as_str().filter(|i| !i.is_empty() && i.chars().count() <= 40).ok_or_else(bad)?;
+            if !ids.insert(id) { return Err(bad()); }
+            Ok(json!({ "id": id, "name": x["name"].as_str().unwrap_or("").trim().chars().take(100).collect::<String>() }))
+        })
+        .collect::<AppResult<_>>()?;
+    Ok(Some(Value::Array(clean).to_string()))
+}
+
 /// `{title, projectId?, items?, strokes?, paper?, paperColor?, touch?}`.
 pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let title = clean_title(body.get("title").and_then(Value::as_str).unwrap_or(""))?;
@@ -162,9 +186,10 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let colour = body.get("paperColor").and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
     let unit = one_of(body, "unit", UNITS)?.unwrap_or_else(|| "px".into());
     let scale = scale_of(body)?.unwrap_or(1.0);
+    let pages = pages_text(body)?.unwrap_or_else(|| "[]".into());
     let id = super::new_id();
     let now = super::now_ts();
-    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, unit, unit_scale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&title)
         .bind(body.get("projectId").and_then(Value::as_str).filter(|p| !p.is_empty()))
@@ -175,6 +200,7 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(&pressure)
         .bind(&unit)
         .bind(scale)
+        .bind(&pages)
         .bind(now)
         .bind(now)
         .execute(db)
@@ -191,13 +217,24 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     let colour = body.get("paperColor").and_then(Value::as_str).map(|c| c.chars().take(64).collect::<String>());
     let unit = one_of(body, "unit", UNITS)?;
     let scale = scale_of(body)?;
-    let current: Option<(String,)> = sqlx::query_as("SELECT items FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
-    let current = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?.0;
-    let items = merged_items(&current, body)?;
+    let pages = pages_text(body)?;
+    let current: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
+    let (current, current_pages) = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let mut items = merged_items(&current, body)?;
+    if let (Some(p), None) = (&pages, &items) {
+        // Pages written without items: what sat on a page that is gone goes with it.
+        let keep: Vec<String> = serde_json::from_str::<Vec<Value>>(p).unwrap_or_default().iter().filter_map(|x| x["id"].as_str().map(str::to_string)).collect();
+        let all: Vec<Value> = serde_json::from_str(&current).unwrap_or_default();
+        let kept: Vec<&Value> = all.iter().filter(|i| i["pg"].as_str().map_or(true, |g| keep.iter().any(|k| k == g))).collect();
+        if kept.len() < all.len() { items = Some(serde_json::to_string(&kept).unwrap_or_default()); }
+    }
+    if items.as_deref().is_some_and(|n| n != current) {
+        snapshot(db, id, "", &current, &current_pages, false).await?;
+    }
     sqlx::query(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
          paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), \
-         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), updated_at = ? WHERE id = ?",
+         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), pages = COALESCE(?, pages), updated_at = ? WHERE id = ?",
     )
     .bind(title)
     .bind(items)
@@ -207,11 +244,93 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     .bind(pressure)
     .bind(unit)
     .bind(scale)
+    .bind(pages)
     .bind(super::now_ts())
     .bind(id)
     .execute(db)
     .await?;
     get(db, id).await
+}
+
+/// History: a version is kept before the first save that follows `HISTORY_GAP_MS` of quiet, so a long
+/// session leaves one every few minutes; `force` (a named version, or before a restore) skips the wait.
+const HISTORY_GAP_MS: i64 = 5 * 60 * 1000;
+/// shortcut: versions hold whole item lists (pictures included), so 20 a board; thin them if boards grow past tens of MB.
+const HISTORY_CAP: i64 = 20;
+
+async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &str, force: bool) -> AppResult<bool> {
+    if items == "[]" && !force {
+        return Ok(false);
+    }
+    let last: Option<(i64, String)> = sqlx::query_as("SELECT created_at, items FROM board_versions WHERE board_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).fetch_optional(db).await?;
+    let now = super::now_ts();
+    if let Some((at, text)) = &last {
+        if text == items || (!force && now - at < HISTORY_GAP_MS) {
+            return Ok(false);
+        }
+    }
+    sqlx::query("INSERT INTO board_versions (id, board_id, created_at, label, items, pages) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(super::new_id()).bind(id).bind(now).bind(label).bind(items).bind(pages).execute(db).await?;
+    sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id NOT IN (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)")
+        .bind(id).bind(HISTORY_CAP).execute(db).await?;
+    Ok(true)
+}
+
+/// Keep the board as it is now under a name (nothing new when it matches the last version): `{versions}`.
+pub async fn save_version(db: &SqlitePool, id: &str, label: &str) -> AppResult<Value> {
+    let cur: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
+    let (items, pages) = cur.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let label: String = label.trim().chars().take(100).collect();
+    snapshot(db, id, &label, &items, &pages, true).await?;
+    Ok(json!({ "versions": list_versions(db, id).await? }))
+}
+
+/// Versions, newest first, without their items: `[{id, createdAt, label, items}]` (`items` is how many).
+pub async fn list_versions(db: &SqlitePool, id: &str) -> AppResult<Vec<Value>> {
+    get(db, id).await?;
+    let rows: Vec<(String, i64, String, i64)> = sqlx::query_as("SELECT id, created_at, label, json_array_length(items) FROM board_versions WHERE board_id = ? ORDER BY created_at DESC, rowid DESC").bind(id).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(id, at, label, n)| json!({ "id": id, "createdAt": at, "label": label, "items": n })).collect())
+}
+
+/// Put a version back. The board as it is now is kept first, so a restore is itself one step back.
+pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> AppResult<Board> {
+    let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
+    let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
+    let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
+    sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
+    get(db, id).await
+}
+
+const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
+
+/// The sound recorded with a board: `{mime, ms, src (a data URL)}`.
+pub async fn get_audio(db: &SqlitePool, id: &str) -> AppResult<Value> {
+    let r: Option<(String, i64, String)> = sqlx::query_as("SELECT mime, ms, src FROM board_audio WHERE board_id = ?").bind(id).fetch_optional(db).await?;
+    r.map(|(mime, ms, src)| json!({ "mime": mime, "ms": ms, "src": src })).ok_or_else(|| AppError::NotFound(format!("a recording on board {id}")))
+}
+
+/// `{src: a data URL (audio/…), ms}` replaces the board's recording.
+pub async fn set_audio(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
+    get(db, id).await?;
+    let src = body["src"].as_str().unwrap_or("");
+    let mime = src.strip_prefix("data:").and_then(|r| r.split(&[';', ','][..]).next()).filter(|m| m.starts_with("audio/") || m.starts_with("video/webm")).ok_or_else(|| AppError::Invalid("src must be an audio data URL (data:audio/webm;base64,…)".into()))?;
+    let ms = body["ms"].as_i64().filter(|m| *m > 0).ok_or_else(|| AppError::Invalid("ms must be the recording's length in milliseconds".into()))?;
+    if src.len() > MAX_AUDIO_BYTES {
+        return Err(AppError::Invalid(format!("the recording is {} MB; a board keeps at most {}", src.len() >> 20, MAX_AUDIO_BYTES >> 20)));
+    }
+    sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(board_id) DO UPDATE SET mime = ?2, ms = ?3, src = ?4, created_at = ?5")
+        .bind(id).bind(mime).bind(ms).bind(src).bind(super::now_ts()).execute(db).await?;
+    get(db, id).await
+}
+
+/// Drop the recording, and the `at` times the strokes carry: nothing is left to replay.
+pub async fn delete_audio(db: &SqlitePool, id: &str) -> AppResult<Board> {
+    let b = get(db, id).await?;
+    sqlx::query("DELETE FROM board_audio WHERE board_id = ?").bind(id).execute(db).await?;
+    let mut items = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    for i in items.iter_mut() { if let Some(o) = i.as_object_mut() { o.remove("at"); } }
+    update(db, id, &json!({ "items": items })).await
 }
 
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
@@ -263,23 +382,69 @@ pub async fn update_board(
     pressure: Option<String>,
     unit: Option<String>,
     scale: Option<f64>,
+    pages: Option<Value>,
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale });
+    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
     Ok(b)
 }
 
+#[tauri::command]
+pub async fn list_board_versions(state: State<'_, AppState>, board_id: String) -> AppResult<Vec<Value>> {
+    list_versions(&state.db, &board_id).await
+}
+
+#[tauri::command]
+pub async fn save_board_version(state: State<'_, AppState>, board_id: String, label: Option<String>) -> AppResult<Value> {
+    save_version(&state.db, &board_id, label.as_deref().unwrap_or("")).await
+}
+
+#[tauri::command]
+pub async fn restore_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String) -> AppResult<Board> {
+    let b = restore_version(&state.db, &board_id, &version_id).await?;
+    announce(&app, &board_id, false, None);
+    Ok(b)
+}
+
+#[tauri::command]
+pub async fn get_board_audio(state: State<'_, AppState>, board_id: String) -> AppResult<Value> {
+    get_audio(&state.db, &board_id).await
+}
+
+#[tauri::command]
+pub async fn set_board_audio(app: AppHandle, state: State<'_, AppState>, board_id: String, src: String, ms: i64, source: Option<String>) -> AppResult<Board> {
+    let b = set_audio(&state.db, &board_id, &json!({ "src": src, "ms": ms })).await?;
+    announce(&app, &board_id, false, source.as_deref());
+    Ok(b)
+}
+
+#[tauri::command]
+pub async fn delete_board_audio(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<Board> {
+    let b = delete_audio(&state.db, &board_id).await?;
+    announce(&app, &board_id, false, None);
+    Ok(b)
+}
+
+/// `page` is 1-based (0 or none: the first); it has to exist.
+async fn page_in(db: &SqlitePool, id: &str, page: usize) -> AppResult<usize> {
+    let n = crate::tools::boards::page_ids(&get(db, id).await?.pages).len().max(1);
+    if page > n {
+        return Err(AppError::Invalid(format!("page {page}: the board has {n}")));
+    }
+    Ok(page.saturating_sub(1))
+}
+
 /// Drop a Mermaid flowchart onto a board as boxes and arrows: `{board, added, notCarriedOver}`.
-pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str) -> AppResult<Value> {
+pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str, page: usize) -> AppResult<Value> {
     let g = crate::tools::boards::parse_mermaid(mermaid).map_err(AppError::Invalid)?;
     if g.nodes.is_empty() {
         return Err(AppError::Invalid("the flowchart has no nodes".into()));
     }
-    let (b, added) = crate::tools::boards::add_graph(db, id, &g, &[]).await?;
+    let (b, added) = crate::tools::boards::add_graph(db, id, &g, &[], page_in(db, id, page).await?).await?;
     Ok(json!({ "board": b, "added": added, "notCarriedOver": g.dropped }))
 }
 
@@ -334,8 +499,9 @@ fn pdf_path(path: &str) -> AppResult<()> {
 
 /// Put pages of a PDF on a board as pictures to write over. `pages` is a spec like "3" or "1-4,9" (default "1").
 /// `{board, placed, pageCount, truncated}`. The window rasterizes them (see `pdf_bridge`), so one has to be open.
-pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, pages: &str) -> AppResult<Value> {
+pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, pages: &str, page: usize) -> AppResult<Value> {
     pdf_path(path)?;
+    let page = page_in(db, id, page).await?;
     let p = std::path::Path::new(path);
     let board = get(db, id).await?;
     let len = tokio::fs::metadata(p).await.map_err(|e| AppError::Invalid(format!("cannot read {path}: {e}")))?.len();
@@ -353,7 +519,11 @@ pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, p
         return Err(AppError::Invalid(format!("no pages matched `{spec}`; the document has {} pages", r.page_count)));
     }
     let mut all: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    all.extend(page_items(&all.clone(), &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>()));
+    let ids = crate::tools::boards::page_ids(&board.pages);
+    let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
+    let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
+    crate::tools::boards::tag_page(&mut placed, &ids, page);
+    all.extend(placed);
     let b = update(db, id, &json!({ "items": all })).await?;
     Ok(json!({ "board": b, "placed": got.iter().map(|(n, _)| n).collect::<Vec<_>>(), "pageCount": r.page_count, "truncated": r.truncated }))
 }
@@ -372,7 +542,7 @@ pub async fn import_dpo(db: &SqlitePool, path: &str, project_id: Option<&str>) -
         r.items.push(json!({ "t": "note", "x": x, "y": y, "w": 320, "h": 120, "s": format!("Imported from Workings. Left out: {list}."), "bg": "#fecaca" }));
     }
     let (unit, scale) = r.units.clone().map_or((None, None), |(u, k)| (Some(u), Some(k)));
-    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper, "unit": unit, "scale": scale })).await?;
+    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper, "unit": unit, "scale": scale, "pages": if r.pages.is_empty() { Value::Null } else { Value::Array(r.pages.clone()) } })).await?;
     Ok(json!({ "board": b, "imported": imported, "dropped": r.dropped }))
 }
 
@@ -384,15 +554,15 @@ pub async fn import_dpo_board(app: AppHandle, state: State<'_, AppState>, path: 
 }
 
 #[tauri::command]
-pub async fn add_pdf_pages(app: AppHandle, state: State<'_, AppState>, board_id: String, path: String, pages: Option<String>) -> AppResult<Value> {
-    let out = place_pdf(&app, &state.db, &board_id, &path, pages.as_deref().unwrap_or("1")).await?;
+pub async fn add_pdf_pages(app: AppHandle, state: State<'_, AppState>, board_id: String, path: String, pages: Option<String>, page: Option<usize>) -> AppResult<Value> {
+    let out = place_pdf(&app, &state.db, &board_id, &path, pages.as_deref().unwrap_or("1"), page.unwrap_or(0)).await?;
     announce(&app, &board_id, false, None);
     Ok(out)
 }
 
 #[tauri::command]
-pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id: String, mermaid: String) -> AppResult<Value> {
-    let out = flowchart(&state.db, &board_id, &mermaid).await?;
+pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id: String, mermaid: String, page: Option<usize>) -> AppResult<Value> {
+    let out = flowchart(&state.db, &board_id, &mermaid, page.unwrap_or(0)).await?;
     announce(&app, &board_id, false, None);
     Ok(out)
 }
@@ -457,6 +627,57 @@ mod tests {
         assert_eq!(items[0], note, "the note stays when an old client writes strokes");
         let b = update(&pool, &b.id, &json!({ "paper": "dots" })).await.unwrap();
         assert_eq!((b.paper.as_str(), b.items.unwrap().as_array().unwrap().len()), ("dots", 2));
+    }
+
+    #[tokio::test]
+    async fn pages_keep_their_items_and_a_dropped_page_takes_its_items() {
+        let pool = pool().await;
+        let n = |pg: Option<&str>| { let mut i = json!({ "t": "text", "x": 0, "y": 0, "s": "a", "c": "ink", "size": 16 }); if let Some(p) = pg { i["pg"] = json!(p); } i };
+        let b = create(&pool, &json!({ "title": "P", "items": [n(None), n(Some("p2"))], "pages": [{ "id": "p1", "name": " One " }, { "id": "p2", "name": "Two" }] })).await.unwrap();
+        assert_eq!(b.pages, json!([{ "id": "p1", "name": "One" }, { "id": "p2", "name": "Two" }]));
+        for bad in [json!({ "pages": {} }), json!({ "pages": [{ "id": "" }] }), json!({ "pages": [{ "id": "a" }, { "id": "a" }] })] {
+            assert!(matches!(update(&pool, &b.id, &bad).await, Err(AppError::Invalid(_))), "{bad}");
+        }
+        let b = update(&pool, &b.id, &json!({ "pages": [{ "id": "p1", "name": "One" }] })).await.unwrap();
+        assert_eq!(b.items.unwrap().as_array().unwrap().len(), 1, "page two's item went with it");
+    }
+
+    #[tokio::test]
+    async fn versions_are_kept_listed_restored_and_a_restore_can_be_restored() {
+        let pool = pool().await;
+        let note = |s: &str| json!({ "t": "text", "x": 0, "y": 0, "s": s, "c": "ink", "size": 16 });
+        let b = create(&pool, &json!({ "title": "V", "items": [note("one")] })).await.unwrap();
+        update(&pool, &b.id, &json!({ "items": [note("two")] })).await.unwrap(); // the first save keeps "one"
+        update(&pool, &b.id, &json!({ "items": [note("three")] })).await.unwrap(); // within the quiet gap: nothing new
+        let v = list_versions(&pool, &b.id).await.unwrap();
+        assert_eq!(v.len(), 1, "{v:?}");
+        let again = save_version(&pool, &b.id, " draft ").await.unwrap();
+        assert_eq!(again["versions"][0]["label"], "draft");
+        assert_eq!(save_version(&pool, &b.id, "same").await.unwrap()["versions"].as_array().unwrap().len(), 2, "an unchanged board adds nothing");
+        let first = v[0]["id"].as_str().unwrap();
+        let back = restore_version(&pool, &b.id, first).await.unwrap();
+        assert_eq!(back.items.unwrap()[0]["s"], "one");
+        let all = list_versions(&pool, &b.id).await.unwrap();
+        assert_eq!(all.len(), 2, "the board before the restore is `draft`'s twin: already kept");
+        let three = all.iter().find(|x| x["label"] == "draft").unwrap();
+        assert_eq!(restore_version(&pool, &b.id, three["id"].as_str().unwrap()).await.unwrap().items.unwrap()[0]["s"], "three");
+        assert!(matches!(restore_version(&pool, &b.id, "nope").await, Err(AppError::NotFound(_))));
+        delete(&pool, &b.id).await.unwrap();
+        let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM board_versions").fetch_one(&pool).await.unwrap();
+        assert_eq!(left.0, 0, "versions go with the board");
+    }
+
+    #[tokio::test]
+    async fn a_recording_is_kept_with_the_board_and_dropping_it_clears_the_strokes_times() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "R", "items": [{ "t": "stroke", "c": "ink", "w": 2, "p": [0, 0, 0.5], "at": 1200 }] })).await.unwrap();
+        assert!(matches!(set_audio(&pool, &b.id, &json!({ "src": "data:text/plain;base64,AA", "ms": 5 })).await, Err(AppError::Invalid(_))));
+        let b = set_audio(&pool, &b.id, &json!({ "src": "data:audio/webm;codecs=opus;base64,AAAA", "ms": 4000 })).await.unwrap();
+        assert_eq!(b.recording_ms, Some(4000));
+        assert_eq!(get_audio(&pool, &b.id).await.unwrap()["mime"], "audio/webm");
+        let b = delete_audio(&pool, &b.id).await.unwrap();
+        assert_eq!(b.recording_ms, None);
+        assert!(b.items.unwrap()[0].get("at").is_none());
     }
 
     #[test]

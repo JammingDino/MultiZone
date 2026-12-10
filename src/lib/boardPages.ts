@@ -1,0 +1,46 @@
+// Board pages and replay (Workings phase 6). A board's items are one list; an item's `pg` names its
+// page (none = the first), and the canvas only ever holds the page in front, so every index in
+// BoardTab stays an index into that page's items.
+import type { BoardItem } from "@/lib/types";
+
+export interface BoardPage { id: string; name: string }
+
+/** A board with no pages is one page. */
+export const normPages = (p?: BoardPage[] | null): BoardPage[] => (p && p.length ? p : [{ id: "p1", name: "Page 1" }]);
+
+export const newPageId = () => `p${Math.random().toString(36).slice(2, 8)}`;
+
+/** The name a page shows: its own, or "Page N". */
+export const pageName = (p: BoardPage, i: number) => p.name.trim() || `Page ${i + 1}`;
+
+/** The items of each page, in order; an item with no `pg`, or one naming a page that is gone, is on the first. */
+export function splitPages(items: BoardItem[], pages: BoardPage[]): BoardItem[][] {
+  const out: BoardItem[][] = pages.map(() => []);
+  for (const it of items) {
+    const at = it.pg ? pages.findIndex((p) => p.id === it.pg) : -1;
+    out[Math.max(0, at)].push(it);
+  }
+  return out;
+}
+
+/** One list again; the first page's items carry no `pg`, so a board of one page is as it always was. */
+export function joinPages(lists: BoardItem[][], pages: BoardPage[]): BoardItem[] {
+  return lists.flatMap((l, i) => l.map((it) => {
+    if (i === 0) { if (it.pg === undefined) return it; const { pg: _gone, ...rest } = it; return rest as BoardItem; }
+    return it.pg === pages[i].id ? it : { ...it, pg: pages[i].id };
+  }));
+}
+
+/** What the sound has reached at `ms`: items made later are not there yet, and a stroke in progress is drawn as far as it had got. */
+export function replayAt(items: BoardItem[], ms: number): BoardItem[] {
+  return items.flatMap((it) => {
+    if (it.at === undefined || it.at <= ms) {
+      if (it.t === "stroke" && it.at !== undefined && it.d && ms < it.at + it.d) {
+        const n = Math.max(1, Math.ceil(((ms - it.at) / it.d) * (it.p.length / 3)));
+        return [{ ...it, p: it.p.slice(0, n * 3) }];
+      }
+      return [it];
+    }
+    return [];
+  });
+}

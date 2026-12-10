@@ -267,10 +267,10 @@ export function resizeBy(b: Box, corner: number, x: number, y: number): { sx: nu
 }
 
 /** The view that fits `items` in a w × h screen with a margin; the origin at 100% when there is nothing. */
-export function fitView(items: BoardItem[], w: number, h: number, margin = 40): View {
+export function fitView(items: BoardItem[], w: number, h: number, margin = 40, cap = 1): View {
   const b = unionBox(items);
   if (!b || w <= margin * 2 || h <= margin * 2) return { x: 0, y: 0, z: 1 };
-  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((w - margin * 2) / Math.max(1, b[2] - b[0]), (h - margin * 2) / Math.max(1, b[3] - b[1]), 1)));
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((w - margin * 2) / Math.max(1, b[2] - b[0]), (h - margin * 2) / Math.max(1, b[3] - b[1]), cap)));
   return { z, x: (w - (b[2] - b[0]) * z) / 2 - b[0] * z, y: (h - (b[3] - b[1]) * z) / 2 - b[1] * z };
 }
 
