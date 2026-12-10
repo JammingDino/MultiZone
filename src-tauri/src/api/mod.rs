@@ -470,6 +470,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/projects/:id/knowledge/config", post(h::set_project_kb_config))
         .route("/api/projects/:id/knowledge/index", post(h::index_project_kb))
         .route("/api/projects/:id/sources/url", post(h::add_project_url))
+        .route("/api/projects/:id/sources", get(h::list_project_sources).post(h::add_project_sources_api))
+        .route("/api/projects/:id/sources/reindex", post(h::index_project_kb))
+        .route("/api/projects/:id/sources/:documentId", axum::routing::delete(h::remove_project_source))
         .route("/api/projects/:id/knowledge/default", post(h::set_project_kb_default))
         .route("/api/projects/:id/knowledge/documents", get(h::project_kb_documents))
         // Tools, usage, settings, storage

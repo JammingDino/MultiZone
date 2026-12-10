@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 22;
+pub const ROUTE_SET_VERSION: u32 = 23;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -271,6 +271,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/knowledge/documents/:documentId", "Remove one document from its index"),
     r("GET", "/api/projects/:id/knowledge", "A project's index status"),
     r("POST", "/api/projects/:id/sources/url", "Add a web page as a source ({url}): its readable text is saved as a Markdown file in the project's folder, with the link and date at the top, and the folder is indexed. A link already saved there (the same URL, ignoring case of the host, a fragment and a trailing slash) refreshes that file instead of adding a copy; a page with no title is named after the last part of its path, else its host. Answers {name}, the file's name; 400 when the page has no readable text (nothing is saved), or when it was saved but could not be indexed (the error says why)"),
+    r("GET", "/api/projects/:id/sources", "A project's knowledge sources, as indexed: [{id, name, link, chunkCount, status, error, indexedAt}]. `name` is the file's path in the project's folder; `link` is the page a file was saved from (POST …/sources/url), else null; `status` is indexed or failed, with `error` saying why"),
+    r("POST", "/api/projects/:id/sources", "Add files as sources, as the Study pane's Add sources does: copied into the project's folder (made under the save directory when it has none; a taken name gets \" (2)\") and indexed. Body: {files?: [{name, text? | base64?}], paths?: [string]}. `files` carry their content (what a remote caller uses); `paths` name files on the machine the app runs on. Answers {added, names} (`names` for `files`); 400 when a file was saved but could not be indexed (\"Added, but not indexed: …\", also when no embedding model is set)"),
+    r("DELETE", "/api/projects/:id/sources/:documentId", "Remove a source (its `id` from GET …/sources) from the index. In a study project its file in the project's folder is deleted too; in any other project the folder is the user's own and the file stays (a re-index would bring it back). Answers {fileDeleted}; 404 for a source this project does not have"),
+    r("POST", "/api/projects/:id/sources/reindex", "Re-index the project's sources (the same as POST …/knowledge/index): new and changed files are read, deleted ones are dropped"),
     r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model ({providerId, embeddingModel}). A change discards its index and, with both set and a directory, starts rebuilding it in the background (GET /api/projects/:id/knowledge shows its progress: `indexing` stays true until it is done)"),
     r("POST", "/api/projects/:id/knowledge/index", "Index the project's directory"),
     r("POST", "/api/projects/:id/knowledge/default", "Set whether new chats here start with knowledge on ({enabled})"),
@@ -2431,6 +2435,60 @@ pub async fn add_project_url(
     let url = s(&body, "url").ok_or_else(|| ApiError(crate::error::AppError::Invalid("url is required".into())))?;
     let name = commands::projects::add_project_url(st.app.clone(), app_state(&st), id, url).await?;
     Ok(Json(serde_json::json!({ "name": name })).into_response())
+}
+
+pub async fn list_project_sources(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    Ok(Json(crate::project_setup::list_sources(&app_state(&st).db, &id).await?).into_response())
+}
+
+pub async fn add_project_sources_api(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    use base64::Engine;
+    let bad = |m: String| ApiError(crate::error::AppError::Invalid(m));
+    let mut uploads = Vec::new();
+    for f in body.get("files").and_then(|v| v.as_array()).into_iter().flatten() {
+        let name = s(f, "name").ok_or_else(|| bad("each file needs a name".into()))?;
+        let bytes = match (s(f, "text"), s(f, "base64")) {
+            (Some(t), None) => t.into_bytes(),
+            (None, Some(b)) => base64::engine::general_purpose::STANDARD
+                .decode(b.trim())
+                .map_err(|e| bad(format!("{name}: base64 is not valid ({e})")))?,
+            _ => return Err(bad(format!("{name}: send either text or base64"))),
+        };
+        uploads.push(crate::project_setup::SourceUpload { name, bytes });
+    }
+    let paths: Vec<String> = body
+        .get("paths")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    if uploads.is_empty() && paths.is_empty() {
+        return Err(bad("send `files` ([{name, text|base64}]) or `paths`".into()));
+    }
+    let state = app_state(&st);
+    let mut names = Vec::new();
+    if !uploads.is_empty() {
+        names = crate::project_setup::add_uploaded_sources(&state.db, &state.http, &st.app, &id, uploads).await?;
+    }
+    let mut added = names.len();
+    if !paths.is_empty() {
+        added += crate::project_setup::add_sources(&state.db, &state.http, &st.app, &id, &paths).await?;
+    }
+    Ok(Json(json!({ "added": added, "names": names })).into_response())
+}
+
+pub async fn remove_project_source(
+    State(st): State<ApiState>,
+    Path((id, document_id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let deleted = crate::project_setup::remove_source(&app_state(&st).db, &id, &document_id).await?;
+    Ok(Json(json!({ "fileDeleted": deleted })).into_response())
 }
 
 pub async fn index_project_kb(
