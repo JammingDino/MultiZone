@@ -10,6 +10,13 @@ const docs = new Map<string, ReturnType<typeof openPdf>>();
 const used = new Map<string, number>();
 let busy = false;
 
+/** The open PDF behind a placed page (its file path), or null when it cannot be read here. Shared with search. */
+export async function pdfDoc(path: string) {
+  const url = previewUrl(path) ?? (window as { __pdfUrl?: (p: string) => string }).__pdfUrl?.(path);
+  if (!url) return null;
+  try { return await (docs.get(path) ?? docs.set(path, openPdf(url)).get(path)!); } catch { docs.delete(path); return null; }
+}
+
 /**
  * Re-render the PDF pages in view at the pixels this zoom needs (zoom x devicePixelRatio, capped at MAX_EDGE), so a page stays
  * sharp however far in you go. The stored 1568 px picture stays the item and the placeholder. Call it once the view has settled;
