@@ -83,7 +83,7 @@ export function bounds(it: BoardItem): Box {
     }
     case "text": {
       const [w, h] = textSize(it.s, it.size);
-      return [it.x, it.y, it.x + w, it.y + h];
+      return [it.x, it.y, it.x + w + (it.calc ? it.size * 9 : 0), it.y + h]; // room for the answers
     }
     case "math": {
       const [w, h] = mathSizes.get(mathKey(it)) ?? textSize(it.s, it.size);

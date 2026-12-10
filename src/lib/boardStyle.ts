@@ -156,3 +156,24 @@ function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardIte
     default: { const [x0, y0, x1, y1] = bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]; return moveItem(it, X(mx, my) - mx, Y(mx, my) - my); }
   }
 }
+
+/** The picture in `ix` trimmed `f` (of what is shown) off one side: 0 left, 1 top, 2 right, 3 bottom. The box shrinks with it, so what is left stays where it was. */
+export function cropImages(items: BoardItem[], ix: number[], side: 0 | 1 | 2 | 3, f: number): BoardItem[] {
+  return some(items, ix, (it) => {
+    if (it.t !== "image") return it;
+    const [l, t, r, b] = it.cr ?? [0, 0, 1, 1], vw = r - l, vh = b - t, n = { ...it };
+    if (side === 0) { n.cr = [l + f * vw, t, r, b]; n.x = it.x + f * it.w; n.w = it.w * (1 - f); }
+    else if (side === 2) { n.cr = [l, t, r - f * vw, b]; n.w = it.w * (1 - f); }
+    else if (side === 1) { n.cr = [l, t + f * vh, r, b]; n.y = it.y + f * it.h; n.h = it.h * (1 - f); }
+    else { n.cr = [l, t, r, b - f * vh]; n.h = it.h * (1 - f); }
+    return n;
+  });
+}
+/** The pictures in `ix` shown whole again. */
+export function uncrop(items: BoardItem[], ix: number[]): BoardItem[] {
+  return some(items, ix, (it) => {
+    if (it.t !== "image" || !it.cr) return it;
+    const [l, t, r, b] = it.cr, fw = it.w / (r - l), fh = it.h / (b - t), { cr: _c, ...rest } = it;
+    return { ...rest, x: it.x - l * fw, y: it.y - t * fh, w: fw, h: fh } as BoardItem;
+  });
+}

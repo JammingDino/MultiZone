@@ -55,6 +55,7 @@
  "boardSize": "number",
  "boardSmoothing": "number",
  "boardSnapGrid": "boolean",
+ "boardSnapPoints": "boolean",
  "boardTapUndo": "boolean",
  "boardTool": [
   "pen",

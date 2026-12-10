@@ -99,3 +99,34 @@ test("equal gaps: between two neighbours, and one more of the same", () => {
   assert.equal(s.d, 2, "the same 10 gap as the two before it");
   assert.equal(snapMove([22, 0, 32, 10], [L, R], 0, 0, 5).gaps.length, 2);
 });
+
+import { pdfWithJpeg } from "../src/lib/pdfOnePage.ts";
+test("a one-page PDF has a valid xref: every object starts where the table says", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const pdf = pdfWithJpeg(jpeg, 10, 20, 100, 200), text = Buffer.from(pdf).toString("latin1");
+  assert.ok(text.startsWith("%PDF-1.4") && text.trimEnd().endsWith("%%EOF"));
+  const table = [...text.matchAll(/(\d{10}) 00000 n /g)].map((m) => +m[1]);
+  assert.equal(table.length, 5);
+  table.forEach((o, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, o), `object ${i + 1} at ${o}`));
+  assert.equal(+text.match(/startxref\n(\d+)/)[1], text.indexOf("xref\n0 6"));
+});
+
+import { cropImages, uncrop } from "../src/lib/boardStyle.ts";
+test("crop trims a side and keeps the rest in place; uncrop puts it all back", () => {
+  const im = { t: "image", x: 100, y: 50, w: 200, h: 100, src: "x" };
+  const [a] = cropImages([im], [0], 0, 0.25), [b] = cropImages([a], [0], 2, 0.5);
+  assert.deepEqual([a.x, a.w, a.cr[0]], [150, 150, 0.25]);
+  assert.deepEqual([b.x, b.w], [150, 75]);
+  assert.ok(Math.abs(b.cr[2] - (1 - 0.75 * 0.5)) < 1e-9);
+  const [c] = uncrop([b], [0]);
+  assert.deepEqual([c.x, c.y, c.w, c.h, "cr" in c], [100, 50, 200, 100, false]);
+});
+
+import { snapPoint } from "../src/lib/boardArrange.ts";
+test("a point snaps to a corner, an end or a middle within reach, and not beyond", () => {
+  const r = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 }, l = { t: "shape", k: "line", c: "ink", w: 2, x1: 200, y1: 0, x2: 300, y2: 0 };
+  assert.deepEqual(snapPoint([r, l], 103, 48, 8), [100, 50]);
+  assert.deepEqual(snapPoint([r, l], 248, 3, 8), [250, 0], "the line's middle");
+  assert.deepEqual(snapPoint([r, l], 150, 20, 8), [150, 20]);
+  assert.deepEqual(snapPoint([{ t: "stroke", c: "ink", w: 2, p: [10, 10, 0.5] }], 10, 10, 8), [10, 10]);
+});

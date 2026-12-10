@@ -1,4 +1,5 @@
 import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { calcLines, type CalcLine } from "@/lib/calc";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
 import { PAPER_STEP, relaxPx, settle } from "@/lib/ink";
@@ -25,6 +26,11 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     }
   }
   ctx.stroke();
+  if (s.hatch && s.k !== "line" && s.k !== "arrow") { // diagonal hatching, clipped to the outline just stroked
+    ctx.save(); ctx.clip(); ctx.beginPath(); ctx.lineWidth = Math.max(0.8, s.w * 0.5); ctx.globalAlpha = 0.6;
+    for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
+    ctx.stroke(); ctx.restore();
+  }
   if (s.s) {
     // A closed shape's label is centred in it (a diamond's room is its middle half); a connector's sits at its middle.
     const closed = s.k !== "line" && s.k !== "arrow", size = s.size ?? 15, [lx, ly] = labelPoint(s);
@@ -173,7 +179,10 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
     if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
     ctx.imageSmoothingQuality = "high";
-    if (it.fx || it.fy) { // mirrored: the picture turned about its own middle
+    if (it.cr) { // cropped: only that part of the picture, in the box
+      const [sw, sh] = src === img ? [img.naturalWidth, img.naturalHeight] : [(src as HTMLCanvasElement).width, (src as HTMLCanvasElement).height], [l, t, r, b] = it.cr;
+      ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, it.x, it.y, it.w, it.h);
+    } else if (it.fx || it.fy) { // mirrored: the picture turned about its own middle
       ctx.save();
       ctx.translate(it.x + it.w / 2, it.y + it.h / 2);
       ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1);
@@ -205,8 +214,19 @@ function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   ctx.fillStyle = it.c === "ink" ? ink : it.c;
   ctx.font = `${it.size}px sans-serif`;
   ctx.textBaseline = "top";
-  it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25));
+  if (!it.calc) { it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); return; }
+  let res = calcCache.get(it.s);
+  if (!res) { res = calcLines(it.s); calcCache.set(it.s, res); if (calcCache.size > 200) calcCache.delete(calcCache.keys().next().value!); }
+  res.forEach((r, i) => {
+    const y = it.y + i * it.size * 1.25;
+    ctx.fillStyle = it.c === "ink" ? ink : it.c;
+    ctx.fillText(r.src, it.x, y);
+    if (!r.out && !r.err) return;
+    ctx.fillStyle = r.err ? "#e5484d" : "#2563eb";
+    ctx.fillText(r.err ? "  ?" : `  = ${r.out}`, it.x + ctx.measureText(r.src).width, y);
+  });
 }
+const calcCache = new Map<string, CalcLine[]>();
 
 const colourOf = (c: string, ink: string) => (c === "ink" ? ink : c);
 

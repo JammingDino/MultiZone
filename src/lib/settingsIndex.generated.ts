@@ -423,6 +423,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Dragging lines up with the edges and middles of what is near, and draws a line to show it.",
       "Snap to grid",
       "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
+      "Snap measuring tools to points",
+      "Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near.",
       "Tap to undo",
       "On touch, two fingers tapped together undo and three redo."
     ]

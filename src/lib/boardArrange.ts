@@ -155,3 +155,19 @@ export function insideFrames(items: BoardItem[], fi: number[]): number[] {
     return fs.some((f) => cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h) ? [i] : [];
   });
 }
+
+/** The points of an item a drawing can be snapped to: ends and middles of lines; corners, side middles and the centre of a box. */
+function keyPoints(it: BoardItem): [number, number][] {
+  if (it.t === "stroke" || it.t === "frame") return [];
+  if (it.t === "shape" && (it.k === "line" || it.k === "arrow")) return [[it.x1, it.y1], [it.x2, it.y2], [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2]];
+  if (it.t === "dim" || it.t === "ruler") return [[it.x1, it.y1], [it.x2, it.y2]];
+  if (it.t === "angle") return [[it.x, it.y], [it.x1, it.y1], [it.x2, it.y2]];
+  const b = it.t === "shape" ? ([Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] as Box) : bounds(it), [mx, my] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [mx, b[1]], [b[2], my], [mx, b[3]], [b[0], my], [mx, my]];
+}
+/** (x, y) moved onto the nearest key point of any item within `tol`, else as it was. */
+export function snapPoint(items: BoardItem[], x: number, y: number, tol: number): [number, number] {
+  let best: [number, number] = [x, y], d = tol;
+  for (const it of items) for (const p of keyPoints(it)) { const k = Math.hypot(p[0] - x, p[1] - y); if (k <= d) { d = k; best = p; } }
+  return best;
+}

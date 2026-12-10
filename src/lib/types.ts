@@ -1343,6 +1343,8 @@ export interface AppSettings {
   boardEraser: "object" | "partial";
   /** Dragging a selection lines it up with the edges and middles of what is near, with pink guide lines. */
   boardGuides: boolean;
+  /** Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. */
+  boardSnapPoints: boolean;
   /** Dragging a selection puts its corner on the paper's grid or dots; plain and lined paper have none. */
   boardSnapGrid: boolean;
   /** Two fingers tapped together undo and three redo, on touch. */
@@ -1948,6 +1950,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardEraser: "object",
   boardGuides: true,
   boardSnapGrid: false,
+  boardSnapPoints: true,
   boardTapUndo: true,
   boardPaper: "plain",
   boardPaperColor: "",
@@ -3008,15 +3011,17 @@ export interface BoardShape {
   size?: number;
   /** A line or arrow's ends: the `id`s of the items it stays attached to, which it follows. */
   a?: string; b?: string;
+  /** A closed shape filled with diagonal hatching. */
+  hatch?: boolean;
   /** A connector's route: straight (the default) or with right angles. */
   r?: "elbow";
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
-export interface BoardText { t: "text"; id?: string; x: number; y: number; s: string; c: string; size: number }
+export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number }
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
-export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
+export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
 export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
