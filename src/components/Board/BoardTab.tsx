@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { Eraser, Hand, Highlighter, Pen, Redo2, Undo2 } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { cleanStrokes, eraseAt, toBoard, widthAt, zoomAt, type View } from "@/lib/board";
-import type { BoardStroke } from "@/lib/types";
+import { cleanItems, eraseAt, toBoard, widthAt, zoomAt, type View } from "@/lib/board";
+import type { BoardItem, BoardStroke } from "@/lib/types";
+
+type Stroke = BoardStroke & { t: "stroke" };
 
 /** This window's name in `boards-changed`, so it skips reloading what it saved itself. */
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
@@ -59,14 +61,14 @@ function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {
 export function BoardTab({ boardId }: { boardId: string }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const strokes = useRef<BoardStroke[]>([]);
-  const draft = useRef<BoardStroke | null>(null);
+  const strokes = useRef<BoardItem[]>([]);
+  const draft = useRef<Stroke | null>(null);
   const view = useRef<View>({ x: 0, y: 0, z: 1 });
-  const undo = useRef<BoardStroke[][]>([]);
-  const redo = useRef<BoardStroke[][]>([]);
+  const undo = useRef<BoardItem[][]>([]);
+  const redo = useRef<BoardItem[][]>([]);
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | null>(null);
-  const eraseBase = useRef<BoardStroke[]>([]);
+  const eraseBase = useRef<BoardItem[]>([]);
   const saveTimer = useRef(0);
   const frame = useRef(0);
   const [tool, setTool] = useState<Tool>("pen");
@@ -87,8 +89,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.lineCap = ctx.lineJoin = "round";
     const ink = getComputedStyle(cv).getPropertyValue("--color-text").trim() || "#000";
     const all = draft.current ? [...strokes.current, draft.current] : strokes.current;
-    for (const s of all) if (s.e) paint(ctx, s, ink); // highlighter under the ink
-    for (const s of all) if (!s.e) paint(ctx, s, ink);
+    for (const s of all) if (s.t === "stroke" && s.e) paint(ctx, s, ink); // highlighter under the ink
+    for (const s of all) if (s.t === "stroke" && !s.e) paint(ctx, s, ink);
   }, []);
   const redraw = useCallback(() => {
     if (!frame.current) frame.current = requestAnimationFrame(() => { frame.current = 0; draw(); });
@@ -97,10 +99,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const save = useCallback(() => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
-    api.updateBoard(boardId, { strokes: strokes.current }, SOURCE).catch((e) => setState(plainError(e)));
+    api.updateBoard(boardId, { items: strokes.current }, SOURCE).catch((e) => setState(plainError(e)));
   }, [boardId]);
 
-  const commit = useCallback((next: BoardStroke[]) => {
+  const commit = useCallback((next: BoardItem[]) => {
     if (next === strokes.current) return;
     undo.current = [...undo.current.slice(-99), strokes.current];
     redo.current = [];
@@ -129,7 +131,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!live) return;
-        strokes.current = cleanStrokes(b.strokes);
+        strokes.current = cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const })));
         undo.current = [];
         redo.current = [];
         setHist({ u: 0, r: 0 });
@@ -200,7 +202,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [a, b] = [...pointers.current.values()];
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
   };
-  const addPoint = (s: BoardStroke, e: { clientX: number; clientY: number; pressure: number }, pen: boolean) => {
+  const addPoint = (s: Stroke, e: { clientX: number; clientY: number; pressure: number }, pen: boolean) => {
     const p = at(e);
     const [x, y] = toBoard(view.current, p.x, p.y);
     s.p.push(round(x, 10), round(y, 10), s.e || !pen ? 0.5 : round(e.pressure, 100));
@@ -228,7 +230,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else {
       gesture.current = "draw";
       const hl = tool === "highlighter";
-      draft.current = { c: colour, w: hl ? size * HIGHLIGHT : size, p: [], ...(hl ? { e: true } : {}) };
+      draft.current = { t: "stroke", c: colour, w: hl ? size * HIGHLIGHT : size, p: [], ...(hl ? { e: true } : {}) };
       addPoint(draft.current, e, pen);
       redraw();
     }

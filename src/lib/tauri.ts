@@ -9,7 +9,8 @@ import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
 import type { PdfReadPage } from "@/lib/pdf";
 import type {
   Board,
-  BoardStroke,
+  BoardItem,
+  BoardPaper,
   InterruptedRun,
   TurnState,
   PlanUsage,
@@ -323,7 +324,7 @@ export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards",
 export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
-export const updateBoard = (boardId: string, patch: { title?: string; strokes?: BoardStroke[] }, source?: string) =>
+export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan" }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, source });
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
 /** A board was made, renamed, drawn on or deleted, here or over the API. */

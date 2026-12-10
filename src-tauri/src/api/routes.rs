@@ -316,9 +316,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/compete/:id/pick", "Pick a candidate ({candidate, reason?}): a ranked run's is applied as it stands (no fix round or review; refused while the lead's turn is still choosing), or an applied run's winner is swapped (its change taken off, the new one put on; if that fails the earlier pick goes back). Each change is a checkpoint, so Restore undoes it"),
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
     r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
-    r("POST", "/api/boards", "Make a board ({title, projectId?, strokes?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
-    r("GET", "/api/boards/:id", "One board with its strokes: [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
-    r("PATCH", "/api/boards/:id", "Rename a board or replace its strokes ({title?, strokes?}); an open tab redraws. 400 for an empty title, strokes that are not an array, or more than 8 MB of them"),
+    r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
+    r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse, c, w, x1, y1, x2, y2} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
+    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper or touch, or more than 8 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
@@ -2660,9 +2660,7 @@ pub async fn list_boards(State(st): State<ApiState>, Query(q): Query<std::collec
 }
 
 pub async fn create_board(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
-    let title = body.get("title").and_then(Value::as_str).unwrap_or("");
-    let project = body.get("projectId").and_then(Value::as_str);
-    let b = commands::boards::create(&st.db, title, project, body.get("strokes")).await?;
+    let b = commands::boards::create(&st.db, &body).await?;
     commands::boards::announce(&st.app, &b.id, false, None);
     Ok((StatusCode::CREATED, Json(b)).into_response())
 }
@@ -2672,8 +2670,7 @@ pub async fn get_board(State(st): State<ApiState>, Path(id): Path<String>) -> Ap
 }
 
 pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
-    let title = body.get("title").and_then(Value::as_str);
-    let b = commands::boards::update(&st.db, &id, title, body.get("strokes")).await?;
+    let b = commands::boards::update(&st.db, &id, &body).await?;
     commands::boards::announce(&st.app, &b.id, false, body.get("source").and_then(Value::as_str));
     Ok(Json(b).into_response())
 }

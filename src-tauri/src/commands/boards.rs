@@ -20,26 +20,50 @@ pub struct Board {
     pub project_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
-    /// Left out of lists: only `get` and writes carry them.
+    /// `plain`, `lined`, `grid` or `dots`.
+    pub paper: String,
+    /// A CSS colour, or empty for the theme's own.
+    pub paper_color: String,
+    /// `draw` (one finger draws) or `pan` (one finger pans).
+    pub touch: String,
+    /// Left out of lists: only `get` and writes carry items and strokes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<Value>,
+    /// The stroke items without their `t`, for clients from before items.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strokes: Option<Value>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String);
+type Row = (String, String, Option<String>, i64, i64, String, String, String, String);
 
-fn board(r: Row, with_strokes: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, strokes) = r;
+fn board(r: Row, with_items: bool) -> Board {
+    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch) = r;
+    let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
+    let strokes = items.as_array().map(|a| {
+        a.iter()
+            .filter(|i| i["t"] == "stroke")
+            .map(|i| {
+                let mut s = i.clone();
+                s.as_object_mut().map(|o| o.remove("t"));
+                s
+            })
+            .collect::<Vec<_>>()
+    });
     Board {
         id,
         title,
         project_id,
         created_at,
         updated_at,
-        strokes: with_strokes.then(|| serde_json::from_str(&strokes).unwrap_or_else(|_| json!([]))),
+        paper,
+        paper_color,
+        touch,
+        strokes: if with_items { strokes.map(Value::Array) } else { None },
+        items: with_items.then_some(items),
     }
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, strokes";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
@@ -67,28 +91,66 @@ fn clean_title(title: &str) -> AppResult<String> {
     Ok(t.chars().take(200).collect())
 }
 
-/// Strokes must be an array; the canvas skips any element it cannot draw.
-fn strokes_text(strokes: &Value) -> AppResult<String> {
-    if !strokes.is_array() {
-        return Err(AppError::Invalid("strokes must be an array of {c, w, p}".into()));
+fn items_text(items: &Value) -> AppResult<String> {
+    if !items.is_array() {
+        return Err(AppError::Invalid("items must be an array of {t: stroke|shape|text|note|image, ...}".into()));
     }
-    let text = strokes.to_string();
+    let text = items.to_string();
     if text.len() > MAX_STROKES_BYTES {
-        return Err(AppError::Invalid(format!("strokes are {} bytes; a board holds at most {MAX_STROKES_BYTES}", text.len())));
+        return Err(AppError::Invalid(format!("items are {} bytes; a board holds at most {MAX_STROKES_BYTES}", text.len())));
     }
     Ok(text)
 }
 
-pub async fn create(db: &SqlitePool, title: &str, project_id: Option<&str>, strokes: Option<&Value>) -> AppResult<Board> {
-    let title = clean_title(title)?;
-    let strokes = strokes.map(strokes_text).transpose()?.unwrap_or_else(|| "[]".into());
+/// What a write means for the item list: `items` replaces it; an old client's
+/// `strokes` replaces only the stroke items and keeps the rest.
+fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
+    if let Some(items) = body.get("items") {
+        return items_text(items).map(Some);
+    }
+    let Some(strokes) = body.get("strokes") else { return Ok(None) };
+    let Some(strokes) = strokes.as_array() else {
+        return Err(AppError::Invalid("strokes must be an array of {c, w, p}".into()));
+    };
+    let mut all: Vec<Value> = serde_json::from_str::<Vec<Value>>(current).unwrap_or_default();
+    all.retain(|i| i["t"] != "stroke");
+    all.extend(strokes.iter().cloned().map(|mut s| {
+        if let Some(o) = s.as_object_mut() {
+            o.insert("t".into(), json!("stroke"));
+        }
+        s
+    }));
+    items_text(&Value::Array(all)).map(Some)
+}
+
+fn one_of(body: &Value, key: &str, allowed: &[&str]) -> AppResult<Option<String>> {
+    match body.get(key).and_then(Value::as_str) {
+        None => Ok(None),
+        Some(v) if allowed.contains(&v) => Ok(Some(v.to_string())),
+        Some(v) => Err(AppError::Invalid(format!("{key} must be one of {}, not {v}", allowed.join(", ")))),
+    }
+}
+
+const PAPERS: &[&str] = &["plain", "lined", "grid", "dots"];
+const TOUCH: &[&str] = &["draw", "pan"];
+
+/// `{title, projectId?, items?, strokes?, paper?, paperColor?, touch?}`.
+pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
+    let title = clean_title(body.get("title").and_then(Value::as_str).unwrap_or(""))?;
+    let items = merged_items("[]", body)?.unwrap_or_else(|| "[]".into());
+    let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| "plain".into());
+    let touch = one_of(body, "touch", TOUCH)?.unwrap_or_else(|| "draw".into());
+    let colour = body.get("paperColor").and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
     let id = super::new_id();
     let now = super::now_ts();
-    sqlx::query("INSERT INTO boards (id, title, project_id, strokes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&title)
-        .bind(project_id.filter(|p| !p.is_empty()))
-        .bind(&strokes)
+        .bind(body.get("projectId").and_then(Value::as_str).filter(|p| !p.is_empty()))
+        .bind(&items)
+        .bind(&paper)
+        .bind(&colour)
+        .bind(&touch)
         .bind(now)
         .bind(now)
         .execute(db)
@@ -96,21 +158,28 @@ pub async fn create(db: &SqlitePool, title: &str, project_id: Option<&str>, stro
     get(db, &id).await
 }
 
-pub async fn update(db: &SqlitePool, id: &str, title: Option<&str>, strokes: Option<&Value>) -> AppResult<Board> {
-    let title = title.map(clean_title).transpose()?;
-    let strokes = strokes.map(strokes_text).transpose()?;
-    let done = sqlx::query(
-        "UPDATE boards SET title = COALESCE(?, title), strokes = COALESCE(?, strokes), updated_at = ? WHERE id = ?",
+/// Any of `{title, items, strokes, paper, paperColor, touch}`; what is left out stays.
+pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
+    let title = body.get("title").and_then(Value::as_str).map(clean_title).transpose()?;
+    let paper = one_of(body, "paper", PAPERS)?;
+    let touch = one_of(body, "touch", TOUCH)?;
+    let colour = body.get("paperColor").and_then(Value::as_str).map(|c| c.chars().take(64).collect::<String>());
+    let current: Option<(String,)> = sqlx::query_as("SELECT items FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
+    let current = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?.0;
+    let items = merged_items(&current, body)?;
+    sqlx::query(
+        "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
+         paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), updated_at = ? WHERE id = ?",
     )
     .bind(title)
-    .bind(strokes)
+    .bind(items)
+    .bind(paper)
+    .bind(colour)
+    .bind(touch)
     .bind(super::now_ts())
     .bind(id)
     .execute(db)
     .await?;
-    if done.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("board {id}")));
-    }
     get(db, id).await
 }
 
@@ -145,7 +214,7 @@ pub async fn create_board(
     title: String,
     project_id: Option<String>,
 ) -> AppResult<Board> {
-    let b = create(&state.db, &title, project_id.as_deref(), None).await?;
+    let b = create(&state.db, &json!({ "title": title, "projectId": project_id })).await?;
     announce(&app, &b.id, false, None);
     Ok(b)
 }
@@ -156,10 +225,16 @@ pub async fn update_board(
     state: State<'_, AppState>,
     board_id: String,
     title: Option<String>,
-    strokes: Option<Value>,
+    items: Option<Value>,
+    paper: Option<String>,
+    paper_color: Option<String>,
+    touch: Option<String>,
     source: Option<String>,
 ) -> AppResult<Board> {
-    let b = update(&state.db, &board_id, title.as_deref(), strokes.as_ref()).await?;
+    // The same keys the HTTP route takes, so the browser mapping sends one body for both.
+    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch });
+    let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
+    let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
     Ok(b)
 }
@@ -175,24 +250,61 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_board_is_made_renamed_drawn_on_listed_and_deleted() {
+    async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let b = create(&pool, "  Beam  ", None, None).await.unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn a_board_is_made_renamed_drawn_on_listed_and_deleted() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "  Beam  " })).await.unwrap();
         assert_eq!(b.title, "Beam");
-        assert_eq!(b.strokes, Some(json!([])));
+        assert_eq!((b.items, b.strokes), (Some(json!([])), Some(json!([]))));
+        assert_eq!((b.paper.as_str(), b.touch.as_str()), ("plain", "draw"));
         let line = json!([{ "c": "#000", "w": 2, "p": [0, 0, 0.5, 10, 10, 0.5] }]);
-        let b = update(&pool, &b.id, Some("Beam AB"), Some(&line)).await.unwrap();
-        assert_eq!((b.title.as_str(), b.strokes), ("Beam AB", Some(line)));
+        let b = update(&pool, &b.id, &json!({ "title": "Beam AB", "strokes": line })).await.unwrap();
+        assert_eq!((b.title.as_str(), &b.strokes), ("Beam AB", &Some(line.clone())));
+        assert_eq!(b.items.as_ref().unwrap()[0]["t"], "stroke", "an old client's strokes become stroke items");
         let all = list(&pool, None).await.unwrap();
         assert_eq!(all.len(), 1);
-        assert!(all[0].strokes.is_none(), "a list leaves the strokes out");
+        assert!(all[0].items.is_none() && all[0].strokes.is_none(), "a list leaves the items out");
         assert!(list(&pool, Some("nope")).await.unwrap().is_empty());
-        assert!(matches!(update(&pool, &b.id, Some(" "), None).await, Err(AppError::Invalid(_))));
-        assert!(matches!(update(&pool, &b.id, None, Some(&json!({}))).await, Err(AppError::Invalid(_))));
+        assert!(matches!(update(&pool, &b.id, &json!({ "title": " " })).await, Err(AppError::Invalid(_))));
+        assert!(matches!(update(&pool, &b.id, &json!({ "strokes": {} })).await, Err(AppError::Invalid(_))));
+        assert!(matches!(update(&pool, &b.id, &json!({ "items": {} })).await, Err(AppError::Invalid(_))));
+        assert!(matches!(update(&pool, &b.id, &json!({ "paper": "tartan" })).await, Err(AppError::Invalid(_))));
         delete(&pool, &b.id).await.unwrap();
         assert!(matches!(get(&pool, &b.id).await, Err(AppError::NotFound(_))));
         assert!(matches!(delete(&pool, &b.id).await, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn items_paper_and_touch_save_and_strokes_writes_keep_the_other_items() {
+        let pool = pool().await;
+        let note = json!({ "t": "note", "x": 1, "y": 2, "w": 100, "h": 80, "s": "hi", "bg": "#fde68a" });
+        let b = create(&pool, &json!({ "title": "T", "items": [note], "paper": "grid", "paperColor": "#fffbe6", "touch": "pan" })).await.unwrap();
+        assert_eq!((b.paper.as_str(), b.paper_color.as_str(), b.touch.as_str()), ("grid", "#fffbe6", "pan"));
+        let b = update(&pool, &b.id, &json!({ "strokes": [{ "c": "ink", "w": 2, "p": [0, 0, 0.5] }] })).await.unwrap();
+        let items = b.items.unwrap();
+        assert_eq!(items.as_array().unwrap().len(), 2);
+        assert_eq!(items[0], note, "the note stays when an old client writes strokes");
+        let b = update(&pool, &b.id, &json!({ "paper": "dots" })).await.unwrap();
+        assert_eq!((b.paper.as_str(), b.items.unwrap().as_array().unwrap().len()), ("dots", 2));
+    }
+
+    #[tokio::test]
+    async fn migration_089_turns_old_strokes_into_stroke_items() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let m = sqlx::migrate!("./migrations");
+        let before = sqlx::migrate::Migrator { migrations: m.migrations.iter().filter(|x| x.version < 89).cloned().collect::<Vec<_>>().into(), ..sqlx::migrate::Migrator::DEFAULT };
+        before.run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, strokes, created_at, updated_at) VALUES ('a','A','[{\"c\":\"ink\",\"w\":2,\"p\":[0,0,0.5]}]',1,1), ('b','B','not json',1,1)")
+            .execute(&pool).await.unwrap();
+        m.run(&pool).await.unwrap();
+        let a = get(&pool, "a").await.unwrap();
+        assert_eq!(a.items, Some(json!([{ "c": "ink", "w": 2, "p": [0, 0, 0.5], "t": "stroke" }])));
+        assert_eq!(get(&pool, "b").await.unwrap().items, Some(json!([])));
     }
 }

@@ -1,7 +1,7 @@
 // A board's maths (`src/lib/board.ts`): zooming about a point, erasing, and what loads.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_ZOOM, cleanStrokes, eraseAt, toBoard, zoomAt } from "../src/lib/board.ts";
+import { MAX_ZOOM, cleanItems, eraseAt, toBoard, zoomAt } from "../src/lib/board.ts";
 
 test("zooming keeps the point under the cursor still, within the limits", () => {
   const v = { x: 40, y: -20, z: 1.5 };
@@ -12,8 +12,8 @@ test("zooming keeps the point under the cursor still, within the limits", () => 
 });
 
 test("the eraser takes the strokes it touches, width included, and nothing else", () => {
-  const line = { c: "ink", w: 4, p: [0, 0, 0.5, 100, 0, 0.5] };
-  const dot = { c: "red", w: 2, p: [50, 50, 0.5] };
+  const line = { t: "stroke", c: "ink", w: 4, p: [0, 0, 0.5, 100, 0, 0.5] };
+  const dot = { t: "stroke", c: "red", w: 2, p: [50, 50, 0.5] };
   const all = [line, dot];
   assert.deepEqual(eraseAt(all, 50, 3, 1), [dot], "3 from the line: 2 of half-width plus 1 of eraser reaches it");
   assert.equal(eraseAt(all, 50, 3.5, 1), all, "3.5 does not");
@@ -21,10 +21,11 @@ test("the eraser takes the strokes it touches, width included, and nothing else"
   assert.equal(eraseAt(all, 50, 25, 1), all, "nothing touched: the same array, so nothing saves");
 });
 
-test("strokes the canvas cannot draw are left out on load", () => {
-  const ok = { c: "#000", w: 2, p: [0, 0, 0.5] };
-  assert.deepEqual(cleanStrokes([ok, { c: "#000", w: 2, p: [0, 0] }, { w: 2, p: [0, 0, 1] }, null, { c: "#000", w: 2, p: [0, "x", 1] }]), [ok]);
-  assert.deepEqual(cleanStrokes({}), []);
+test("items the canvas cannot draw are left out on load", () => {
+  const ok = { t: "stroke", c: "#000", w: 2, p: [0, 0, 0.5] };
+  const note = { t: "note", x: 0, y: 0, w: 10, h: 10, s: "", bg: "#fde68a" };
+  assert.deepEqual(cleanItems([ok, note, { t: "stroke", c: "#000", w: 2, p: [0, 0] }, { c: "#000", w: 2, p: [0, 0, 1] }, null, { t: "stroke", c: "#000", w: 2, p: [0, "x", 1] }, { t: "blob" }, { t: "image", x: 0, y: 0, w: 1, h: 1 }]), [ok, note]);
+  assert.deepEqual(cleanItems({}), []);
 });
 
 test("the desk puts the board in a pane right of its source, even when they shared one", async () => {
