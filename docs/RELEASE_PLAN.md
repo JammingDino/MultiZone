@@ -873,6 +873,7 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
 
 ### Ideas from the 9 Dec evening (next week; order set on the review page's PLAN card)
 
+- [ ] **Independent phone mode** (user, 10 Dec; #2 in their order): the Android app works on its own, away from the computer, rather than only as a remote on the same network. A trimmed app (no MCP, shell or computer files), with chats synced to the desktop. Design questions out on review card CX: a tunnel to the home computer as a first step, API-key providers on the phone, what the phone can do, how chats sync, one app with a mode switch.
 - [ ] **Leader and worker mode**: one smarter model (Claude) plans, orchestrates and checks; cheaper "grunt" workers do the edits and test runs, for example the local Qwen4-35B-A3B on the Mac mini. To experiment with, not yet designed.
 - [ ] **Harness Leaderboard placement** (parked by the user, 9 Dec): the Hugging Face board (harness-hub/harness-leaderboard) runs Terminal-Bench 2.1 + DeepSWE v1.1 through Harbor in Docker, 3 trials of 198 tasks per model; Qwen4-35B-A3B there is the official FP8 on SGLang, ours is the 4-bit MLX oQ4e with MTP. Placing MultiZone needs a container runtime on the Mac mini and a headless Linux MultiZone that runs inside the task container; a calibrated subset with Claude Code as the anchor (62.1 on that board) would place it. Maybe later.
 
