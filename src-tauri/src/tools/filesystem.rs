@@ -516,6 +516,14 @@ pub fn edit_is_flat(tool_config: &str, model: &str) -> bool {
     }
 }
 
+/// The line-number option: the zone's `file_system.line_numbers` when it sets one, else the app default.
+pub fn line_numbers_on(tool_config: &str, app_default: bool) -> bool {
+    serde_json::from_str::<Value>(tool_config).ok().and_then(|c| c["file_system"]["line_numbers"].as_bool()).unwrap_or(app_default)
+}
+
+/// Said in `read`'s description only when the option is on, so a model never copies the numbers into `edit`.
+pub const LINE_NUMBERS_NOTE: &str = " Each line of text is returned prefixed with its line number and a tab; the number is not part of the file, so never include it in `edit`'s old_text or new_text.";
+
 /// `edit` with the `edits` array taken out: one `path`/`old_text`/`new_text` change per call.
 pub fn flatten_edit(tool: &mut Tool) {
     let f = &mut tool.function;
@@ -1051,7 +1059,8 @@ pub async fn read_file(
             remember(chat_id, &p, &bytes);
             let path_str = p.to_string_lossy().to_string();
             let text = bytes_to_string(bytes);
-            Ok(text_read_result(&path_str, &text, args).to_string())
+            let numbered = zone_config["file_system"]["line_numbers"].as_bool().unwrap_or(false);
+            Ok(text_read_result(&path_str, &text, args, numbered).to_string())
         }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
@@ -1059,8 +1068,12 @@ pub async fn read_file(
 
 /// The JSON a text read returns, windowed by the call's `offset`/`limit`.
 /// Separate from [`read`] so it can be tested without an `AppHandle`.
-fn text_read_result(path: &str, text: &str, args: &Value) -> Value {
-    let window = window_lines(text, usize_arg(args, "offset"), usize_arg(args, "limit"));
+fn text_read_result(path: &str, text: &str, args: &Value, numbered: bool) -> Value {
+    let mut window = window_lines(text, usize_arg(args, "offset"), usize_arg(args, "limit"));
+    if numbered {
+        // `cat -n`: right-aligned number, a tab, the line. Only the returned window is numbered.
+        window.text = window.text.lines().enumerate().map(|(i, l)| format!("{:>6}\t{l}", window.from + i)).collect::<Vec<_>>().join("\n");
+    }
     let mut out = json!({
         "ref": 1,
         "path": path,
@@ -2872,6 +2885,7 @@ mod tests {
             "big.txt",
             &numbered(2000),
             &json!({ "offset": 500, "limit": 10 }),
+            false,
         );
         assert_eq!(v["lines"]["total"], 2000);
         assert_eq!(v["lines"]["from"], 500);
@@ -2884,11 +2898,26 @@ mod tests {
     /// nothing for a model to react to that was not there before.
     #[test]
     fn a_whole_file_gains_no_truncation_fields() {
-        let v = text_read_result("small.txt", "a\nb\n", &json!({}));
+        let v = text_read_result("small.txt", "a\nb\n", &json!({}), false);
         assert_eq!(v["content"], "a\nb");
         assert_eq!(v["lines"]["total"], 2);
         assert!(v.get("truncated").is_none());
         assert!(v.get("note").is_none());
+    }
+
+    /// The option numbers lines by their place in the file, window or not.
+    #[test]
+    fn numbered_reads_count_from_the_window() {
+        let v = text_read_result("f.txt", "a\nb\nc\n", &json!({ "offset": 2 }), true);
+        assert_eq!(v["content"], "     2\tb\n     3\tc");
+    }
+
+    #[test]
+    fn a_zone_overrides_the_app_default_for_line_numbers() {
+        assert!(!line_numbers_on("{}", false));
+        assert!(line_numbers_on("{}", true));
+        assert!(line_numbers_on(r#"{"file_system":{"line_numbers":true}}"#, false));
+        assert!(!line_numbers_on(r#"{"file_system":{"line_numbers":false}}"#, true));
     }
 
     /// Models send `"offset": "500"` as often as the number.
@@ -2898,6 +2927,7 @@ mod tests {
             "big.txt",
             &numbered(2000),
             &json!({ "offset": "500", "limit": "10" }),
+            false,
         );
         assert_eq!(v["lines"]["from"], 500);
         assert_eq!(v["lines"]["to"], 509);

@@ -663,6 +663,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
         const seen = new Set<string>();
         setPresets(
           list
+            .filter((p) => !(phoneStandalone() && p.id === "code")) // files and the shell are all it is
             .map((p) => ({ ...p, tools: p.tools.filter(toolOnThisDevice) }))
             .filter((p) => {
               const key = `${p.readOnly}:${[...p.tools].sort().join(",")}`;

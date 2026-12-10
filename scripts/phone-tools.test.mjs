@@ -15,3 +15,10 @@ test("hidden groups exist, except those the editor never lists", () => {
 test("web, memory and plan stay", () => {
   for (const id of ["smart_search", "smart_fetch", "memory", "plan", "skills"]) assert.ok(!hidden.includes(id) && ids.includes(id), id);
 });
+
+test("the library's tool chips and the editor's presets use the phone filter", () => {
+  const lib = readFileSync(new URL("../src/components/Zones/ZoneLibrary.tsx", import.meta.url), "utf8");
+  const form = readFileSync(new URL("../src/components/Zones/ZoneForm.tsx", import.meta.url), "utf8");
+  assert.ok(lib.match(/parseTools\(entry\.toolsEnabled\)\.filter\(toolOnThisDevice\)/g).length === 2);
+  assert.match(form, /phoneStandalone\(\) && p\.id === "code"/);
+});
