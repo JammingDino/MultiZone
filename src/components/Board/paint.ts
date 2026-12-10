@@ -159,7 +159,13 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
     if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(src, it.x, it.y, it.w, it.h);
+    if (it.fx || it.fy) { // mirrored: the picture turned about its own middle
+      ctx.save();
+      ctx.translate(it.x + it.w / 2, it.y + it.h / 2);
+      ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1);
+      ctx.drawImage(src, -it.w / 2, -it.h / 2, it.w, it.h);
+      ctx.restore();
+    } else ctx.drawImage(src, it.x, it.y, it.w, it.h);
   } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
 }
 
@@ -374,8 +380,25 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
   g.fns.forEach((f, k) => { ctx.fillStyle = CURVES[k % CURVES.length]!; ctx.fillText(`y = ${f}`, px + 6, py + 4 + k * 13); });
 }
 
+/** A frame: a faint sheet with an outline, and its name above the top-left corner. */
+function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
+  ctx.save();
+  ctx.fillStyle = ctx.strokeStyle = ink;
+  ctx.globalAlpha = 0.05;
+  ctx.fillRect(it.x, it.y, it.w, it.h);
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(it.x, it.y, it.w, it.h);
+  ctx.globalAlpha = 0.8;
+  ctx.font = `600 14px sans-serif`;
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText((it.s || "Frame").slice(0, 80), it.x + 2, it.y - 7, Math.max(40, it.w));
+  ctx.restore();
+}
+
 export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, units: Units = PX) {
   if (it.t === "stroke") paint(ctx, it, ink);
+  else if (it.t === "frame") paintFrame(ctx, it, ink);
   else if (it.t === "shape") paintShape(ctx, it, ink);
   else if (it.t === "note") paintNote(ctx, it);
   else if (it.t === "text") paintText(ctx, it, ink);

@@ -1,0 +1,132 @@
+import { bounds, unionBox, type Box } from "./board.ts";
+import type { BoardItem } from "./types.ts";
+
+// Arranging a selection (ported from the original's guides, flip, front/back and group): pure functions over the item list.
+
+/** Board units between grid points when snapping to a grid or dots paper: the paper's own step. */
+export { PAPER_STEP as GRID_STEP } from "./ink.ts";
+
+export type Axis = "x" | "y";
+export interface Guide { axis: Axis; v: number; lo: number; hi: number }
+
+const MAX_TARGETS = 600;
+const lo = (a: Axis) => (a === "x" ? 0 : 1);
+const marks = (b: Box, a: Axis): number[] => [b[lo(a)], (b[lo(a)] + b[lo(a) + 2]) / 2, b[lo(a) + 2]];
+const shift = (b: Box, dx: number, dy: number): Box => [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+
+/** The boxes a drag can line up with: what is near `room`, not moving; a group as one piece. Loose ink is left out (thousands of strokes, none an edge worth having). */
+export function guideTargets(items: BoardItem[], moving: Set<number>, room: Box): Box[] {
+  const groups = new Map<string, Box>(), out: Box[] = [];
+  for (let i = 0; i < items.length && out.length < MAX_TARGETS; i++) {
+    const it = items[i];
+    if (moving.has(i) || (it.t === "stroke" && !it.g) || it.t === "frame") continue;
+    const b = bounds(it);
+    if (!b.every(Number.isFinite) || b[2] < room[0] || b[0] > room[2] || b[3] < room[1] || b[1] > room[3]) continue;
+    if (it.g) { const u = groups.get(it.g); if (u) { u[0] = Math.min(u[0], b[0]); u[1] = Math.min(u[1], b[1]); u[2] = Math.max(u[2], b[2]); u[3] = Math.max(u[3], b[3]); continue; } const c: Box = [...b]; groups.set(it.g, c); out.push(c); }
+    else out.push(b);
+  }
+  return out;
+}
+
+/** How far along `a` the box must move to put an edge or the middle on one of the targets', within `tol`, or null. */
+function nearest(M: Box, boxes: Box[], a: Axis, tol: number): number | null {
+  let best: number | null = null;
+  const mine = marks(M, a);
+  for (const T of boxes) for (const t of marks(T, a)) for (const m of mine) { const d = t - m; if (Math.abs(d) <= tol && (best === null || Math.abs(d) < Math.abs(best))) best = d; }
+  return best;
+}
+
+/** The lines the box M shares with the targets as it stands (within `eps`), each spanning M and what it lines up with. */
+export function guidesOf(M: Box, boxes: Box[], eps: number): Guide[] {
+  const out = new Map<string, Guide>();
+  for (const a of ["x", "y"] as Axis[]) {
+    const o = a === "x" ? 1 : 0;
+    for (const T of boxes) for (const m of marks(M, a)) for (const t of marks(T, a)) {
+      if (Math.abs(t - m) > eps) continue;
+      const k = `${a}${Math.round(m / eps)}`, g = out.get(k) ?? { axis: a, v: m, lo: M[o], hi: M[o + 2] };
+      g.lo = Math.min(g.lo, T[o]); g.hi = Math.max(g.hi, T[o + 2]);
+      out.set(k, g);
+    }
+  }
+  return [...out.values()];
+}
+
+/** The box B dragged by (dx, dy), drawn onto the nearest edges and middles of `boxes` within `tol`: the offset to use and the lines to show. */
+export function snapMove(B: Box, boxes: Box[], dx: number, dy: number, tol: number): { dx: number; dy: number; guides: Guide[] } {
+  const nx = nearest(shift(B, dx, dy), boxes, "x", tol);
+  if (nx !== null) dx += nx;
+  const ny = nearest(shift(B, dx, dy), boxes, "y", tol);
+  if (ny !== null) dy += ny;
+  return { dx, dy, guides: guidesOf(shift(B, dx, dy), boxes, Math.max(1e-6, tol * 0.04)) };
+}
+
+/** The box B dragged by (dx, dy) with its top-left corner on the nearest grid point. */
+export const snapGrid = (B: Box, dx: number, dy: number, step: number) => ({
+  dx: Math.round((B[0] + dx) / step) * step - B[0],
+  dy: Math.round((B[1] + dy) / step) * step - B[1],
+});
+
+/** The items mirrored in the middle of `box`: `x` swaps left and right, `y` top and bottom. Words, boxes and symbols are carried across, not mirrored; a picture is mirrored. */
+export function flipItems(items: BoardItem[], axis: Axis, box: Box): BoardItem[] {
+  const c = axis === "x" ? box[0] + box[2] : box[1] + box[3], X = (v: number) => (axis === "x" ? c - v : v), Y = (v: number) => (axis === "y" ? c - v : v);
+  return items.map((it) => {
+    switch (it.t) {
+      case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
+      case "shape": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+      case "dim": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), off: -it.off };
+      case "ruler": return { ...it, x1: X(it.x2), y1: Y(it.y2), x2: X(it.x1), y2: Y(it.y1) }; // the strip stays on the left of its direction, so the ends swap
+      case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+      case "text": case "math": { const b = bounds(it); return axis === "x" ? { ...it, x: c - b[2] } : { ...it, y: c - b[3] }; }
+      case "image": { const k = axis === "x" ? "fx" : "fy"; return { ...it, ...(axis === "x" ? { x: c - it.x - it.w } : { y: c - it.y - it.h }), [k]: it[k] ? undefined : true }; }
+      default: return { ...it, ...(axis === "x" ? { x: c - it.x - it.w } : { y: c - it.y - it.h }) };
+    }
+  });
+}
+
+/** `items` with the chosen indices moved to the front (end of the list) or the back, keeping their order; and where they are now. */
+export function reorder(items: BoardItem[], chosen: number[], to: "front" | "back"): { items: BoardItem[]; sel: number[] } {
+  const set = new Set(chosen), picked = items.filter((_, i) => set.has(i)), rest = items.filter((_, i) => !set.has(i));
+  const out = to === "front" ? [...rest, ...picked] : [...picked, ...rest];
+  const first = to === "front" ? rest.length : 0;
+  return { items: out, sel: picked.map((_, i) => first + i) };
+}
+
+/** The chosen indices and everything grouped with them. */
+export function withGroups(items: BoardItem[], chosen: number[]): number[] {
+  const gs = new Set(chosen.flatMap((i) => (items[i]?.g ? [items[i].g!] : [])));
+  if (!gs.size) return chosen;
+  const out = new Set(chosen);
+  items.forEach((it, i) => { if (it.g && gs.has(it.g)) out.add(i); });
+  return [...out].sort((a, b) => a - b);
+}
+
+/** The chosen items grouped, or, if any is grouped already, let go of their groups. */
+export function toggleGroup(items: BoardItem[], chosen: number[], id: string): BoardItem[] {
+  const set = new Set(chosen), on = chosen.some((i) => items[i]?.g);
+  return items.map((it, i) => {
+    if (!set.has(i)) return it;
+    if (on) { const { g: _gone, ...rest } = it; return rest as BoardItem; }
+    return { ...it, g: id };
+  });
+}
+
+/** A frame (a named rectangle) around the items, with room to spare. */
+export const frameAround = (items: BoardItem[], pad = 24) => { const b = unionBox(items); return b && ({ t: "frame", x: b[0] - pad, y: b[1] - pad, w: b[2] - b[0] + 2 * pad, h: b[3] - b[1] + 2 * pad } as const); };
+
+/** The frames of a page in reading order: down the board, left to right along a row. */
+export function framesOf(items: BoardItem[]): Extract<BoardItem, { t: "frame" }>[] {
+  const f = items.filter((i): i is Extract<BoardItem, { t: "frame" }> => i.t === "frame");
+  return f.sort((a, b) => (Math.abs(a.y - b.y) < Math.min(a.h, b.h) / 2 ? a.x - b.x : a.y - b.y));
+}
+
+/** The indices of what lies inside the frames at `fi` (by its middle), not counting frames themselves. */
+export function insideFrames(items: BoardItem[], fi: number[]): number[] {
+  const fs = fi.map((i) => items[i]).filter((f) => f?.t === "frame") as Extract<BoardItem, { t: "frame" }>[];
+  if (!fs.length) return [];
+  const own = new Set(fi);
+  return items.flatMap((it, i) => {
+    if (own.has(i) || it.t === "frame") return [];
+    const b = bounds(it), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    return fs.some((f) => cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h) ? [i] : [];
+  });
+}

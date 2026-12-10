@@ -28,6 +28,7 @@
   "object",
   "partial"
  ],
+ "boardGuides": "boolean",
  "boardHoldMs": "number",
  "boardPaper": [
   "plain",
@@ -47,6 +48,8 @@
  "boardScribbleErase": "boolean",
  "boardSize": "number",
  "boardSmoothing": "number",
+ "boardSnapGrid": "boolean",
+ "boardTapUndo": "boolean",
  "boardTool": [
   "pen",
   "highlighter",
