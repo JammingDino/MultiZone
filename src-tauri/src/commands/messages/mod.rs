@@ -2325,8 +2325,8 @@ async fn lead_call(
     let Some(s) = crate::tools::lead::setting(&zone.tool_config) else {
         return serde_json::json!({ "error": "This zone has no lead." }).to_string();
     };
-    if *count >= s.max() {
-        return serde_json::json!({ "error": format!("You have consulted your lead {} times this turn, the most allowed. Carry on yourself.", s.max()) }).to_string();
+    if let Some(r) = crate::tools::lead::refusal(*count, &s) {
+        return r;
     }
     *count += 1;
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
