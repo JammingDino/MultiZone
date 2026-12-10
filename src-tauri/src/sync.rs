@@ -14,6 +14,9 @@
 //!   ("… (this phone)") on both devices.
 //! - Any other row changed on both sides: the later `updated_at` wins, with the
 //!   computer's clock corrected by the measured skew; a tie goes to the computer.
+//! - A board changed (differently) on both sides keeps both: the computer's version stays the
+//!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
+//!   board audio stay on their device; a board over 16 MB is not sent.
 //! - Locked chats, providers, keys, zones and projects stay on their device;
 //!   a chat's zone/project link is kept where it exists and left empty where not.
 
@@ -25,7 +28,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Synced tables, in the order rows are applied (parents first).
-pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans"];
+pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards"];
+/// A board row bigger than this (its items, with any pasted images) stays on its device.
+const BOARD_MAX: usize = 16_000_000;
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;
@@ -115,6 +120,9 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
             continue;
         }
         let deleted = row.is_none();
+        if tbl == "boards" && row.as_ref().is_some_and(|r| serde_json::to_string(r).map_or(0, |s| s.len()) > BOARD_MAX) {
+            continue;
+        }
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
     }
     Ok(out)
@@ -415,6 +423,35 @@ pub fn resolve(remote: Vec<Change>, local: &[Change], skew_ms: i64) -> (Vec<Chan
     (take, both)
 }
 
+/// Boards changed on both sides to different content (a change the same on both is no clash).
+fn board_clashes(remote: &[Change], local: &[Change]) -> Vec<String> {
+    let body = |c: &Change| -> Option<Vec<Value>> {
+        let r = c.row.as_ref()?;
+        ["title", "items", "pages", "paper", "paper_color", "touch", "pressure"].iter().map(|k| r.get(*k).cloned()).collect()
+    };
+    let mut v: Vec<String> = remote
+        .iter()
+        .filter(|r| r.tbl == "boards" && !r.deleted)
+        .filter(|r| local.iter().any(|l| l.tbl == "boards" && l.id == r.id && !l.deleted && body(l) != body(r)))
+        .map(|r| r.id.clone())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The phone's version of a clashing board becomes a copy (logged as ours, so it is pushed).
+async fn board_copy(db: &SqlitePool, id: &str) -> AppResult<()> {
+    let cols = columns(db, "boards").await?;
+    let Some(mut row) = row_json(db, "boards", &cols, id).await? else { return Ok(()) };
+    let new = crate::commands::new_id();
+    let title = row.get("title").and_then(Value::as_str).unwrap_or("Board").to_string();
+    row.insert("id".into(), json!(new));
+    row.insert("title".into(), json!(format!("{title} (this phone)")));
+    row.insert("updated_at".into(), json!(crate::commands::now_ts()));
+    apply(db, &[Change { seq: 0, tbl: "boards".into(), id: new, chat_id: None, deleted: false, row: Some(row) }], None).await?;
+    Ok(())
+}
+
 /// The computer, as the phone sees it. `Db` stands in for it in tests.
 pub enum Peer {
     Http { base: String, token: String, http: reqwest::Client },
@@ -476,6 +513,9 @@ pub struct SyncState {
     pub pulled: usize,
     pub pushed: usize,
     pub branched: usize,
+    /// Boards the last pull wrote or deleted here, so open windows reload them.
+    #[serde(skip)]
+    pub boards: Vec<(String, bool)>,
 }
 
 /// One sync. `me` is this phone's id on the computer. Updates `st` in place.
@@ -495,13 +535,20 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         }
     }
     let mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
-    let (take, both) = resolve(remote, &mine, skew);
+    let clashes = board_clashes(&remote, &mine);
+    let (rest, forced): (Vec<Change>, Vec<Change>) = remote.into_iter().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
+    let (mut take, both) = resolve(rest, &mine, skew);
+    for id in &clashes {
+        board_copy(db, id).await?;
+    }
+    take.extend(forced);
+    st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
     for chat in &both {
         let theirs = peer.pull(0, me, Some(chat)).await?.changes;
         branch(db, chat, &theirs).await?;
     }
     st.pulled = apply(db, &take, Some(COMPUTER)).await?;
-    st.branched = both.len();
+    st.branched = both.len() + clashes.len();
     st.remote_seq = since;
 
     let page = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?;
@@ -626,6 +673,12 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
             RUNNING.store(false, Ordering::SeqCst);
             if st.pulled + st.branched > 0 {
                 let _ = app.emit("chats-changed", json!({}));
+            }
+            for (id, deleted) in &st.boards {
+                let _ = app.emit("boards-changed", json!({ "id": id, "deleted": deleted, "source": "sync" }));
+            }
+            if st.branched > 0 {
+                let _ = app.emit("boards-changed", json!({ "id": "", "deleted": false, "source": "sync" }));
             }
             let _ = app.emit("sync-status", json!({}));
             if AGAIN.swap(false, Ordering::SeqCst) && st.last_error.is_none() {
@@ -850,6 +903,73 @@ mod tests {
         let shape: Vec<Vec<&str>> = b.iter().map(|g| g.iter().map(|c| c.id.as_str()).collect()).collect();
         assert_eq!(shape, vec![vec!["a", "b"], vec!["huge"], vec!["c"]]);
         assert!(batches(&[], 10).is_empty());
+    }
+
+    async fn board(db: &SqlitePool, id: &str, items: &str, t: i64) {
+        sqlx::query("INSERT INTO boards (id, title, items, pages, created_at, updated_at) VALUES (?1, ?1, ?2, '[]', ?3, ?3)")
+            .bind(id).bind(items).bind(t).execute(db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn boards_sync_both_ways_and_a_delete_wins() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        board(&p, "pb", "[1]", 1).await;
+        board(&c, "cb", "[2]", 1).await;
+        board(&c, "gone", "[3]", 1).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM boards").await, vec!["cb", "gone", "pb"]);
+        }
+        // Phone deletes `gone` while the computer edits it; the delete wins on both.
+        sqlx::query("DELETE FROM boards WHERE id = 'gone'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE boards SET items = '[4]', updated_at = 9 WHERE id = 'gone'").execute(&c).await.unwrap();
+        // A one-sided edit just arrives.
+        sqlx::query("UPDATE boards SET items = '[5]', updated_at = 9 WHERE id = 'cb'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM boards").await, vec!["cb", "pb"]);
+            assert_eq!(ids(db, "SELECT items FROM boards WHERE id = 'cb'").await, vec!["[5]"]);
+        }
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    #[tokio::test]
+    async fn a_board_edited_on_both_sides_keeps_the_computers_and_copies_the_phones() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        board(&c, "b", "[0]", 1).await;
+        run(&p, &c, &mut st).await;
+        sqlx::query("UPDATE boards SET items = '[\"phone\"]', updated_at = 5 WHERE id = 'b'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE boards SET items = '[\"computer\"]', updated_at = 3 WHERE id = 'b'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.branched, 1);
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed, 0);
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT items FROM boards WHERE id = 'b'").await, vec!["[\"computer\"]"]);
+            assert_eq!(ids(db, "SELECT title || items FROM boards WHERE id != 'b'").await, vec!["b (this phone)[\"phone\"]"]);
+        }
+        // The same change on both sides is no clash.
+        sqlx::query("UPDATE boards SET items = '[7]', updated_at = 20 WHERE id = 'b'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE boards SET items = '[7]', updated_at = 21 WHERE id = 'b'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.branched, 0);
+    }
+
+    #[tokio::test]
+    async fn board_versions_and_audio_stay_put_and_a_huge_board_is_not_sent() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        board(&p, "b", "[1]", 1).await;
+        sqlx::query("INSERT INTO board_versions (id, board_id, created_at, items) VALUES ('v', 'b', 1, '[]')").execute(&p).await.unwrap();
+        sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, created_at) VALUES ('b', 'audio/webm', 1, 'x', 1)").execute(&p).await.unwrap();
+        board(&p, "huge", &"x".repeat(BOARD_MAX + 1), 1).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&c, "SELECT id FROM boards").await, vec!["b"]);
+        assert!(ids(&c, "SELECT id FROM board_versions").await.is_empty());
+        assert!(ids(&c, "SELECT board_id FROM board_audio").await.is_empty());
     }
 
     fn row(tbl: &str, id: &str, updated: i64) -> Change {
