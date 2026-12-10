@@ -1444,11 +1444,17 @@ function retryLoad(key: string, again: () => void) {
 
 const resuming = new Set<string>();
 
-export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null }; text: string; at: number }
+export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; at: number }
+
+/** A second message while one waits joins it: the held one must not be lost. */
+function joinUnsent(old: UnsentSend, item: UnsentSend): UnsentSend {
+  return { ...item, parts: [...old.parts, ...item.parts], text: old.text === "(attachment)" ? item.text : item.text === "(attachment)" ? old.text : `${old.text}\n${item.text}`, at: old.at };
+}
 
 const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
   (chatId, u) => api.sendMessage(chatId, u.parts, u.opts),
   (unsentByChat) => useApp.setState({ unsentByChat }),
+  joinUnsent,
 );
 
 export const useApp = create<AppStore>()(batchable((set, get) => ({
@@ -1485,10 +1491,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   interruptedByChat: {},
   unsentByChat: {},
   // A second message while one waits joins it: the held one must not be lost.
-  holdUnsent: (chatId, item) => {
-    const old = get().unsentByChat[chatId];
-    outbox.hold(chatId, old ? { ...item, parts: [...old.parts, ...item.parts], text: old.text === "(attachment)" ? item.text : item.text === "(attachment)" ? old.text : `${old.text}\n${item.text}`, at: old.at } : item);
-  },
+  holdUnsent: (chatId, item) => outbox.hold(chatId, item),
   flushUnsent: (chatId) => outbox.flush(chatId),
   dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
@@ -1593,6 +1596,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A deleted chat's cached state goes with it, messages included.
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     set({ chats, ...pruneChatMaps(get(), deleted) });
+    deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));

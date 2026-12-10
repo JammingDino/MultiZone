@@ -54,7 +54,7 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
           <div className="text-sm font-medium text-[var(--color-danger)]">{headline}</div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{hint}</div>
           <div className="mt-2">
-            <button disabled={busy} onClick={retry} className={CARD_BUTTON}><RotateCw size={12} />{busy ? "Retrying…" : "Retry"}</button>
+            <button disabled={busy} onClick={retry} className={CARD_BUTTON}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : "Retrying…") : u.cutOff ? "Continue" : "Retry"}</button>
           </div>
         </div>
         <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>

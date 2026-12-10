@@ -20,12 +20,6 @@ test("other hosts do not mention Tailscale", () => {
   assert.equal(classifyUnreachable("error sending request for url (http://localhost:8801/v1)").host, "localhost");
 });
 
-test("a stream that drops mid-answer is the model, host unknown", () => {
-  const u = classifyUnreachable("provider error: The connection to Gemma dropped part-way through its answer (error decoding response body).");
-  assert.deepEqual(u, { kind: "model", host: null, tailscale: false });
-  assert.equal(unreachableText(u).headline, "Can't reach your model.");
-});
-
 test("a phone's failed fetch is the computer, not the model", () => {
   for (const m of ["Failed to fetch", "Load failed", new TypeError("NetworkError when attempting to fetch resource.")])
     assert.equal(classifyUnreachable(m)?.kind, "computer");
@@ -49,4 +43,14 @@ test("retry sends a held message once, even when triggered twice", async () => {
   assert.deepEqual([a, b], [true, false]);
   assert.equal(await box.flush("c1"), false);
   assert.deepEqual(sent, [["c1", "hello"]]);
+});
+
+test("a stream that dropped part-way is a cut-off answer, not an unreachable model", () => {
+  for (const m of ["The connection to Coder dropped part-way through its answer (error decoding response body). What had arrived is kept above, but it is unfinished.", "The connection to Coder dropped mid-response"]) {
+    const u = classifyUnreachable(m);
+    assert.equal(u.cutOff, true);
+    assert.equal(unreachableText(u).headline, "The answer was cut off.");
+  }
+  const before = classifyUnreachable("The connection to Coder dropped before it sent anything (error sending request for url (http://localhost:8801/v1))");
+  assert.ok(!before.cutOff, "nothing arrived: the true unreachable case stays");
 });

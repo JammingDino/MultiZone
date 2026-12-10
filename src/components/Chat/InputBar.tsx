@@ -450,7 +450,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     const savedText = researched ? sourceText : planned ? withoutCommand(text, "plan") : text;
     const savedPending = pending;
     let sentParts: InputPart[] = [];
-    let sentOpts: { zoneId?: string | null; model?: string | null } | undefined;
+    let sentOpts: { zoneId?: string | null; model?: string | null; clientId?: string } | undefined;
 
     try {
       const parts: InputPart[] = [];
@@ -487,7 +487,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       clearOverride();
 
       sentParts = parts;
-      sentOpts = { zoneId: overrideZoneId, model: overrideModel };
+      sentOpts = { zoneId: overrideZoneId, model: overrideModel, clientId: crypto.randomUUID() };
       await api.sendMessage(chatId, parts, sentOpts);
       refreshChats();
     } catch (e) {
