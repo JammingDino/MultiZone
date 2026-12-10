@@ -16,6 +16,7 @@ mod mobile;
 mod api;
 mod approvals;
 mod questions;
+mod help;
 mod keep_alive;
 mod phone_notify;
 mod audio;
@@ -690,6 +691,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         limit_resume::cancel_limit_resume,
         limit_resume::run_limit_resume_now,
         limit_resume::plan_usage,
+        help::help_topics,
         usage_history::usage_history,
         usage_history::usage_trends,
         usage_history::usage_nudge_dismiss,

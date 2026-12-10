@@ -13,6 +13,7 @@ import { ImportSettingsDialog } from "./components/Settings/ImportSettingsDialog
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { WhatsNew } from "./components/WhatsNew";
 import { ShortcutsHelpModal } from "./components/common/ShortcutsHelpModal";
+import { HelpModal } from "./components/common/HelpModal";
 import { AppContextMenu } from "@/components/common/AppContextMenu";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
@@ -116,6 +117,9 @@ export default function App() {
   const shortcutsHelpOpen = useApp((s) => s.shortcutsHelpOpen);
   const narrow = useIsNarrow();
   const closeShortcutsHelp = useApp((s) => s.closeShortcutsHelp);
+  const helpOpen = useApp((s) => s.helpOpen);
+  const helpTopic = useApp((s) => s.helpTopic);
+  const closeHelp = useApp((s) => s.closeHelp);
 
   // Launch marks, off unless `localStorage.mzPerf = "1"` — see lib/perf.ts. The
   // 1.0.0 performance item wants a number, and this is where the number starts.
@@ -314,6 +318,7 @@ export default function App() {
           {narrow && <WorkspacePanel />}
           {showOnboarding && <Onboarding />}
           {shortcutsHelpOpen && <ShortcutsHelpModal onClose={closeShortcutsHelp} />}
+          {helpOpen && <HelpModal topic={helpTopic} onClose={closeHelp} />}
           {/* Above the panels but inside the content area, so the title bar
               stays draggable while it is up (same reasoning as onboarding). */}
           <CommandPalette />

@@ -181,6 +181,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/resume", "Cancel the chat's wait for the usage limit to reset"),
     r("POST", "/api/chats/:id/resume/now", "Send the chat's continue message now instead of at the usage limit's reset"),
     r("GET", "/api/limit-resumes", "Every chat waiting for a usage limit to reset, soonest first"),
+    r("GET", "/api/help", "The in-app help: short topics [{id, title, body}] on zones, Compete, plans, boards, sub-agents, the phone and pairing, schedules, local models and import. ?q=words narrows to topics holding every word"),
     r("GET", "/api/plan-usage", "The latest plan usage each CLI reported, keyed by program: {claude: {status, resetsAt, rateLimitType, unifiedWindows: {five_hour, seven_day: {utilization 0–1, resetsAt (s), status}}, seenAt (ms)}}. Setting planUsagePauseAt (percent of weekly) holds scheduled runs while above it"),
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
@@ -561,6 +562,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("limit_resume::run_limit_resume_now", Route("POST /api/chats/:id/resume/now")),
     ("limit_resume::list_limit_resumes", Route("GET /api/limit-resumes")),
     ("limit_resume::plan_usage", Route("GET /api/plan-usage")),
+    ("help::help_topics", Route("GET /api/help")),
     ("messages::cancel_stream", Route("POST /api/chats/:id/cancel")),
     ("messages::respond_tool_approval", Route("POST /api/chats/:id/approval")),
     ("messages::update_message", Route("PATCH /api/chats/:id/messages/:messageId")),
@@ -1572,6 +1574,11 @@ pub async fn run_limit_resume_now(State(st): State<ApiState>, Path(id): Path<Str
 
 pub async fn list_limit_resumes(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::limit_resume::list_limit_resumes(app_state(&st)).await?).into_response())
+}
+
+/// The in-app help, optionally narrowed by `?q=` (agents read it through `app_read`).
+pub async fn help_topics(axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(crate::help::search(q.get("q").map(String::as_str).unwrap_or(""))).into_response())
 }
 
 pub async fn plan_usage() -> ApiResult<Response> {

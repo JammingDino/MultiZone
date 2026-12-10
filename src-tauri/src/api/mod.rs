@@ -393,6 +393,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/resume/now", post(h::run_limit_resume_now))
         .route("/api/limit-resumes", get(h::list_limit_resumes))
         .route("/api/plan-usage", get(h::plan_usage))
+        .route("/api/help", get(h::help_topics))
         .route("/api/chats/:id/turn-state", get(h::chat_turn_state))
         .route("/api/interrupted", get(h::list_interrupted_runs))
         .route("/api/chats/:id/regenerate-participant", post(h::regenerate_participant))

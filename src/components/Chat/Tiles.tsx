@@ -345,6 +345,7 @@ function chatMenu(view: { id: string }): MenuEntry[] {
     { label: "View replay session", run: () => s.openReplay(id) },
     { label: "Workspace", checked: s.workspaceOpen, run: () => s.setWorkspaceOpen(!s.workspaceOpen) },
     settingsEntry(),
+    { label: "Help", run: () => useApp.getState().openHelp() },
     "separator",
   ];
 }
@@ -416,6 +417,7 @@ function sectionMenu(): MenuEntry[] {
     }),
     "separator",
     settingsEntry(),
+    { label: "Help", run: () => useApp.getState().openHelp() },
     "separator",
   ];
 }

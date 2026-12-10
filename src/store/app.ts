@@ -668,6 +668,8 @@ interface AppStore {
   replayChatId: string | null;
   defaultZoneId: string | null;
   shortcutsHelpOpen: boolean;
+  helpOpen: boolean;
+  helpTopic: string | null;
   /** Whether the sidebar is expanded. Persisted across sessions (ui.sidebarOpen). */
   sidebarOpen: boolean;
   /** Bumped to ask whichever composer is mounted (InputBar / HomeScreen) to focus. */
@@ -785,6 +787,9 @@ interface AppStore {
   setDefaultZone: (id: string | null) => Promise<void>;
   loadDefaultZone: () => Promise<void>;
   openShortcutsHelp: () => void;
+  /** The in-app help, at a topic id when given. */
+  openHelp: (topic?: string) => void;
+  closeHelp: () => void;
   closeShortcutsHelp: () => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -1493,6 +1498,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   replayChatId: null,
   defaultZoneId: null,
   shortcutsHelpOpen: false,
+  helpOpen: false,
+  helpTopic: null,
   // A phone starts with its drawers in (see setSidebarOpen).
   ...(phoneNow() ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(INITIAL_LAYOUT)),
   workspaceFocus: null,
@@ -2762,6 +2769,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   setSettingsTab: (tab) => set({ settingsTab: tab, zoneLibraryInitialEdit: null }),
   openShortcutsHelp: () => set({ shortcutsHelpOpen: true }),
+  openHelp: (topic) => set({ helpOpen: true, helpTopic: topic ?? null }),
+  closeHelp: () => set({ helpOpen: false }),
   closeShortcutsHelp: () => set({ shortcutsHelpOpen: false }),
   // The sidebar and the workspace are panes in the layout (0.21.0): opening
   // one docks it where it opens by default, closing it closes its tabs.

@@ -1,3 +1,4 @@
+import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Play, Pencil, Trash2, Plus } from "lucide-react";
@@ -112,7 +113,7 @@ export function SchedulesTab() {
       )}
       <SchedulesNudge />
       <section>
-        <h3 className="mb-1 text-sm font-medium">Scheduled runs</h3>
+        <h3 className="mb-1 text-sm font-medium">Scheduled runs <HelpLink topic="schedules" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Prompts sent on a clock. They run only while MultiZone is running{closeToTray ? " (the tray counts)" : ""}.</p>
         {!draft && (
           <button
