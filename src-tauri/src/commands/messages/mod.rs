@@ -730,6 +730,7 @@ fn approval_key(chat_id: &str, persp_zone_id: Option<&str>) -> String {
 /// rather than paused (see `plans::settle_after_turn`).
 pub(crate) async fn end_turn(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, stopped: bool) {
     ctx.active_streams.write().await.remove(chat_id);
+    crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     ctx.tool_approvals.lock().await.retain(|k, _| !approval_key_belongs_to_chat(k, chat_id));
     match crate::plans::settle_after_turn(&ctx.db, chat_id, stopped).await {
         // After the turn's Done, so the window re-reads the plan it changed.
@@ -1072,6 +1073,7 @@ pub async fn run_regenerate_entry(
         .write()
         .await
         .insert(chat_id.to_string(), cancel.clone());
+    crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
 
@@ -1156,6 +1158,7 @@ pub async fn run_regenerate_participant_entry(
         .write()
         .await
         .insert(chat_id.to_string(), cancel.clone());
+    crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = match &zone_id {
         Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
@@ -1296,6 +1299,7 @@ pub async fn run_send_entry(
             .write()
             .await
             .insert(chat_id.to_string(), cancel.clone());
+        crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
 

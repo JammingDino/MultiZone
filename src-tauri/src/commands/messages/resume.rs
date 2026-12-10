@@ -297,6 +297,7 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
         streams.insert(chat_id.to_string(), cancel.clone());
         i
     };
+    crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     // Continuing a run the user stopped continues the plan that Stop stopped.
     if i.reason == "stopped" {
         crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;

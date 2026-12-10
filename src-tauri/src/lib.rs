@@ -16,6 +16,7 @@ mod mobile;
 mod api;
 mod approvals;
 mod questions;
+mod keep_alive;
 mod phone_notify;
 mod audio;
 mod checkpoints;
@@ -251,6 +252,8 @@ pub fn run() {
         .plugin(quick::plugin())
         // The main window's size and place across restarts — see `window_bounds`.
         .plugin(window_bounds::plugin())
+        // A phone keeps its process alive while a chat is working — see `keep_alive`.
+        .plugin(keep_alive::plugin())
         // Local files by URL, for the workspace viewer's HTML preview (0.17.9)
         // — see `preview`.
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, request| preview::serve(request))
