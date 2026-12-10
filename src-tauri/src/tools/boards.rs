@@ -334,18 +334,39 @@ fn size_of(n: &Node) -> (f64, f64) {
     }
 }
 
+/// `edges` without the ones that point back up the depth-first walk from the first node (a cycle's closing edge).
+fn forward_edges(n: usize, edges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    let mut state = vec![0u8; n]; // 0 new, 1 on the walk, 2 done
+    let mut back = std::collections::HashSet::new();
+    for root in 0..n {
+        if state[root] != 0 { continue; }
+        let mut stack = vec![(root, 0usize)];
+        state[root] = 1;
+        while let Some(&(v, i)) = stack.last() {
+            match edges.iter().enumerate().filter(|(_, e)| e.0 == v).nth(i) {
+                Some((k, &(_, w))) => {
+                    stack.last_mut().unwrap().1 += 1;
+                    if state[w] == 1 { back.insert(k); } else if state[w] == 0 { state[w] = 1; stack.push((w, 0)); }
+                }
+                None => { state[v] = 2; stack.pop(); }
+            }
+        }
+    }
+    edges.into_iter().enumerate().filter(|(k, _)| !back.contains(k)).map(|(_, e)| e).collect()
+}
+
 /// Top-left corners for the nodes without a position: layers by longest path from
 /// the sources, one row (down) or column (right) a layer, centred, starting at `origin`.
 fn layout(nodes: &[Node], edges: &[Edge], right: bool, origin: (f64, f64)) -> Vec<(f64, f64)> {
     let n = nodes.len();
     let idx = |id: &str| nodes.iter().position(|x| x.id == id);
+    // Edges that close a loop (they point at a node still being visited) do not rank anything.
+    let fwd = forward_edges(n, edges.iter().filter_map(|e| Some((idx(&e.from)?, idx(&e.to)?))).filter(|(a, b)| a != b).collect());
     let mut rank = vec![0usize; n];
     for _ in 0..n {
         let mut moved = false;
-        for e in edges {
-            if let (Some(a), Some(b)) = (idx(&e.from), idx(&e.to)) {
-                if a != b && rank[b] < rank[a] + 1 && rank[a] + 1 < n { rank[b] = rank[a] + 1; moved = true; }
-            }
+        for &(a, b) in &fwd {
+            if rank[b] < rank[a] + 1 { rank[b] = rank[a] + 1; moved = true; }
         }
         if !moved { break; }
     }
@@ -511,6 +532,9 @@ mod tests {
         let g = parse_mermaid("flowchart LR\nA --> B --> C --> A").unwrap();
         let p = layout(&g.nodes, &g.edges, true, (0.0, 0.0));
         assert!(p[0].0 < p[1].0 && p[1].0 < p[2].0, "left to right: {p:?}");
+        let g = parse_mermaid("flowchart LR\nS --> D\nD -- no --> S\nD --> E").unwrap();
+        let p = layout(&g.nodes, &g.edges, true, (0.0, 0.0));
+        assert!(p[0].0 < p[1].0 && p[1].0 < p[2].0, "a loop's closing edge does not push its start to the right: {p:?}");
     }
 
     #[tokio::test]
