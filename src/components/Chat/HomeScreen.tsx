@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, Telescope } from "lucide-react";
+import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope } from "lucide-react";
 import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
 import * as api from "@/lib/tauri";
@@ -34,6 +34,7 @@ import { resolveMediaCapable } from "@/lib/media";
 import { resolveVisionCapable } from "@/lib/vision";
 import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
+import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
@@ -1226,6 +1227,7 @@ export function HomeScreen() {
             {researchArmed && <X size={11} />}
           </button>
         </div>
+        <HomeBoards />
         {quickSelectedButUnavailable && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             {mode.type === "smart" ? "Smart chat" : "Quick chat"} needs a default model.
@@ -1527,6 +1529,28 @@ function SubagentPicker({
             </div>
         </div>
       </Popover>
+    </div>
+  );
+}
+
+/** New board and the latest boards, under the composer: boards are not a chat, so the chat screen has to say they exist. */
+function HomeBoards() {
+  const boards = useApp((s) => s.boards);
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+      <button type="button" onClick={() => void newBoard().catch(reportError("Couldn't make the board"))}
+        title="Draw, sketch flowcharts, mark up PDFs"
+        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
+        <PenLine size={11} /> New board
+      </button>
+      {boards.length > 0 && <span className="ml-1">Recent boards</span>}
+      {boards.slice(0, 3).map((b) => (
+        <button key={b.id} type="button" onClick={() => openBoard(b.id)} title={b.title}
+          className="flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] hover:text-[var(--color-text)]">
+          <PenLine size={11} className="shrink-0" />
+          <span className="max-w-[140px] truncate">{b.title}</span>
+        </button>
+      ))}
     </div>
   );
 }

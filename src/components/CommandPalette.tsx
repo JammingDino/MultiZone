@@ -8,6 +8,7 @@ import {
   FolderKanban,
   Sparkles,
   Plus,
+  PenLine,
   Play,
   PanelLeft,
   Keyboard,
@@ -26,6 +27,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
+import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
@@ -131,6 +133,8 @@ function Palette() {
     out.push(
       { id: "act:new", label: "New chat", group: "Actions", icon: <Plus size={14} />,
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
+      { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
+        run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
@@ -147,6 +151,10 @@ function Palette() {
         run: go(() => s.focusWorkspace(t.id)),
       })),
     );
+
+    for (const b of s.boards) {
+      out.push({ id: `board:${b.id}`, label: `Open board: ${b.title}`, detail: "Boards", group: "Boards", icon: <PenLine size={14} />, run: go(() => openBoard(b.id)) });
+    }
 
     // Chats, most-recent first. Sub-agents and branches are included — they are
     // exactly the conversations that are hard to reach any other way — and named

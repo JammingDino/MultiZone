@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { FileDown, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -9,6 +9,7 @@ import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { BoardList, importWorkings, newBoard } from "./BoardList";
 import { reportError } from "@/lib/reportError";
+import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { setUi, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
@@ -160,6 +161,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             disabled={!canNewChat}
             onClick={() => onNewChat()}
           />
+          <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
         </div>
         {footer}
@@ -248,7 +250,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="shrink-0 p-2 pb-2">
+      <div className="grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
@@ -257,6 +259,14 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         >
           <Plus size={15} />
           New chat
+        </button>
+        <button
+          onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
+          className="flex h-8 w-full items-center gap-2 rounded-md border border-[var(--color-border)] px-2.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="New board: draw, sketch, mark up PDFs"
+        >
+          <PenLine size={15} />
+          New board
         </button>
       </div>
 
@@ -321,6 +331,27 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           );
         })}
 
+        {!filtering && (
+          <>
+            <SectionLabel
+              label="Boards"
+              open={!collapsed.has("__boards")}
+              onToggle={() => collapsed.toggle("__boards")}
+              action={
+                <>
+                {!phoneStandalone() && <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+                  <FileDown size={13} />
+                </button>}
+                <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+                  <Plus size={13} />
+                </button>
+                </>
+              }
+            />
+            {!collapsed.has("__boards") && <BoardList editingId={editingBoard} setEditingId={setEditingBoard} limit={5} />}
+          </>
+        )}
+
         {ungroupedChats.length > 0 && (
           <>
             {/* Always labelled: the Projects heading is always there, so an
@@ -334,25 +365,6 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               limit={filtering || !(chatLimit > 0) ? undefined : Math.floor(chatLimit)}
               step={500}
             />
-          </>
-        )}
-
-        {!filtering && (
-          <>
-            <SectionLabel
-              label="Boards"
-              action={
-                <>
-                {!phoneStandalone() && <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
-                  <FileDown size={13} />
-                </button>}
-                <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
-                  <Plus size={13} />
-                </button>
-                </>
-              }
-            />
-            <BoardList editingId={editingBoard} setEditingId={setEditingBoard} />
           </>
         )}
 
@@ -511,10 +523,15 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
 }
 
 /** A quiet heading over a part of the list, with an optional action on the right. */
-function SectionLabel({ label, action }: { label: string; action?: React.ReactNode }) {
+function SectionLabel({ label, action, open, onToggle }: { label: string; action?: React.ReactNode; open?: boolean; onToggle?: () => void }) {
   return (
     <div className="flex h-7 items-center justify-between px-2 pt-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
-      {label}
+      {onToggle ? (
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex items-center gap-0.5 uppercase hover:text-[var(--color-text)]">
+          <ChevronRight size={11} className={open ? "rotate-90" : ""} />
+          {label}
+        </button>
+      ) : label}
       {action}
     </div>
   );
