@@ -2918,6 +2918,8 @@ export interface Board {
   paperColor: string;
   /** What one finger does on touch: draw, or pan. */
   touch: "draw" | "pan";
+  /** How a pen's pressure sets the width. */
+  pressure: "light" | "normal" | "firm";
   items?: BoardItem[];
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];

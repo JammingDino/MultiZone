@@ -26,6 +26,8 @@ pub struct Board {
     pub paper_color: String,
     /// `draw` (one finger draws) or `pan` (one finger pans).
     pub touch: String,
+    /// How a pen's pressure maps to width: `light`, `normal` or `firm`.
+    pub pressure: String,
     /// Left out of lists: only `get` and writes carry items and strokes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Value>,
@@ -34,10 +36,10 @@ pub struct Board {
     pub strokes: Option<Value>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String, String, String, String);
+type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String);
 
 fn board(r: Row, with_items: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch) = r;
+    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure) = r;
     let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
@@ -58,12 +60,13 @@ fn board(r: Row, with_items: bool) -> Board {
         paper,
         paper_color,
         touch,
+        pressure,
         strokes: if with_items { strokes.map(Value::Array) } else { None },
         items: with_items.then_some(items),
     }
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
@@ -133,6 +136,7 @@ fn one_of(body: &Value, key: &str, allowed: &[&str]) -> AppResult<Option<String>
 
 const PAPERS: &[&str] = &["plain", "lined", "grid", "dots"];
 const TOUCH: &[&str] = &["draw", "pan"];
+const PRESSURE: &[&str] = &["light", "normal", "firm"];
 
 /// `{title, projectId?, items?, strokes?, paper?, paperColor?, touch?}`.
 pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
@@ -140,10 +144,11 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let items = merged_items("[]", body)?.unwrap_or_else(|| "[]".into());
     let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| "plain".into());
     let touch = one_of(body, "touch", TOUCH)?.unwrap_or_else(|| "draw".into());
+    let pressure = one_of(body, "pressure", PRESSURE)?.unwrap_or_else(|| "normal".into());
     let colour = body.get("paperColor").and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
     let id = super::new_id();
     let now = super::now_ts();
-    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&title)
         .bind(body.get("projectId").and_then(Value::as_str).filter(|p| !p.is_empty()))
@@ -151,6 +156,7 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(&paper)
         .bind(&colour)
         .bind(&touch)
+        .bind(&pressure)
         .bind(now)
         .bind(now)
         .execute(db)
@@ -163,19 +169,21 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     let title = body.get("title").and_then(Value::as_str).map(clean_title).transpose()?;
     let paper = one_of(body, "paper", PAPERS)?;
     let touch = one_of(body, "touch", TOUCH)?;
+    let pressure = one_of(body, "pressure", PRESSURE)?;
     let colour = body.get("paperColor").and_then(Value::as_str).map(|c| c.chars().take(64).collect::<String>());
     let current: Option<(String,)> = sqlx::query_as("SELECT items FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
     let current = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?.0;
     let items = merged_items(&current, body)?;
     sqlx::query(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
-         paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), updated_at = ? WHERE id = ?",
+         paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), updated_at = ? WHERE id = ?",
     )
     .bind(title)
     .bind(items)
     .bind(paper)
     .bind(colour)
     .bind(touch)
+    .bind(pressure)
     .bind(super::now_ts())
     .bind(id)
     .execute(db)
@@ -229,10 +237,11 @@ pub async fn update_board(
     paper: Option<String>,
     paper_color: Option<String>,
     touch: Option<String>,
+    pressure: Option<String>,
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch });
+    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
@@ -284,8 +293,8 @@ mod tests {
     async fn items_paper_and_touch_save_and_strokes_writes_keep_the_other_items() {
         let pool = pool().await;
         let note = json!({ "t": "note", "x": 1, "y": 2, "w": 100, "h": 80, "s": "hi", "bg": "#fde68a" });
-        let b = create(&pool, &json!({ "title": "T", "items": [note], "paper": "grid", "paperColor": "#fffbe6", "touch": "pan" })).await.unwrap();
-        assert_eq!((b.paper.as_str(), b.paper_color.as_str(), b.touch.as_str()), ("grid", "#fffbe6", "pan"));
+        let b = create(&pool, &json!({ "title": "T", "items": [note], "paper": "grid", "paperColor": "#fffbe6", "touch": "pan", "pressure": "firm" })).await.unwrap();
+        assert_eq!((b.paper.as_str(), b.paper_color.as_str(), b.touch.as_str(), b.pressure.as_str()), ("grid", "#fffbe6", "pan", "firm"));
         let b = update(&pool, &b.id, &json!({ "strokes": [{ "c": "ink", "w": 2, "p": [0, 0, 0.5] }] })).await.unwrap();
         let items = b.items.unwrap();
         assert_eq!(items.as_array().unwrap().len(), 2);
