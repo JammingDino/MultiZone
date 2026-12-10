@@ -20,6 +20,7 @@ import { formatBytes } from "@/lib/format";
 import type { DirEntry } from "@/lib/types";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { isShowing } from "@/lib/tabLayout";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { grantAll, pickFolders, useChatPaths } from "@/components/Chat/GrantChip";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
@@ -192,7 +193,7 @@ function FolderGone() {
         <button onClick={() => useApp.getState().openProjectsPanel(projectId)} className="mt-1 underline hover:text-[var(--color-text)]">
           Choose another folder for its project
         </button>
-      ) : !own && chatId && (!isRemote() || isLocalBrowser()) ? (
+      ) : !own && chatId && !phoneStandalone() && (!isRemote() || isLocalBrowser()) ? (
         <button
           onClick={() => { pickFolders().then((p) => grantAll(chatId, p, "picker")).catch(reportError("Couldn't open the folder picker")); }}
           className="mt-1 underline hover:text-[var(--color-text)]"

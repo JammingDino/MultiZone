@@ -1,3 +1,4 @@
+import { phoneStandalone } from "@/lib/remote/phone";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
@@ -152,8 +153,11 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
   const studyProjectId = useStudyProject(chatId);
   const studyDue = useStudyDue(studyProjectId);
   const researched = useResearchRuns(chatId).runs.length > 0;
-  const tabs = TABS.filter((t) => (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research"));
-  const tab: WorkspaceSection = savedTab === "study" && !studyProjectId ? "files" : savedTab;
+  // A phone on its own has no folders or terminals: those tabs are not offered.
+  const noComputer = (id: string) => phoneStandalone() && (id === "files" || id === "terminals");
+  const tabs = TABS.filter((t) => !noComputer(t.id) && (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research"));
+  const shown: WorkspaceSection = savedTab === "study" && !studyProjectId ? "files" : savedTab;
+  const tab: WorkspaceSection = noComputer(shown) ? "chat" : shown;
   const focus = useApp((s) => s.workspaceFocus);
   useEffect(() => {
     if (!focus) return;

@@ -7,6 +7,10 @@ import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { useAutosave } from "@/lib/useAutosave";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
+import { phoneStandalone } from "@/lib/remote/phone";
+
+/** No folders, checks, reviewer or directory index on a phone on its own. */
+const ALONE = phoneStandalone();
 import type { ApprovalPolicy, IndexSummary, KbDocument, KnowledgeStatus, Project, ReviewSetting, Tag, Zone } from "@/lib/types";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
@@ -485,6 +489,7 @@ function ProjectForm({
           </button>
         </div>
 
+        {!ALONE && (<>
         {/* Project directory */}
         <div className="mb-3">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">
@@ -532,6 +537,7 @@ function ProjectForm({
             </div>
           )}
         </div>
+        </>)}
 
         {/* Context snippet */}
         <label className="mb-3 block">
@@ -567,6 +573,7 @@ function ProjectForm({
           </button>
         </div>
 
+        {!ALONE && (<>
         {/* Checks (0.14.5) — what turns "done" into evidence. */}
         <div className="mt-3">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">
@@ -596,6 +603,7 @@ function ProjectForm({
           </div>
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">One command per line, run after each turn's edits. Failures go back to the model.</p>
         </div>
+        </>)}
 
         {/* Permissions (0.20.0): what every chat here may do without asking.
             Shown so whatever an agent set through app_control is visible. */}
@@ -616,6 +624,7 @@ function ProjectForm({
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">For chats with no limit of their own. 0 = unmetered.</p>
         </div>
 
+        {!ALONE && (<>
         {/* The reviewer (0.24): off unless this project or Settings turns it on. */}
         <div className="mt-3">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Reviewer</div>
@@ -639,7 +648,9 @@ function ProjectForm({
           )}
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">A read-only agent checks each response that changed files and flags it only when something looks wrong.</p>
         </div>
+        </>)}
 
+        {!ALONE && (<>
         {/* Knowledge (RAG) — only for saved projects, since indexing needs a
             persisted project id + directory. */}
         {project ? (
@@ -650,6 +661,7 @@ function ProjectForm({
             up here after you create the project and give it a directory.
           </div>
         )}
+        </>)}
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">

@@ -18,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
@@ -224,7 +225,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
 
       {overview.reviews.length > 0 && <TopicReviews reviews={overview.reviews} />}
 
-      {(!isRemote() || isLocalBrowser()) && (
+      {!phoneStandalone() && (!isRemote() || isLocalBrowser()) && (
         <div>
           <button
             type="button"

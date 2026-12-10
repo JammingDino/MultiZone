@@ -45,7 +45,7 @@
 ## Phase A: what remains
 
 - The checklist above on a real phone (nothing here has run on Android yet).
-- Onboarding on a fresh phone was not walked through: it may still offer computer-only steps (default folder, local models).
-- Computer-only buttons outside Settings (project folders, file attach from paths, MCP in the zone editor) are not all hidden on a phone; they fail with an error rather than being absent.
+- Onboarding on a fresh standalone phone was walked through Vite at 390 px (10 Dec): it no longer offers the localhost model presets or the Ollama defaults, the "Risky actions" step (the phone has no file or shell tools) or "Import settings" (a file path from the phone's storage); the same import button is gone from the no-provider banner.
+- Computer-only controls outside Settings are hidden on a standalone phone (10 Dec): Add folder in the composer and the home screen, "Give it another folder", the project's directory, checks, reviewer and directory index, Study's Add files, the Files and Term workspace tabs, the zone editor's file, shell, terminal, schedule, app-control and teamwork tool groups and every MCP tool, and Settings → Knowledge's folder index. A connected phone and the desktop show them all, as before.
 - The keyless search engines may refuse reqwest's fingerprint more often than wreq's; if search is poor on the phone, add an API-key search provider.
 - Phone API keys are in the phone's SQLite (app-private storage), as on the desktop; not the Android keystore.
