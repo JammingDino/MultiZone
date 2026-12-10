@@ -178,3 +178,13 @@ test("cropping a mirrored picture cuts the side you see, and showing the whole p
   assert.ok(Math.abs(top.y - 70) < 1e-9 && Math.abs(top.h - 80) < 1e-9);
   assert.ok(Math.abs(uncrop([top], [0])[0].y - 50) < 1e-9);
 });
+
+test("pen setups: never more than eight, the oldest goes, a repeat id replaces", async () => {
+  const { savePen, MAX_PENS } = await import("../src/lib/boardPens.ts");
+  let pens = [];
+  for (let i = 0; i < 10; i++) pens = savePen(pens, { name: `P${i}`, tool: "pen", colour: "#000", size: 1, id: `id${i}` });
+  assert.equal(pens.length, MAX_PENS);
+  assert.equal(pens[0].name, "P2", "the two oldest went");
+  assert.equal(savePen(pens, { ...pens[3], name: "renamed" })[3].name, "renamed");
+  assert.equal(savePen(pens, { ...pens[3], name: "renamed" }).length, MAX_PENS);
+});
