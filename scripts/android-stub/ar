@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in archiver to go with ./cc: `ar <op> <archive> [objects…]` leaves an
+# empty but valid archive. See ./cc for why this is enough for `cargo check`.
+[ -f "$2" ] || printf '!<arch>\n' > "$2"
+exit 0

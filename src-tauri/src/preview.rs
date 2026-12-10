@@ -106,7 +106,6 @@ pub fn allow_preview(path: String, project: Option<String>) {
     }
 }
 
-#[cfg(desktop)]
 /// Pages a local browser tab opened in the viewer (2 Dec): token, the page,
 /// and the folder its relative references may load from. The browser has no
 /// `mzfile` scheme, and a `srcdoc` frame inherits the served UI's CSP, so a
@@ -114,7 +113,6 @@ pub fn allow_preview(path: String, project: Option<String>) {
 /// from a URL of its own instead, with the same reach as the window's scheme.
 static LINKS: std::sync::Mutex<Vec<(String, PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
 
-#[cfg(desktop)]
 /// The URL a local browser tab loads `path` from, relative to the UI's origin:
 /// `/api/local/file/<token>/<path from its root>`. The root is `project` when
 /// it holds the page, else the page's own folder, as for the window.
@@ -149,7 +147,6 @@ pub fn preview_link(path: &str, project: Option<&str>) -> Option<String> {
     Some(format!("/api/local/file/{token}/{}", rel.join("/")))
 }
 
-#[cfg(desktop)]
 /// The file `rel` names under a link's root: the page itself, or anything in
 /// the root's tree outside dot-folders, symlinks resolved before the check.
 pub fn linked_file(token: &str, rel: &str) -> Option<PathBuf> {
@@ -273,7 +270,6 @@ fn status(code: StatusCode, why: &str) -> Response<Cow<'static, [u8]>> {
 mod tests {
     use super::*;
 
-    #[cfg(desktop)]
     #[test]
     fn a_browser_link_serves_the_page_and_what_is_beside_it() {
         let dir = tempfile::tempdir().unwrap();

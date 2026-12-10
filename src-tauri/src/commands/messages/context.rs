@@ -766,6 +766,9 @@ pub(super) async fn turn_toolset(
     // `enter_plan_mode` by the executor, so it is not offered it either.
     let no_entry = is_perspective || crate::tools::presets::is_read_only(&zone.tool_config);
     let planning = apply_plan_mode(db, chat_id, &mut tools, no_entry, zone.approvals.as_deref()).await;
+    if cfg!(mobile) {
+        tools.retain(|t| !crate::tools::needs_computer(&t.function.name));
+    }
     (tools, planning)
 }
 

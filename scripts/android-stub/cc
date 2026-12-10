@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stand-in C compiler for `check:android` on a Mac without the NDK: writes an
+# empty object wherever `-o` points. `cargo check` never links, so the Rust is
+# fully checked; the C itself is compiled for real by the APK job in CI.
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -o*) out="${1#-o}" ;; esac
+  shift
+done
+[ -n "$out" ] && : > "$out"
+exit 0

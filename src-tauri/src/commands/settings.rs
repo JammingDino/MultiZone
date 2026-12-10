@@ -171,6 +171,7 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
         // Re-evaluate the markdown two-way-sync watch (mirror dir / enabled may
         // have changed).
         crate::commands::mirror::resync().await;
+        #[cfg(desktop)]
         crate::tray::sync(&state.db).await;
         crate::quick::sync(app, &state.db).await;
         crate::chat_lock::sync_idle(&state.db).await;

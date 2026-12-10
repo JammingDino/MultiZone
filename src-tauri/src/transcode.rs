@@ -84,7 +84,9 @@ fn ffmpeg_program() -> String {
 /// caller is in a position to say something useful if it does not.
 pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepared {
     let extension = extension_of(file_name);
-    if already_prepared(&extension) {
+    // A phone has no ffmpeg: its recording (webm/opus) goes as it is, which the
+    // hosted transcription APIs take; a local whisper server is the computer's.
+    if already_prepared(&extension) || cfg!(mobile) {
         return Prepared { bytes, file_name: file_name.to_string(), note: None };
     }
 

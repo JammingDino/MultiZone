@@ -518,8 +518,13 @@ async fn dialog(app: &AppHandle, options: Value, save: bool) -> Result<Value, Ap
     // The blocking calls wait for the person; off the async workers.
     tokio::task::spawn_blocking(move || match (save, o.directory, o.multiple) {
         (true, _, _) => one(b.blocking_save_file()),
+        #[cfg(desktop)]
         (false, true, true) => many(b.blocking_pick_folders()),
+        #[cfg(desktop)]
         (false, true, false) => one(b.blocking_pick_folder()),
+        // A phone has no folder picker.
+        #[cfg(mobile)]
+        (false, true, _) => Value::Null,
         (false, false, true) => many(b.blocking_pick_files()),
         (false, false, false) => one(b.blocking_pick_file()),
     })

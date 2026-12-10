@@ -397,6 +397,23 @@ pub fn safe_tool_ids() -> Vec<&'static str> {
     .collect()
 }
 
+/// Tool functions that need a computer (docs/PHONE_STANDALONE.md): files, the
+/// shell and terminals, the app driving itself, schedules, compete and MCP. A
+/// phone offers the rest: chat, the web, memory, knowledge, plans and research.
+pub fn needs_computer(name: &str) -> bool {
+    crate::mcp::is_mcp_tool(name)
+        || matches!(
+            canonical_name(name),
+            "execute_code" | "bash" | "wsl_exec" | "read" | "write" | "edit" | "glob" | "grep"
+                | "move_file" | "copy_file" | "create_folder" | "delete_file" | "present_file"
+                | "terminal_start" | "terminal_write" | "terminal_read" | "terminal_list" | "terminal_stop"
+                | "team_status" | "claim_files" | "release_files" | "post_note"
+                | "app_control" | "app_read"
+                | "schedule_run" | "cancel_scheduled_run" | "list_scheduled_runs"
+                | "compete" | "compete_pick"
+        )
+}
+
 /// Map a raw tool function name to its safety level.
 /// 0 = safe, 1 = moderate, 2 = dangerous.
 pub fn tool_safety_by_name(name: &str) -> u8 {
@@ -531,6 +548,9 @@ pub async fn dispatch(
     sink: &StreamSink,
     caller_zone_id: Option<&str>,
 ) -> AppResult<String> {
+    if cfg!(mobile) && needs_computer(name) {
+        return Ok(serde_json::json!({ "error": format!("`{name}` needs a computer; this is the phone app on its own.") }).to_string());
+    }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
 
     // Applies a compete winner as this turn's change: checkpointed by the run itself.
@@ -792,6 +812,18 @@ mod tests {
         assert_eq!(canonical_name("web_search"), "smart_search");
         assert_eq!(canonical_name("extract_url"), "smart_fetch");
         assert_eq!(canonical_name("search_knowledge"), "search_local_files");
+        // Every function the computer-only tool groups define is kept off a phone.
+        for id in [
+            ToolId::CodeExec, ToolId::FileSystem, ToolId::Shell, ToolId::PresentFile, ToolId::FileManage,
+            ToolId::FileSearch, ToolId::Wsl, ToolId::Teamwork, ToolId::Terminal, ToolId::AppControl, ToolId::Schedule,
+        ] {
+            for def in id.definitions(&ToolContext::default()) {
+                assert!(needs_computer(&def.function.name), "{} reaches a phone", def.function.name);
+            }
+        }
+        for name in ["smart_search", "smart_fetch", "save_memory", "search_local_files", "update_plan", "research_note"] {
+            assert!(!needs_computer(name), "{name} should work on a phone");
+        }
         // Nothing offers the retired names in a definition any more.
         for id in ALL_TOOL_IDS {
             for def in id.definitions(&ToolContext::default()) {

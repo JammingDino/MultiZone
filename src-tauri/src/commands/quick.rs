@@ -49,6 +49,7 @@ pub async fn quick_open_in_main(app: AppHandle, chat_id: String) -> AppResult<()
     if !found {
         return Err(AppError::NotFound(format!("chat {chat_id}")));
     }
+    #[cfg(desktop)]
     crate::tray::show_main(&app);
     let _ = app.emit("show-tab", json!({ "tab": format!("chat:{chat_id}"), "show": "tab" }));
     quick::hide(&app);

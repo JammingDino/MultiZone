@@ -31,6 +31,12 @@ pub async fn upsert_provider(
     state: State<'_, AppState>,
     provider: ProviderInput,
 ) -> AppResult<Provider> {
+    // A CLI provider runs a program on a computer (docs/PHONE_STANDALONE.md).
+    if cfg!(mobile) && provider.base_url.trim().to_ascii_lowercase().starts_with("cli://") {
+        return Err(crate::error::AppError::Invalid(
+            "a CLI provider (Claude Code, Codex) runs on a computer: on the phone, add an API-key provider".into(),
+        ));
+    }
     let id = crate::commands::id_or_new(provider.id);
     let now = now_ts();
 

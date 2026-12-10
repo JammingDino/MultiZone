@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(desktop)]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
 
@@ -28,6 +29,7 @@ pub struct VoiceInputDevice {
     pub is_default: bool,
 }
 
+#[cfg(desktop)]
 pub fn list_input_devices() -> AppResult<Vec<VoiceInputDevice>> {
     let host = cpal::default_host();
     let default_name = host.default_input_device().and_then(|d| d.name().ok());
@@ -43,6 +45,7 @@ pub fn list_input_devices() -> AppResult<Vec<VoiceInputDevice>> {
     Ok(out)
 }
 
+#[cfg(desktop)]
 fn resolve_device(host: &cpal::Host, device_name: Option<&str>) -> AppResult<cpal::Device> {
     if let Some(name) = device_name {
         if let Ok(mut devices) = host.input_devices() {
@@ -103,6 +106,7 @@ impl CaptureHandle {
 /// a dedicated OS thread — `cpal` streams are not reliably `Send`, so the
 /// stream is built, played, and torn down entirely on one thread, signalled
 /// via a stop channel rather than moved across an await point.
+#[cfg(desktop)]
 pub fn start_capture(device_name: Option<String>) -> AppResult<CaptureHandle> {
     let host = cpal::default_host();
     let device = resolve_device(&host, device_name.as_deref())?;
@@ -151,6 +155,7 @@ pub fn start_capture(device_name: Option<String>) -> AppResult<CaptureHandle> {
     Ok(CaptureHandle { stop_tx, join: Some(join), buffer, source_rate, level })
 }
 
+#[cfg(desktop)]
 fn build_stream(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -186,6 +191,7 @@ fn build_stream(
     stream.map_err(|e| AppError::Other(format!("failed to open input stream: {e}")))
 }
 
+#[cfg(desktop)]
 fn to_mono<T: Copy>(data: &[T], channels: usize, convert: impl Fn(T) -> f32) -> Vec<f32> {
     if channels <= 1 {
         return data.iter().map(|&s| convert(s)).collect();
@@ -193,6 +199,17 @@ fn to_mono<T: Copy>(data: &[T], channels: usize, convert: impl Fn(T) -> f32) -> 
     data.chunks(channels)
         .map(|frame| frame.iter().map(|&s| convert(s)).sum::<f32>() / channels as f32)
         .collect()
+}
+
+// A phone records in the WebView and uploads (lib/dictation.ts), so there is
+// no device capture to start here.
+#[cfg(mobile)]
+pub fn list_input_devices() -> AppResult<Vec<VoiceInputDevice>> {
+    Ok(Vec::new())
+}
+#[cfg(mobile)]
+pub fn start_capture(_device_name: Option<String>) -> AppResult<CaptureHandle> {
+    Err(AppError::Other("on a phone the app records in its window; this capture is the computer's".into()))
 }
 
 pub const WHISPER_SAMPLE_RATE: u32 = 16_000;

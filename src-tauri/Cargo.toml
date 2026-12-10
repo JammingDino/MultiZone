@@ -44,14 +44,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 if-addrs = "0.13"
 ignore = "0.4"
 
-# ─── Desktop only ────────────────────────────────────────────────────────────
-#
-# `cfg(desktop)` is Tauri's, and cargo does not know it — so the split has to be
-# stated in the target's own terms. Keep this in step with the `#[cfg(desktop)]`
-# module list in src/lib.rs: a dependency left above that only the desktop uses
-# is minutes of Android build time for nothing, and one moved down here that
-# mobile needs is a link error.
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# ─── Phone and desktop (0.24, phone standalone) ─────────────────────────────
+# The phone runs the chat backend in-process (docs/PHONE_STANDALONE.md), so the
+# database, providers and HTTP API are shared. Only what a phone cannot carry
+# stays in the desktop section below.
 tokio = { version = "1.41", features = ["full"] }
 tokio-stream = "0.1"
 futures-util = "0.3"
@@ -122,8 +118,6 @@ notify-debouncer-mini = "0.4"
 # OCR fallback for vision-incapable models (0.4.0). Pure-Rust engine — no native
 # libtesseract — keeping the cross-platform build clean. Needs `.rten` models at
 # runtime (see ocr.rs); degrades gracefully when absent.
-ocrs = "0.12"
-rten = "0.24"
 
 # Speech-to-text (0.8.0). Dictation is transcribed by a user-configured
 # provider's OpenAI-compatible `/audio/transcriptions` endpoint (see
@@ -133,7 +127,6 @@ rten = "0.24"
 # a whisper model). `cpal` captures the microphone and `hound` encodes the
 # recording as WAV for upload; both are pure-Rust with no native build deps
 # (unlike the previously-embedded whisper.cpp, which required libclang + cmake).
-cpal = "0.15"
 hound = "3.5"
 
 thiserror = "2.0"
@@ -148,22 +141,15 @@ tracing-appender = "0.2"
 # NOTE: wreq links BoringSSL — building requires cmake, perl, and NASM (Windows)
 # plus a C/C++ compiler, and raised the workspace MSRV to 1.85. Everything else
 # in the app stays on reqwest/rustls; wreq is used only by the smart web tools.
-wreq = "5.3.0"
-wreq-util = "2.2.6"
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 # Close-to-tray (0.18) makes a second launch the common case — the app is
 # still running, just out of sight — and a second process on the same
 # database is two schedulers firing every run twice. This hands the second
 # launch to the first, which shows its window.
-tauri-plugin-single-instance = "2"
 # The quick assistant (0.22.2): a system-wide shortcut opens a small window on
 # the base zone, even while the main window is hidden in the tray.
 # ~2.3: 2.4 requires tauri 2.12, which fails the release build against @tauri-apps/api 2.11.
-tauri-plugin-global-shortcut = "~2.3"
 # The main window's size and place across restarts (`windowRestore`, on).
 # ~2.4: 2.5 requires tauri 2.12, the same wall as global-shortcut above.
-tauri-plugin-window-state = "~2.4"
 similar = { version = "3.1.2", default-features = false, features = ["text"] }
 
 # Remote access (0.17.0) — a phone as a second window onto this desktop.
@@ -186,6 +172,26 @@ async-stream = "0.3"
 # versions — this compiles nothing new. Keep them in step with wry's.
 # The drop bridge's macOS half reads the drag pasteboard (see `dropbridge`).
 # Already in the build through wry; listed for the features it needs.
+
+# OCR fallback for vision-incapable models (0.4.0); pure Rust, so the phone keeps it.
+ocrs = "0.12"
+rten = "0.24"
+
+# ─── Desktop only ────────────────────────────────────────────────────────────
+# BoringSSL (wreq), the microphone (cpal) and the window plugins.
+# `cfg(desktop)` is Tauri's and cargo does not know it, so the split is stated in
+# the target's own terms. Keep in step with the `#[cfg(desktop)]` module list in
+# src/lib.rs: one moved down here that mobile needs is a link error.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+cpal = "0.15"
+wreq = "5.3.0"
+wreq-util = "2.2.6"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "~2.3"
+tauri-plugin-window-state = "~2.4"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }

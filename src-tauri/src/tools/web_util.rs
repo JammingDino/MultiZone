@@ -32,12 +32,24 @@ use std::sync::OnceLock;
 // (an emulated TLS handshake paired with a hand-typed UA is an inconsistent,
 // more-suspicious fingerprint than either alone). The rest of the app keeps
 // using the plain reqwest client; only the smart web tools use this one.
+//
+// A phone has no BoringSSL (wreq), so there it is reqwest with a browser's
+// User-Agent: some keyless engines will refuse it, the API-key ones won't.
+#[cfg(mobile)]
+use reqwest as wreq;
+
 static SMART_CLIENT: OnceLock<wreq::Client> = OnceLock::new();
 
 pub fn client() -> &'static wreq::Client {
     SMART_CLIENT.get_or_init(|| {
-        wreq::Client::builder()
-            .emulation(wreq_util::Emulation::Chrome137)
+        let builder = wreq::Client::builder();
+        #[cfg(desktop)]
+        let builder = builder.emulation(wreq_util::Emulation::Chrome137);
+        #[cfg(mobile)]
+        let builder = builder.user_agent(
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0 Mobile Safari/537.36",
+        );
+        builder
             // wreq, unlike reqwest, does NOT follow redirects by default. A bare
             // `https://site/` answering 301 → `https://site/en-US/` would surface
             // as an error otherwise; follow up to 10 hops like a browser does.

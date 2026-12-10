@@ -92,6 +92,9 @@ async fn stt_config(state: &AppState) -> AppResult<(String, Option<String>, Stri
     // Dictation on this computer (0.18): no provider row, a server this app
     // starts on demand. Everything past here treats it as any other provider.
     if provider_id == crate::local_stt::PROVIDER_ID {
+        if cfg!(mobile) {
+            return Err(AppError::Invalid(LOCAL_STT_PHONE.into()));
+        }
         let gpu = settings.stt_local_gpu.unwrap_or(true);
         let url = crate::local_stt::ensure_running(&state.app_data_dir, &settings.stt_model, gpu).await?;
         return Ok((url, None, settings.stt_model, lang));
@@ -819,6 +822,9 @@ pub async fn local_stt_status(state: State<'_, AppState>) -> AppResult<crate::lo
     Ok(crate::local_stt::status(&state.app_data_dir).await)
 }
 
+/// The local engine is a whisper.cpp server: a computer's job, not a phone's.
+const LOCAL_STT_PHONE: &str = "dictation on this device runs on the computer; on the phone, pick a provider in Settings → Dictation";
+
 /// Download whisper.cpp's server (once) and `model`, verified, reporting
 /// progress as `local-stt-progress` events. Returns when both are on disk.
 #[tauri::command]
@@ -828,6 +834,9 @@ pub async fn install_local_stt(
     model: String,
     gpu: Option<bool>,
 ) -> AppResult<()> {
+    if cfg!(mobile) {
+        return Err(AppError::Invalid(LOCAL_STT_PHONE.into()));
+    }
     crate::local_stt::install(&app, &state.http, &state.app_data_dir, &model, gpu.unwrap_or(false)).await
 }
 

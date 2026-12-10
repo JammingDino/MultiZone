@@ -17,7 +17,10 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(desktop)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// The window's label; the page reads it to draw the quick view, not the app.
@@ -88,6 +91,7 @@ pub async fn status(app: &AppHandle, db: &SqlitePool) -> QuickStatus {
 
 /// The plugin, with the handler every registered shortcut fires: there is only
 /// ever the one, so it toggles the window.
+#[cfg(desktop)]
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, _shortcut, event| {
@@ -101,6 +105,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// Register (or drop) the shortcut to match the settings. Called at startup and
 /// after every `app_settings` write; a failure is kept for the status, never fatal.
 /// A shortcut string as the plugin reads it, or why it can't be one.
+#[cfg(desktop)]
 pub fn parse_shortcut(keys: &str) -> Result<Shortcut, String> {
     keys.parse::<Shortcut>().map_err(|e| {
         // The parser's message ends by asking the user to report it upstream; drop that part.
@@ -110,6 +115,7 @@ pub fn parse_shortcut(keys: &str) -> Result<Shortcut, String> {
     })
 }
 
+#[cfg(desktop)]
 pub async fn sync(app: &AppHandle, db: &SqlitePool) {
     let s = read_settings(db).await;
     let gs = app.global_shortcut();
@@ -137,11 +143,13 @@ pub async fn sync(app: &AppHandle, db: &SqlitePool) {
     }
 }
 
+#[cfg(desktop)]
 fn is_visible(app: &AppHandle) -> bool {
     app.get_webview_window(LABEL).and_then(|w| w.is_visible().ok()).unwrap_or(false)
 }
 
 /// Show the window, creating it the first time, and give it focus.
+#[cfg(desktop)]
 pub fn show(app: &AppHandle) -> tauri::Result<()> {
     let w = match app.get_webview_window(LABEL) {
         Some(w) => w,
@@ -164,6 +172,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(desktop)]
 pub fn hide(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.hide();
@@ -171,6 +180,7 @@ pub fn hide(app: &AppHandle) {
 }
 
 /// The shortcut: up and focused → away; otherwise → up.
+#[cfg(desktop)]
 pub fn toggle(app: &AppHandle) {
     let focused = app
         .get_webview_window(LABEL)
@@ -181,6 +191,26 @@ pub fn toggle(app: &AppHandle) {
         tracing::warn!("quick window failed to open: {e}");
     }
 }
+
+// A phone has no global shortcut and no second window (docs/PHONE_STANDALONE.md).
+#[cfg(mobile)]
+pub fn parse_shortcut(_keys: &str) -> Result<(), String> {
+    Ok(())
+}
+#[cfg(mobile)]
+pub async fn sync(_app: &AppHandle, _db: &SqlitePool) {}
+#[cfg(mobile)]
+fn is_visible(_app: &AppHandle) -> bool {
+    false
+}
+#[cfg(mobile)]
+pub fn show(_app: &AppHandle) -> tauri::Result<()> {
+    Err(tauri::Error::WindowNotFound)
+}
+#[cfg(mobile)]
+pub fn hide(_app: &AppHandle) {}
+#[cfg(mobile)]
+pub fn toggle(_app: &AppHandle) {}
 
 // ── The Quick marker ────────────────────────────────────────────────────────
 

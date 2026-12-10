@@ -1,32 +1,20 @@
-//! The mobile binary (0.17.2): a window, and almost nothing behind it.
+//! The phone app (0.17.2; standalone since 0.24).
 //!
-//! This is the shortest file in the app and the one that carries the most
-//! design. Everything the desktop crate does — SQLite, the agentic loop, MCP,
-//! the knowledge index, the file tools, the API server — is compiled *out* of
-//! the mobile build, and the reason is the premise of the product rather than
-//! a build-time convenience.
+//! Until 0.24 this was a window and nothing behind it: a remote for the
+//! computer at home. Now the phone runs the chat backend in-process — the same
+//! database, providers and commands as the desktop — and the remote is a
+//! switch ("Connect to my computer") rather than the only way the app works.
+//! See docs/PHONE_STANDALONE.md for the decisions behind it.
 //!
-//! - A phone cannot run a 30B local model, so whatever ran here would be a
-//!   different, worse app wearing the same icon.
-//! - Every tool that matters needs the desktop's filesystem. `read`, the
-//!   shell, an `npx` MCP server: none of them mean anything against a phone's
-//!   sandbox.
-//! - Two stores would have to sync, and cloud sync is a stated non-goal. A
-//!   remote client has no second copy, so the hard problem is deleted rather
-//!   than solved — but only if there is genuinely no second store, which means
-//!   not shipping the code that would create one.
+//! What a phone leaves out is decided in two places: modules and dependencies
+//! that cannot build here (the tray, the quick window, BoringSSL, the
+//! microphone capture) are `#[cfg(desktop)]` in lib.rs and Cargo.toml, and the
+//! tools that need a computer are kept off at run time by
+//! [`crate::tools::needs_computer`]. MCP servers, schedules, the knowledge
+//! watcher and folder mirroring are simply never started below.
 //!
-//! The last point is why this is `#[cfg]` and not a runtime flag. A mobile
-//! build that *contained* the database layer and merely chose not to open it
-//! would be one bug away from a second copy of the user's chats living on a
-//! phone. It cannot be, because it is not there.
-//!
-//! **The one exception is [`discover_desktops`]** (0.17.4), and it is worth
-//! being precise about why it does not breach the rule. It holds no state,
-//! reads nothing, and stores nothing; it answers "which machines on this
-//! network are running MultiZone" — a question about the *phone's* network
-//! position, which the WebView cannot ask and the desktop cannot answer on its
-//! behalf. Everything it finds is then reached over the ordinary transport.
+//! [`discover_desktops`] (0.17.4) stays: it is how the remote mode finds the
+//! computer on the phone's network.
 
 use serde::Serialize;
 use std::io::{Read, Write};
@@ -186,6 +174,8 @@ fn local_ipv4() -> Option<Ipv4Addr> {
 /// sideloaded APK, not through GitHub Releases) and `process` (nothing here
 /// relaunches itself).
 pub fn run() {
+    use crate::state::AppState;
+    use tauri::Manager;
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
@@ -199,10 +189,36 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_notification::init())
-        // One command, and it is a question about this device's network rather
-        // than about the app's state — see the module docs. Everything else the
-        // frontend calls is sent to the paired desktop by the transport.
-        .invoke_handler(tauri::generate_handler![discover_desktops])
-        .run(tauri::generate_context!())
-        .expect("error while building tauri application");
+        .register_uri_scheme_protocol(crate::preview::SCHEME, |_ctx, request| crate::preview::serve(request))
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::block_on(async move {
+                // A phone that cannot open its own store still works as a remote,
+                // so a failure here is logged rather than fatal.
+                match AppState::init(&handle).await {
+                    Ok(state) => {
+                        handle.manage(state);
+                        let st = handle.state::<AppState>();
+                        crate::chat_lock::sync_idle(&st.db).await;
+                        crate::chat_lock::start_sealer(handle.clone());
+                        // The phone's own HTTP API, off unless switched on: how an
+                        // agent sets this phone up, as on a computer.
+                        crate::commands::api::start_if_enabled(&handle).await;
+                    }
+                    Err(e) => tracing::error!("phone backend failed to start, remote mode only: {e}"),
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(crate::invoke_handler())
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // A chat left unlocked must not stay decrypted on disk.
+                if let Some(st) = app.try_state::<AppState>() {
+                    tauri::async_runtime::block_on(crate::chat_lock::seal_on_exit(&st.db));
+                }
+            }
+        });
 }

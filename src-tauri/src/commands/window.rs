@@ -9,7 +9,9 @@
 
 use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
+#[cfg(desktop)]
+use tauri::{LogicalPosition, LogicalSize};
 
 /// A rectangle in logical pixels: x, y, width, height.
 type Rect = (f64, f64, f64, f64);
@@ -65,6 +67,7 @@ fn state(w: &WebviewWindow) -> AppResult<Value> {
     }))
 }
 
+#[cfg(desktop)]
 /// Whether the window's title bar would be on a display, so it can still be
 /// grabbed: at least 100 by 20 of its top 40 pixels on one of them. With no
 /// displays reported there is nothing to check against.
@@ -77,6 +80,7 @@ fn reachable((x, y, w, _): Rect, displays: &[Rect]) -> bool {
         })
 }
 
+#[cfg(desktop)]
 /// Take the blur off a see-through window. Tauri 2.11's `clearEffects` does
 /// this on Windows only, so on macOS a blur turned off, or a window made solid
 /// again, kept its vibrancy view until restart (5 Dec).
@@ -101,6 +105,7 @@ pub async fn get_window(app: AppHandle) -> AppResult<Value> {
     state(&main_window(&app)?)
 }
 
+#[cfg(desktop)]
 /// Apply a patch: `x`/`y` and `width`/`height` (either of a pair keeps the
 /// other as it is), and `maximized`, `fullscreen`, `minimized`, `alwaysOnTop`
 /// as booleans; `focus: true` brings it up from the tray or the Dock and to
@@ -180,9 +185,11 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     // with no menu or tray to reach: hidden goes to the tray, never quits.
     let visible = flag("visible")?;
     if flag("focus")? == Some(true) || visible == Some(true) {
+        #[cfg(desktop)]
         crate::tray::show_main(&app);
     }
     if visible == Some(false) {
+        #[cfg(desktop)]
         crate::tray::hide_main(&app);
     }
     // Minimising, maximising and full screen are animated (on macOS, over a
@@ -200,6 +207,7 @@ pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
 /// macOS reports a stand-in frame, unchanged, for about 450 ms first.
 const QUIET_READS: usize = 15; // 50 ms apart: 700 ms
 
+#[cfg(desktop)]
 /// The window once it reads as `asked` and, when `animated`, its frame has
 /// stopped moving; at most about three seconds, then as it is.
 async fn settle(w: &WebviewWindow, asked: &[(&str, bool)], animated: bool) -> AppResult<Value> {
@@ -216,18 +224,33 @@ async fn settle(w: &WebviewWindow, asked: &[(&str, bool)], animated: bool) -> Ap
     Ok(now)
 }
 
+#[cfg(desktop)]
 fn frame(state: &Value) -> [Option<f64>; 4] {
     ["x", "y", "width", "height"].map(|k| state.get(k).and_then(Value::as_f64))
 }
 
+#[cfg(desktop)]
 /// The last `n` reads agree: the frame has stopped moving.
 fn still(frames: &[[Option<f64>; 4]], n: usize) -> bool {
     frames.len() >= n && frames[frames.len() - n..].windows(2).all(|p| p[0] == p[1])
 }
 
+#[cfg(desktop)]
 /// Whether the window reads as the patch asked for each of its flags.
 fn settled(asked: &[(&str, bool)], state: &Value) -> bool {
     asked.iter().all(|(k, on)| state.get(*k).and_then(Value::as_bool) == Some(*on))
+}
+
+// A phone's window is the whole screen (docs/PHONE_STANDALONE.md).
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn clear_window_effects(_app: AppHandle) -> AppResult<()> {
+    Ok(())
+}
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn set_window(_app: AppHandle, _patch: Value) -> AppResult<Value> {
+    Err(AppError::Invalid("a phone's window is the whole screen: it can't be moved, resized or hidden".into()))
 }
 
 #[cfg(test)]

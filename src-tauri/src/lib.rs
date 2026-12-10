@@ -1,119 +1,74 @@
-//! The crate has two shapes (0.17.2).
+//! The crate has two shapes.
 //!
 //! On the desktop it is the whole app: the database, the agentic loop, MCP, the
-//! knowledge index, the file tools, the HTTP API. On a phone it is a WebView
-//! and nothing else — see [`mobile`], which explains why that is a `cfg` rather
-//! than a runtime choice.
-//!
-//! Every module below is desktop-only, and the list is the honest statement of
-//! what a phone does not carry.
+//! knowledge index, the file tools, the HTTP API. On a phone (0.24) it is the
+//! chat part of the same backend, in-process — see [`mobile`] and
+//! docs/PHONE_STANDALONE.md. The modules still marked `#[cfg(desktop)]` below
+//! are the honest statement of what a phone cannot carry.
+
+// The phone never starts the desktop's background jobs (schedules, MCP, the
+// knowledge watcher, the tray), so their entry points are unused there.
+#![cfg_attr(mobile, allow(dead_code))]
 
 #[cfg(mobile)]
 mod mobile;
 
-#[cfg(desktop)]
 mod api;
-#[cfg(desktop)]
 mod approvals;
-#[cfg(desktop)]
 mod audio;
-#[cfg(desktop)]
 mod checkpoints;
-#[cfg(desktop)]
 mod checks;
-#[cfg(desktop)]
 mod turn_changes;
-#[cfg(desktop)]
 mod db;
-#[cfg(desktop)]
 mod claude_import;
-#[cfg(desktop)]
 mod diffs;
 #[cfg(desktop)]
 mod dropbridge;
-#[cfg(desktop)]
 mod grants;
 #[cfg(desktop)]
 mod launch;
-#[cfg(desktop)]
 mod instructions;
-#[cfg(desktop)]
 mod knowledge;
-#[cfg(desktop)]
 mod llm;
 // Fallback zones coming back on their own (0.22).
-#[cfg(desktop)]
 mod fallback;
-#[cfg(desktop)]
 mod local_stt;
-#[cfg(desktop)]
 mod mcp;
-#[cfg(desktop)]
 mod ocr;
-#[cfg(desktop)]
 mod plans;
-#[cfg(desktop)]
 mod project_setup;
 mod preview;
-#[cfg(desktop)]
 mod remote;
-#[cfg(desktop)]
 mod repomap;
-#[cfg(desktop)]
 mod runs;
-#[cfg(desktop)]
 mod schedule;
-#[cfg(desktop)]
 mod limit_resume;
-#[cfg(desktop)]
 mod usage_history;
-#[cfg(desktop)]
 mod usage_review;
-#[cfg(desktop)]
 mod zone_snapshot;
-#[cfg(desktop)]
 mod search;
-#[cfg(desktop)]
 mod chat_lock;
-#[cfg(desktop)]
 mod study;
 // Deep research with one agent (0.22.x): a search budget and a cited answer.
-#[cfg(desktop)]
 mod research;
-#[cfg(desktop)]
 mod research_team;
-#[cfg(desktop)]
 mod review;
 // The optional reviewer (0.24): a read-only check of each response that changed files.
-#[cfg(desktop)]
 mod reviewer;
 // Sub-agents only when asked (0.24): a zone toggle and an app default.
-#[cfg(desktop)]
 mod agent_gate;
 // Compete mode (0.23.3): candidates fix one issue in copies; tests pick.
-#[cfg(desktop)]
 mod compete;
-#[cfg(desktop)]
 mod pdf_bridge;
-#[cfg(desktop)]
 mod skillpacks;
-#[cfg(desktop)]
 mod tools;
-#[cfg(desktop)]
 mod util;
-#[cfg(desktop)]
 mod commands;
-#[cfg(desktop)]
 mod state;
-#[cfg(desktop)]
 mod theme;
-#[cfg(desktop)]
 mod error;
-#[cfg(desktop)]
 mod events;
-#[cfg(desktop)]
 mod stt_api;
-#[cfg(desktop)]
 mod transcode;
 #[cfg(desktop)]
 mod background;
@@ -121,14 +76,11 @@ mod background;
 mod tray;
 #[cfg(target_os = "macos")]
 mod app_menu;
-#[cfg(desktop)]
 mod quick;
 #[cfg(desktop)]
 mod window_bounds;
 // Starter zones that 0.23.1's browser-mode setup made twice (5 Dec).
-#[cfg(desktop)]
 mod starter_dedupe;
-#[cfg(desktop)]
 mod tts_api;
 #[cfg(desktop)]
 mod startup_failure;
@@ -449,292 +401,7 @@ pub fn run() {
             }
             background::on_window_event(window, event);
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::providers::list_providers,
-            commands::providers::upsert_provider,
-            commands::providers::delete_provider,
-            commands::providers::fetch_models,
-            commands::zones::list_zones,
-            commands::zones::upsert_zone,
-            commands::zones::delete_zone,
-            commands::zones::list_zone_fallbacks,
-            commands::zones::probe_zone,
-            commands::zones::return_zone,
-            commands::zones::thinking_profile,
-            commands::chats::list_chats,
-            commands::search::search_messages,
-            commands::runs::list_saved_runs,
-            commands::runs::upsert_saved_run,
-            commands::runs::delete_saved_run,
-            commands::runs::render_saved_run,
-            commands::schedules::list_scheduled_runs,
-            commands::schedules::upsert_scheduled_run,
-            commands::schedules::delete_scheduled_run,
-            commands::schedules::run_scheduled_now,
-            commands::projects::setup_new_project,
-            commands::projects::draw_project_icon,
-            commands::projects::list_generated_icons,
-            commands::projects::delete_generated_icon,
-            commands::projects::add_project_sources,
-            commands::projects::add_project_url,
-            commands::study::study_overview,
-            commands::study::list_study_tools,
-            commands::study::get_study_set,
-            commands::study::study_probe,
-            commands::study::due_study_cards,
-            commands::study::review_study_card,
-            commands::study::answer_study_question,
-            commands::study::delete_study_set,
-            commands::study::update_study_cheatsheet,
-            commands::study::get_study_scratchpad,
-            commands::study::write_study_scratchpad,
-            commands::mcp::list_mcp_resources,
-            commands::mcp::read_mcp_resource,
-            commands::mcp::list_mcp_prompts,
-            commands::mcp::get_mcp_prompt,
-            commands::chats::create_chat,
-            commands::chats::rename_chat,
-            commands::chats::set_chat_zone,
-            commands::chats::set_chat_smart,
-            commands::messages::set_chat_spend_limit,
-            commands::plans::set_chat_plan_mode,
-            commands::plans::set_chat_plan_entry,
-            commands::plans::list_plans,
-            commands::plans::pending_plan,
-            commands::plans::approve_plan,
-            commands::plans::reject_plan,
-            commands::plans::discard_plan,
-            commands::plans::continue_plan,
-            commands::plans::update_plan_steps,
-            commands::plans::skip_plan_step,
-            commands::plans::request_plan_stop,
-            commands::plans::plan_tree,
-            commands::plans::list_session_events,
-            commands::chats::set_chat_project,
-            commands::chats::set_chat_project_context,
-            commands::chats::get_chat_tags,
-            commands::chats::get_all_chat_tags,
-            commands::chats::add_chat_tag,
-            commands::chats::remove_chat_tag,
-            commands::chats::set_chat_tag_context,
-            commands::chats::get_chat_zones,
-            commands::chats::add_perspective_zone,
-            commands::chats::remove_perspective_zone,
-            commands::chats::set_chat_perspective_mode,
-            commands::chats::get_chat_subagents,
-            commands::chats::set_chat_subagents,
-            commands::chats::get_subchat_tree,
-            commands::chats::delete_chat,
-            commands::chats::branch_chat,
-            commands::chats::delete_messages_from,
-            commands::chats::delete_participant_messages,
-            commands::chats::get_messages,
-            chat_lock::chat_lock_status,
-            chat_lock::lock_chat,
-            chat_lock::unlock_chat,
-            chat_lock::chat_lock_activity,
-            chat_lock::relock_chat,
-            chat_lock::remove_chat_lock,
-            chat_lock::set_app_lock_password,
-            commands::chats::generate_title,
-            commands::chats::compact_chat,
-            commands::chats::set_chat_rolling_context,
-            commands::chats::list_context_pins,
-            commands::chats::delete_context_pin,
-            commands::diagram::fix_diagram,
-            commands::projects::list_projects,
-            commands::projects::upsert_project,
-            commands::projects::delete_project,
-            commands::projects::list_tags,
-            commands::projects::upsert_tag,
-            commands::projects::delete_tag,
-            commands::knowledge::set_project_kb_config,
-            commands::knowledge::index_project_knowledge,
-            commands::knowledge::get_knowledge_status,
-            commands::knowledge::list_knowledge_documents,
-            commands::knowledge::remove_knowledge_document,
-            commands::knowledge::clear_project_knowledge,
-            commands::knowledge::set_chat_knowledge,
-            commands::knowledge::set_project_kb_default,
-            commands::knowledge::get_global_kb,
-            commands::knowledge::set_global_kb_config,
-            commands::knowledge::index_global_knowledge,
-            commands::knowledge::list_global_kb_documents,
-            commands::knowledge::clear_global_knowledge,
-            commands::skills::list_skills,
-            commands::skills::list_skill_packs,
-            commands::skills::list_skill_commands,
-            commands::skills::invoke_skill,
-            commands::skills::skill_packs_root,
-            commands::skills::upsert_skill,
-            commands::skills::set_skill_enabled,
-            commands::skills::delete_skill,
-            commands::mcp::list_mcp_servers,
-            commands::mcp::upsert_mcp_server,
-            commands::mcp::delete_mcp_server,
-            commands::mcp::connect_mcp_server,
-            commands::mcp::disconnect_mcp_server,
-            commands::mcp::set_mcp_tool_danger,
-            commands::connectors::list_connectors,
-            commands::connectors::install_connector,
-            commands::connectors::import_connectors,
-            commands::connectors::delete_connector,
-            commands::connectors::diagnose_mcp_server,
-            commands::memory::list_memories,
-            commands::memory::upsert_memory,
-            commands::memory::delete_memory,
-            commands::memory::pin_memory,
-            commands::memory::move_memory,
-            commands::memory::recall_memories,
-            commands::library::list_library_entries,
-            commands::library::upsert_library_entry,
-            commands::library::delete_library_entry,
-            commands::files::read_output_file,
-            preview::allow_preview,
-            preview::print_html,
-            commands::files::open_path,
-            commands::files::reveal_path,
-            commands::messages::list_tool_functions,
-            commands::messages::list_tool_presets,
-            commands::messages::first_request,
-            commands::layout::report_layout,
-            commands::layout::get_layout,
-            commands::layout::set_layout,
-            commands::layout::show_tab,
-            commands::quick::quick_status,
-            commands::quick::quick_window,
-            commands::window::get_window,
-            commands::window::clear_window_effects,
-            commands::window::set_window,
-            commands::quick::quick_chat,
-            commands::quick::quick_open_in_main,
-            commands::research::start_research,
-            commands::research::list_research,
-            commands::research::stop_research,
-            commands::compete::start_compete,
-            commands::compete::list_compete,
-            commands::compete::get_compete,
-            commands::compete::compete_diff,
-            commands::compete::stop_compete,
-            commands::compete::pick_compete,
-            commands::reviews::list_reviews,
-            commands::reviews::get_review,
-            commands::reviews::dismiss_review,
-            commands::tool_usage::get_tool_usage,
-            commands::tool_usage::reset_tool_usage,
-            commands::checkpoints::list_checkpoints,
-            commands::checkpoints::list_turn_changes,
-            commands::checkpoints::turn_change_diff,
-            commands::checkpoints::restore_checkpoint,
-            commands::checkpoints::checkpoints_since_message,
-            commands::checkpoints::restore_to_message,
-            commands::checkpoints::rewind_to_message,
-            commands::checkpoints::rewind_forward,
-            commands::checkpoints::rewind_status,
-            commands::review::list_staged_edits,
-            commands::review::apply_staged_edit,
-            commands::review::discard_staged_edit,
-            commands::review::apply_all_staged_edits,
-            commands::review::discard_all_staged_edits,
-            commands::checkpoints::checkpoint_usage,
-            commands::checkpoints::prune_checkpoints,
-            commands::usage::session_context_usage,
-            commands::usage::lifetime_token_usage,
-            commands::messages::send_message,
-            commands::messages::regenerate_response,
-            commands::messages::chat_turn_state,
-            commands::messages::list_interrupted_runs,
-            commands::messages::resume_run,
-            limit_resume::get_limit_resume,
-            limit_resume::list_limit_resumes,
-            limit_resume::cancel_limit_resume,
-            limit_resume::run_limit_resume_now,
-            limit_resume::plan_usage,
-            usage_history::usage_history,
-            usage_history::usage_trends,
-            usage_history::usage_nudge_dismiss,
-            usage_review::usage_review,
-            zone_snapshot::get_zone_snapshot,
-            zone_snapshot::refresh_zone_snapshot,
-            commands::messages::regenerate_participant,
-            commands::messages::cancel_stream,
-            commands::pending::queue_chat_message,
-            commands::pending::cancel_pending_message,
-            commands::terminals::list_terminals,
-            commands::terminals::read_terminal,
-            commands::terminals::write_terminal,
-            commands::terminals::stop_terminal,
-            commands::terminals::start_terminal,
-            commands::workspace::chat_working_dir,
-            commands::workspace::grant_chat_path,
-            commands::workspace::revoke_chat_path,
-            commands::workspace::list_chat_paths,
-            commands::workspace::stat_path,
-            commands::workspace::path_context,
-            launch::take_pending_launch,
-            claude_import::scan_claude_code,
-            commands::workspace::list_dir,
-            commands::workspace::recent_folders,
-            commands::workspace::watch_dir,
-            commands::workspace::read_workspace_file,
-            commands::workspace::write_workspace_file,
-            commands::messages::respond_tool_approval,
-            pdf_bridge::resolve_pdf_read,
-            dropbridge::drop_paths,
-            commands::messages::update_message,
-            commands::settings::get_setting,
-            commands::settings::set_setting,
-            commands::settings::patch_setting,
-            commands::settings_bundle::export_settings,
-            commands::settings_bundle::plan_settings_import,
-            commands::settings_bundle::import_settings,
-            commands::settings::get_db_stats,
-            commands::settings::vacuum_database,
-            commands::settings::reset_database,
-            commands::mirror::mirror_all_chats,
-            commands::mirror::old_mirror_copies,
-            commands::mirror::delete_old_mirror_copies,
-            commands::mirror::import_chat_from_markdown,
-            commands::attachments::upload_attachment,
-            commands::attachments::save_pdf_attachment,
-            commands::attachments::write_export_file,
-            commands::attachments::get_attachment_images,
-            commands::api::apply_api_settings,
-            commands::api::generate_api_token,
-            commands::api::api_bind_state,
-            commands::remote::remote_status,
-            commands::remote::list_network_interfaces,
-            commands::remote::list_paired_devices,
-            commands::remote::revoke_paired_device,
-            commands::remote::forget_paired_device,
-            commands::remote::rename_paired_device,
-            commands::remote::pairing_status,
-            commands::remote::open_pairing,
-            commands::remote::arm_pairing,
-            commands::remote::close_pairing,
-            commands::remote::browser_login_url,
-            commands::messages::pending_approvals,
-            commands::voice::list_voice_input_devices,
-            commands::voice::start_dictation,
-            commands::voice::stop_dictation,
-            commands::voice::retry_dictation,
-            commands::voice::cancel_dictation,
-            commands::voice::dictation_level,
-            commands::voice::dictation_partial,
-            commands::voice::synthesize_speech,
-            commands::voice::summarize_for_speech,
-            commands::voice::list_tts_voices,
-            commands::voice::list_cloned_voices,
-            commands::voice::create_cloned_voice,
-            commands::voice::delete_cloned_voice,
-            commands::voice::transcribe_audio_file,
-            commands::voice::transcribe_audio_upload,
-            commands::voice::local_stt_status,
-            commands::voice::install_local_stt,
-            commands::voice::cancel_local_stt_install,
-            commands::voice::remove_local_stt_model,
-            commands::voice::remove_local_stt_gpu_engine,
-        ])
+        .invoke_handler(invoke_handler())
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
@@ -763,4 +430,301 @@ pub fn run() {
                 local_stt::shutdown();
             }
         });
+}
+
+/// Every command the window can invoke, on the computer and on the phone (the
+/// phone's own backend, docs/PHONE_STANDALONE.md). The few that need a desktop
+/// window are `#[cfg(desktop)]`; the rest answer on a phone as on a computer.
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        #[cfg(mobile)]
+        mobile::discover_desktops,
+        commands::providers::list_providers,
+        commands::providers::upsert_provider,
+        commands::providers::delete_provider,
+        commands::providers::fetch_models,
+        commands::zones::list_zones,
+        commands::zones::upsert_zone,
+        commands::zones::delete_zone,
+        commands::zones::list_zone_fallbacks,
+        commands::zones::probe_zone,
+        commands::zones::return_zone,
+        commands::zones::thinking_profile,
+        commands::chats::list_chats,
+        commands::search::search_messages,
+        commands::runs::list_saved_runs,
+        commands::runs::upsert_saved_run,
+        commands::runs::delete_saved_run,
+        commands::runs::render_saved_run,
+        commands::schedules::list_scheduled_runs,
+        commands::schedules::upsert_scheduled_run,
+        commands::schedules::delete_scheduled_run,
+        commands::schedules::run_scheduled_now,
+        commands::projects::setup_new_project,
+        commands::projects::draw_project_icon,
+        commands::projects::list_generated_icons,
+        commands::projects::delete_generated_icon,
+        commands::projects::add_project_sources,
+        commands::projects::add_project_url,
+        commands::study::study_overview,
+        commands::study::list_study_tools,
+        commands::study::get_study_set,
+        commands::study::study_probe,
+        commands::study::due_study_cards,
+        commands::study::review_study_card,
+        commands::study::answer_study_question,
+        commands::study::delete_study_set,
+        commands::study::update_study_cheatsheet,
+        commands::study::get_study_scratchpad,
+        commands::study::write_study_scratchpad,
+        commands::mcp::list_mcp_resources,
+        commands::mcp::read_mcp_resource,
+        commands::mcp::list_mcp_prompts,
+        commands::mcp::get_mcp_prompt,
+        commands::chats::create_chat,
+        commands::chats::rename_chat,
+        commands::chats::set_chat_zone,
+        commands::chats::set_chat_smart,
+        commands::messages::set_chat_spend_limit,
+        commands::plans::set_chat_plan_mode,
+        commands::plans::set_chat_plan_entry,
+        commands::plans::list_plans,
+        commands::plans::pending_plan,
+        commands::plans::approve_plan,
+        commands::plans::reject_plan,
+        commands::plans::discard_plan,
+        commands::plans::continue_plan,
+        commands::plans::update_plan_steps,
+        commands::plans::skip_plan_step,
+        commands::plans::request_plan_stop,
+        commands::plans::plan_tree,
+        commands::plans::list_session_events,
+        commands::chats::set_chat_project,
+        commands::chats::set_chat_project_context,
+        commands::chats::get_chat_tags,
+        commands::chats::get_all_chat_tags,
+        commands::chats::add_chat_tag,
+        commands::chats::remove_chat_tag,
+        commands::chats::set_chat_tag_context,
+        commands::chats::get_chat_zones,
+        commands::chats::add_perspective_zone,
+        commands::chats::remove_perspective_zone,
+        commands::chats::set_chat_perspective_mode,
+        commands::chats::get_chat_subagents,
+        commands::chats::set_chat_subagents,
+        commands::chats::get_subchat_tree,
+        commands::chats::delete_chat,
+        commands::chats::branch_chat,
+        commands::chats::delete_messages_from,
+        commands::chats::delete_participant_messages,
+        commands::chats::get_messages,
+        chat_lock::chat_lock_status,
+        chat_lock::lock_chat,
+        chat_lock::unlock_chat,
+        chat_lock::chat_lock_activity,
+        chat_lock::relock_chat,
+        chat_lock::remove_chat_lock,
+        chat_lock::set_app_lock_password,
+        commands::chats::generate_title,
+        commands::chats::compact_chat,
+        commands::chats::set_chat_rolling_context,
+        commands::chats::list_context_pins,
+        commands::chats::delete_context_pin,
+        commands::diagram::fix_diagram,
+        commands::projects::list_projects,
+        commands::projects::upsert_project,
+        commands::projects::delete_project,
+        commands::projects::list_tags,
+        commands::projects::upsert_tag,
+        commands::projects::delete_tag,
+        commands::knowledge::set_project_kb_config,
+        commands::knowledge::index_project_knowledge,
+        commands::knowledge::get_knowledge_status,
+        commands::knowledge::list_knowledge_documents,
+        commands::knowledge::remove_knowledge_document,
+        commands::knowledge::clear_project_knowledge,
+        commands::knowledge::set_chat_knowledge,
+        commands::knowledge::set_project_kb_default,
+        commands::knowledge::get_global_kb,
+        commands::knowledge::set_global_kb_config,
+        commands::knowledge::index_global_knowledge,
+        commands::knowledge::list_global_kb_documents,
+        commands::knowledge::clear_global_knowledge,
+        commands::skills::list_skills,
+        commands::skills::list_skill_packs,
+        commands::skills::list_skill_commands,
+        commands::skills::invoke_skill,
+        commands::skills::skill_packs_root,
+        commands::skills::upsert_skill,
+        commands::skills::set_skill_enabled,
+        commands::skills::delete_skill,
+        commands::mcp::list_mcp_servers,
+        commands::mcp::upsert_mcp_server,
+        commands::mcp::delete_mcp_server,
+        commands::mcp::connect_mcp_server,
+        commands::mcp::disconnect_mcp_server,
+        commands::mcp::set_mcp_tool_danger,
+        commands::connectors::list_connectors,
+        commands::connectors::install_connector,
+        commands::connectors::import_connectors,
+        commands::connectors::delete_connector,
+        commands::connectors::diagnose_mcp_server,
+        commands::memory::list_memories,
+        commands::memory::upsert_memory,
+        commands::memory::delete_memory,
+        commands::memory::pin_memory,
+        commands::memory::move_memory,
+        commands::memory::recall_memories,
+        commands::library::list_library_entries,
+        commands::library::upsert_library_entry,
+        commands::library::delete_library_entry,
+        commands::files::read_output_file,
+        preview::allow_preview,
+        #[cfg(desktop)]
+        preview::print_html,
+        commands::files::open_path,
+        commands::files::reveal_path,
+        commands::messages::list_tool_functions,
+        commands::messages::list_tool_presets,
+        commands::messages::first_request,
+        commands::layout::report_layout,
+        commands::layout::get_layout,
+        commands::layout::set_layout,
+        commands::layout::show_tab,
+        commands::quick::quick_status,
+        commands::quick::quick_window,
+        commands::window::get_window,
+        commands::window::clear_window_effects,
+        commands::window::set_window,
+        commands::quick::quick_chat,
+        commands::quick::quick_open_in_main,
+        commands::research::start_research,
+        commands::research::list_research,
+        commands::research::stop_research,
+        commands::compete::start_compete,
+        commands::compete::list_compete,
+        commands::compete::get_compete,
+        commands::compete::compete_diff,
+        commands::compete::stop_compete,
+        commands::compete::pick_compete,
+        commands::reviews::list_reviews,
+        commands::reviews::get_review,
+        commands::reviews::dismiss_review,
+        commands::tool_usage::get_tool_usage,
+        commands::tool_usage::reset_tool_usage,
+        commands::checkpoints::list_checkpoints,
+        commands::checkpoints::list_turn_changes,
+        commands::checkpoints::turn_change_diff,
+        commands::checkpoints::restore_checkpoint,
+        commands::checkpoints::checkpoints_since_message,
+        commands::checkpoints::restore_to_message,
+        commands::checkpoints::rewind_to_message,
+        commands::checkpoints::rewind_forward,
+        commands::checkpoints::rewind_status,
+        commands::review::list_staged_edits,
+        commands::review::apply_staged_edit,
+        commands::review::discard_staged_edit,
+        commands::review::apply_all_staged_edits,
+        commands::review::discard_all_staged_edits,
+        commands::checkpoints::checkpoint_usage,
+        commands::checkpoints::prune_checkpoints,
+        commands::usage::session_context_usage,
+        commands::usage::lifetime_token_usage,
+        commands::messages::send_message,
+        commands::messages::regenerate_response,
+        commands::messages::chat_turn_state,
+        commands::messages::list_interrupted_runs,
+        commands::messages::resume_run,
+        limit_resume::get_limit_resume,
+        limit_resume::list_limit_resumes,
+        limit_resume::cancel_limit_resume,
+        limit_resume::run_limit_resume_now,
+        limit_resume::plan_usage,
+        usage_history::usage_history,
+        usage_history::usage_trends,
+        usage_history::usage_nudge_dismiss,
+        usage_review::usage_review,
+        zone_snapshot::get_zone_snapshot,
+        zone_snapshot::refresh_zone_snapshot,
+        commands::messages::regenerate_participant,
+        commands::messages::cancel_stream,
+        commands::pending::queue_chat_message,
+        commands::pending::cancel_pending_message,
+        commands::terminals::list_terminals,
+        commands::terminals::read_terminal,
+        commands::terminals::write_terminal,
+        commands::terminals::stop_terminal,
+        commands::terminals::start_terminal,
+        commands::workspace::chat_working_dir,
+        commands::workspace::grant_chat_path,
+        commands::workspace::revoke_chat_path,
+        commands::workspace::list_chat_paths,
+        commands::workspace::stat_path,
+        commands::workspace::path_context,
+        #[cfg(desktop)]
+        launch::take_pending_launch,
+        claude_import::scan_claude_code,
+        commands::workspace::list_dir,
+        commands::workspace::recent_folders,
+        commands::workspace::watch_dir,
+        commands::workspace::read_workspace_file,
+        commands::workspace::write_workspace_file,
+        commands::messages::respond_tool_approval,
+        pdf_bridge::resolve_pdf_read,
+        #[cfg(desktop)]
+        dropbridge::drop_paths,
+        commands::messages::update_message,
+        commands::settings::get_setting,
+        commands::settings::set_setting,
+        commands::settings::patch_setting,
+        commands::settings_bundle::export_settings,
+        commands::settings_bundle::plan_settings_import,
+        commands::settings_bundle::import_settings,
+        commands::settings::get_db_stats,
+        commands::settings::vacuum_database,
+        commands::settings::reset_database,
+        commands::mirror::mirror_all_chats,
+        commands::mirror::old_mirror_copies,
+        commands::mirror::delete_old_mirror_copies,
+        commands::mirror::import_chat_from_markdown,
+        commands::attachments::upload_attachment,
+        commands::attachments::save_pdf_attachment,
+        commands::attachments::write_export_file,
+        commands::attachments::get_attachment_images,
+        commands::api::apply_api_settings,
+        commands::api::generate_api_token,
+        commands::api::api_bind_state,
+        commands::remote::remote_status,
+        commands::remote::list_network_interfaces,
+        commands::remote::list_paired_devices,
+        commands::remote::revoke_paired_device,
+        commands::remote::forget_paired_device,
+        commands::remote::rename_paired_device,
+        commands::remote::pairing_status,
+        commands::remote::open_pairing,
+        commands::remote::arm_pairing,
+        commands::remote::close_pairing,
+        commands::remote::browser_login_url,
+        commands::messages::pending_approvals,
+        commands::voice::list_voice_input_devices,
+        commands::voice::start_dictation,
+        commands::voice::stop_dictation,
+        commands::voice::retry_dictation,
+        commands::voice::cancel_dictation,
+        commands::voice::dictation_level,
+        commands::voice::dictation_partial,
+        commands::voice::synthesize_speech,
+        commands::voice::summarize_for_speech,
+        commands::voice::list_tts_voices,
+        commands::voice::list_cloned_voices,
+        commands::voice::create_cloned_voice,
+        commands::voice::delete_cloned_voice,
+        commands::voice::transcribe_audio_file,
+        commands::voice::transcribe_audio_upload,
+        commands::voice::local_stt_status,
+        commands::voice::install_local_stt,
+        commands::voice::cancel_local_stt_install,
+        commands::voice::remove_local_stt_model,
+        commands::voice::remove_local_stt_gpu_engine,
+    ]
 }
