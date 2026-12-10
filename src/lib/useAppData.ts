@@ -63,7 +63,7 @@ export function useAppData() {
         void s.setActiveChat(null);
       } else if (plan.kind === "board") void newBoard().catch(reportError("Couldn't make the board"));
     };
-    const take = () => void import("@tauri-apps/api/core").then((m) => m.invoke<ShareIntake>("take_share_intake")).then(run).catch(() => {});
+    const take = () => void import("@tauri-apps/api/core").then((m) => m.invoke<ShareIntake>("take_share_intake")).then(run).catch(reportError("Couldn't open what was shared"));
     const w = window as unknown as { __mzShareIntake?: () => void; __mzShareIntakeWith?: (p: ShareIntake) => void };
     w.__mzShareIntakeWith = run; // the same path, for a browser to simulate a share
     if (!("__TAURI_INTERNALS__" in window)) return;

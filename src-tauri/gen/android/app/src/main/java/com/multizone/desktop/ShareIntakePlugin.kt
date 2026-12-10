@@ -45,9 +45,11 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
         out.put("subject", i.getStringExtra(Intent.EXTRA_SUBJECT) ?: "")
         val files = JSArray()
         var skipped = 0
+        var total = 0L
         for (uri in streams(i)) {
-          val f = read(uri)
-          if (f == null) skipped++ else files.put(f)
+          // Several files at once would still run the page out of memory: past MAX_TOTAL the rest are skipped.
+          val f = if (total > MAX_TOTAL) null else read(uri)
+          if (f == null) skipped++ else { files.put(f); total += f.getString("b64")?.length ?: 0 }
         }
         out.put("files", files)
         out.put("skipped", skipped)
@@ -100,5 +102,6 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
     const val ACTION_NEW_BOARD = "com.multizone.desktop.NEW_BOARD"
     // The page holds a file as a data URL; past this a phone's WebView runs out of memory.
     const val MAX_BYTES = 25 * 1024 * 1024
+    const val MAX_TOTAL = 40L * 1024 * 1024 // base64 characters, over all the files of one share
   }
 }
