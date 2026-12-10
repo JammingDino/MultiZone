@@ -1,6 +1,6 @@
 # Leader and worker mode: design options
 
-*Draft, 10 Dec 2026. Design only; nothing here is built. From the release plan's "Leader and worker mode" idea: a smart lead (Claude) plans and checks, while cheap or local workers (such as Qwen4-35B-A3B on the Mac mini) make the edits and run the tests.*
+*Draft, 10 Dec 2026. Option A is built (see "What's built" below); B and C are design only. From the release plan's "Leader and worker mode" idea: a smart lead (Claude) plans and checks, while cheap or local workers (such as Qwen4-35B-A3B on the Mac mini) make the edits and run the tests.*
 
 ## What the first test showed
 
@@ -48,3 +48,20 @@ To test A fairly, use tasks the local model fails alone, as the comparison says.
 Questions for the user:
 - Should the lead be per zone (a worker zone names its lead) or per chat?
 - Should a consult that the lead answers with "start over" be allowed to reset the worker's turn?
+
+## What's built (option A, 10 Dec 2026)
+
+Off by default. A zone names a lead in its settings (Zone → Behaviour → "Check in with a lead": provider, model, consults per turn), stored as `toolConfig.lead = {providerId?, model?, maxConsults?}` and set over the API with `POST /api/zones`. No provider is the zone's own; no model is that provider's default model. A provider that doesn't exist is refused with a 400.
+
+- **The tool.** A zone with a lead gets `consult_lead` (`point`: plan, final or stuck; `question`; `plan`). Its description asks for one call after the plan and one before the final answer. The model makes those two calls itself.
+- **The loop guard.** When the loop guard warns, the turn asks the lead itself, with the warning in the packet, and adds the call and its answer to the turn as if the model had made it.
+- **The packet.** The latest user message (the task), the worker's plan if it sent one, `git diff HEAD` in the project folder, the tail of the last shell output, and the loop-guard note. Each part is cut to 4,000 characters. The lead never sees the transcript. Its brief asks for at most five lines, and it gets 400 tokens.
+- **The cap.** `maxConsults` per turn, default 4. Past the cap the call answers with an error telling the worker to carry on.
+- **In the chat.** Each consult is an ordinary tool step, "Asking the lead" with the question. It opens to show the lead, the point, the tokens and the answer.
+- **Spend.** Each consult's result carries `usage: {promptTokens, completionTokens, costUsd}` (costUsd only when the provider reports one). A benchmark sums a turn's `consult_lead` results from `GET /api/chats/:id/messages`. Lead calls are not in the app's usage meters.
+
+Defaults for the two open questions, which the user can change:
+- **The lead is set per zone,** not per chat.
+- **The lead's answer is advice only.** It is the tool's result in the worker's turn, and it cannot reset or end the turn.
+
+Not done yet: a pricing table for providers that don't report cost; making the plan and final consults automatic rather than leaving them to the model.

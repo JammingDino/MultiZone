@@ -62,6 +62,7 @@ export const FAMILY: Record<string, Family> = {
   http_request: "http",
   // 9 · agent
   spawn_subagent: "agent",
+  consult_lead: "agent",
   send_subchat_message: "agent",
   collect_subagents: "agent",
   list_subchats: "agent",

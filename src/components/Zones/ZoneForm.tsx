@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ReviewerModel } from "@/components/common/ReviewerModel";
+
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { RefreshCw, Trash2, BookOpen, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
@@ -144,6 +146,9 @@ interface PromptTemplate {
   /** Tool IDs that should be enabled for this template to work well. */
   suggestedTools?: string[];
 }
+
+/** A zone's lead (`toolConfig.lead`), as `tools::lead::LeadSetting`. */
+type LeadSetting = { providerId?: string; model?: string; maxConsults?: number };
 
 export const PROMPT_TEMPLATES: PromptTemplate[] = [
   {
@@ -705,6 +710,14 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     setTemplatePickerOpen(false);
   }
 
+  const lead = (() => { try { return (JSON.parse(toolConfig || "{}").lead ?? null) as LeadSetting | null; } catch { return null; } })();
+  const setLead = (v: LeadSetting | null) => {
+    try {
+      const o = JSON.parse(toolConfig || "{}");
+      if (v) o.lead = v; else delete o.lead;
+      setToolConfig(JSON.stringify(o));
+    } catch { /* the JSON is mid-edit in More options; leave it */ }
+  };
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
   const toolLabel = (id: string) =>
@@ -1157,6 +1170,26 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               } catch { /* the JSON is mid-edit in More options; leave it */ }
             }}
           />
+          {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
+          <ToggleRow
+            label="Check in with a lead"
+            description="A stronger model checks its plan and its final answer, and steps in when it loops. A few lines each time."
+            checked={lead !== null}
+            onChange={(on) => setLead(on ? {} : null)}
+          />
+          {lead && (
+            <div className="mb-2 space-y-2">
+              <ReviewerModel who="Lead" none="This zone's" value={lead} onChange={setLead} />
+              <label className="flex items-center gap-2 text-[11px]">
+                Consults per turn
+                <input
+                  type="number" min={1} max={20} className="input w-16 text-xs" data-testid="lead-max"
+                  value={lead.maxConsults ?? 4}
+                  onChange={(e) => setLead({ ...lead, maxConsults: Math.max(1, Number(e.target.value) || 4) })}
+                />
+              </label>
+            </div>
+          )}
           {/* Sub-agents only when asked (0.24): `agents` in the tool config; no key follows Settings → Chat.
               A leader always can: delegating is its job. */}
           {!isLeader && (
