@@ -789,6 +789,12 @@ pub fn stragglers(run: &Run) -> Option<String> {
 
 pub const WAIT: &str = "compete_wait";
 
+/// Candidates the lead stopped, until their job records it (the run's candidates live in its job).
+fn lead_stopped() -> &'static std::sync::Mutex<std::collections::HashSet<(String, usize)>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, usize)>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
 pub fn wait_definition() -> Tool {
     Tool {
         tool_type: "function".into(),
@@ -820,11 +826,7 @@ pub async fn wait_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id
             return refuse(&format!("Candidate {k} is not working any more (or there is none): only a working one can be messaged or stopped."));
         };
         if args.get("stop").and_then(Value::as_bool) == Some(true) {
-            let mut cands = run.candidates.clone();
-            if let Some(c) = cands.iter_mut().find(|c| c.k == k) {
-                c.stopped_by_lead = true;
-            }
-            save(db, &run.id, &cands).await;
+            lead_stopped().lock().unwrap().insert((run.id.clone(), k));
             crate::commands::messages::cancel_chat(sink.app(), &ctx.active_streams, &ctx.tool_approvals, &c.subchat_id).await;
         } else if let Some(text) = args.get("message").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
             crate::commands::pending::push(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer);
@@ -937,6 +939,7 @@ async fn compete(
                 c.tokens = tokens;
                 c.cost_usd = cost;
                 c.passed = Some(tests.passed());
+                c.stopped_by_lead = lead_stopped().lock().unwrap().remove(&(run.id.clone(), k));
                 c.activity.clear();
                 c.status = if cut || c.stopped_by_lead { "stopped".into() } else if turn.is_ok() { "done".into() } else { "failed".into() };
                 c.error = turn.err().map(|e| e.to_string());
