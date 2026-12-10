@@ -1,4 +1,4 @@
-import type { BoardStroke } from "./types.ts";
+import type { BoardItem, BoardStroke } from "./types.ts";
 
 /**
  * The maths behind a board (Workings phase 1): where a screen point is on the
@@ -40,17 +40,145 @@ export function touches(s: BoardStroke, x: number, y: number, r: number): boolea
   return false;
 }
 
-/** The strokes left after erasing at (x, y); the same array when none was touched, so nothing saves. */
-export function eraseAt(strokes: BoardStroke[], x: number, y: number, r: number): BoardStroke[] {
-  const left = strokes.filter((s) => !touches(s, x, y, r));
-  return left.length === strokes.length ? strokes : left;
+export type Box = [number, number, number, number]; // x0, y0, x1, y1
+
+/** shortcut: a text box is sized by 0.6 em a letter and 1.25 em a line, not measured; measure with the canvas if the selection box looks off. */
+export const textSize = (s: string, size: number): [number, number] => {
+  const lines = s.split("\n");
+  return [Math.max(1, ...lines.map((l) => l.length)) * size * 0.6, lines.length * size * 1.25];
+};
+
+/** The box an item covers, width included. */
+export function bounds(it: BoardItem): Box {
+  switch (it.t) {
+    case "stroke": {
+      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i + 2 < it.p.length; i += 3) {
+        const h = widthAt(it.w, it.p[i + 2]) / 2;
+        x0 = Math.min(x0, it.p[i] - h); y0 = Math.min(y0, it.p[i + 1] - h);
+        x1 = Math.max(x1, it.p[i] + h); y1 = Math.max(y1, it.p[i + 1] + h);
+      }
+      return [x0, y0, x1, y1];
+    }
+    case "shape": {
+      const h = it.w / 2;
+      return [Math.min(it.x1, it.x2) - h, Math.min(it.y1, it.y2) - h, Math.max(it.x1, it.x2) + h, Math.max(it.y1, it.y2) + h];
+    }
+    case "text": {
+      const [w, h] = textSize(it.s, it.size);
+      return [it.x, it.y, it.x + w, it.y + h];
+    }
+    default:
+      return [it.x, it.y, it.x + it.w, it.y + it.h];
+  }
 }
 
-/** What came over the API, keeping only strokes the canvas can draw. */
-export function cleanStrokes(v: unknown): BoardStroke[] {
+/** Whether a circle of radius r at (x, y) touches the item (a shape by its outline, a note or picture anywhere on it). */
+export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
+  if (it.t === "stroke") return touches(it, x, y, r);
+  if (it.t === "shape") {
+    const reach = r + it.w / 2;
+    const [x0, y0, x1, y1] = [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)];
+    if (it.k === "line" || it.k === "arrow") return distToSegment(x, y, it.x1, it.y1, it.x2, it.y2) <= reach;
+    if (it.k === "rect")
+      return distToSegment(x, y, x0, y0, x1, y0) <= reach || distToSegment(x, y, x1, y0, x1, y1) <= reach ||
+        distToSegment(x, y, x1, y1, x0, y1) <= reach || distToSegment(x, y, x0, y1, x0, y0) <= reach;
+    const a = Math.max((x1 - x0) / 2, 0.01), b = Math.max((y1 - y0) / 2, 0.01);
+    const d = Math.hypot((x - (x0 + x1) / 2) / a, (y - (y0 + y1) / 2) / b);
+    return Math.abs(d - 1) * Math.min(a, b) <= reach; // shortcut: exact on a circle, close on a thin ellipse
+  }
+  const [x0, y0, x1, y1] = bounds(it);
+  return x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r;
+}
+
+/** The items left after erasing at (x, y); the same array when none was touched, so nothing saves. */
+export function eraseAt(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
+  const left = items.filter((s) => !hits(s, x, y, r));
+  return left.length === items.length ? items : left;
+}
+
+/** The item moved by (dx, dy). */
+export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
+  switch (it.t) {
+    case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? n + dx : i % 3 === 1 ? n + dy : n)) };
+    case "shape": return { ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
+    default: return { ...it, x: it.x + dx, y: it.y + dy };
+  }
+}
+
+/** The item scaled by (sx, sy) about (ox, oy); a text box scales its font and a stroke its width by the mean. */
+export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy: number): BoardItem {
+  const X = (x: number) => ox + (x - ox) * sx, Y = (y: number) => oy + (y - oy) * sy, m = (Math.abs(sx) + Math.abs(sy)) / 2;
+  switch (it.t) {
+    case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
+    case "shape": return { ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+    case "text": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
+    default: {
+      const [x0, x1] = [X(it.x), X(it.x + it.w)].sort((a, b) => a - b), [y0, y1] = [Y(it.y), Y(it.y + it.h)].sort((a, b) => a - b);
+      return { ...it, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+  }
+}
+
+/** The union of the items' boxes, or null for none. */
+export function unionBox(items: BoardItem[]): Box | null {
+  if (!items.length) return null;
+  return items.map((i) => bounds(i)).reduce((a, b): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+}
+
+/** Points that stand for an item when a lasso decides whether it is inside. */
+function samples(it: BoardItem): [number, number][] {
+  if (it.t === "stroke") { const o: [number, number][] = []; for (let i = 0; i + 2 < it.p.length; i += 3) o.push([it.p[i], it.p[i + 1]]); return o; }
+  const [x0, y0, x1, y1] = bounds(it);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [(x0 + x1) / 2, (y0 + y1) / 2]];
+}
+
+const inPolygon = (poly: [number, number][], x: number, y: number) => {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+
+/** The items a lasso (a closed polygon) encloses: those with a point inside it. */
+export const inLasso = (items: BoardItem[], poly: [number, number][]) =>
+  poly.length < 3 ? [] : items.filter((it) => samples(it).some(([x, y]) => inPolygon(poly, x, y)));
+
+/** The items a rectangle touches. */
+export const inBox = (items: BoardItem[], b: Box) =>
+  items.filter((it) => { const q = bounds(it); return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
+
+const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const str = (v: unknown) => typeof v === "string";
+
+/** What came over the API, keeping only items the canvas can draw. */
+export function cleanItems(v: unknown): BoardItem[] {
   if (!Array.isArray(v)) return [];
-  return v.filter(
-    (s): s is BoardStroke =>
-      !!s && typeof s.c === "string" && typeof s.w === "number" && Array.isArray(s.p) && s.p.length >= 3 && s.p.every((n: unknown) => typeof n === "number"),
-  );
+  return v.filter((i): i is BoardItem => {
+    if (!i || typeof i !== "object") return false;
+    switch (i.t) {
+      case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
+      case "shape": return ["line", "arrow", "rect", "ellipse"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num);
+      case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
+      case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
+      case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
+      default: return false;
+    }
+  });
+}
+
+/** The corner of `b` within r of (x, y): 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left, or -1. */
+export function cornerAt(b: Box, x: number, y: number, r: number): number {
+  const c: [number, number][] = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+  return c.findIndex(([cx, cy]) => Math.abs(x - cx) <= r && Math.abs(y - cy) <= r);
+}
+
+/** Dragging corner `corner` of `b` to (x, y): the scale to apply about the opposite corner, which stays put. A box never flips or shrinks past 5%. */
+export function resizeBy(b: Box, corner: number, x: number, y: number): { sx: number; sy: number; ox: number; oy: number } {
+  const [ox, oy] = [corner === 0 || corner === 3 ? b[2] : b[0], corner < 2 ? b[3] : b[1]];
+  const [cx, cy] = [corner === 0 || corner === 3 ? b[0] : b[2], corner < 2 ? b[1] : b[3]];
+  const k = (to: number, from: number, o: number) => Math.max(0.05, (to - o) / (from - o || 1) || 0.05);
+  return { sx: k(x, cx, ox), sy: k(y, cy, oy), ox, oy };
 }

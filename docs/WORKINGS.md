@@ -62,7 +62,33 @@ board is made the first time. Over the API: `POST /api/boards/:id/desk`.
 - Every change redraws every stroke. Cache the settled ink in a bitmap if
   big boards lag.
 
-## Later phases (a proposal, not scheduled)
+## Phases 2–4 (built, 10 Dec)
+
+- **Items:** a board is a typed list in drawing order: `stroke`, `shape`
+  (`k`: line, arrow, rect, ellipse), `text`, `note`, `image` (a data URL).
+  Migration `090_board_items.sql` turns each old board's strokes into stroke
+  items (the old column is left alone). The API returns `items` and, for old
+  clients, `strokes`; a `strokes` write replaces only the stroke items.
+  Per-board `paper`, `paperColor`, `touch` and `pressure` ride on the same
+  `PATCH /api/boards/:id`.
+- **Ink** (`src/lib/ink.ts`, ported from Workings' `freehand.js` and
+  `recognize.js`): a live low-pass on the pen, curves through the midpoints of
+  the samples, pressure feels (light, normal, firm), hold still 550 ms to snap
+  to a line, arrow, rectangle or ellipse (judged on the raw pen, not the
+  steadied line), scribble-to-erase, paper plain, lined, grid or dots, and
+  paper colours (ink flips dark or light to suit).
+- **Objects** (`src/lib/board.ts`, `Board/paint.ts`): select (box) and lasso,
+  move, resize from a corner, Delete, text boxes and sticky notes (double-click
+  to edit), images by paste (shrunk to 1200 px). Everything goes through the one
+  undo stack.
+- **One finger:** the paper menu's "One finger" is Draws (default) or Pans;
+  two fingers always pan and zoom.
+
+**Not done:** triangle and diamond snaps, note colours in the UI (the API takes
+any `bg`), text boxes sized by an estimate not measured, no fit-to-content, no
+copy/paste of selections, `.dpo` import. Not tried on real touch or a pen.
+
+## Later phases (a proposal, not scheduled; 1 and 2 below are built)
 
 Grouped from the Workings README. Each phase ships alone.
 

@@ -2906,12 +2906,31 @@ export interface BoardStroke {
   /** A highlighter: drawn translucent, under the ink. */
   e?: boolean;
 }
-/** A drawing board (Workings phase 1). Lists leave `strokes` out. */
+/** A shape snapped from a stroke: a line or arrow from (x1, y1) to (x2, y2), a rectangle or ellipse in that box. */
+export interface BoardShape { t: "shape"; k: "line" | "arrow" | "rect" | "ellipse"; c: string; w: number; x1: number; y1: number; x2: number; y2: number }
+/** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
+export interface BoardText { t: "text"; x: number; y: number; s: string; c: string; size: number }
+/** A sticky note: a coloured box (`bg`) with text. */
+export interface BoardNote { t: "note"; x: number; y: number; w: number; h: number; s: string; bg: string }
+/** A pasted picture, as a data URL. */
+export interface BoardImage { t: "image"; x: number; y: number; w: number; h: number; src: string }
+export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage;
+export type BoardPaper = "plain" | "lined" | "grid" | "dots";
+/** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */
 export interface Board {
   id: string;
   title: string;
   projectId: string | null;
   createdAt: number;
   updatedAt: number;
+  paper: BoardPaper;
+  /** A CSS colour, or empty for the theme's own. */
+  paperColor: string;
+  /** What one finger does on touch: draw, or pan. */
+  touch: "draw" | "pan";
+  /** How a pen's pressure sets the width. */
+  pressure: "light" | "normal" | "firm";
+  items?: BoardItem[];
+  /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];
 }
