@@ -16,6 +16,8 @@ import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, 
 import { PEN_COLOURS, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
+import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
+import { HOME_TAB, boardTab, chatTab, showBeside } from "@/lib/tabLayout";
 import type { Board, BoardGraph, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
@@ -690,14 +692,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const cv = canvasRef.current;
     const png = cv && (await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current));
     if (!png) { setNote("There is nothing on the board to send."); return; }
-    const file = new File([png], `${titleRef.current}.png`, { type: "image/png" });
-    const text = `Here is my board "${titleRef.current}"${pagesRef.current.length > 1 ? ` (page ${cur.current + 1} of ${pagesRef.current.length}, "${pageName(pagesRef.current[cur.current], cur.current)}")` : ""}${sel.current.length ? " (the selected part)" : ""}. What it says:\n${itemsText(items, metaRef.current)}`;
+    const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(png); });
+    const ref: BoardRef = { id: boardId, title: titleRef.current, page: cur.current + 1, pages: pagesRef.current.length, selection: sel.current.length > 0 };
     const app = useApp.getState();
-    if (app.activeChatId) app.setComposerDraft(text, "append", app.activeChatId, [file]);
-    else {
-      app.triggerNewChat(undefined, { draft: text });
-      const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(file); });
-      app.setHomeScreenAttachments([{ id: `board-${Date.now()}`, fileName: file.name, fileType: "image", payload: url }]);
+    const chatId = app.activeChatId;
+    const chat = app.chats.find((c) => c.id === chatId);
+    const zone = app.zones.find((z) => z.id === (chat?.zoneId ?? app.defaultZoneId));
+    // A chat whose zone can't read boards gets the text, unseen, with the picture.
+    const tools = !chat?.smartRouting && zoneHasBoards(zone?.toolsEnabled);
+    const att = boardPending(ref, url, tools, tools ? "" : itemsText(items, metaRef.current));
+    // The chat opens beside the board, which stays where it is.
+    if (chatId) {
+      app.updateTabLayout((l) => showBeside(l, chatTab(chatId), boardTab(boardId)));
+      app.setComposerDraft("", "append", chatId, [att]);
+    } else {
+      app.triggerNewChat(undefined, { draft: "", attachments: [att] });
+      app.updateTabLayout((l) => showBeside(l, HOME_TAB, boardTab(boardId)));
     }
     setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
   };

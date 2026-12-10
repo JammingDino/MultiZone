@@ -12,6 +12,7 @@
  * this owns the staging state around it.
  */
 
+import { BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AudioLines, FileText, Film, AlertTriangle, Image as ImageIcon, FileType, Loader2, Music, X, ZoomIn } from "lucide-react";
@@ -434,7 +435,9 @@ export function AttachmentChip({
 }) {
   const audio = attachment.audio;
   const icon =
-    attachment.fileType === "image" ? (
+    attachment.fileType === "board" ? (
+      <img src={attachment.payload as string} alt="" className="h-6 w-9 rounded-sm bg-white object-contain" />
+    ) : attachment.fileType === "image" ? (
       <ImageIcon size={12} />
     ) : attachment.fileType === "pdf" ? (
       <FileType size={12} />
@@ -580,6 +583,8 @@ export function AttachmentPreview({
       ) : (
         <audio src={attachment.payload as string} controls className="w-[min(480px,75vw)]" />
       );
+  } else if (attachment.fileType === "board" && attachment.board) {
+    body = <BoardPreviewBody board={attachment.board.ref} image={attachment.payload as string} onClose={onClose} />;
   } else if (attachment.fileType === "image") {
     body = (
       <img

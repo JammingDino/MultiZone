@@ -584,7 +584,7 @@ function conversationMarkdown(
           ? `PDF, ${att.pages.length} page${att.pages.length === 1 ? "" : "s"} as images`
           : att.mode === "text"
             ? "PDF, extracted text"
-            : "text file";
+            : att.mode === "board" ? "drawing board, as a picture" : "text file";
       body.push(`_Attached: ${att.fileName} (${note})_`, "");
     }
     for (const sub of m.subchats) {

@@ -1062,6 +1062,55 @@ struct SendBody {
     /// Model for this one turn, overriding the resolved zone's.
     #[serde(default)]
     override_model: Option<String>,
+    /// A drawing board to attach: the model gets a hidden note about it and the
+    /// chat shows a board card, no technical text.
+    #[serde(default)]
+    board: Option<BoardSend>,
+}
+
+/// `{id, page?, items?}`: which board, which 1-based page, and the ids of the
+/// items the sender is pointing at.
+#[derive(Deserialize)]
+struct BoardSend {
+    id: String,
+    #[serde(default)]
+    page: Option<i64>,
+    #[serde(default)]
+    items: Option<Vec<String>>,
+}
+
+/// The model-only note for a board sent over the API (the window's twin is
+/// `boardMarker` in attachmentParts.ts, whose reader also parses this one).
+/// With the boards tools the note points at them; without, the board's text rides along.
+fn board_marker(title: &str, id: &str, page: Option<i64>, pages: usize, items: &[String], tools: bool, dump: &str) -> String {
+    let meta = json!({ "id": id, "title": title, "page": page, "pages": pages, "selection": !items.is_empty() });
+    let mut where_ = if pages > 1 { format!("page {} of {pages}", page.unwrap_or(1)) } else { "the board".to_string() };
+    if !items.is_empty() { where_ += &format!(", pointing at items {}", items.join(", ")); }
+    let tail = if tools {
+        format!("Use board_read with board_id {id} (or the board snapshot tool, if you have it) to read its exact items.")
+    } else {
+        format!("Its items as text:\n```\n{dump}\n```")
+    };
+    format!("[Attached board] {meta}\nThe user's drawing board \"{title}\" ({where_}) is attached. {tail}")
+}
+
+/// The hidden part for `board`: the chat's zone decides whether it points at the tools or carries the text.
+async fn board_part(db: &SqlitePool, chat_id: &str, b: &BoardSend) -> Result<InputPart, ApiError> {
+    let board = crate::commands::boards::get(db, &b.id).await?;
+    let pages = crate::tools::boards::page_ids(&board.pages).len();
+    if let Some(p) = b.page {
+        if p < 1 || (p as usize) > pages.max(1) {
+            return Err(ApiError(AppError::Invalid(format!("page {p} is not on this board, which has {}", pages.max(1)))));
+        }
+    }
+    let zone_tools: Option<(String,)> = sqlx::query_as("SELECT z.tools_enabled FROM chats c JOIN zones z ON z.id = c.zone_id WHERE c.id = ?1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await
+        .map_err(AppError::from)?;
+    let tools = zone_tools.is_some_and(|(t,)| serde_json::from_str::<Vec<String>>(&t).is_ok_and(|v| v.iter().any(|x| x == "boards")));
+    let dump = if tools { String::new() } else { crate::tools::boards::read_text(&board) };
+    Ok(InputPart::HiddenText { text: board_marker(&board.title, &board.id, b.page, pages, b.items.as_deref().unwrap_or(&[]), tools, &dump) })
 }
 
 /// The window's chip warns above this many estimated tokens (`LARGE_TEXT_TOKENS` in largeDrop.ts).
@@ -1084,16 +1133,19 @@ fn large_parts(parts: &[InputPart]) -> Vec<Value> {
         .collect()
 }
 
-fn resolve_parts(body: SendBody) -> Result<Vec<InputPart>, ApiError> {
-    if let Some(parts) = body.parts {
-        if !parts.is_empty() {
-            return Ok(parts);
-        }
+fn resolve_parts(body: SendBody, board: Option<InputPart>) -> Result<Vec<InputPart>, ApiError> {
+    if let Some(mut parts) = body.parts.filter(|p| !p.is_empty()) {
+        parts.extend(board);
+        return Ok(parts);
     }
-    if let Some(text) = body.text {
-        if !text.trim().is_empty() {
-            return Ok(vec![InputPart::Text { text }]);
-        }
+    if let Some(text) = body.text.filter(|t| !t.trim().is_empty()) {
+        let mut parts = vec![InputPart::Text { text }];
+        parts.extend(board);
+        return Ok(parts);
+    }
+    // A board alone is a message: the picture of it, for the model to read.
+    if let Some(b) = board {
+        return Ok(vec![b]);
     }
     Err(ApiError(AppError::Invalid(
         "request must include 'text' or non-empty 'parts'".into(),
@@ -1114,7 +1166,11 @@ async fn send_message(
         unattended: q.wait,
         ..TurnOverride::default()
     };
-    let parts = resolve_parts(body)?;
+    let board = match &body.board {
+        Some(b) => Some(board_part(&st.db, &chat_id, b).await?),
+        None => None,
+    };
+    let parts = resolve_parts(body, board)?;
     let large = large_parts(&parts);
     let ctx = st.engine();
 
@@ -1375,6 +1431,17 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_board_note_points_at_the_tools_or_carries_the_text() {
+        use super::board_marker;
+        let with = board_marker("Plan", "b1", Some(2), 3, &["n1".into()], true, "");
+        assert!(with.starts_with("[Attached board] {"), "the window's reader finds the card on this line");
+        assert!(with.contains("board_read with board_id b1") && !with.contains("```"));
+        assert!(with.contains("page 2 of 3") && with.contains("pointing at items n1"));
+        let without = board_marker("Plan", "b1", None, 1, &[], false, "#1 note");
+        assert!(without.contains("```\n#1 note\n```") && !without.contains("board_read"));
+    }
+
     #[test]
     fn a_text_part_over_100k_estimated_tokens_is_reported() {
         use super::{large_parts, InputPart};

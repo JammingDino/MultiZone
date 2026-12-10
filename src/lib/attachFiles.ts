@@ -21,10 +21,12 @@
  * halves of this (classify here, build parts there) drift apart unnoticed.
  */
 
+import type { BoardRef } from "@/lib/attachmentParts";
 import type { Transcription } from "@/lib/tauri";
 import { decodeText, looksBinary } from "@/lib/textDecode";
 import type { InputPart } from "@/lib/types";
 import {
+  boardParts,
   audioTranscriptMarker,
   fileTextMarker,
   pdfImagesMarker,
@@ -72,7 +74,7 @@ export interface AudioState {
 export interface PendingAttachment {
   id: string;
   fileName: string;
-  fileType: "image" | "pdf" | "text" | "audio" | "media";
+  fileType: "image" | "pdf" | "text" | "audio" | "media" | "board";
   /** For image: a data URL. For PDF: page data URLs, or extracted text. For
    *  text: the file's contents. For audio: the transcript. For media: the
    *  file itself as a data URL. */
@@ -80,6 +82,8 @@ export interface PendingAttachment {
   /** Media only (0.18.1): a recording or clip sent to the model as itself. */
   media?: { kind: "audio" | "video"; format: string };
   progress?: { page: number; total: number };
+  /** A board's picture (the payload) and its model-only note (0.25). */
+  board?: { ref: BoardRef; marker: string };
   /** Audio only: transcription state. Absent on every other kind. */
   audio?: AudioState;
 }
@@ -280,6 +284,9 @@ export function attachmentToParts(att: PendingAttachment): InputPart[] {
     }
     case "image":
       return [{ type: "image", data_url: att.payload as string }];
+    // The model gets the picture and a note; the chat shows a card (parseFileAttachments).
+    case "board":
+      return boardParts(att);
     case "media": {
       const url = att.payload as string;
       if (att.media?.kind === "video") return [{ type: "video", data_url: url }];

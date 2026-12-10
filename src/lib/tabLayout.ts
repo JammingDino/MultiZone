@@ -349,6 +349,18 @@ export function openBeside(layout: TabLayout, tab: string): TabLayout {
 }
 
 /**
+ * Make `tab` visible next to `anchor` without moving the anchor: brought forward
+ * where it already is in another pane, else split out to the anchor's left.
+ */
+export function showBeside(layout: TabLayout, tab: string, anchor: string): TabLayout {
+  const at = groupOf(layout, anchor);
+  if (!at) return openTab(layout, tab);
+  const home = groupOf(layout, tab);
+  if (home && home.id !== at.id) return activate(layout, home.id, tab);
+  return moveTab(layout, tab, at.id, "left");
+}
+
+/**
  * The study desk (Workings phase 1): the source in front, and its board in a
  * pane to the source's right, split out of the source's pane if it was there.
  */

@@ -833,14 +833,14 @@ interface AppStore {
    * staged twice (0.15.4). Staged rather than sent: a saved run is kept because
    * it worked once, and seeing the filled-in prompt is how you tell it still does.
    */
-  composerDraft: { text: string; nonce: number; mode: "replace" | "append"; chatId?: string; /** Files staged with it, e.g. a board's picture. */ files?: File[] };
+  composerDraft: { text: string; nonce: number; mode: "replace" | "append"; chatId?: string; /** A composer has taken it: one that mounts later (a phone shows only the chat in front) skips it. */ taken?: boolean; /** Attachments staged with it, e.g. a board's picture. */ attachments?: PendingAttachment[] };
   /**
    * `append` adds to whatever is already typed instead of replacing it —
    * referencing a chart or a table (0.16.1) is something you do *while*
    * writing the question about it, so replacing the question would be exactly
    * the wrong move.
    */
-  setComposerDraft: (text: string, mode?: "replace" | "append", chatId?: string, files?: File[]) => void;
+  setComposerDraft: (text: string, mode?: "replace" | "append", chatId?: string, attachments?: PendingAttachment[]) => void;
   /** Command palette (0.15.1) — one keystroke to anything with a name. */
   commandPaletteOpen: boolean;
   /**
@@ -869,7 +869,7 @@ interface AppStore {
    * fills its composer: a run opens the same screen New chat does (0.22),
    * rather than an empty chat that looks like nothing else in the app.
    */
-  triggerNewChat: (projectId?: string | null, opts?: { zoneId?: string | null; draft?: string }) => void;
+  triggerNewChat: (projectId?: string | null, opts?: { zoneId?: string | null; draft?: string; attachments?: PendingAttachment[] }) => void;
 
   /** Persists the HomeScreen composer text across navigations. */
   homeScreenDraft: string;
@@ -2816,8 +2816,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
   focusComposer: () => set((s) => ({ focusComposerNonce: s.focusComposerNonce + 1 })),
   composerDraft: { text: "", nonce: 0, mode: "replace" },
-  setComposerDraft: (text, mode = "replace", chatId, files) =>
-    set((s) => ({ composerDraft: { text, mode, chatId, files, nonce: s.composerDraft.nonce + 1 } })),
+  setComposerDraft: (text, mode = "replace", chatId, attachments) =>
+    set((s) => ({ composerDraft: { text, mode, chatId, attachments, nonce: s.composerDraft.nonce + 1 } })),
   async refreshSavedRuns() {
     set({ savedRuns: await api.listSavedRuns() });
   },
@@ -2852,6 +2852,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     newChatProjectId: projectId ?? null,
     newChatZoneId: opts?.zoneId ?? null,
     ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
+    homeScreenAttachments: opts?.attachments ?? [],
     newChatTimestamp: s.newChatTimestamp + 1,
   })),
   setHomeScreenDraft: (text) => set({ homeScreenDraft: text }),

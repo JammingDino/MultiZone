@@ -87,19 +87,23 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // running the same one twice still lands, and skipped on first render so a
   // stale draft does not overwrite what is already typed.
   const composerDraft = useApp((s) => s.composerDraft);
-  const seenDraftNonce = useRef(composerDraft.nonce);
+  // A draft aimed at this chat, not yet taken, is waiting for this composer to mount
+  // (the chat was just brought forward): take it rather than skip it as stale.
+  const seenDraftNonce = useRef(composerDraft.chatId === chatId && !composerDraft.taken ? -1 : composerDraft.nonce);
   useEffect(() => {
     if (composerDraft.nonce === seenDraftNonce.current) return;
     seenDraftNonce.current = composerDraft.nonce;
     // With chats side by side, only the focused one's composer takes it,
     // unless the draft names its chat (a review's Fix, 0.24).
     if ((composerDraft.chatId ?? useApp.getState().activeChatId) !== chatId) return;
+    useApp.setState((s) => ({ composerDraft: { ...s.composerDraft, taken: true } }));
     setText((cur) =>
-      composerDraft.mode === "append" && cur.trim() !== ""
+      composerDraft.mode === "append" && !composerDraft.text ? cur
+      : composerDraft.mode === "append" && cur.trim() !== ""
         ? `${cur.replace(/\s+$/, "")}\n\n${composerDraft.text}`
         : composerDraft.text,
     );
-    if (composerDraft.files?.length) void tray.addFiles(composerDraft.files);
+    if (composerDraft.attachments?.length) tray.setPending((p) => [...p, ...composerDraft.attachments!]);
     taRef.current?.focus();
   }, [composerDraft]);
 
@@ -297,7 +301,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     },
   });
   const pending = tray.pending;
-  const hasVisualAttachment = pending.some((a) => a.fileType === "image" || a.fileType === "pdf");
+  const hasVisualAttachment = pending.some((a) => a.fileType === "image" || a.fileType === "pdf" || a.fileType === "board");
 
   useEffect(() => {
     if (!ovOpen || !ovProviderId) return;
