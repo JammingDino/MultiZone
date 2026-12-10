@@ -1038,6 +1038,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "remote",
     "tabLabel": "Phone & remote",
+    "heading": "Sync with my computer",
+    "description": "",
+    "keywords": [
+      "Sync chats",
+      "When this phone can reach your paired computer (same network or Tailscale), chats, tags, memories and plans are copied both ways. Nothing goes through anyone else's servers. Providers and keys stay on each device.",
+      "Sync now"
+    ]
+  },
+  {
+    "tab": "remote",
+    "tabLabel": "Phone & remote",
     "heading": "Open MultiZone in",
     "description": "Some things need the app window: unlocking locked chats, setting up local dictation, and the API and remote-access switches below.",
     "keywords": [

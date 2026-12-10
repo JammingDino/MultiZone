@@ -204,6 +204,7 @@ pub fn run() {
                         // The phone's own HTTP API, off unless switched on: how an
                         // agent sets this phone up, as on a computer.
                         crate::commands::api::start_if_enabled(&handle).await;
+                        crate::sync::kick(&handle);
                     }
                     Err(e) => tracing::error!("phone backend failed to start, remote mode only: {e}"),
                 }

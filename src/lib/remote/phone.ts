@@ -16,6 +16,8 @@
 export type PhoneMode = "standalone" | "computer";
 
 const MODE_KEY = "multizone.phoneMode";
+import { activeConnection, listConnections } from "./connections";
+
 /** The setting the phone's backend keeps, for the HTTP API. */
 export const PHONE_MODE_SETTING = "phone_mode";
 
@@ -64,7 +66,7 @@ export function storePhoneMode(mode: PhoneMode) {
 
 // The phone's own backend, never the computer's: in remote mode the transport
 // sends `invoke` to the computer, and this setting is the phone's.
-async function localSetting(cmd: "get_setting" | "set_setting", args: Record<string, string>) {
+async function localSetting(cmd: "get_setting" | "set_setting" | "sync_now", args: Record<string, string>) {
   if (!tauriShell) return null;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<string | null>(cmd, args);
@@ -84,6 +86,19 @@ export async function setPhoneMode(mode: PhoneMode) {
  */
 export async function syncPhoneMode() {
   if (!tauriShell || !isPhoneApp()) return;
+  // The phone's backend syncs with the saved computer (phase B): it needs its
+  // address and this phone's token, which live in the window's storage.
+  const peer = activeConnection() ?? listConnections()[0] ?? null;
+  await localSetting("set_setting", {
+    key: "sync_peer",
+    value: peer ? JSON.stringify({ baseUrl: peer.baseUrl, token: peer.token, id: peer.id }) : "",
+  }).catch(() => {});
+  if (phoneMode() === "standalone") {
+    // Back on the network, or back in the app: catch up, never blocking the window.
+    const kick = () => void localSetting("sync_now", {}).catch(() => {});
+    window.addEventListener("online", kick);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") kick(); });
+  }
   const stored = await localSetting("get_setting", { key: PHONE_MODE_SETTING }).catch(() => null);
   if (stored === "standalone" || stored === "computer") {
     if (stored !== phoneMode()) {

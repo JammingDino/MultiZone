@@ -1259,6 +1259,8 @@ export interface AppSettings {
    * on, so a browser can open it by IP and pair like a phone. Read per request.
    */
   apiServeUi: boolean;
+  /** A phone on its own syncs chats with its paired computer (phase B). On by default. */
+  phoneSync: boolean;
   /**
    * Which tool safety classes are auto-approved without showing an approval prompt.
    * "all"           — approve everything (default, preserves old behavior)
@@ -1874,6 +1876,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   apiBindAddress: "",
   apiDiscovery: true,
   apiServeUi: false,
+  phoneSync: true,
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
   protectGit: true,
