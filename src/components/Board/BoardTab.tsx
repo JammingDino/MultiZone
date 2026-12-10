@@ -14,7 +14,7 @@ import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
 import { saveBytesFile } from "@/lib/saveFile";
-import { pdfWithJpeg } from "@/lib/pdfOnePage";
+import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
@@ -1052,6 +1052,26 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setNote("Copied as a picture");
     } catch (e) { setNote(`Could not copy the picture: ${plainError(e)}`); }
   };
+  /** The whole board as a PDF: a page for each of its pages, each as big as its drawing. */
+  const saveBoardPdf = async () => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    try {
+      lists.current[cur.current] = strokes.current;
+      const bg = metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", out = [];
+      for (const items of lists.current) {
+        const png = await boardPng(items, metaRef.current.paper, bg, inkOf(cv, metaRef.current.paperColor), metaRef.current, undefined), b = unionBox(items);
+        if (!png || !b) continue;
+        const bmp = await createImageBitmap(png), c = document.createElement("canvas");
+        c.width = bmp.width; c.height = bmp.height;
+        const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
+        const jpg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.9));
+        if (jpg) out.push({ jpeg: new Uint8Array(await jpg.arrayBuffer()), pxW: c.width, pxH: c.height, wPt: +((b[2] - b[0] + 48) * 0.75).toFixed(2), hPt: +((b[3] - b[1] + 48) * 0.75).toFixed(2) });
+      }
+      if (!out.length) { setNote("There is nothing on the board to save."); return; }
+      if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, pdfPages(out), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
+    } catch (e) { setNote(`Could not save: ${plainError(e)}`); }
+  };
   /** Save what is chosen (a frame: what it frames) as a PNG, or a one-page PDF the size of the paper. */
   const savePicture = async (kind: "png" | "pdf") => {
     try {
@@ -1178,7 +1198,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
   };
@@ -1749,6 +1769,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
         <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board" onClick={fitNow}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
+        <button type="button" aria-label="Save the board as PDF" title="Save the board as a PDF, a page for each page" onClick={() => void saveBoardPdf()}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={15} /></button>
         <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())}
           className={`rounded p-1.5 ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search size={15} /></button>
         {divider}
