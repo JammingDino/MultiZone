@@ -235,3 +235,33 @@ test("ruler ticks are 1, 2 or 5 of a power of ten and keep their gap; measuring 
     { t: "symbol", kind: "resistor", c: "ink", x: 0, y: 0, w: 80, h: 40 }, { t: "symbol", kind: "nope", c: "ink", x: 0, y: 0, w: 80, h: 40 }, { t: "dim", c: "ink", w: 2, x1: 0 }];
   assert.equal(cleanItems(items).length, 4, "an unknown symbol and a half dimension are left out");
 });
+
+import { fitY, niceTicks, sampleGraph } from "../src/lib/graph.ts";
+import { bounds, mathKey, mathSizes } from "../src/lib/board.ts";
+
+test("a graph samples its functions over x and fits y to the curves, not the asymptotes", () => {
+  assert.deepEqual(niceTicks(-10, 10, 5), [-10, -5, 0, 5, 10]);
+  assert.deepEqual(niceTicks(0, 1, 5), [0, 0.2, 0.4, 0.6, 0.8, 1]);
+  assert.deepEqual(niceTicks(1, 1), []);
+  const g = { fns: ["x^2", "sqrt(x)"], x0: -2, x1: 2 };
+  const s = sampleGraph(g);
+  assert.equal(s.curves.length, 2);
+  assert.equal(s.curves[0].length, 2 * 401);
+  assert.equal(s.curves[0][1], 4, "x^2 at -2");
+  assert.ok(Number.isNaN(s.curves[1][1]), "sqrt is not a number below 0");
+  assert.deepEqual(sampleGraph({ ...g, y0: -1, y1: 9 }).y0, -1, "a set y range is kept");
+  const [lo, hi] = sampleGraph({ fns: ["tan(x)"], x0: -3, x1: 3 }).curves.length ? fitY(Array.from({ length: 200 }, (_, i) => Math.tan(-3 + i * 0.03))) : [0, 0];
+  assert.ok(hi < 1e4 && lo > -1e4 === true, "an asymptote does not set the range");
+  assert.deepEqual(sampleGraph({ fns: ["x"], x0: 0, x1: 1, y0: 5, y1: 2 }).y0 !== 5, true, "an upside-down range is ignored");
+});
+
+test("typeset maths has the size the page measured, else an estimate; graphs and maths load and are targets for connectors", () => {
+  const m = { t: "math", c: "ink", x: 10, y: 20, s: "x^2", size: 20 };
+  assert.deepEqual(bounds(m), [10, 20, 10 + 3 * 20 * 0.6, 20 + 25]);
+  mathSizes.set(mathKey(m), [48, 30]);
+  assert.deepEqual(bounds(m), [10, 20, 58, 50]);
+  const graph = { t: "graph", c: "ink", x: 0, y: 0, w: 300, h: 200, fns: ["sin(x)"], x0: -5, x1: 5 };
+  assert.equal(cleanItems([graph, m, { ...graph, fns: [] }, { ...graph, y0: "a" }, { ...m, s: 4 }]).length, 2);
+  const [bound] = [bindEnds([graph, { t: "shape", k: "arrow", c: "ink", w: 2, x1: 305, y1: 100, x2: 400, y2: 100 }], 1, 8)];
+  assert.ok(bound[0].id && bound[1].a === bound[0].id, "a graph is something a connector can attach to");
+});

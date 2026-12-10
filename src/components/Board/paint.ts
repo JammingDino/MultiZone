@@ -1,7 +1,8 @@
 import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
+import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
 import { PAPER_STEP } from "@/lib/ink";
-import type { BoardAngle, BoardDim, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
+import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   ctx.strokeStyle = s.c === "ink" ? ink : s.c;
@@ -271,6 +272,58 @@ function paintSymbol(ctx: CanvasRenderingContext2D, s: BoardSymbol, ink: string)
   }
 }
 
+function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
+  const c = colourOf(g.c, ink), P = GRAPH_PAD;
+  const [px, py, pw, ph] = [g.x + P.l, g.y + P.t, Math.max(10, g.w - P.l - P.r), Math.max(10, g.h - P.t - P.b)];
+  const { curves, y0, y1 } = sampleGraph(g);
+  const X = (x: number) => px + ((x - g.x0) / (g.x1 - g.x0)) * pw, Y = (y: number) => py + ph - ((y - y0) / (y1 - y0)) * ph;
+  ctx.strokeStyle = ctx.fillStyle = c;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(px, py, pw, ph);
+  ctx.font = "10px sans-serif";
+  ctx.globalAlpha = 0.14;
+  ctx.beginPath();
+  const xt = niceTicks(g.x0, g.x1), yt = niceTicks(y0, y1);
+  for (const x of xt) { ctx.moveTo(X(x), py); ctx.lineTo(X(x), py + ph); }
+  for (const y of yt) { ctx.moveTo(px, Y(y)); ctx.lineTo(px + pw, Y(y)); }
+  ctx.stroke();
+  ctx.globalAlpha = 0.6;
+  ctx.beginPath(); // the axes, where x = 0 and y = 0 are in view
+  if (y0 < 0 && y1 > 0) { ctx.moveTo(px, Y(0)); ctx.lineTo(px + pw, Y(0)); }
+  if (g.x0 < 0 && g.x1 > 0) { ctx.moveTo(X(0), py); ctx.lineTo(X(0), py + ph); }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "center";
+  for (const x of xt) ctx.fillText(String(x), X(x), py + ph + 4);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const y of yt) ctx.fillText(String(y), px - 4, Y(y));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(px, py, pw, ph);
+  ctx.clip();
+  curves.forEach((cv, k) => {
+    ctx.strokeStyle = CURVES[k % CURVES.length]!;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let pen = false, last = NaN;
+    for (let i = 0; i + 1 < cv.length; i += 2) {
+      const y = cv[i + 1]!;
+      // A gap where it is not a number, or where it jumps across the whole plot (an asymptote).
+      if (!Number.isFinite(y) || (pen && Math.abs(y - last) > (y1 - y0) * 1.5)) { pen = false; last = y; continue; }
+      if (pen) ctx.lineTo(X(cv[i]!), Y(y)); else ctx.moveTo(X(cv[i]!), Y(y));
+      pen = true;
+      last = y;
+    }
+    ctx.stroke();
+  });
+  ctx.restore();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  g.fns.forEach((f, k) => { ctx.fillStyle = CURVES[k % CURVES.length]!; ctx.fillText(`y = ${f}`, px + 6, py + 4 + k * 13); });
+}
+
 export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, units: Units = PX) {
   if (it.t === "stroke") paint(ctx, it, ink);
   else if (it.t === "shape") paintShape(ctx, it, ink);
@@ -280,5 +333,7 @@ export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: str
   else if (it.t === "ruler") paintRuler(ctx, it, ink, units);
   else if (it.t === "angle") paintAngle(ctx, it, ink);
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
+  else if (it.t === "graph") paintGraph(ctx, it, ink);
+  else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it);
 }

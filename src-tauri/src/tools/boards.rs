@@ -45,6 +45,21 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
                 if !s(m, "label").is_empty() { o["s"] = json!(s(m, "label")); }
                 o
             }
+            "graph" => {
+                need(m, &["x", "y"])?;
+                let fns: Vec<String> = m["functions"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect();
+                if fns.is_empty() || fns.len() > 6 || fns.iter().any(|f| f.chars().count() > 200) { return Err("a graph mark needs 1 to 6 functions of x in `functions`, e.g. [\"sin(x)\"]".into()); }
+                let range = |k: &str| -> Option<(f64, f64)> { let a = m[k].as_array()?; let (lo, hi) = (a.first()?.as_f64()?, a.get(1)?.as_f64()?); (hi > lo).then_some((lo, hi)) };
+                let (x0, x1) = range("x_range").unwrap_or((-10.0, 10.0));
+                let mut g = json!({ "t": "graph", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(420.0), "h": m["h"].as_f64().unwrap_or(280.0), "fns": fns, "x0": x0, "x1": x1 });
+                if let Some((lo, hi)) = range("y_range") { g["y0"] = json!(lo); g["y1"] = json!(hi); }
+                g
+            }
+            "math" => {
+                need(m, &["x", "y"])?;
+                if s(m, "tex").trim().is_empty() { return Err("a math mark needs TeX in `tex`".into()); }
+                json!({ "t": "math", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "s": s(m, "tex"), "size": m["size"].as_f64().unwrap_or(24.0) })
+            }
             other => return Err(format!("mark type {other} is not dimension, ruler, angle, symbol, graph or math")),
         });
     }
@@ -114,7 +129,12 @@ pub fn definitions() -> Vec<Tool> {
                                     "label": { "type": "string", "description": "dimension: text in place of the measured length; symbol: its name (R1)" },
                                     "x": { "type": "number", "description": "angle: the vertex; symbol, graph, math: the top-left" }, "y": { "type": "number" },
                                     "kind": { "type": "string", "description": "symbol: resistor, capacitor, inductor, diode, battery, source, switch, ground, and, or, not, spring, pin, wall or mass" },
-                                    "w": { "type": "number" }, "h": { "type": "number" }
+                                    "w": { "type": "number" }, "h": { "type": "number" },
+                                    "functions": { "type": "array", "items": { "type": "string" }, "description": "graph: up to 6 functions of x, e.g. [\"sin(x)\", \"x^2/4 - 3\"]" },
+                                    "x_range": { "type": "array", "items": { "type": "number" }, "description": "graph: [from, to], default [-10, 10]" },
+                                    "y_range": { "type": "array", "items": { "type": "number" }, "description": "graph: [from, to], default fitted to the curves" },
+                                    "tex": { "type": "string", "description": "math: TeX, typeset on the board" },
+                                    "size": { "type": "number", "description": "math: font size, default 24" }
                                 },
                                 "required": ["type"]
                             }
@@ -148,8 +168,8 @@ fn one_line(t: &str) -> String {
 
 fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
-        "text" => {
+        "note" | "image" | "symbol" | "graph" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
             let w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f64 * size * 0.6;
@@ -225,6 +245,12 @@ pub fn read_text(b: &boards::Board) -> String {
                 let deg = if d > 0.0 { ((ux * wx + uy * wy) / d).clamp(-1.0, 1.0).acos().to_degrees() } else { 0.0 };
                 out += &format!("#{i} angle {deg:.1} degrees at {:.0},{:.0}\n", num(it, "x"), num(it, "y"));
             }
+            "graph" => {
+                let fns = it["fns"].as_array().map(|f| f.iter().filter_map(Value::as_str).map(|f| format!("y = {f}")).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+                let y = if it["y0"].is_number() { format!(", y {} to {}", num(it, "y0"), num(it, "y1")) } else { String::new() };
+                out += &format!("#{i} graph of {fns} over x {} to {}{y} at {}\n", num(it, "x0"), num(it, "x1"), r0(&rect_of(it).unwrap()));
+            }
+            "math" => out += &format!("#{i} maths {}: {}\n", r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "symbol" => out += &format!("#{i} symbol {} {}{}\n", s(it, "kind"), r0(&rect_of(it).unwrap()), if s(it, "s").is_empty() { String::new() } else { format!(": {}", one_line(&s(it, "s"))) }),
             "shape" => {
                 let k = s(it, "k");
@@ -762,7 +788,9 @@ mod tests {
             { "type": "dimension", "x1": 0, "y1": 0, "x2": 200, "y2": 0 },
             { "type": "symbol", "kind": "resistor", "x": 10, "y": 60, "label": "R1" },
             { "type": "angle", "x": 0, "y": 0, "x1": 10, "y1": 0, "x2": 0, "y2": 10 },
-            { "type": "ruler", "x1": 0, "y1": 100, "x2": 100, "y2": 100 }
+            { "type": "ruler", "x1": 0, "y1": 100, "x2": 100, "y2": 100 },
+            { "type": "graph", "x": 0, "y": 200, "functions": ["sin(x)", "x^2/4 - 3"], "x_range": [-5, 5] },
+            { "type": "math", "x": 0, "y": 500, "tex": "E = mc^2" }
         ]).as_array().unwrap()).unwrap();
         add_graph(&pool, &b.id, &Graph::default(), &marks).await.unwrap();
         let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
@@ -770,6 +798,9 @@ mod tests {
         assert!(text.contains("dimension 100.0 mm from 0,0 to 200,0"), "{text}");
         assert!(text.contains("symbol resistor") && text.contains(": R1"), "{text}");
         assert!(text.contains("angle 90.0 degrees") && text.contains("ruler 50.0 mm"), "{text}");
+        assert!(text.contains("graph of y = sin(x); y = x^2/4 - 3 over x -5 to 5"), "{text}");
+        assert!(text.contains("maths") && text.contains("E = mc^2"), "{text}");
+        assert!(marks_items(json!([{ "type": "graph", "x": 0, "y": 0, "functions": [] }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "symbol", "kind": "flux-capacitor", "x": 0, "y": 0 }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "dimension", "x1": 0 }]).as_array().unwrap()).is_err());
     }

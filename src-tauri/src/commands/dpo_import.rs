@@ -122,6 +122,14 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                     drop(&mut out, format!("symbol: {kind} (its label kept as text)"));
                 }
             }
+            "graph" if it["dim"].is_null() && it["fns"].as_array().is_some_and(|f| !f.is_empty()) => {
+                let fns: Vec<&str> = it["fns"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+                let mut g = json!({ "t": "graph", "c": colour(it, "color"), "x": x, "y": y, "w": w.max(160.0), "h": h.max(120.0), "fns": fns, "x0": it["x0"].as_f64().unwrap_or(-10.0), "x1": it["x1"].as_f64().unwrap_or(10.0) });
+                if it["yAuto"] != true && it["y0"].is_number() && it["y1"].as_f64() > it["y0"].as_f64() { g["y0"] = it["y0"].clone(); g["y1"] = it["y1"].clone(); }
+                if it["angle"] == "deg" { g["deg"] = json!(true); }
+                out.items.push(g);
+            }
+            "graph" => drop(&mut out, "graph (a surface, or with no functions)"),
             "dim" => {
                 let pt = |i: usize| (it["p"][i]["x"].as_f64(), it["p"][i]["y"].as_f64());
                 match (it["kind"].as_str(), pt(0), pt(1), pt(2)) {
@@ -225,7 +233,9 @@ mod tests {
         assert_eq!((dim["x1"].as_f64(), dim["x2"].as_f64(), dim["off"].as_f64()), (Some(100.0), Some(260.0), Some(30.0)));
         assert!(r.items.iter().any(|i| i["t"] == "symbol" && i["kind"] == "resistor" && i["s"] == "R1 = 4.7 k\u{3a9}"), "a resistor keeps its label");
         assert_eq!(r.units.as_ref().map(|u| (u.0.as_str(), u.1)), Some(("mm", 2.0)), "the drawing scale becomes the board's unit");
-        for gone in ["pdfpage", "graph", "shape: moment"] {
+        let graph = r.items.iter().find(|i| i["t"] == "graph").expect("a graph maps");
+        assert_eq!((graph["fns"][1].as_str(), graph["x0"].as_f64(), graph["y0"].is_null()), (Some("x^2/4 - 3"), Some(-10.0), true), "yAuto leaves the y range to the curves");
+        for gone in ["pdfpage", "shape: moment"] {
             assert!(r.dropped.contains_key(gone), "{gone} should be reported: {:?}", r.dropped);
         }
         assert!(!r.dropped.contains_key("stroke") && !r.dropped.contains_key("note"));

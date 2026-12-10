@@ -2938,7 +2938,11 @@ export interface BoardRuler { t: "ruler"; c: string; x1: number; y1: number; x2:
 export interface BoardAngle { t: "angle"; c: string; w: number; x: number; y: number; x1: number; y1: number; x2: number; y2: number }
 /** A drawing symbol (a resistor, a gate, a spring…) from the palette, stretched to the box; `s` is its label. */
 export interface BoardSymbol { t: "symbol"; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string }
-export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol;
+/** A plot of y = f(x) for each of `fns` over x0 to x1, in the box; the y range follows the curves unless y0 and y1 are set. `deg`: trig takes degrees. */
+export interface BoardGraph { t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean }
+/** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */
+export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
+export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath;
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

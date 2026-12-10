@@ -49,6 +49,10 @@ export const textSize = (s: string, size: number): [number, number] => {
   return [Math.max(1, ...lines.map((l) => l.length)) * size * 0.6, lines.length * size * 1.25];
 };
 
+/** What typeset maths measured at when the page drew it (the page fills this in); an estimate until then. */
+export const mathSizes = new Map<string, [number, number]>();
+export const mathKey = (it: { s: string; size: number }) => `${it.size}\n${it.s}`;
+
 /** The box an item covers, width included. */
 export function bounds(it: BoardItem): Box {
   switch (it.t) {
@@ -67,6 +71,10 @@ export function bounds(it: BoardItem): Box {
     }
     case "text": {
       const [w, h] = textSize(it.s, it.size);
+      return [it.x, it.y, it.x + w, it.y + h];
+    }
+    case "math": {
+      const [w, h] = mathSizes.get(mathKey(it)) ?? textSize(it.s, it.size);
       return [it.x, it.y, it.x + w, it.y + h];
     }
     case "dim": {
@@ -178,7 +186,7 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
   switch (it.t) {
     case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
     case "shape": return { ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
-    case "text": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
+    case "text": case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
     case "dim": return { ...it, w: it.w * m, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "ruler": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "angle": return { ...it, w: it.w * m, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
@@ -236,6 +244,8 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
       case "ruler": return str(i.c) && [i.x1, i.y1, i.x2, i.y2].every(num);
       case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
+      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.every(str) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1));
+      case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
       default: return false;
     }
@@ -279,6 +289,8 @@ export function itemsText(items: BoardItem[], units: Units = PX): string {
     else if (it.t === "dim") lines.push(`- dimension ${it.s || fmtLen(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), units)} from ${Math.round(it.x1)},${Math.round(it.y1)} to ${Math.round(it.x2)},${Math.round(it.y2)}`);
     else if (it.t === "ruler") lines.push(`- ruler ${fmtLen(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), units)} at ${r(bounds(it))}`);
     else if (it.t === "angle") lines.push(`- angle ${angleDeg([it.x, it.y], [it.x1, it.y1], [it.x2, it.y2]).toFixed(1)}° at ${Math.round(it.x)},${Math.round(it.y)}`);
+    else if (it.t === "graph") lines.push(`- graph of ${it.fns.map((f) => `y = ${f}`).join("; ")} over x ${it.x0} to ${it.x1}${it.y0 !== undefined ? `, y ${it.y0} to ${it.y1}` : ""} at ${r(bounds(it))}`);
+    else if (it.t === "math") lines.push(`- maths at ${r(bounds(it))}: ${one(it.s)}`);
     else if (it.t === "symbol") lines.push(`- ${it.kind} symbol at ${r(bounds(it))}${it.s ? `: ${one(it.s)}` : ""}`);
     else lines.push(`- picture at ${r(bounds(it))}`);
   });
@@ -295,7 +307,7 @@ const eq = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
 /** Items a connector can attach to: closed shapes, words, notes and pictures, not strokes or lines. */
 export const bindable = (it: BoardItem): boolean =>
-  it.t === "note" || it.t === "text" || it.t === "image" || (it.t === "shape" && it.k !== "line" && it.k !== "arrow");
+  it.t === "note" || it.t === "text" || it.t === "image" || it.t === "graph" || it.t === "math" || it.t === "symbol" || (it.t === "shape" && it.k !== "line" && it.k !== "arrow");
 
 /** The box an item's outline runs along: a shape without its line width. */
 const geom = (it: BoardItem): Box => it.t === "shape" ? [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] : bounds(it);

@@ -469,6 +469,10 @@ mod tests {
         assert_eq!((items[3]["x"].as_f64(), items[3]["y"].as_f64()), (Some(10.0), Some(180.0 + 1067.0 + 40.0)), "the fourth starts a row");
     }
 
+    async fn b_unit(pool: &SqlitePool, out: &Value) -> String {
+        get(pool, out["board"]["id"].as_str().unwrap()).await.unwrap().unit
+    }
+
     #[tokio::test]
     async fn a_dpo_file_becomes_a_board_with_a_note_of_what_was_left_out() {
         let pool = pool().await;
@@ -476,12 +480,14 @@ mod tests {
         std::fs::write(&f, include_str!("../../tests/fixtures/dpo-every-item.json")).unwrap();
         let out = import_dpo(&pool, f.to_str().unwrap(), None).await.unwrap();
         std::fs::remove_file(&f).ok();
-        assert_eq!(out["dropped"]["graph"], 1);
+        assert_eq!(out["dropped"]["pdfpage"], 1);
+        assert!(out["dropped"].get("graph").is_none(), "graphs, dimensions and symbols now come across");
+        assert_eq!((b_unit(&pool, &out).await, ), ("mm".to_string(), ));
         let b = get(&pool, out["board"]["id"].as_str().unwrap()).await.unwrap();
         assert_eq!(b.paper, "grid");
         let items = b.items.unwrap();
         let last = items.as_array().unwrap().last().unwrap();
-        assert!(last["s"].as_str().unwrap().starts_with("Imported from Workings. Left out:") && last["s"].as_str().unwrap().contains("1 graph"), "{last}");
+        assert!(last["s"].as_str().unwrap().starts_with("Imported from Workings. Left out:") && last["s"].as_str().unwrap().contains("1 pdfpage"), "{last}");
         assert!(import_dpo(&pool, "rel.dpo", None).await.is_err());
     }
 
