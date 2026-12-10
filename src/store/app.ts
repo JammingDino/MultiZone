@@ -1484,7 +1484,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   spendLimitByChat: {},
   interruptedByChat: {},
   unsentByChat: {},
-  holdUnsent: (chatId, item) => outbox.hold(chatId, item),
+  // A second message while one waits joins it: the held one must not be lost.
+  holdUnsent: (chatId, item) => {
+    const old = get().unsentByChat[chatId];
+    outbox.hold(chatId, old ? { ...item, parts: [...old.parts, ...item.parts], text: old.text === "(attachment)" ? item.text : item.text === "(attachment)" ? old.text : `${old.text}\n${item.text}`, at: old.at } : item);
+  },
   flushUnsent: (chatId) => outbox.flush(chatId),
   dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
