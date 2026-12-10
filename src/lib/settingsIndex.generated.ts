@@ -427,8 +427,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "No action bar",
       "Snap to grid",
       "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
-      "Snap measuring tools to points",
-      "Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near.",
+      "Snap to points",
+      "Boxes, ellipses, polygons, arcs, dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. A pen stroke begun on a ruler edge or protractor arm runs along it.",
       "Tap to undo",
       "On touch, two fingers tapped together undo and three redo."
     ]
@@ -1411,6 +1411,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Files sync two-way with the database.",
       "Choose an output folder below to start.",
       "Choose folder…",
+      "Stop mirroring to that folder",
       "No output folder set",
       "The old folder",
       "still has",

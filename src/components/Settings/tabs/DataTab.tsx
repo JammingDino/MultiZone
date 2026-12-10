@@ -270,6 +270,7 @@ export function DataTab() {
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
               <span className="truncate font-mono text-xs" title={mirrorDir}>{mirrorDir}</span>
               <button
+                type="button" aria-label="Stop mirroring to that folder" title="Stop mirroring to that folder"
                 onClick={() => void moveMirror("")}
                 className="ml-auto shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               >

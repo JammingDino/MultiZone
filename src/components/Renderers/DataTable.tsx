@@ -285,7 +285,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
               className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] py-0.5 pl-6 pr-1.5 text-[11px] outline-none focus:border-[var(--color-accent)]"
             />
             {filter !== "" && (
-              <button onClick={() => setFilter("")} className="absolute right-1 opacity-70 hover:opacity-100">
+              <button type="button" aria-label="Clear the filter" title="Clear the filter" onClick={() => setFilter("")} className="absolute right-1 opacity-70 hover:opacity-100">
                 <X size={11} />
               </button>
             )}
@@ -315,7 +315,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
                     {t}
                   </button>
                 ))}
-                <button onClick={() => setChartType(null)} className={`rounded px-1 py-0.5 ${CHROME_QUIET}`}>
+                <button type="button" aria-label="Close the chart" title="Close the chart" onClick={() => setChartType(null)} className={`rounded px-1 py-0.5 ${CHROME_QUIET}`}>
                   <X size={11} />
                 </button>
               </>
