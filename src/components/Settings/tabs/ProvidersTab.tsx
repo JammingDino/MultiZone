@@ -1,3 +1,4 @@
+import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Plus, Trash2, RefreshCw, ChevronRight, Search } from "lucide-react";
@@ -65,7 +66,7 @@ export function ProvidersTab() {
   return (
     <>
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">Providers</h3>
+        <h3 className="text-sm font-medium">Providers <HelpLink topic="local-models" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
           className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"

@@ -1,3 +1,4 @@
+import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -101,7 +102,7 @@ function PhoneMode() {
   const on = phoneMode() === "computer";
   return (
     <section className="rounded-lg border border-[var(--color-border)] p-3">
-      <h3 className="mb-1 text-base font-medium">Connect to my computer</h3>
+      <h3 className="mb-1 text-base font-medium">Connect to my computer <HelpLink topic="phone-and-pairing" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
       <ToggleRow
         label={on ? "On: this phone is a remote for your computer" : "Off: this phone works on its own"}
         description={

@@ -1,3 +1,4 @@
+import { HelpLink } from "@/components/common/HelpModal";
 import { X, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -26,7 +27,7 @@ export function ChatTab() {
   return (
     <div className="flex flex-col gap-6">
       <section>
-        <h3 className="mb-1 text-sm font-medium">Base zone</h3>
+        <h3 className="mb-1 text-sm font-medium">Base zone <HelpLink topic="zones" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Answers Quick Chat.</p>
         <SettingSelect
           label="Base zone"

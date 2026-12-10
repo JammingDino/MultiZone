@@ -1,0 +1,60 @@
+//! The in-app help: one markdown file, `src/help/help.md`, bundled into the page (Vite `?raw`) and into this binary, so
+//! the window, the phone and agents (`GET /api/help`, read through `app_read`) all read the same words.
+//! Each `## Title` starts a topic; its id is the title in lower case with dashes.
+use serde::Serialize;
+
+const HELP: &str = include_str!("../../src/help/help.md");
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Topic {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
+pub fn topics() -> Vec<Topic> {
+    HELP.split("\n## ")
+        .map(|t| t.trim_start_matches("## "))
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| {
+            let (title, body) = t.split_once('\n').unwrap_or((t, ""));
+            let title = title.trim().to_string();
+            let id = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>().trim_matches('-').to_string();
+            Topic { id, title, body: body.trim().to_string() }
+        })
+        .collect()
+}
+
+/// Topics whose title or text holds every word of `query` (all of them when it is empty).
+pub fn search(query: &str) -> Vec<Topic> {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    topics()
+        .into_iter()
+        .filter(|t| {
+            let hay = format!("{} {}", t.title, t.body).to_lowercase();
+            words.iter().all(|w| hay.contains(w))
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn help_topics(query: Option<String>) -> Vec<Topic> {
+    search(query.as_deref().unwrap_or(""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_help_splits_into_topics_and_is_searchable() {
+        let all = topics();
+        assert!(all.len() >= 9 && all.iter().all(|t| !t.body.is_empty()));
+        assert_eq!(all[0].id, "zones");
+        let hits = search("tailscale pairing");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "phone-and-pairing");
+        assert!(search("zzzz-not-there").is_empty());
+        assert_eq!(search("").len(), all.len());
+    }
+}

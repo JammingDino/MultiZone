@@ -1,3 +1,4 @@
+import { HELP_TOPICS } from "@/lib/help";
 import { phoneNow } from "@/lib/mobileLayout";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -148,6 +149,8 @@ function Palette() {
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
+      { id: "act:help", label: "Help", detail: "Short guides to the main features", group: "Actions", icon: <Keyboard size={14} />, run: go(() => s.openHelp()) },
+      ...HELP_TOPICS.map((t) => ({ id: `help:${t.id}`, label: `Help: ${t.title}`, group: "Actions" as const, icon: <Keyboard size={14} />, run: go(() => s.openHelp(t.id)) })),
       { id: "act:keys", label: "Keyboard shortcuts", group: "Actions", icon: <Keyboard size={14} />, run: go(s.openShortcutsHelp) },
       // Brings a closed workspace tab back, or forward if it is behind another.
       ...WORKSPACE_TABS.filter((t) => (t.id !== "study" || inStudyProject(s)) && (t.id !== "review" || s.appSettings.reviewQueue)).map((t) => ({
