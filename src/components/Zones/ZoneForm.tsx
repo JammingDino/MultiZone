@@ -718,6 +718,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
       setToolConfig(JSON.stringify(o));
     } catch { /* the JSON is mid-edit in More options; leave it */ }
   };
+  const askUserOn = (() => { try { return JSON.parse(toolConfig || "{}").ask_user !== "off"; } catch { return true; } })();
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
   const toolLabel = (id: string) =>
@@ -1170,6 +1171,21 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               } catch { /* the JSON is mid-edit in More options; leave it */ }
             }}
           />
+          {/* Questions mid-task (0.24): `ask_user: "off"` makes the tool answer "decide yourself" at once. */}
+          {tools.includes("ask_user") && (
+            <ToggleRow
+              label="Ask me questions while it works"
+              description="It pauses to ask when a choice is yours. Off: it decides for itself. Scheduled runs and sub-agents never wait for you."
+              checked={askUserOn}
+              onChange={(on) => {
+                try {
+                  const o = JSON.parse(toolConfig || "{}");
+                  if (on) delete o.ask_user; else o.ask_user = "off";
+                  setToolConfig(JSON.stringify(o));
+                } catch { /* the JSON is mid-edit in More options; leave it */ }
+              }}
+            />
+          )}
           {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
           <ToggleRow
             label="Check in with a lead"

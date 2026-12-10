@@ -977,6 +977,7 @@ export type StreamEvent =
   | { type: "routing_started" }
   | { type: "routing_done"; zoneId: string; zoneName: string }
   | { type: "tool_approval_required"; index: number; name: string; arguments: string; diff: FileDiff | null }
+  | { type: "question_asked"; id: string; questions: AskedQuestion[] }
   | { type: "tool_call_executing"; index: number; name: string }
   | { type: "tool_call_result"; index: number; name: string; result: string }
   | { type: "tool_message_saved"; message: Message }
@@ -2484,6 +2485,23 @@ export interface PairingView {
 }
 
 /** A tool call blocked on a human, as the queue reports it (0.17.0). */
+/** One question of an `ask_user` call, as the card draws it. */
+export interface AskedQuestion {
+  question: string;
+  options?: string[];
+  recommended?: string | null;
+  multi_select?: boolean;
+  allow_free_text?: boolean;
+}
+
+/** A turn paused on `ask_user`, waiting for these answers (GET /api/questions). */
+export interface PendingQuestion {
+  id: string;
+  chatId: string;
+  questions: AskedQuestion[];
+  requestedAt: number;
+}
+
 export interface PendingApproval {
   /** The approval key: the chat id, or `chatId::zoneId` for a perspective. */
   key: string;

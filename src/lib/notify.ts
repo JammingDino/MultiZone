@@ -119,7 +119,7 @@ export function finishedNotice(
     case "tool_call_result":
       // A question or a plan ends the turn to wait on the user; the waiting
       // notice covers it, so the `done` after it stays quiet.
-      if (event.name === "ask_user" || event.name === "exit_plan_mode") endings.set(chatId, null);
+      if ((event.name === "ask_user" && event.result.includes("waiting_for_user")) || event.name === "exit_plan_mode") endings.set(chatId, null);
       return null;
     case "runaway":
       endings.set(chatId, { title: "Stopped", body: event.label });

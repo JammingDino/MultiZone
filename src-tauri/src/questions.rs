@@ -110,6 +110,18 @@ pub fn zone_off(tool_config: &str) -> bool {
     serde_json::from_str::<Value>(tool_config).ok().and_then(|c| c.get("ask_user").and_then(Value::as_str).map(|s| s == "off")).unwrap_or(false)
 }
 
+/// Why a question must not wait, or `None` when the user is there to be asked: a run nobody is at
+/// (a schedule, an API caller waiting on the reply, a sub-agent or compete candidate) or a zone with questions off.
+pub fn nobody_to_ask(unattended: bool, tool_config: &str) -> Option<&'static str> {
+    if unattended {
+        Some("Nobody is at the window for this run.")
+    } else if zone_off(tool_config) {
+        Some("This zone does not ask the user questions.")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +149,14 @@ mod tests {
         cancel_chats(&["chat-q3".to_string()]);
         assert!(matches!(rx.await, Ok(Reply::Skipped)));
         assert!(skipped_result("Nobody is at the window.").contains("Decide yourself"));
+    }
+
+    #[test]
+    fn unattended_runs_and_quiet_zones_never_wait() {
+        assert!(nobody_to_ask(true, "{}").is_some(), "schedules, sub-agents, compete candidates");
+        assert!(nobody_to_ask(false, r#"{"ask_user":"off"}"#).is_some());
+        assert!(nobody_to_ask(false, "{}").is_none(), "an interactive chat waits by default");
+        assert!(skipped_result(nobody_to_ask(true, "{}").unwrap()).contains("\"skipped\":true"));
     }
 
     #[test]

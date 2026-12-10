@@ -4132,13 +4132,7 @@ async fn run_participant_turn_inner(
                     sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
                     out
                 } else if tc.function.name == "ask_user" && !cli {
-                    let nobody = if unattended || agent_driven {
-                        Some("Nobody is at the window for this run.")
-                    } else if crate::questions::zone_off(&zone.tool_config) {
-                        Some("This zone does not ask the user questions.")
-                    } else {
-                        None
-                    };
+                    let nobody = crate::questions::nobody_to_ask(unattended || agent_driven, &zone.tool_config);
                     ask_call(sink, chat_id, persp, &call_arguments, nobody, &cancel).await
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
