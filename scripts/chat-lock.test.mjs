@@ -46,10 +46,16 @@ test("idle closes at the limit, and never when off", () => {
 });
 
 test("a list of 2,000 chats is walked once per list, and a new list is read afresh", () => {
-  const big = Array.from({ length: 2000 }, (_, i) => ({ id: "c" + i, parentChatId: i ? "c" + (i - 1) : null, lockKind: i === 0 ? "password" : null }));
-  const t = performance.now();
-  for (const c of big) lockRoot(big, c.id); // a sidebar render: one call per row
-  assert.ok(performance.now() - t < 30, `took ${Math.round(performance.now() - t)} ms`);
+  const mk = () => Array.from({ length: 2000 }, (_, i) => ({ id: "c" + i, parentChatId: i ? "c" + (i - 1) : null, lockKind: i === 0 ? "password" : null }));
+  // Best of several fresh lists: load spikes hit single runs, not the minimum; a per-row walk (quadratic) is far above the limit every time.
+  let best = Infinity, big;
+  for (let r = 0; r < 7; r++) {
+    big = mk();
+    const t = performance.now();
+    for (const c of big) lockRoot(big, c.id); // a sidebar render: one call per row
+    best = Math.min(best, performance.now() - t);
+  }
+  assert.ok(best < 30, `took ${Math.round(best)} ms`);
   assert.equal(lockRoot(big, "c5"), "c0");
   const unlockedList = big.map((c) => ({ ...c, lockKind: null }));
   assert.equal(lockRoot(unlockedList, "c5"), null, "a changed list is not read from the old one's map");

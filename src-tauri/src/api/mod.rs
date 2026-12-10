@@ -579,6 +579,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/pair/request", post(h::pair_request))
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
+        .layer(middleware::from_fn(json_errors_mw))
         .layer(CorsLayer::permissive());
     // Outermost, so a rebound hostname is refused before anything — even the
     // UI's own files — is served to it.
@@ -587,6 +588,46 @@ fn build_router(state: ApiState) -> Router {
         None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
+}
+
+/// axum's own refusals (bad JSON body, wrong method, a body too large) come back
+/// as plain text or empty; every other error on the surface is `{"error": …}`.
+/// Make them one shape, so a caller reads `error` whatever refused it.
+async fn json_errors_mw(mut req: axum::extract::Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    // An empty body reads as `{}`: a bare POST to a route whose fields are all
+    // optional (restore, render) is a valid call, not a JSON parse error.
+    // (HTTP/1.1: a body announces itself by Content-Length or Transfer-Encoding.)
+    let h = req.headers();
+    let bare = match h.get(axum::http::header::CONTENT_LENGTH) {
+        Some(v) => v == "0",
+        None => !h.contains_key(axum::http::header::TRANSFER_ENCODING),
+    };
+    if api && bare && matches!(*req.method(), axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH) {
+        req.headers_mut().insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
+        *req.body_mut() = axum::body::Body::from("{}");
+        req.headers_mut().insert(axum::http::header::CONTENT_LENGTH, "2".parse().unwrap());
+    }
+    let res = next.run(req).await;
+    let status = res.status();
+    let plain = res
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .map_or(true, |v| !v.to_str().unwrap_or("").contains("json"));
+    if !api || !(status.is_client_error() || status.is_server_error()) || !plain {
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = axum::body::to_bytes(body, 8192).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes).trim().to_string();
+    let msg = if text.is_empty() { status.canonical_reason().unwrap_or("error").to_lowercase() } else { text };
+    let mut out = (status, Json(json!({ "error": msg }))).into_response();
+    for h in [axum::http::header::ALLOW, axum::http::header::WWW_AUTHENTICATE] {
+        if let Some(v) = parts.headers.get(&h) {
+            out.headers_mut().insert(h, v.clone());
+        }
+    }
+    out
 }
 
 /// Tell an open window that a request changed something.
@@ -1333,6 +1374,27 @@ mod tests {
         assert_eq!(out[0]["estTokens"], 100_001);
     }
     use super::{chat_lock_mw, lock_checked_chat};
+
+    /// axum's own refusals read like the API's: `{"error": …}`; a bare POST is `{}`.
+    #[tokio::test]
+    async fn framework_errors_are_json_and_a_bare_post_is_empty_json() {
+        use axum::{http::Request, routing::post};
+        use tower::ServiceExt;
+        let app = || {
+            Router::new()
+                .route("/api/x", post(|axum::Json(b): axum::Json<serde_json::Value>| async move { axum::Json(b) }))
+                .layer(middleware::from_fn(super::json_errors_mw))
+        };
+        let call = |m: &str, body: &str| Request::builder().method(m).uri("/api/x").header("content-type", "application/json").header("content-length", body.len()).body(Body::from(body.to_string())).unwrap();
+        let read = |r: axum::response::Response| async move { (r.status(), axum::body::to_bytes(r.into_body(), 4096).await.unwrap()) };
+        let (st, b) = read(app().oneshot(call("POST", "")).await.unwrap()).await;
+        assert_eq!((st.as_u16(), &b[..]), (200, &b"{}"[..]));
+        let (st, b) = read(app().oneshot(call("POST", "nope")).await.unwrap()).await;
+        assert_eq!(st.as_u16(), 400);
+        assert!(serde_json::from_slice::<serde_json::Value>(&b).unwrap()["error"].as_str().unwrap().contains("JSON"));
+        let (st, b) = read(app().oneshot(call("GET", "")).await.unwrap()).await;
+        assert_eq!((st.as_u16(), &b[..]), (405, &br#"{"error":"method not allowed"}"#[..]));
+    }
 
     /// An id that matches no row is a 404, not a 500.
     #[test]
