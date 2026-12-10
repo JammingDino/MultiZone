@@ -122,6 +122,7 @@ pub fn definitions() -> Vec<Tool> {
                             "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math"] } }, "required": ["type"] }
                         },
+                        "page": { "description": "A page of the board, by number (1 is the first) or by name; a name that is not there makes a new page. Default: the first.", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
                         "scale": { "type": "number" },
                         "direction": { "type": "string", "enum": ["down", "right"] },
@@ -181,6 +182,23 @@ fn contains(r: &[f64; 4], x: f64, y: f64) -> bool {
     x >= r[0] - CLUSTER && x <= r[2] + CLUSTER && y >= r[1] - CLUSTER && y <= r[3] + CLUSTER
 }
 
+/// The ids of a board's pages, in order (none when it has only the one, unnamed).
+pub fn page_ids(pages: &Value) -> Vec<String> {
+    pages.as_array().into_iter().flatten().filter_map(|p| p["id"].as_str().map(str::to_string)).collect()
+}
+
+/// Which page (0 is the first) an item is on: its `pg`, or the first when it has none or names one that is gone.
+pub fn page_of(it: &Value, ids: &[String]) -> usize {
+    it["pg"].as_str().and_then(|g| ids.iter().position(|i| i == g)).unwrap_or(0)
+}
+
+/// Mark new items as belonging to page `page` (the first page's items carry no `pg`).
+pub fn tag_page(items: &mut [Value], ids: &[String], page: usize) {
+    if page > 0 {
+        for i in items.iter_mut() { i["pg"] = json!(ids[page]); }
+    }
+}
+
 pub fn extent(items: &[Value]) -> Option<[f64; 4]> {
     items.iter().filter_map(rect_of).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
@@ -199,6 +217,11 @@ pub fn read_text(b: &boards::Board) -> String {
         out += &format!(", covering {}", r0(&e));
     }
     out.push('\n');
+    let page_ids = page_ids(&b.pages);
+    if page_ids.len() > 1 {
+        let names = b.pages.as_array().unwrap().iter().enumerate().map(|(n, p)| format!("{} \"{}\" ({} items)", n + 1, s(p, "name"), items.iter().filter(|i| page_of(i, &page_ids) == n).count())).collect::<Vec<_>>().join(", ");
+        out += &format!("Pages: {names}; item lines on a later page are marked [pN]\n");
+    }
     let by_id = |id: &str| items.iter().position(|i| i["id"].as_str() == Some(id));
     let label_at = |x: f64, y: f64| -> String {
         items
@@ -212,6 +235,7 @@ pub fn read_text(b: &boards::Board) -> String {
     let (mut strokes, mut marks, mut colours) = (0, 0, Vec::<String>::new());
     let mut stroke_box: Option<[f64; 4]> = None;
     for (i, it) in items.iter().enumerate() {
+        let line_at = out.len();
         match it["t"].as_str().unwrap_or("") {
             "note" => out += &format!("#{i} note [{}] {}: {}\n", s(it, "bg"), r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "text" => out += &format!("#{i} text {}: {}\n", r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
@@ -259,6 +283,10 @@ pub fn read_text(b: &boards::Board) -> String {
                 }
             }
             _ => {}
+        }
+        let p = page_of(it, &page_ids);
+        if p > 0 && out.len() > line_at {
+            out.insert_str(line_at + format!("#{i} ").len(), &format!("[p{}] ", p + 1));
         }
     }
     if let Some(r) = stroke_box {
@@ -634,11 +662,35 @@ pub fn graph_items(g: &Graph, existing: &[Value]) -> Vec<Value> {
 }
 
 /// Add a graph to a board's items and save; returns the board and what was added.
-pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value]) -> AppResult<(boards::Board, usize)> {
+/// Page `page` (0 is the first), by number or name; a name that is not there makes a new page. `(index, pages to write, if any)`.
+pub fn resolve_page(pages: &Value, want: &Value) -> Result<(usize, Option<Value>), String> {
+    let ids = page_ids(pages);
+    let names: Vec<String> = pages.as_array().into_iter().flatten().map(|p| s(p, "name")).collect();
+    match want {
+        Value::Null => Ok((0, None)),
+        Value::Number(n) => match n.as_u64().filter(|n| *n >= 1 && (*n as usize) <= ids.len().max(1)) {
+            Some(n) => Ok((n as usize - 1, None)),
+            None => Err(format!("page {n}: the board has {} page(s)", ids.len().max(1))),
+        },
+        Value::String(w) => {
+            if let Some(i) = names.iter().position(|n| n.eq_ignore_ascii_case(w.trim())) { return Ok((i, None)); }
+            if let Ok(n) = w.trim().parse::<usize>() { return resolve_page(pages, &json!(n)); }
+            let mut all = if ids.is_empty() { vec![json!({ "id": new_id(), "name": "Page 1" })] } else { pages.as_array().cloned().unwrap_or_default() };
+            all.push(json!({ "id": new_id(), "name": w.trim() }));
+            Ok((all.len() - 1, Some(Value::Array(all))))
+        }
+        _ => Err("page is a number (1 is the first) or a name".into()),
+    }
+}
+
+pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], page: usize) -> AppResult<(boards::Board, usize)> {
     let b = boards::get(db, board_id).await?;
+    let ids = page_ids(&b.pages);
     let mut all: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &all) };
+    let here: Vec<Value> = all.iter().filter(|i| page_of(i, &ids) == page).cloned().collect();
+    let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &here) };
     added.extend(marks.iter().cloned());
+    tag_page(&mut added, &ids, page);
     let n = added.len();
     all.extend(added);
     Ok((boards::update(db, board_id, &json!({ "items": all })).await?, n))
@@ -683,7 +735,20 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     if args.get("unit").is_some() || args.get("scale").is_some() {
         if let Err(e) = boards::update(db, &id, &json!({ "unit": args["unit"], "scale": args["scale"] })).await { return err(&e.to_string()); }
     }
-    let added = match add_graph(db, &id, &g, &marks).await {
+    let mut page = 0;
+    if !args["page"].is_null() {
+        let cur = match boards::get(db, &id).await { Ok(b) => b.pages, Err(e) => return err(&e.to_string()) };
+        match resolve_page(&cur, &args["page"]) {
+            Ok((p, new_pages)) => {
+                page = p;
+                if let Some(np) = new_pages {
+                    if let Err(e) = boards::update(db, &id, &json!({ "pages": np })).await { return err(&e.to_string()); }
+                }
+            }
+            Err(e) => return err(&e),
+        }
+    }
+    let added = match add_graph(db, &id, &g, &marks, page).await {
         Ok((_, n)) => n,
         Err(e) => return err(&e.to_string()),
     };
@@ -775,7 +840,7 @@ mod tests {
             { "type": "graph", "x": 0, "y": 200, "functions": ["sin(x)", "x^2/4 - 3"], "x_range": [-5, 5] },
             { "type": "math", "x": 0, "y": 500, "tex": "E = mc^2" }
         ]).as_array().unwrap()).unwrap();
-        add_graph(&pool, &b.id, &Graph::default(), &marks).await.unwrap();
+        add_graph(&pool, &b.id, &Graph::default(), &marks, 0).await.unwrap();
         let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
         assert!(text.contains("measured in mm"), "{text}");
         assert!(text.contains("dimension 100.0 mm from 0,0 to 200,0"), "{text}");
@@ -794,7 +859,7 @@ mod tests {
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let b = boards::create(&pool, &json!({ "title": "Plan" })).await.unwrap();
         let g = parse_mermaid("flowchart TD\nA[Draft] -->|then| B[Ship]").unwrap();
-        add_graph(&pool, &b.id, &g, &[]).await.unwrap();
+        add_graph(&pool, &b.id, &g, &[], 0).await.unwrap();
         boards::update(&pool, &b.id, &json!({ "strokes": [{ "c": "#f00", "w": 2, "p": [0, 0, 0.5, 50, 50, 0.5], "e": true }] })).await.unwrap();
         let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
         assert!(text.contains("Draft") && text.contains("Ship"), "{text}");

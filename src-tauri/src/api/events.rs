@@ -59,6 +59,8 @@ pub const FORWARDED: &[&str] = &[
     "study-changed",
     // A board was made, renamed, drawn on or deleted (Workings phase 1).
     "boards-changed",
+    // A board was put into, or taken out of, Present mode over the API (Workings phase 6).
+    "board-present",
     // A usage-limit wait began or ended, or a stopped turn can be continued.
     "turn-state-changed",
     // A folder or file was handed to a chat, or taken back (0.19.3).

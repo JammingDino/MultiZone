@@ -265,3 +265,19 @@ test("typeset maths has the size the page measured, else an estimate; graphs and
   const [bound] = [bindEnds([graph, { t: "shape", k: "arrow", c: "ink", w: 2, x1: 305, y1: 100, x2: 400, y2: 100 }], 1, 8)];
   assert.ok(bound[0].id && bound[1].a === bound[0].id, "a graph is something a connector can attach to");
 });
+
+test("pages split the items by `pg` and join back with the first page's items untagged", async () => {
+  const { splitPages, joinPages, normPages, replayAt } = await import("../src/lib/boardPages.ts");
+  const pages = [{ id: "a", name: "" }, { id: "b", name: "Two" }];
+  const t = (s, pg) => ({ t: "text", x: 0, y: 0, s, c: "ink", size: 16, ...(pg ? { pg } : {}) });
+  const lists = splitPages([t("1"), t("2", "b"), t("3", "gone"), t("4", "a")], pages);
+  assert.deepEqual(lists.map((l) => l.map((i) => i.s)), [["1", "3", "4"], ["2"]], "an unknown page falls to the first");
+  const all = joinPages(lists, pages);
+  assert.deepEqual(all.map((i) => [i.s, i.pg]), [["1", undefined], ["3", undefined], ["4", undefined], ["2", "b"]]);
+  assert.equal(normPages([]).length, 1);
+  const s = { t: "stroke", c: "ink", w: 2, p: [0, 0, 1, 1, 1, 1, 2, 2, 1, 3, 3, 1], at: 1000, d: 400 };
+  assert.deepEqual(replayAt([s], 900), []);
+  assert.equal(replayAt([s], 1200)[0].p.length, 6, "halfway through, half the points");
+  assert.equal(replayAt([s], 1500)[0], s, "after it, the stroke whole");
+  assert.equal(replayAt([t("x")], 0).length, 1, "an item with no time is always there");
+});

@@ -325,15 +325,26 @@ export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards",
 export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
-export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number }, source?: string) =>
+export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[] }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, source });
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
 export const layoutTree = (boardId: string, root: string) => invoke<{ board: Board; moved: number }>("layout_board_tree", { boardId, root });
-export const addFlowchart = (boardId: string, mermaid: string) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid });
-export const addPdfPages = (boardId: string, path: string, pages?: string) =>
-  invoke<{ board: Board; placed: number[]; pageCount: number; truncated: boolean }>("add_pdf_pages", { boardId, path, pages });
+export const addFlowchart = (boardId: string, mermaid: string, page?: number) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid, page });
+export const addPdfPages = (boardId: string, path: string, pages?: string, page?: number) =>
+  invoke<{ board: Board; placed: number[]; pageCount: number; truncated: boolean }>("add_pdf_pages", { boardId, path, pages, page });
+export interface BoardVersion { id: string; createdAt: number; label: string; items: number }
+export const listBoardVersions = (boardId: string) => invoke<BoardVersion[]>("list_board_versions", { boardId });
+export const saveBoardVersion = (boardId: string, label?: string) => invoke<{ versions: BoardVersion[] }>("save_board_version", { boardId, label });
+export const restoreBoardVersion = (boardId: string, versionId: string) => invoke<Board>("restore_board_version", { boardId, versionId });
+export const getBoardAudio = (boardId: string) => invoke<{ mime: string; ms: number; src: string }>("get_board_audio", { boardId });
+export const setBoardAudio = (boardId: string, src: string, ms: number, source?: string) => invoke<Board>("set_board_audio", { boardId, src, ms, source });
+export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board_audio", { boardId });
 export const importDpoBoard = (path: string, projectId?: string) =>
   invoke<{ board: Board; imported: number; dropped: Record<string, number> }>("import_dpo_board", { path, projectId });
+/** The API asked for a board to go into, or out of, Present mode. */
+export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
+  return listen<{ id: string; on: boolean; page: number | null }>("board-present", (e) => handler(e.payload));
+}
 /** A board was made, renamed, drawn on or deleted, here or over the API. */
 export function onBoardsChanged(handler: (e: { id: string; deleted: boolean; source: string | null }) => void): Promise<UnlistenFn> {
   return listen<{ id: string; deleted: boolean; source: string | null }>("boards-changed", (e) => handler(e.payload));
