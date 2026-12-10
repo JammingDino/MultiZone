@@ -41,6 +41,9 @@ pub async fn upsert_saved_run(
     if name.is_empty() {
         return Err(AppError::Invalid("a saved run needs a name".into()));
     }
+    if run.template.trim().is_empty() {
+        return Err(AppError::Invalid("a saved run needs a prompt".into()));
+    }
     let id = crate::commands::id_or_new(run.id);
     let now = now_ts();
     let params = serde_json::to_string(&runs::with_blanks(&run.template, run.params)).unwrap_or_else(|_| "[]".into());
