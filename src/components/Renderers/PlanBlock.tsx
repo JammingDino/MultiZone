@@ -139,12 +139,12 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
     <div className="mz-plan-card">
     <div
       data-plan-card
-      className={`flex items-center gap-2 rounded-lg border bg-[var(--color-panel)] px-3 py-1.5 text-xs ${
+      className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border bg-[var(--color-panel)] px-3 py-1.5 text-xs ${
         live ? "border-[var(--color-accent)]/40" : "border-[var(--color-border)] opacity-70"
       }`}
     >
       <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-      <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text)]"><CodeSpans text={title} /></span>
+      <span className="min-w-[9rem] flex-1 truncate font-medium text-[var(--color-text)]"><CodeSpans text={title} /></span>
       <span className="mz-plan-card-steps shrink-0 text-[var(--color-text-muted)]">
         {steps.length} step{steps.length === 1 ? "" : "s"}
       </span>

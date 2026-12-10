@@ -80,7 +80,8 @@ export function planCardStatus(status: string | undefined, done: number, total: 
     case "approved":
     case "executing":
       return { label: `Running ${done}/${total}${left}`, live: true };
-    case "paused":
+    case "paused": // the turn ended by itself: the user never pressed Stop
+      return { label: `Paused at ${done}/${total}${left}`, live: false };
     case "stopped":
       return { label: `Stopped at ${done}/${total}${left}`, live: false };
     case "done":

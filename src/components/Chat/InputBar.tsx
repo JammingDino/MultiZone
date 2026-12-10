@@ -753,7 +753,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                 ? "Configure a zone for this chat first"
                 : planWaiting
                   ? approveByReply
-                    ? "Say “go ahead” to approve the plan, or what to change…"
+                    ? "Say “go ahead”, or what to change…"
                     : "Say what to change in the plan…"
                   : "Send a message…"
             }

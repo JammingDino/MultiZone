@@ -61,7 +61,7 @@ test("a plan's status says how many steps were skipped", () => {
 });
 
 test("a plan whose turn ended with steps left reads as stopped, paused or stopped (sweep 27)", () => {
-  assert.deepEqual(planCardStatus("paused", 0, 3), { label: "Stopped at 0/3", live: false });
+  assert.deepEqual(planCardStatus("paused", 0, 3), { label: "Paused at 0/3", live: false });
   assert.deepEqual(planCardStatus("stopped", 1, 3), { label: "Stopped at 1/3", live: false });
 });
 

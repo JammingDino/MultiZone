@@ -68,6 +68,14 @@ pub async fn list_plans(state: State<'_, AppState>, chat_id: String) -> AppResul
     plans::list_for_chat(&state.db, &chat_id).await
 }
 
+/// One plan by id (the API had only the per-chat lists).
+#[tauri::command]
+pub async fn get_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<Plan> {
+    let plan = plans::get(&state.db, &plan_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
+    Ok(plan)
+}
+
 /// The plan waiting on the user in this chat, if any. The chat can be reopened
 /// days later and still find its unanswered plan, which a widget rendered only
 /// from the live stream could not.

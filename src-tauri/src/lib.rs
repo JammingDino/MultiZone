@@ -513,6 +513,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::plans::set_chat_plan_entry,
         commands::plans::list_plans,
         commands::plans::pending_plan,
+        commands::plans::get_plan,
         commands::plans::approve_plan,
         commands::plans::reject_plan,
         commands::plans::discard_plan,

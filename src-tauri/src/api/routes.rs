@@ -139,8 +139,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the global default)"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
-    r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, stopped by Stop; both read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
+    r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, read as \"Paused at n/m\"; stopped by Stop, read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
+    r("GET", "/api/plans/:id", "One plan by id (what POST /api/plans/:id/approve and the others return): status, steps (a JSON string), skip marks, stopRequested"),
     r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn the waiting plan down; the chat stays in plan mode. Twice is once; a plan that is approved, running, discarded or replaced answers 400 and keeps its status"),
     r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is marked discarded, the chat leaves plan mode, and the next plan is not marked as a revision of it"),
@@ -507,6 +508,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("plans::set_chat_plan_entry", Route("POST /api/chats/:id/plan-entry")),
     ("plans::list_plans", Route("GET /api/chats/:id/plans")),
     ("plans::pending_plan", Route("GET /api/chats/:id/plans/pending")),
+    ("plans::get_plan", Route("GET /api/plans/:id")),
     ("plans::approve_plan", Route("POST /api/plans/:id/approve")),
     ("plans::reject_plan", Route("POST /api/plans/:id/reject")),
     ("plans::discard_plan", Route("POST /api/plans/:id/discard")),
@@ -1408,6 +1410,10 @@ pub async fn list_plans(
 ) -> ApiResult<Response> {
     let plans = commands::plans::list_plans(app_state(&st), id).await?;
     Ok(Json(plans).into_response())
+}
+
+pub async fn get_plan(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::plans::get_plan(app_state(&st), id).await?).into_response())
 }
 
 pub async fn pending_plan(
