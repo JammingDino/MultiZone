@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, FileUp, Server, X } from "lucide-react";
 import { useApp } from "@/store/app";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { pickBundleFile } from "@/lib/importSettings";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { FREE_TIER_PRESETS } from "@/lib/providerPresets";
@@ -66,13 +67,13 @@ export function NoProviderBanner() {
             <Server size={12} />
             Connect a provider
           </button>
-          <button
+          {!phoneStandalone() && <button
             onClick={onImport}
             className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             <FileUp size={12} />
             Import settings…
-          </button>
+          </button>}
           <button
             onClick={openSettings}
             className="rounded border border-[var(--color-border)] px-2.5 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"

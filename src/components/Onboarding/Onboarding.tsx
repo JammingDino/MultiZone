@@ -14,6 +14,7 @@ import {
   presetForBaseUrl,
   type ProviderPreset,
 } from "@/lib/providerPresets";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { OptionCards } from "@/components/Settings/controls";
@@ -31,6 +32,10 @@ import { isPlanProvider, type AgentsMode } from "@/lib/agentsMode";
  * OpenAI-compatible endpoint the only way to see the app at all, which is a
  * poor first impression for anyone still deciding.
  */
+/** A phone on its own has no folders, no local models and no files to import
+ *  from (docs/PHONE_STANDALONE.md), so setup leaves those out. */
+const ALONE = phoneStandalone();
+
 export function Onboarding() {
   const refreshProviders = useApp((s) => s.refreshProviders);
   const existingZones = useApp((s) => s.zones);
@@ -42,8 +47,8 @@ export function Onboarding() {
   // second Connect updates it instead of adding a copy.
   const [saved] = useState(() => useApp.getState().providers.find((p) => !p.defaultModel));
   const [step, setStep] = useState<"provider" | "model">("provider");
-  const [name, setName] = useState(saved?.name ?? "Local (Ollama)");
-  const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? "http://localhost:11434/v1");
+  const [name, setName] = useState(saved?.name ?? (ALONE ? "" : "Local (Ollama)"));
+  const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? (ALONE ? "" : "http://localhost:11434/v1"));
   const [apiKey, setApiKey] = useState(saved?.apiKey ?? "");
   const [providerId, setProviderId] = useState<string | null>(saved?.id ?? null);
 
@@ -304,10 +309,14 @@ export function Onboarding() {
                   , paste it above, and connect.
                 </>
               ) : (
+                ALONE ? (
+                  <>Pick a service above, or paste an OpenAI-compatible base URL and key.</>
+                ) : (
                 <>
                   Running a model locally? The Ollama defaults usually just work, and no key is needed.
                   Anything else: paste its OpenAI-compatible base URL and key.
                 </>
+                )
               )}
             </p>
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
@@ -352,6 +361,7 @@ export function Onboarding() {
                 </p>
               )}
             </div>
+            {!ALONE && (
             <div>
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Risky actions</div>
               <OptionCards
@@ -366,6 +376,7 @@ export function Onboarding() {
                 Models sometimes get it wrong; asking lets you stop a bad step first. Change it in Settings → Approvals.
               </p>
             </div>
+            )}
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
             <div className="mt-1 flex gap-2">
               <button
@@ -389,14 +400,14 @@ export function Onboarding() {
 
         {/* Neither route needs the form above, so they sit outside the steps. */}
         <div className="mt-5 flex items-center justify-between border-t border-[var(--color-border)] pt-3">
-          <button
+          {!ALONE ? <button
             onClick={onImport}
             disabled={busy}
             className="flex items-center gap-1.5 text-xs text-[var(--color-accent)] hover:underline disabled:opacity-50"
           >
             <FileUp size={13} />
             Import settings from another install
-          </button>
+          </button> : <span />}
           <button
             onClick={onSkip}
             disabled={busy}
@@ -451,7 +462,9 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 /** Everything that is not a standing free tier — the pill row below the list. */
-const OTHER_PRESETS = PROVIDER_PRESETS.filter((p) => p.freeTier === undefined);
+const OTHER_PRESETS = PROVIDER_PRESETS.filter(
+  (p) => p.freeTier === undefined && !(ALONE && p.baseUrl.includes("localhost")),
+);
 
 /**
  * One free provider: what it is, what it gives away, and a link straight to the
