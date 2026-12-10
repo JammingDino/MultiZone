@@ -348,6 +348,12 @@ pub async fn spawn(
         )));
     }
 
+    if background && !room_for_another(running_children(parent_chat_id).len()) {
+        return Ok(err(&format!(
+            "{MAX_RUNNING_CHILDREN} sub-agents are already running under this chat; call collect_subagents to wait for some to finish, then spawn the rest."
+        )));
+    }
+
     // The subagent shares the parent's project so filesystem/knowledge tools
     // resolve against the same directory and index.
     let parent_project_id: Option<String> =
@@ -873,6 +879,16 @@ fn is_running(subchat_id: &str) -> bool {
         .unwrap()
         .get(subchat_id)
         .map_or(false, |p| matches!(*p.state.borrow(), RunState::Running))
+}
+
+/// Background sub-agents one chat may have running at once. The step's blocking spawns now start side by side
+/// (`fan_out`), and a model can ask for dozens in one step: each is a streaming turn, so the width is capped and the
+/// rest are told to collect first.
+pub const MAX_RUNNING_CHILDREN: usize = 8;
+
+/// Whether one more background sub-agent may start under a chat that has `running` already.
+pub fn room_for_another(running: usize) -> bool {
+    running < MAX_RUNNING_CHILDREN
 }
 
 /// How many generations of background subagents cancellation walks. The depth
@@ -1423,6 +1439,13 @@ mod tests {
         for c in &two {
             assert!(bool_arg(&serde_json::from_str::<Value>(&c.function.arguments).unwrap(), "background"));
         }
+    }
+
+    #[test]
+    fn only_so_many_background_sub_agents_run_at_once() {
+        assert!(room_for_another(0));
+        assert!(room_for_another(MAX_RUNNING_CHILDREN - 1));
+        assert!(!room_for_another(MAX_RUNNING_CHILDREN));
     }
 
     fn register(id: &str) -> watch::Sender<RunState> {
