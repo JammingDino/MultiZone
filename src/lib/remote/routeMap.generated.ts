@@ -29,6 +29,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   approve_plan: { method: "POST", path: "/api/plans/:id/approve" },
   arm_pairing: { method: "POST", path: "/api/pairing/arm" },
   branch_chat: { method: "POST", path: "/api/chats/:id/branch" },
+  calc_text: { method: "POST", path: "/api/calc" },
   cancel_limit_resume: { method: "DELETE", path: "/api/chats/:id/resume" },
   cancel_local_stt_install: { method: "POST", path: "/api/voice/local-stt/cancel" },
   cancel_pending_message: { method: "DELETE", path: "/api/chats/:id/queue/:messageId", unwrap: "removed" },

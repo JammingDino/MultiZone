@@ -331,10 +331,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
     r("POST", "/api/boards/:id/versions", "Keep the board as it is now as a named version: {label?}. Answers {versions}; nothing new when it matches the last one"),
     r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 404 for an unknown version"),
-    r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL)}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
-    r("PUT", "/api/boards/:id/audio", "Set a board's recording: {src: a data URL (data:audio/webm;base64,…), ms}. At most 24 MB. Answers the board (`recordingMs`)"),
+    r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL), events}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
+    r("PUT", "/api/boards/:id/audio", "Set a board's recording: {src: a data URL (data:audio/webm;base64,…), ms, events?: [{at, k: \"page\", id} | {at, k: \"erase\", page, item}] (page changes and erased items during the recording, for the replay)}. At most 24 MB. Answers the board (`recordingMs`)"),
     r("DELETE", "/api/boards/:id/audio", "Drop the recording and the strokes' `at` times. Answers the board"),
     r("POST", "/api/boards/:id/present", "Show a board full-window in Present mode in the open window: {page?: 1-based, default the one in front, on?: false to leave Present mode}. The board's tab has to be open (POST /api/layout/show first). 409 when no window is open"),
+    r("POST", "/api/calc", "The boards' units calculator ({text}: a sum a line, `name = sum` keeps a variable, `ans` is the last answer, `#` a comment) → {lines: [{src, out, err?}]}. `5 km + 300 m` is `5.3 km`; `1 h to min` is `60 min`; `F = 2 kN` then `F*3 m` is `6 kN·m`; a wrong unit says so. No temperatures, complex numbers or matrices"),
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is on that page: {mermaid, page?: 1-based, default the first}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
     r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is on the page ({page?} 1-based, default the first). Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
@@ -590,6 +591,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::delete_board", Route("DELETE /api/boards/:id")),
     ("boards::import_dpo_board", Route("POST /api/boards/import-dpo")),
     ("boards::add_flowchart", Route("POST /api/boards/:id/flowchart")),
+    ("boards::calc_text", Route("POST /api/calc")),
     ("boards::layout_board_tree", Route("POST /api/boards/:id/tree")),
     ("boards::add_pdf_pages", Route("POST /api/boards/:id/pdf")),
     ("boards::list_board_versions", Route("GET /api/boards/:id/versions")),
@@ -2821,6 +2823,10 @@ pub async fn board_flowchart(State(st): State<ApiState>, Path(id): Path<String>,
     let out = commands::boards::flowchart(&st.db, &id, &mermaid, body.get("page").and_then(Value::as_u64).unwrap_or(0) as usize).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
+}
+
+pub async fn calc(Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(commands::boards::calc_text(body.get("text").and_then(Value::as_str).unwrap_or("").to_string()).await?).into_response())
 }
 
 pub async fn board_tree(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {

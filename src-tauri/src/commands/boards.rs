@@ -255,13 +255,55 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
 /// History: a version is kept before the first save that follows `HISTORY_GAP_MS` of quiet, so a long
 /// session leaves one every few minutes; `force` (a named version, or before a restore) skips the wait.
 const HISTORY_GAP_MS: i64 = 5 * 60 * 1000;
-/// shortcut: versions hold whole item lists (pictures included), so 20 a board; thin them if boards grow past tens of MB.
+/// 20 versions a board, and at most `HISTORY_BYTES` of them (the newest two always stay). A picture is stored once
+/// in `board_blobs`, and a version holds `blob:<sha256>` in its place, so a version costs its strokes, not its pictures.
 const HISTORY_CAP: i64 = 20;
+const HISTORY_BYTES: i64 = 48 * 1024 * 1024;
+const BLOB_MIN: usize = 2048;
+
+/// Swap every picture's data URL for `blob:<hash>` (storing it once); `None` when the text is not item JSON.
+async fn shelve_images(db: &SqlitePool, id: &str, items: &str) -> AppResult<String> {
+    use sha2::{Digest, Sha256};
+    let Ok(mut v) = serde_json::from_str::<Value>(items) else { return Ok(items.to_string()) };
+    let mut found = Vec::new();
+    for it in v.as_array_mut().into_iter().flatten() {
+        if let Some(src) = it["src"].as_str().filter(|s| it["t"] == "image" && s.len() >= BLOB_MIN && s.starts_with("data:")) {
+            let hash = format!("{:x}", Sha256::digest(src.as_bytes()));
+            found.push((hash.clone(), src.to_string()));
+            it["src"] = json!(format!("blob:{hash}"));
+        }
+    }
+    if found.is_empty() {
+        return Ok(items.to_string());
+    }
+    for (hash, data) in found {
+        sqlx::query("INSERT OR IGNORE INTO board_blobs (board_id, hash, data) VALUES (?, ?, ?)").bind(id).bind(hash).bind(data).execute(db).await?;
+    }
+    Ok(v.to_string())
+}
+
+/// The reverse of `shelve_images`.
+async fn unshelve_images(db: &SqlitePool, id: &str, items: &str) -> AppResult<String> {
+    if !items.contains("\"blob:") {
+        return Ok(items.to_string());
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(items) else { return Ok(items.to_string()) };
+    for it in v.as_array_mut().into_iter().flatten() {
+        if let Some(hash) = it["src"].as_str().and_then(|s| s.strip_prefix("blob:")).map(str::to_string) {
+            let d: Option<(String,)> = sqlx::query_as("SELECT data FROM board_blobs WHERE board_id = ? AND hash = ?").bind(id).bind(hash).fetch_optional(db).await?;
+            if let Some((d,)) = d {
+                it["src"] = json!(d);
+            }
+        }
+    }
+    Ok(v.to_string())
+}
 
 async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &str, force: bool) -> AppResult<bool> {
     if items == "[]" && !force {
         return Ok(false);
     }
+    let items = &shelve_images(db, id, items).await?;
     let last: Option<(i64, String)> = sqlx::query_as("SELECT created_at, items FROM board_versions WHERE board_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).fetch_optional(db).await?;
     let now = super::now_ts();
     if let Some((at, text)) = &last {
@@ -273,6 +315,11 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
         .bind(super::new_id()).bind(id).bind(now).bind(label).bind(items).bind(pages).execute(db).await?;
     sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id NOT IN (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)")
         .bind(id).bind(HISTORY_CAP).execute(db).await?;
+    // Over the byte cap: drop the oldest until it fits, keeping the newest two.
+    sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id IN (SELECT id FROM (SELECT id, SUM(length(items)) OVER (ORDER BY created_at DESC, rowid DESC) AS run, ROW_NUMBER() OVER (ORDER BY created_at DESC, rowid DESC) AS n FROM board_versions WHERE board_id = ?1) WHERE run > ?2 AND n > 2)")
+        .bind(id).bind(HISTORY_BYTES).execute(db).await?;
+    sqlx::query("DELETE FROM board_blobs WHERE board_id = ?1 AND NOT EXISTS (SELECT 1 FROM board_versions v WHERE v.board_id = ?1 AND instr(v.items, 'blob:' || hash) > 0)")
+        .bind(id).execute(db).await?;
     Ok(true)
 }
 
@@ -296,6 +343,7 @@ pub async fn list_versions(db: &SqlitePool, id: &str) -> AppResult<Vec<Value>> {
 pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> AppResult<Board> {
     let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
+    let items = unshelve_images(db, id, &items).await?;
     let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
     snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
     sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
@@ -306,11 +354,12 @@ const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
 
 /// The sound recorded with a board: `{mime, ms, src (a data URL)}`.
 pub async fn get_audio(db: &SqlitePool, id: &str) -> AppResult<Value> {
-    let r: Option<(String, i64, String)> = sqlx::query_as("SELECT mime, ms, src FROM board_audio WHERE board_id = ?").bind(id).fetch_optional(db).await?;
-    r.map(|(mime, ms, src)| json!({ "mime": mime, "ms": ms, "src": src })).ok_or_else(|| AppError::NotFound(format!("a recording on board {id}")))
+    let r: Option<(String, i64, String, String)> = sqlx::query_as("SELECT mime, ms, src, events FROM board_audio WHERE board_id = ?").bind(id).fetch_optional(db).await?;
+    r.map(|(mime, ms, src, ev)| json!({ "mime": mime, "ms": ms, "src": src, "events": serde_json::from_str::<Value>(&ev).unwrap_or_else(|_| json!([])) })).ok_or_else(|| AppError::NotFound(format!("a recording on board {id}")))
 }
 
-/// `{src: a data URL (audio/…), ms}` replaces the board's recording.
+/// `{src: a data URL (audio/…), ms, events?}` replaces the board's recording. `events` are what happened besides drawing,
+/// for the replay: `{at, k: "page", id}` (the page in front from `at` ms) and `{at, k: "erase", page, item}` (the item was erased then).
 pub async fn set_audio(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
     get(db, id).await?;
     let src = body["src"].as_str().unwrap_or("");
@@ -319,8 +368,9 @@ pub async fn set_audio(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Boa
     if src.len() > MAX_AUDIO_BYTES {
         return Err(AppError::Invalid(format!("the recording is {} MB; a board keeps at most {}", src.len() >> 20, MAX_AUDIO_BYTES >> 20)));
     }
-    sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(board_id) DO UPDATE SET mime = ?2, ms = ?3, src = ?4, created_at = ?5")
-        .bind(id).bind(mime).bind(ms).bind(src).bind(super::now_ts()).execute(db).await?;
+    let events = body["events"].as_array().map(|a| Value::Array(a.clone()).to_string()).unwrap_or_else(|| "[]".into());
+    sqlx::query("INSERT INTO board_audio (board_id, mime, ms, src, events, created_at) VALUES (?1, ?2, ?3, ?4, ?6, ?5) ON CONFLICT(board_id) DO UPDATE SET mime = ?2, ms = ?3, src = ?4, events = ?6, created_at = ?5")
+        .bind(id).bind(mime).bind(ms).bind(src).bind(super::now_ts()).bind(events).execute(db).await?;
     get(db, id).await
 }
 
@@ -416,8 +466,8 @@ pub async fn get_board_audio(state: State<'_, AppState>, board_id: String) -> Ap
 }
 
 #[tauri::command]
-pub async fn set_board_audio(app: AppHandle, state: State<'_, AppState>, board_id: String, src: String, ms: i64, source: Option<String>) -> AppResult<Board> {
-    let b = set_audio(&state.db, &board_id, &json!({ "src": src, "ms": ms })).await?;
+pub async fn set_board_audio(app: AppHandle, state: State<'_, AppState>, board_id: String, src: String, ms: i64, events: Option<Value>, source: Option<String>) -> AppResult<Board> {
+    let b = set_audio(&state.db, &board_id, &json!({ "src": src, "ms": ms, "events": events })).await?;
     announce(&app, &board_id, false, source.as_deref());
     Ok(b)
 }
@@ -567,6 +617,12 @@ pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id:
     Ok(out)
 }
 
+/// The units calculator: `text` is a worksheet, a sum a line; answers `{lines: [{src, out, err?}]}`.
+#[tauri::command]
+pub async fn calc_text(text: String) -> AppResult<Value> {
+    Ok(json!({ "lines": crate::calc::lines(&text) }))
+}
+
 #[tauri::command]
 pub async fn layout_board_tree(app: AppHandle, state: State<'_, AppState>, board_id: String, root: String, direction: Option<String>) -> AppResult<Value> {
     let out = layout_tree(&state.db, &board_id, &root, direction.as_deref().unwrap_or("down")).await?;
@@ -665,6 +721,24 @@ mod tests {
         delete(&pool, &b.id).await.unwrap();
         let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM board_versions").fetch_one(&pool).await.unwrap();
         assert_eq!(left.0, 0, "versions go with the board");
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_kept_once_across_versions_and_comes_back_on_restore() {
+        let pool = pool().await;
+        let img = format!("data:image/png;base64,{}", "A".repeat(5000));
+        let items = |s: &str| json!([{ "t": "image", "x": 0, "y": 0, "w": 10, "h": 10, "src": img }, { "t": "text", "x": 0, "y": 0, "s": s, "size": 20, "c": "ink" }]);
+        let b = create(&pool, &json!({ "title": "P", "items": items("one") })).await.unwrap();
+        save_version(&pool, &b.id, "a").await.unwrap();
+        update(&pool, &b.id, &json!({ "items": items("two") })).await.unwrap();
+        let v = save_version(&pool, &b.id, "b").await.unwrap();
+        assert_eq!(v["versions"].as_array().unwrap().len(), 2);
+        let (n, bytes): (i64, i64) = sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(length(items)), 0) FROM board_versions").fetch_one(&pool).await.unwrap();
+        let blobs: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM board_blobs").fetch_one(&pool).await.unwrap();
+        assert_eq!((n, blobs.0), (2, 1), "one copy of the picture");
+        assert!(bytes < 2000, "versions hold references, not pictures: {bytes}");
+        let a = v["versions"].as_array().unwrap().iter().find(|x| x["label"] == "a").unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(restore_version(&pool, &b.id, &a).await.unwrap().items.unwrap()[0]["src"], json!(img));
     }
 
     #[tokio::test]

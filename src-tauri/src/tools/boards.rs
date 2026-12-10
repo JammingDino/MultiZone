@@ -65,10 +65,25 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
                 if s(m, "tex").trim().is_empty() { return Err("a math mark needs TeX in `tex`".into()); }
                 json!({ "t": "math", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "s": s(m, "tex"), "size": m["size"].as_f64().unwrap_or(24.0) })
             }
-            other => return Err(format!("mark type {other} is not dimension, ruler, angle, symbol, graph or math")),
+            "calc" => {
+                need(m, &["x", "y"])?;
+                let text = worksheet(&s(m, "text"));
+                if text.trim().is_empty() { return Err("a calc mark needs sums in `text`, one a line".into()); }
+                json!({ "t": "text", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "s": text, "size": 18 })
+            }
+            other => return Err(format!("mark type {other} is not dimension, ruler, angle, symbol, graph, math or calc")),
         });
     }
     Ok(out)
+}
+
+/// A worksheet answered: each line as `sum = answer` (an error as `sum  (why)`), blank lines kept.
+fn worksheet(text: &str) -> String {
+    crate::calc::lines(text).iter().map(|l| match (l["out"].as_str().unwrap_or(""), l["err"].as_str()) {
+        (_, Some(e)) => format!("{}  ({e})", l["src"].as_str().unwrap_or("")),
+        ("", None) => l["src"].as_str().unwrap_or("").to_string(),
+        (o, None) => format!("{} = {o}", l["src"].as_str().unwrap_or("").trim()),
+    }).collect::<Vec<_>>().join("\n")
 }
 
 fn fmt_len(len: f64, unit: &str, scale: f64) -> String {
@@ -93,7 +108,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a drawing board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths). Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a drawing board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths, calc). Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -124,8 +139,8 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?}",
-                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math"] } }, "required": ["type"] }
+                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: unit sums one a line, answered}",
+                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
@@ -762,7 +777,7 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         use tauri::Emitter;
         let _ = app.emit("show-tab", json!({ "tab": format!("board:{id}"), "fromChatId": chat_id, "show": "beside" }));
     }
-    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "not_carried_over": g.dropped }).to_string())
+    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped }).to_string())
 }
 
 #[cfg(test)]

@@ -25,3 +25,8 @@ test("a graph's curve is a plain number of x; units or garbage are NaN", () => {
   assert.ok(Number.isNaN(compile("5 m")({})) && Number.isNaN(compile("1 +")({ x: 1 })) && Number.isNaN(compile("tan(")({})));
   assert.equal(compile("sqrt(x)")({ x: -1 }) !== compile("sqrt(x)")({ x: -1 }), true, "NaN where undefined");
 });
+
+test("a negative exponent works (2^-2, x^-1 in a graph)", () => {
+  assert.deepEqual(run("2^-2"), ["0.25"]);
+  assert.equal(compile("x^-1")({ x: 4 }), 0.25);
+});
