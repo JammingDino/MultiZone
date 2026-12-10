@@ -141,3 +141,23 @@ test("shapes, text, notes and pictures survive loading; broken ones do not", () 
   assert.deepEqual(B.cleanItems([stroke, rect, note, text, img]).length, 5);
   assert.deepEqual(B.cleanItems([{ ...rect, k: "star" }, { ...text, size: "big" }, { ...note, bg: 3 }]), []);
 });
+
+test("fit-to-content centres the items and never zooms in past 100%", () => {
+  const items = [{ t: "note", x: 100, y: 100, w: 200, h: 100, s: "a", bg: "#fff" }];
+  const v = B.fitView(items, 800, 600);
+  assert.equal(v.z, 1);
+  const [cx, cy] = [(100 + 100) * v.z + v.x, (100 + 50) * v.z + v.y];
+  assert.ok(Math.abs(cx - 400) < 1e-6 && Math.abs(cy - 300) < 1e-6, "the box middle is the screen middle");
+  assert.ok(B.fitView([{ ...items[0], w: 4000 }], 800, 600).z < 0.25, "a wide board zooms out to fit");
+  assert.deepEqual(B.fitView([], 800, 600), { x: 0, y: 0, z: 1 });
+});
+
+test("a board's words become lines for the chat, and Mermaid is told from other text", () => {
+  const lines = B.itemsText([
+    { t: "note", x: 10, y: 20, w: 100, h: 80, s: "Buy milk\nand eggs", bg: "#fff" },
+    { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 50, y2: 5 },
+    { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 1, 1, 0.5] },
+  ]);
+  assert.equal(lines, "- note at 10,20: Buy milk / and eggs\n- arrow from 0,0 to 50,5\n- 1 pen stroke");
+  assert.ok(B.isFlowchart("flowchart TD\nA-->B") && B.isFlowchart("  graph LR;\nA-->B") && !B.isFlowchart("graph of the week"));
+});

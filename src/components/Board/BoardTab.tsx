@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, Pen, Redo2, StickyNote, Trash2, Type, Undo2 } from "lucide-react";
+import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { cleanItems, cornerAt, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { cleanItems, cornerAt, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { boardPng } from "./exportPng";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, wrap } from "./paint";
 import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
 import type { Board, BoardItem, BoardShape, BoardStroke } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke" };
+
+/** What "ink" is on this paper: the theme's text, or dark or light to suit a coloured sheet. */
+const inkOf = (cv: HTMLElement, paperColor: string) => {
+  const light = isLight(paperColor);
+  return light === null ? getComputedStyle(cv).getPropertyValue("--color-text").trim() || "#000" : light ? "#111827" : "#e5e7eb";
+};
 
 /** This window's name in `boards-changed`, so it skips reloading what it saved itself. */
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
@@ -67,6 +75,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
+  const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
 
@@ -80,8 +91,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const v = view.current;
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
-    const light = isLight(metaRef.current.paperColor);
-    const ink = light === null ? getComputedStyle(cv).getPropertyValue("--color-text").trim() || "#000" : light ? "#111827" : "#e5e7eb";
+    const ink = inkOf(cv, metaRef.current.paperColor);
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
     const live = snap.current ?? draft.current;
     const all = live ? [...strokes.current, live] : strokes.current;
@@ -152,6 +162,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const load = () =>
       api.getBoard(boardId).then((b) => {
         if (!live) return;
+        titleRef.current = b.title;
         strokes.current = cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const })));
         metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure };
         setMeta(metaRef.current);
@@ -293,7 +304,38 @@ export function BoardTab({ boardId }: { boardId: string }) {
     };
     img.src = src;
   };
+  /** A Mermaid flowchart becomes boxes and arrows below what is there; the board reloads from the change. */
+  const addFlowchart = async (code: string) => {
+    try {
+      if (saveTimer.current) save();
+      const r = await api.addFlowchart(boardId, code);
+      strokes.current = cleanItems(r.board.items);
+      setFlow(null);
+      setNote(r.notCarriedOver.length ? `Left out of the flowchart: ${r.notCarriedOver.join("; ")}` : null);
+      view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+      redraw();
+    } catch (e) { setFlow((f) => ({ code: f?.code ?? code, error: plainError(e) })); }
+  };
+  /** A picture of the selection (or the whole board) and what it says, into the chat being written. */
+  const sendToChat = async () => {
+    const items = sel.current.length ? chosen() : strokes.current;
+    const cv = canvasRef.current;
+    const png = cv && (await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor)));
+    if (!png) { setNote("There is nothing on the board to send."); return; }
+    const file = new File([png], `${titleRef.current}.png`, { type: "image/png" });
+    const text = `Here is my board "${titleRef.current}"${sel.current.length ? " (the selected part)" : ""}. What it says:\n${itemsText(items)}`;
+    const app = useApp.getState();
+    if (app.activeChatId) app.setComposerDraft(text, "append", app.activeChatId, [file]);
+    else {
+      app.triggerNewChat(undefined, { draft: text });
+      const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(file); });
+      app.setHomeScreenAttachments([{ id: `board-${Date.now()}`, fileName: file.name, fileType: "image", payload: url }]);
+    }
+    setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
+  };
   const onPaste = (e: React.ClipboardEvent) => {
+    const words = e.clipboardData.getData("text/plain");
+    if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
     if (!f) return;
     e.preventDefault();
@@ -508,6 +550,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   return (
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={-1} onKeyDown={onKey} onPaste={onPaste}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
+      onDrop={(e) => { const w = e.dataTransfer.getData("text/plain"); if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); } }}
       style={meta.paperColor ? { background: meta.paperColor } : undefined}
       className="relative min-h-0 flex-1 overflow-hidden bg-[var(--color-bg)] outline-none">
       <canvas
@@ -558,7 +602,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {divider}
         <button type="button" aria-label="Paper and pen" title="Paper and pen" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)}
           className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
+        <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
+          className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={15} /></button>
+        <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={15} /></button>
       </div>
+      {flow && (
+        <div role="group" aria-label="Add a flowchart" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+          <textarea aria-label="Mermaid flowchart" value={flow.code} rows={6} spellCheck={false}
+            onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => e.stopPropagation()}
+            className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
+          {flow.error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{flow.error}</p>}
+          <button type="button" onClick={() => void addFlowchart(flow.code)}
+            className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Add to the board</button>
+        </div>
+      )}
+      {note && (
+        <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
+      )}
       {paperMenu && (
         <div role="group" aria-label="Paper and pen"
           className="pointer-events-auto flex w-max max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">

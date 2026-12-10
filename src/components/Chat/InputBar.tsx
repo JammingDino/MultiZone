@@ -99,6 +99,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         ? `${cur.replace(/\s+$/, "")}\n\n${composerDraft.text}`
         : composerDraft.text,
     );
+    if (composerDraft.files?.length) void tray.addFiles(composerDraft.files);
     taRef.current?.focus();
   }, [composerDraft]);
 
