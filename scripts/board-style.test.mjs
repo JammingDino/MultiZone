@@ -1,0 +1,56 @@
+// What the board's right-click menu does to a selection (`src/lib/boardStyle.ts`).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { alignItems, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken } from "../src/lib/boardStyle.ts";
+import { bounds } from "../src/lib/board.ts";
+
+const line = { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5, 10, 0, 0.5] };
+const box = (x, y, w, h, extra = {}) => ({ t: "note", x, y, w, h, s: "", bg: "#fde68a", ...extra });
+
+test("recolour changes ink of the chosen items only; a note's paper only when asked", () => {
+  const items = [line, box(0, 0, 10, 10), { ...line }];
+  const out = recolour(items, [0, 1], "#e5484d");
+  assert.equal(out[0].c, "#e5484d");
+  assert.equal(out[1].bg, "#fde68a", "a note has paper, not ink");
+  assert.equal(out[2], items[2], "the unchosen stays the same object");
+  assert.equal(recolour(items, [1], "#2563eb", true)[1].bg, "#2563eb");
+  assert.equal(sharedInk(items, [0, 2]), "ink");
+  assert.equal(sharedInk(out, [0, 2]), undefined, "they differ");
+});
+
+test("thicker and a named size", () => {
+  assert.equal(thicken([line], [0], 1.25)[0].w, 2.5);
+  assert.equal(thicken([line], [0], 1e6)[0].w, 120, "never past the limit");
+  assert.equal(sizeTo([line], [0], 2)[0].w, 4.2);
+  assert.equal(sizeTo([{ ...line, e: true }], [0], 0)[0].w, 10, "a highlighter keeps its own widths");
+  assert.equal(thicken([{ t: "text", x: 0, y: 0, s: "a", c: "ink", size: 20 }], [0], 2)[0].size, 40);
+});
+
+test("scale is about the selection's middle", () => {
+  const a = box(0, 0, 10, 10), b = box(20, 0, 10, 10);
+  const out = scaleBy([a, b], [0, 1], 2);
+  const [x0, , x1] = [bounds(out[0])[0], 0, bounds(out[1])[2]];
+  assert.equal(x1 - x0, 60);
+  assert.equal((x0 + x1) / 2, 15, "the middle stays");
+});
+
+test("lock and unlock", () => {
+  const l = lockItems([line], [0], true);
+  assert.equal(l[0].lk, true);
+  assert.equal("lk" in lockItems(l, [0], false)[0], false);
+});
+
+test("align lines up units; a group moves as one; space needs three", () => {
+  const a = box(0, 0, 10, 10), b = box(30, 5, 20, 10), c = box(100, 20, 10, 10);
+  const left = alignItems([a, b, c], [0, 1, 2], "left");
+  assert.deepEqual(left.map((i) => i.x), [0, 0, 0]);
+  const bottom = alignItems([a, b, c], [0, 1, 2], "bottom");
+  assert.deepEqual(bottom.map((i) => i.y + i.h), [30, 30, 30]);
+  const g1 = box(0, 0, 10, 10, { g: "g" }), g2 = box(20, 0, 10, 10, { g: "g" });
+  assert.equal(alignItems([g1, g2, c], [0, 1, 2], "right").map((i) => i.x + i.w).join(), "90,110,110");
+  const even = alignItems([a, b, c], [0, 1, 2], "hspace");
+  const gaps = [even[1].x - (even[0].x + even[0].w), even[2].x - (even[1].x + even[1].w)];
+  assert.ok(Math.abs(gaps[0] - gaps[1]) < 1e-9);
+  assert.equal(alignItems([a, b], [0, 1], "hspace")[0], a, "two cannot be spaced");
+  assert.equal(alignItems([a], [0], "left")[0], a);
+});

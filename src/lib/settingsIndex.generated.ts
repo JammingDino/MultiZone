@@ -356,15 +356,26 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Right click",
     "description": "What the right mouse button does on a board, and a pen's barrel button. The middle button always pans, and the pen's eraser end always erases.",
     "keywords": [
+      "Open a menu",
+      "As in the original: click for a menu that suits what is under it (group, delete, colour, size, pen setups), drag to draw a selection.",
       "Erase",
       "Drag over drawing to rub it out, whatever tool is out.",
       "Pan",
       "Drag to move the board.",
       "Select",
       "Drag a box around items.",
-      "Open a menu",
-      "Undo, paste, select all, fit to content.",
-      "Nothing"
+      "Nothing",
+      "Hold for the menu",
+      "On touch, holding a finger still on the board opens the same menu there, since a phone has no right button."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Pen setups",
+    "description": "Pens kept to come back to (up to eight): the tool, colour and width, and how the line is steadied. Keep the pen in hand from a board's right-click menu or its pen setups button, then switch between them there or with Alt+1 to Alt+8.",
+    "keywords": [
+      "None yet."
     ]
   },
   {

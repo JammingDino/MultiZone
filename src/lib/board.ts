@@ -190,7 +190,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
   let changed = false;
   const out: BoardItem[] = [];
   for (const s of items) {
-    if (!hits(s, x, y, r)) { out.push(s); continue; }
+    if (s.lk || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out
     changed = true;
     if (s.t !== "stroke" || s.p.length < 6) continue;
     const gap = Math.max(0.2, r * 0.4), reach = r + s.w / 2;
@@ -213,7 +213,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
 
 /** The items left after erasing at (x, y); the same array when none was touched, so nothing saves. */
 export function eraseAt(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
-  const left = items.filter((s) => !hits(s, x, y, r));
+  const left = items.filter((s) => s.lk || !hits(s, x, y, r));
   return left.length === items.length ? items : left;
 }
 

@@ -29,6 +29,7 @@
   "partial"
  ],
  "boardGuides": "boolean",
+ "boardHoldMenu": "boolean",
  "boardHoldMs": "number",
  "boardPaper": [
   "plain",
@@ -37,6 +38,7 @@
   "dots"
  ],
  "boardPaperColor": "string",
+ "boardPens": "array",
  "boardPressure": "boolean",
  "boardRightClick": [
   "erase",

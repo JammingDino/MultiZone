@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide } from "@/lib/boardArrange";
+import { HIGHLIGHT, SIZES, alignItems, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
+import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { PageStrip } from "./PageStrip";
@@ -20,7 +23,7 @@ import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, showBeside } from "@/lib/tabLayout";
-import type { Board, BoardGraph, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
+import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
 
@@ -36,8 +39,6 @@ const inkOf = (cv: HTMLElement, paperColor: string) => {
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
 /** "ink" is the theme's text colour, so a board reads in light and dark. */
 const COLOURS = PEN_COLOURS;
-const SIZES = [1.2, 2.2, 4.2]; // thin, medium, thick: as wide as the original's 1.5, 3 and 5.5 draw with a mouse (its pressure curve is 0.75 there)
-const HIGHLIGHT = [10, 22, 40]; // the original's highlighter widths, by pen size
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 400;
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
@@ -112,6 +113,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   // Settings → Boards: read when a gesture needs them, so a change applies to a board that is open.
   const prefs = useRef(useApp.getState().appSettings);
   useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
+  const penList = useApp((st) => st.appSettings.boardPens);
   const [tool, setTool] = useState<Tool>(() => prefs.current.boardTool ?? "pen");
   const [colour, setColour] = useState(() => prefs.current.boardColour || COLOURS[0]);
   const [size, setSize] = useState(() => SIZES[prefs.current.boardSize] ?? SIZES[1]);
@@ -123,7 +125,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [narrow, setNarrow] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
-  const [ctx, setCtx] = useState<Pt | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number } | null>(null);
+  const rightDrag = useRef(false); // the selection being drawn is a right drag's: the select tool takes over when it is done
+  const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
+  const [pensOpen, setPensOpen] = useState(false);
   const [shapesOpen, setShapesOpen] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
@@ -764,10 +769,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (cut) deleteSelection();
   };
   /** The copied items again, a step down and right each time, and selected. */
-  const pasteClip = () => {
+  const pasteClip = (where?: [number, number]) => {
     if (!clip.items.length) return false;
-    const off = 24 * ++clip.n;
-    const copies = cloneItems(clip.items, strokes.current).map((it) => moveItem(it, off, off));
+    const b = unionBox(clip.items), off = 24 * ++clip.n, [dx, dy] = where && b ? [where[0] - b[0], where[1] - b[1]] : [off, off];
+    const copies = cloneItems(clip.items, strokes.current).map((it) => moveItem(it, dx, dy));
     const first = strokes.current.length;
     commit([...strokes.current, ...copies]);
     sel.current = copies.map((_, i) => first + i);
@@ -878,6 +883,129 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
 
+
+  // ---------------------------------------------------------------- right-click menu (the original's press menu)
+  /** The topmost item under a board point, or -1. */
+  const pickAt = (bx: number, by: number) => {
+    const items = strokes.current, r = 6 / view.current.z;
+    for (let i = items.length - 1; i >= 0; i--) if (hits(items[i], bx, by, r) || (items[i].t === "shape" && bindable(items[i]) && within(items[i], bx, by, 0))) return i;
+    return -1;
+  };
+  /** Open the menu at screen point p: it picks what lies there (a group whole) unless that is already chosen, and lets go of the choice on bare paper. */
+  const openMenu = (p: Pt) => {
+    if (presenting.current || replay.current !== null) return;
+    const [bx, by] = board(p), i = pickAt(bx, by), it = strokes.current[i], sb = unionBox(chosen());
+    const inSel = !!sb && sel.current.length > 0 && bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3];
+    let locked = -1;
+    if (it?.lk) { locked = i; sel.current = []; }
+    else if (it && !sel.current.includes(i)) sel.current = withGroups(strokes.current, [i]);
+    else if (!it && !inSel) sel.current = [];
+    setSelN(sel.current.length);
+    setCtx({ x: p.x, y: p.y, bx, by, locked });
+    redraw();
+  };
+  /** A held finger: the stroke it began is not wanted; the menu opens where it is. */
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const n = e.nativeEvent as MouseEvent & { pointerType?: string };
+    if (n.isTrusted && n.pointerType !== "touch") return; // a real right click is handled on press
+    if (prefs.current.boardHoldMenu === false) return;
+    draft.current = snap.current = null;
+    marquee.current = null;
+    stopHold();
+    if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize") strokes.current = eraseBase.current;
+    gesture.current = null;
+    pointers.current.clear();
+    guides.current = [];
+    openMenu(at(e));
+  };
+
+  const pens = useMemo(() => cleanPens(penList), [penList]);
+  /** Pick up a saved pen: its tool, colour and width, and, when it keeps them, the pen feel in Settings → Boards. */
+  const usePen = (pen: BoardPen) => {
+    setTool(pen.tool);
+    setColour(pen.colour);
+    setSize(SIZES[pen.size]);
+    const patch: Partial<AppSettings> = {};
+    if (pen.pressure !== undefined) patch.boardPressure = pen.pressure;
+    if (pen.smoothing !== undefined) patch.boardSmoothing = pen.smoothing;
+    if (pen.holdMs !== undefined) patch.boardHoldMs = pen.holdMs;
+    if (Object.keys(patch).length) void useApp.getState().setAppSettings(patch);
+    setNote(`Pen: ${pen.name}`);
+  };
+  /** Keep the pen in hand as a setup. */
+  const keepPen = () => {
+    const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as 0 | 1 | 2;
+    if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
+    void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, pressure: pr.boardPressure, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
+    setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
+  };
+
+  /** What the menu offers for what is chosen (or, on bare paper, for the board). */
+  const buildMenu = (c: { bx: number; by: number; locked: number }): MenuModel => {
+    const items = strokes.current, ix = sel.current, picked = ix.map((i) => items[i]).filter(Boolean);
+    const A = (label: string, Icon: MenuItem["Icon"], run: () => void, extra: Partial<MenuItem> = {}): MenuItem => ({ label, Icon, run, ...extra });
+    const redoUndo = { k: "tiles", items: [A("Undo", Undo2, () => step(true), { off: !hist.u }), A("Redo", Redo2, () => step(false), { off: !hist.r })] } as MenuSection;
+    const lockedAll = items.filter((i) => i.lk).length;
+    const unlockAll = lockedAll ? [A(lockedAll === 1 ? "Unlock the locked item" : `Unlock all ${lockedAll} locked`, LockOpen, () => commit(lockItems(items, items.flatMap((it, i) => (it.lk ? [i] : [])), false)))] : [];
+    if (c.locked >= 0) {
+      return { title: "Locked", main: [
+        { k: "title", text: "Locked in place" },
+        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { clip.items = [items[c.locked]]; clip.n = 0; setNote("Copied"); })] },
+      ] };
+    }
+    if (picked.length) {
+      const grp = picked.some((i) => i.g), one = picked.length === 1 ? picked[0] : null, units = unitsOf(items, ix).length;
+      const edit = one && (one.t === "text" || one.t === "note" || one.t === "math" || one.t === "shape" || one.t === "frame") ? one : null;
+      const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
+      const main: MenuSection[] = [
+        { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
+      ];
+      if (picked.some(hasInk)) main.push({ k: "swatches", label: "Colour", colours: COLOURS, value: sharedInk(items, ix), pick: (v) => applyAll((all, k) => recolour(all, k, v)) });
+      if (picked.some((i) => i.t === "note")) main.push({ k: "swatches", label: "Paper", colours: NOTE_COLOURS, value: sharedInk(items, ix, true), pick: (v) => applyAll((all, k) => recolour(all, k, v, true)) });
+      if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
+      main.push(
+        { k: "tiles", items: [
+          A("Smaller", ZoomOut, () => scaleSel(0.8)), A("Bigger", ZoomIn, () => scaleSel(1.25)),
+          A("Flip ↔", FlipHorizontal2, () => flipSel("x")), A("Flip ↕", FlipVertical2, () => flipSel("y")),
+          A("To front", BringToFront, () => arrangeSel("front")), A("To back", SendToBack, () => arrangeSel("back")),
+          A(grp ? "Ungroup" : "Group", grp ? Ungroup : Group, groupSel, { off: !grp && picked.length < 2 }), A("Lock", Lock, () => commit(lockItems(items, ix, true))),
+        ] },
+        { k: "rows", items: [
+          ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
+          ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
+          A("Frame the selection", Frame, frameSel),
+          A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }),
+          A("Send to chat", MessageSquarePlus, () => void sendToChat()),
+        ] },
+        redoUndo,
+      );
+      const al = (how: Align, label: string, Icon: MenuItem["Icon"], off = false) => A(label, Icon, () => applyAll((all, k) => alignItems(all, k, how)), { off });
+      return { title: "Selection", main, subs: { align: [
+        { k: "tiles", items: [al("left", "Left", AlignStartHorizontal), al("hcentre", "Centre", AlignCenterHorizontal), al("right", "Right", AlignEndHorizontal), al("hspace", "Space across", AlignHorizontalSpaceAround, units < 3)] },
+        { k: "tiles", items: [al("top", "Top", AlignStartVertical), al("vcentre", "Middle", AlignCenterVertical), al("bottom", "Bottom", AlignEndVertical), al("vspace", "Space down", AlignVerticalSpaceAround, units < 3)] },
+      ] } };
+    }
+    const t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size));
+    const tl = (label: string, to: Tool, Icon: MenuItem["Icon"]): MenuItem => A(label, Icon, () => setTool(to), { on: tool === to });
+    return { title: "Board", main: [
+      { k: "tiles", items: [A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
+      { k: "title", text: "Tool" },
+      { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
+      { k: "title", text: "Pen setups" },
+      { k: "rows", items: [
+        ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
+        A("Keep this pen as a setup", BookmarkPlus, keepPen, { off: tool !== "pen" && tool !== "highlighter" }),
+      ] },
+      { k: "rows", items: [...unlockAll, A("Present", Presentation, () => startPresent())] },
+      redoUndo,
+    ] };
+  };
+  /** The chosen items scaled about their middle. */
+  const scaleSel = (k: number) => applyAll((all, ix) => scaleBy(all, ix, k));
+  /** The whole list changed by `f` (given the chosen indices); the same items stay chosen. */
+  const applyAll = (f: (items: BoardItem[], ix: number[]) => BoardItem[]) => { const keep = sel.current; commit(f(strokes.current, keep)); sel.current = keep; setSelN(keep.length); redraw(); };
+
   /** Presenting: the pointer is a laser, or draws ink that fades; a swipe of a finger or pen turns the page. */
   const presentPointer = (e: ReactPointerEvent<HTMLCanvasElement>, kind: "down" | "move" | "up") => {
     const p = at(e);
@@ -949,9 +1077,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     // The right button, or a pen's barrel button, does what Settings → Boards says; the middle button pans.
     let tl: Tool = tool;
     if (e.button === 2) {
-      const act = prefs.current.boardRightClick ?? "erase";
+      const act = prefs.current.boardRightClick ?? "menu";
       if (act === "none") return;
-      if (act === "menu") { setCtx(at(e)); return; }
+      if (act === "menu") { rightAt.current = at(e); return; } // the original's way: a click opens the menu, a drag draws a selection
       tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
     }
     if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
@@ -1049,6 +1177,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
       return;
     }
     pointers.current.set(e.pointerId, p);
+    if (rightAt.current && gesture.current === null) {
+      if (Math.hypot(p.x - rightAt.current.x, p.y - rightAt.current.y) < 6) return;
+      const [fx, fy] = board(rightAt.current);
+      rightAt.current = null;
+      rightDrag.current = true;
+      gesture.current = "marquee";
+      marquee.current = { from: [fx, fy], pts: [[fx, fy]], lasso: false };
+      sel.current = [];
+      setSelN(0);
+    }
     if (gesture.current === "pan") {
       view.current = { ...view.current, x: view.current.x + p.x - last.x, y: view.current.y + p.y - last.y };
       redraw();
@@ -1117,6 +1255,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     tapUp(e);
     if (presenting.current) { presentPointer(e, "up"); return; }
     pointers.current.delete(e.pointerId);
+    if (rightAt.current) { const p = rightAt.current; rightAt.current = null; if (e.type !== "pointercancel") openMenu(p); return; }
     const g = gesture.current;
     if (g === "pinch") {
       // Lifting one of two fingers ends the pinch; the one left does not start drawing.
@@ -1137,7 +1276,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         // Scrubbing out: whatever the scribble crossed goes, and the scribble itself is not kept.
         const reach = 3 / view.current.z;
         const along = densify(xyOf(s.p), 6 / view.current.z);
-        const left = strokes.current.filter((it) => !along.some(([x, y]) => hits(it, x, y, reach)));
+        const left = strokes.current.filter((it) => it.lk || !along.some(([x, y]) => hits(it, x, y, reach)));
         if (left.length < strokes.current.length) { commit(left); redraw(); } else commit([...strokes.current, s]);
       } else commit([...strokes.current, s]);
     } else if (g === "erase") {
@@ -1183,13 +1322,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
       let found: BoardItem[];
       if (e.type === "pointercancel") found = [];
       else if (tap) {
-        const top = [...items].reverse().find((it) => hits(it, m.from[0], m.from[1], 6 / view.current.z) || (it.t === "shape" && bindable(it) && within(it, m.from[0], m.from[1], 0)));
+        const top = [...items].reverse().find((it) => !it.lk && hits(it, m.from[0], m.from[1], 6 / view.current.z) || (it.t === "shape" && bindable(it) && within(it, m.from[0], m.from[1], 0)));
         found = top ? [top] : [];
       } else if (m.lasso) found = inLasso(items, m.pts);
       else found = inBox(items, [Math.min(m.from[0], end[0]), Math.min(m.from[1], end[1]), Math.max(m.from[0], end[0]), Math.max(m.from[1], end[1])]);
-      const set = new Set(found);
+      const set = new Set(found.filter((it) => !it.lk)); // what is locked is not picked
       sel.current = withGroups(items, items.flatMap((it, i) => (set.has(it) ? [i] : []))); // a group is picked whole
       setSelN(sel.current.length);
+      if (rightDrag.current) { rightDrag.current = false; if (sel.current.length && tool !== "select" && tool !== "lasso") setTool("select"); }
       redraw();
     }
   };
@@ -1198,6 +1338,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (tool !== "select" && tool !== "lasso") return;
     const [x, y] = board(at(e));
     const i = strokes.current.map((it) => it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))) || (it.t === "frame" && hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
+    startEdit(i);
+  };
+  /** Open the words of item `i` (text, a note, a shape's label, a frame's name) for typing. */
+  const startEdit = (i: number) => {
     const it = strokes.current[i];
     if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame")) return;
     editIdx.current = it.t === "shape" || it.t === "frame" ? -1 : i; // a shape stays drawn while its label is typed over it
@@ -1234,6 +1378,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (e.key === " " && !edit && !(e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) { e.preventDefault(); if (!spaceRef.current) { spaceRef.current = true; setSpace(true); } return; }
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
+    if (e.key === "Escape" && ctx) { setCtx(null); return; }
     if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
@@ -1248,6 +1393,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!(e.ctrlKey || e.metaKey)) {
       // The original's one-letter tools: V select, P or B pen, H highlighter, E eraser, T text, K note, G lasso; 1 to 6 pick a colour.
       const key = e.key.toLowerCase();
+      if (e.altKey && /^Digit[1-8]$/.test(e.code) && !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) { const pen = pens[+e.code.slice(5) - 1]; if (pen) { e.preventDefault(); usePen(pen); } return; }
       if (edit || e.altKey || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
       const to = ({ v: "select", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", g: "lasso", f: "frame" } as Record<string, Tool>)[key];
       if (to) { e.preventDefault(); setTool(to); } else if (/^[1-6]$/.test(key)) { e.preventDefault(); setColour(COLOURS[+key - 1]); }
@@ -1271,6 +1417,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   return (
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={-1} onKeyDown={onKey} onPaste={onPaste}
+      onPointerDownCapture={(e) => { if (ctx && !(e.target as HTMLElement).closest("[data-board-menu]")) setCtx(null); }}
       onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
@@ -1287,31 +1434,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onPointerUp={onUp}
         onPointerCancel={onUp}
         onPointerLeave={() => { if (presenting.current && !swipe.current) { laser.current = null; redraw(); } }}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
       />
-      {ctx && (
-        <div role="menu" aria-label="Board menu" style={{ left: Math.min(ctx.x, 9999), top: ctx.y }}
-          className="absolute z-20 flex min-w-[10rem] flex-col rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-1 text-xs shadow-lg">
-          {([
-            ["Undo", !hist.u, () => step(true)],
-            ["Redo", !hist.r, () => step(false)],
-            ["Paste", false, () => pasteClip()],
-            ["Bring to front", !selN, () => arrangeSel("front")],
-            ["Send to back", !selN, () => arrangeSel("back")],
-            ["Duplicate", !selN, duplicateSel],
-            [grouped ? "Ungroup" : "Group", !selN, groupSel],
-            ["Flip left to right", !selN, () => flipSel("x")],
-            ["Flip top to bottom", !selN, () => flipSel("y")],
-            ["Frame the selection", !selN, frameSel],
-            ["Select all", !strokes.current.length, () => { sel.current = strokes.current.map((_, k) => k); setSelN(sel.current.length); setTool("select"); redraw(); }],
-            ["Fit to content", false, () => fitNow()],
-          ] as [string, boolean, () => void][]).map(([label, off, run]) => (
-            <button key={label} type="button" role="menuitem" disabled={off} onClick={() => { setCtx(null); run(); }}
-              className="rounded px-2 py-1 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40">{label}</button>
-          ))}
-        </div>
-      )}
+      {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x} y={ctx.y} model={buildMenu(ctx)} onClose={() => setCtx(null)} />}
       <div ref={mathLayer} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
       <div className={`pointer-events-none absolute left-1/2 top-2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-1${present ? " hidden" : ""}`}>
       <div role="toolbar" aria-label="Board tools"
@@ -1374,6 +1500,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <span className="rounded-full bg-[var(--color-text)]" style={{ width: s + 2, height: s + 2 }} />
           </button>
         ))}
+        <button type="button" aria-label="Pen setups" title="Pen setups: saved pens (Alt+1 to 8)" aria-pressed={pensOpen} onClick={() => setPensOpen((o) => !o)}
+          className={`rounded p-1.5 ${pensOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Bookmark size={15} /></button>
         {divider}
         </div>
         )}
@@ -1493,6 +1621,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {note && (
         <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
+      )}
+      {pensOpen && (
+        <div role="group" aria-label="Pen setups" className="pointer-events-auto flex w-60 max-w-full flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-md">
+          {pens.length === 0 && <p className="px-2 py-1 text-[var(--color-text-muted)]">No pens kept yet. Pick a colour and width, then keep the pen.</p>}
+          {pens.map((q, n) => (
+            <button key={q.id} type="button" aria-pressed={isPen(q, tool, colour, Math.max(0, SIZES.indexOf(size)))} onClick={() => { usePen(q); setPensOpen(false); }}
+              className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]">
+              <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--color-border)]" style={{ background: q.colour === "ink" ? "var(--color-text)" : q.colour }} />
+              <span className="min-w-0 flex-1 truncate">{q.name}</span><span className="text-[var(--color-text-muted)]">Alt+{n + 1}</span>
+            </button>
+          ))}
+          <button type="button" onClick={keepPen} disabled={tool !== "pen" && tool !== "highlighter"} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40"><BookmarkPlus size={14} />Keep this pen</button>
+        </div>
       )}
       {paperMenu && (
         <div role="group" aria-label="Paper and pen"
