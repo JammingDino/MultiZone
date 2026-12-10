@@ -62,8 +62,8 @@ export function settle(p: number[], rawEnd: number[] | undefined, radius: number
       const d = (along[j] - along[i]) / sig, w = Math.exp(-0.5 * d * d);
       sx += q[j * 3] * w; sy += q[j * 3 + 1] * w; sw += w;
     }
-    out[i * 3] = Math.round((sx / sw) * 100) / 100;
-    out[i * 3 + 1] = Math.round((sy / sw) * 100) / 100;
+    out[i * 3] = Math.round((sx / sw) * 1000) / 1000;
+    out[i * 3 + 1] = Math.round((sy / sw) * 1000) / 1000;
   }
   return out;
 }

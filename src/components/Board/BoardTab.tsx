@@ -569,10 +569,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const p = at(e);
     const [x, y] = toBoard(view.current, p.x, p.y);
     // A pen's line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters); a highlighter is not.
-    if (s.e) { s.p.push(round(x, 100), round(y, 100), 0.5); return; }
+    if (s.e) { s.p.push(round(x, 1000), round(y, 1000), 0.5); return; }
     raw.current.push(x, y, pen && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5);
     smoothStep(raw.current, s.p);
-    for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], 100); // 0.01 of a board unit: a tenth shows as steps at 800%
+    for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], i % 3 === 2 ? 100 : 1000); // a thousandth of a board unit: a tenth shows as steps at 800%
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
@@ -1070,7 +1070,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
     if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
-    if (!(e.ctrlKey || e.metaKey)) return;
+    if (!(e.ctrlKey || e.metaKey)) {
+      // The original's one-letter tools: V select, P or B pen, H highlighter, E eraser, T text, K note, G lasso; 1 to 6 pick a colour.
+      const key = e.key.toLowerCase();
+      if (edit || e.altKey || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      const to = ({ v: "select", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", g: "lasso" } as Record<string, Tool>)[key];
+      if (to) { e.preventDefault(); setTool(to); } else if (/^[1-6]$/.test(key)) { e.preventDefault(); setColour(COLOURS[+key - 1]); }
+      return;
+    }
     const k = e.key.toLowerCase();
     if ((k === "c" || k === "x") && !edit && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
     if (k === "z" || k === "y") {

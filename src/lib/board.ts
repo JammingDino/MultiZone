@@ -8,8 +8,8 @@ import { SYMBOL_KINDS } from "./symbols.ts";
  */
 export interface View { x: number; y: number; z: number }
 
-export const MIN_ZOOM = 0.1;
-export const MAX_ZOOM = 8;
+export const MIN_ZOOM = 0.05;
+export const MAX_ZOOM = 24;
 
 export const toBoard = (v: View, sx: number, sy: number): [number, number] => [(sx - v.x) / v.z, (sy - v.y) / v.z];
 

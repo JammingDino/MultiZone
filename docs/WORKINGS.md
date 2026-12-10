@@ -179,9 +179,8 @@ measured. Not tried on real touch or a pen.
   edges as elbows, labels kept), linear dimensions, angles, symbols whose kind we have (a resistor keeps its label), graphs
   (functions, x range, y range unless auto, degrees) and the drawing scale. Still dropped: PDF pages, 3D graphs, radius and diameter
   dimensions, reflex angles, other symbols (their label stays as text), other shape kinds, fills, rotation, dashes, arrowheads.
-- **Limits:** a connector alone cannot be moved (it snaps back to its items); a dimension is not attached to the
-  shape it measures; angle and dimension handles do not exist, set `off` or the points over the API; symbols
-  cannot be rotated and are stretched to their box; the calculator has no API route; none of it tried on touch or a pen.
+- **Limits:** a dimension is not attached to the shape it measures; angle and dimension handles do not exist, set `off` or the points over the API; symbols
+  cannot be rotated and are stretched to their box; none of it tried on touch or a pen. (Since 10 Dec, w3: a connector moved alone lets go of its items, and a selected line or arrow has end handles to drag off or onto items; the calculator is `POST /api/calc` and a `calc` mark; see "Round two" below.)
 
 ## Phase 6: pages, presenting, history, sound (built, 10 Dec)
 
@@ -223,14 +222,12 @@ measured. Not tried on real touch or a pen.
   drawing in time with the sound: what was drawn later is not there yet and a stroke in progress grows as it was
   drawn; a slider scrubs; the whole board is back when it stops. Drawing is off while it plays. The board answers
   `recordingMs`. It uses `MediaRecorder` directly: the dictation recorder hands its audio to a transcriber and
-  keeps none. **Limits:** page changes and erasing during a recording are not replayed (an erased stroke is
-  simply gone from the start); an item moved while recording stays where it ended.
+  keeps none. **Limits:** an item moved while recording stays where it ended. (Page changes and erasing are replayed since 10 Dec, w3.)
 - **Maths in a PNG** (Send to chat, `boardPng`): typeset by KaTeX in an SVG picture with its fonts inlined, drawn
   over the board's other items. Where the webview taints a canvas holding such a picture (Safari), the PNG is made
   again with the TeX as text, as before. A connector's label now sits beside a steep line, not through it. Dimension
   labels were left alone: they already sit along and above their line.
-- **Not done:** merging a board changed on two machines; dimension labels are not moved off other items; the
-  versions of a board that has pictures can be large (20 whole copies); none of it tried on touch or a pen.
+- **Not done:** merging a board changed on two machines; none of it tried on touch or a pen. (Dimension labels nudge apart and versions keep each picture once since 10 Dec, w3.)
 
 ## Later phases (a proposal, not scheduled; 1 to 6 below are built)
 
@@ -285,3 +282,62 @@ touch, pressure, unit, scale), so its pages and items travel with it.
   API already enforces, so one board is one batch.
 - An open board tab reloads when a sync changes it (`boards-changed`, source `sync`); a tab being saved
   at that moment keeps its own edit and syncs it next time.
+
+## Round two (10 Dec, w3)
+
+**Crisp at any zoom.** Strokes are vectors drawn at zoom x pixel ratio every frame; what showed as "low resolution" once
+zoomed in was the stroke itself: points were rounded to a tenth of a unit and a mouse reports whole pixels, so a line
+drawn at 100% is a staircase at 800%. Now points keep a thousandth of a unit, and a finished stroke is steadied the way the
+original app does it (`relax`: a gaussian along the line, corners kept, ends where the pen was, radius from the Smoothing
+setting), plus the pointer's own last position so the end no longer stops short. Zoom goes from 0.05x to 24x (the original's
+range). The canvas follows a pixel-ratio change (moving between screens, browser zoom). Old strokes keep the points they
+have. Pictures are drawn from their own pixels, so they are as sharp as the file; PDF pages are rendered once at 1568 px on
+the long edge and soften past about 200%.
+
+**Big boards.** Settled items are painted into an offscreen bitmap at the current zoom x pixel ratio and the frame draws that
+(per page; thrown away when items, theme, paper, units or size change); items outside the view are skipped. When a board
+takes over 6 ms to paint, a pan or zoom shows the old bitmap carried to the new view and repaints crisp 100 ms after the view
+stops; faster boards repaint every frame as before. 20,000 strokes and 6 pictures, 1440x900 (frame time over a scripted
+60-step pan, 30-step zoom and an 80-point stroke): zoom p95 100 ms -> 18 ms, drawing p95 167 ms -> 19 ms, worst frame 218 -> 31 ms;
+pan was already at one frame (its worst frame, the first, is the same). While dragging, erasing or resizing the bitmap is
+rebuilt every move (the items change), so those still cost a full paint on a board this size.
+
+**Right click.** Right click and a pen's barrel button do what Settings -> Boards says: erase (default), pan, select,
+a small menu (undo, redo, paste, select all, fit), or nothing. The middle button pans; the pen's eraser end erases.
+
+**Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
+`boardColour`, `boardSize` (0-2), `boardPressure`, `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
+`boardScribbleErase`, `boardWheel` (`pan`|`zoom`), and for new boards `boardPaper`, `boardPaperColor`, `boardTouch`. New
+boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right
+click (erase) and smoothing (0.5, the original's default; it was none).
+
+**Other round-two items.**
+- *History:* a version holds a picture as `blob:<sha256>` and the picture is stored once per board (`board_blobs`, migration
+  `094_board_blobs.sql`, which also adds `events` to `board_audio`); at most 20 versions and 48 MB of them per board. A board
+  with 1.5 MB of picture and 6 versions went from 9 MB of versions to 1.5 MB once plus 1 KB each. The sync format is
+  unchanged (versions were never synced). The 8 MB items cap stays; what changed is that HTTP carried only 2 MB (axum's
+  default), so a board with pictures could not be saved or created over the API or from the browser; board routes now take 32 MB.
+- *Replay:* a recording stores page changes and erased items (`events` on the audio: `{at, k:"page", id}`,
+  `{at, k:"erase", page, item}`); replay shows the page in front at that time and an erased item until it was erased.
+- *Labels:* dimension and ruler labels slide out along their normal until they clear the labels placed before them (also in
+  a PNG). A connector can be moved alone (it lets go of items not moved with it) and a selected line or arrow has end
+  handles: drag one off its item, or onto another.
+- *Calculator:* `POST /api/calc {text}` -> `{lines: [{src, out, err?}]}` and a `calc` mark in `board_write`
+  (`{type:"calc", x, y, text}` writes `sum = answer` lines as text and returns the answers). It is a Rust port of
+  `lib/calc.ts` (`src-tauri/src/calc.rs`): two copies, so change both. Also fixed `2^-2`, which failed in the board's own calculator.
+- One-letter tools: V select, P or B pen, H highlighter, E eraser, T text, K note, G lasso; 1-6 pick a pen colour.
+
+## Differences from the original (draw-plan-order, read 10 Dec)
+
+Fixed: finished-line steadying (`relax`) and the end gap; zoom range; one-letter tool keys; right click now configurable
+(the original makes it an instant long-press: a selection box or a menu).
+
+Not the same yet:
+- **Stroke shape:** the original fills one outline per stroke with pressure "thinning" 0.6 on a smoothstep curve and tapered ends
+  (2.5x the size), and drops samples closer than the nib can resolve. Ours strokes each segment at width x (0.5 + pressure), round caps, no taper.
+- **Live smoothing** there depends on pen speed (a slow hand is smoothed most); ours is one fixed pull (0.42).
+- **Pen size** defaults 3 there (ours thin/medium/thick = 2/4/8); the highlighter is 22 wide at 40% alpha (ours 5x the pen at 35%); nibs (round, chisel with an angle) are not here.
+- **Eraser:** object mode at 26 px; ours takes whole strokes within 10 px and has no pixel mode; the pen's eraser end works in both.
+- **Selection:** smart guides, snap to grid, flip (Shift+H/V), nudge keys and favourites exist there only.
+- **Pan and zoom:** Space-drag pans there; two-finger tap is undo, three redo; the wheel zooms by 0.0035 per unit (ours 0.01, so a mouse-wheel pinch is steeper).
+- **Not here at all:** laser tool as a tool (we have it in present mode), frames, press menu (hold), repeat, stencils, search, links, zoom pad.
