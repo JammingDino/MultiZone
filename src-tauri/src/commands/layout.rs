@@ -19,7 +19,7 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
                     as a tab; one at most, and while it is open, opening Settings goes to it), \
                     `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research>` \
                     (a workspace section), `study:set:<set id>`, \
-                    `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), or a file's absolute path. Three ids are overlays, \
+                    `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), `board:<board id>` (a drawing board, GET /api/boards), or a file's absolute path. Three ids are overlays, \
                     not tabs, opened by any `show` but close: `@replay:<chat id>` (a chat's \
                     session replay), `@projects` or `@projects:<project id>` (the projects \
                     panel), and `@settings:<page>` (Settings on providers, zones, appearance, \
@@ -48,7 +48,7 @@ pub async fn get_layout() -> AppResult<Value> {
 /// A layout change is a request to a window, and nothing keeps it for later: with
 /// the app window hidden or closed and no browser tab or phone on the event
 /// stream, it would be dropped while the route said 204.
-fn window_takes_it(app: &AppHandle) -> AppResult<()> {
+pub(crate) fn window_takes_it(app: &AppHandle) -> AppResult<()> {
     let visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
     refuse_unless(visible || crate::api::events::clients() > 0)
 }
@@ -89,7 +89,7 @@ fn is_tab_id(tab: &str) -> bool {
         return AT_TABS.contains(&at) || at.strip_prefix("ws:").is_some_and(|s| WS_SECTIONS.contains(&s));
     }
     // `/…` as the window takes it: on Windows `Path::is_absolute` wants a drive.
-    ["chat:", "study:", "plan:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
+    ["chat:", "study:", "plan:", "board:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
         || t.starts_with('/')
         || std::path::Path::new(t).is_absolute()
 }

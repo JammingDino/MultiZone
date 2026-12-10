@@ -311,6 +311,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/compete/:id/stop", "Stop a compete run at any stage: its copies are removed and the lead's file tools come back; the candidates' diffs stay"),
     r("POST", "/api/compete/:id/pick", "Pick a candidate ({candidate, reason?}): a ranked run's is applied as it stands (no fix round or review; refused while the lead's turn is still choosing), or an applied run's winner is swapped (its change taken off, the new one put on; if that fails the earlier pick goes back). Each change is a checkpoint, so Restore undoes it"),
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
+    r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
+    r("POST", "/api/boards", "Make a board ({title, projectId?, strokes?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
+    r("GET", "/api/boards/:id", "One board with its strokes: [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
+    r("PATCH", "/api/boards/:id", "Rename a board or replace its strokes ({title?, strokes?}); an open tab redraws. 400 for an empty title, strokes that are not an array, or more than 8 MB of them"),
+    r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
+    r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
     r("POST", "/api/quick/open-in-main", "Continue a quick chat in the main window ({chatId}): shows the main window on that chat and hides the quick one"),
@@ -545,6 +551,11 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("compete::pick_compete", Route("POST /api/compete/:id/pick")),
     ("reviews::list_reviews", Route("GET /api/chats/:id/reviews")),
     ("reviews::get_review", Route("GET /api/reviews/:id")),
+    ("boards::list_boards", Route("GET /api/boards")),
+    ("boards::create_board", Route("POST /api/boards")),
+    ("boards::get_board", Route("GET /api/boards/:id")),
+    ("boards::update_board", Route("PATCH /api/boards/:id")),
+    ("boards::delete_board", Route("DELETE /api/boards/:id")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
     ("window::get_window", Route("GET /api/window")),
     ("window::set_window", Route("PATCH /api/window")),
@@ -2583,6 +2594,52 @@ pub async fn pick_compete(State(st): State<ApiState>, Path(id): Path<String>, Js
 
 pub async fn list_reviews(State(st): State<ApiState>, Path(chat_id): Path<String>) -> ApiResult<Response> {
     Ok(Json(crate::reviewer::list(&st.db, &chat_id).await?).into_response())
+}
+
+pub async fn list_boards(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(commands::boards::list(&st.db, q.get("projectId").map(String::as_str)).await?).into_response())
+}
+
+pub async fn create_board(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let title = body.get("title").and_then(Value::as_str).unwrap_or("");
+    let project = body.get("projectId").and_then(Value::as_str);
+    let b = commands::boards::create(&st.db, title, project, body.get("strokes")).await?;
+    commands::boards::announce(&st.app, &b.id, false, None);
+    Ok((StatusCode::CREATED, Json(b)).into_response())
+}
+
+pub async fn get_board(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::boards::get(&st.db, &id).await?).into_response())
+}
+
+pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let title = body.get("title").and_then(Value::as_str);
+    let b = commands::boards::update(&st.db, &id, title, body.get("strokes")).await?;
+    commands::boards::announce(&st.app, &b.id, false, body.get("source").and_then(Value::as_str));
+    Ok(Json(b).into_response())
+}
+
+pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::boards::delete(&st.db, &id).await?;
+    commands::boards::announce(&st.app, &id, true, None);
+    Ok(NO_CONTENT)
+}
+
+/// The desk: the source as a tab and the board in a pane to its right, in one
+/// layout change (two show-tabs left the board in the source's pane when it was open there).
+pub async fn board_desk(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    commands::boards::get(&st.db, &id).await?;
+    let tab = format!("board:{id}");
+    let Some(source) = body.as_ref().and_then(|b| b.get("source")).and_then(Value::as_str) else {
+        commands::layout::show_tab(st.app.clone(), tab.clone(), Some("beside".into())).await?;
+        return Ok(Json(json!({ "tab": tab })).into_response());
+    };
+    if !std::path::Path::new(source).is_absolute() {
+        return Err(ApiError(crate::error::AppError::Invalid(format!("source must be a file's absolute path, not `{source}`"))));
+    }
+    commands::layout::window_takes_it(&st.app)?;
+    let _ = st.app.emit("show-tab", json!({ "tab": tab, "show": "beside", "source": source }));
+    Ok(Json(json!({ "tab": tab })).into_response())
 }
 
 pub async fn get_review(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
