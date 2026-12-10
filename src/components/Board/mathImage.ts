@@ -47,6 +47,7 @@ export function mathImage(it: BoardMath, ink: string): Promise<{ img: HTMLImageE
       await img.decode();
       return { img, w, h };
     })().catch(() => null);
+    if (made.size >= 200) made.delete(made.keys().next().value!); // a long session of edits must not keep every formula's picture
     made.set(key, p);
   }
   return p;

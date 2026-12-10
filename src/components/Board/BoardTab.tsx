@@ -7,6 +7,7 @@ import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { boardPng } from "./exportPng";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -1061,8 +1062,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
         <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
           className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={15} /></button>
-        <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
-          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={15} /></button>
+        {!phoneStandalone() && <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
+          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={15} /></button>}
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={15} /></button>
         {divider}
