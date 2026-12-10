@@ -6,6 +6,7 @@ import { PAPER_STEP, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
+  const heads: [string, number, number, number, number][] = [];
   ctx.strokeStyle = s.c === "ink" ? ink : s.c;
   ctx.lineWidth = s.w;
   ctx.beginPath();
@@ -15,17 +16,26 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   else if (s.k === "diamond") {
     const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
     ctx.moveTo(cx, y0); ctx.lineTo(x1, cy); ctx.lineTo(cx, y1); ctx.lineTo(x0, cy); ctx.closePath();
+  } else if (s.k === "poly") { // regular, point up, fitted to the box
+    const [cx, cy, n] = [(x0 + x1) / 2, (y0 + y1) / 2, Math.min(12, Math.max(3, Math.round(s.n ?? 6)))];
+    for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, x = cx + Math.cos(a) * (x1 - x0) / 2, y = cy + Math.sin(a) * (y1 - y0) / 2; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.closePath();
   } else {
     const p = connectorPath(s);
     ctx.moveTo(p[0], p[1]);
     for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
-    if (s.k === "arrow") {
-      const [px, py, qx, qy] = p.slice(-4);
-      const a = Math.atan2(qy - py, qx - px), h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3);
-      for (const d of [-0.5, 0.5]) { ctx.moveTo(qx, qy); ctx.lineTo(qx - h * Math.cos(a + d), qy - h * Math.sin(a + d)); }
-    }
+    const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
+    heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
   ctx.stroke();
+  for (const [kind, x, y, a, h] of heads) { // the heads, each its own path so a filled one does not fill the line
+    if (kind === "none") continue;
+    ctx.beginPath();
+    if (kind === "dot") { ctx.arc(x, y, h * 0.3, 0, 2 * Math.PI); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); continue; }
+    if (kind === "closed") { ctx.moveTo(x, y); ctx.lineTo(x - h * Math.cos(a - 0.45), y - h * Math.sin(a - 0.45)); ctx.lineTo(x - h * Math.cos(a + 0.45), y - h * Math.sin(a + 0.45)); ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); continue; }
+    for (const d of [-0.5, 0.5]) { ctx.moveTo(x, y); ctx.lineTo(x - h * Math.cos(a + d), y - h * Math.sin(a + d)); }
+    ctx.stroke();
+  }
   if (s.hatch && s.k !== "line" && s.k !== "arrow") { // diagonal hatching, clipped to the outline just stroked
     ctx.save(); ctx.clip(); ctx.beginPath(); ctx.lineWidth = Math.max(0.8, s.w * 0.5); ctx.globalAlpha = 0.6;
     for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
@@ -423,6 +433,13 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
   ctx.globalAlpha = 0.45;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(it.x, it.y, it.w, it.h);
+  if (it.rule) { // the sheet's ruling, clipped to it
+    ctx.save(); ctx.beginPath(); ctx.rect(it.x, it.y, it.w, it.h); ctx.clip(); ctx.globalAlpha = 0.18; ctx.lineWidth = 1; ctx.beginPath();
+    if (it.rule === "dots") for (let y = it.y + PAPER_STEP; y < it.y + it.h; y += PAPER_STEP) for (let x = it.x + PAPER_STEP; x < it.x + it.w; x += PAPER_STEP) ctx.rect(x - 1, y - 1, 2, 2);
+    else { for (let y = it.y + PAPER_STEP; y < it.y + it.h; y += PAPER_STEP) { ctx.moveTo(it.x, y); ctx.lineTo(it.x + it.w, y); } if (it.rule === "grid") for (let x = it.x + PAPER_STEP; x < it.x + it.w; x += PAPER_STEP) { ctx.moveTo(x, it.y); ctx.lineTo(x, it.y + it.h); } }
+    if (it.rule === "dots") ctx.fill(); else ctx.stroke();
+    ctx.restore();
+  }
   ctx.globalAlpha = 0.8;
   ctx.font = `600 14px sans-serif`;
   ctx.textBaseline = "alphabetic";

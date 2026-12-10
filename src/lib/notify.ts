@@ -18,6 +18,12 @@ import { budgetLine } from "./researchLine.ts";
 
 /** Notifications for something already on screen are noise, not information. */
 async function windowIsFocused(): Promise<boolean> {
+  // A phone has no window focus to ask: the app is either on screen or it is not.
+  // A phone's own runs are announced by its backend (`phone_notify.rs`), which
+  // keeps working when the paused page cannot.
+  // (Imported here, not at the top: this file is also loaded by plain-node tests.)
+  const { isPhoneApp, phoneStandalone } = await import("./remote/phone");
+  if (isPhoneApp()) return phoneStandalone() || !document.hidden;
   try {
     return await getCurrentWindow().isFocused();
   } catch {
@@ -148,6 +154,21 @@ export function finishedNotice(
     default:
       return null;
   }
+}
+
+const competeSeen = new Map<string, string>();
+
+/**
+ * A compete run's two endings that reach the user: candidates ranked and waiting
+ * for a pick (needs you), and a run that failed (finished). The run is announced
+ * on every change, so each status is said once.
+ */
+export function competeNotice(run: { id: string; status: string; task: string }): { kind: "waiting" | "finished"; title: string; body: string } | null {
+  if (competeSeen.get(run.id) === run.status) return null;
+  competeSeen.set(run.id, run.status);
+  if (run.status === "ranked") return { kind: "waiting", title: "Compete: pick a winner", body: run.task.slice(0, 120) };
+  if (run.status === "failed") return { kind: "finished", title: "Compete failed", body: run.task.slice(0, 120) };
+  return null;
 }
 
 /** The first line of the chat's latest answer, stripped of Markdown marks. */

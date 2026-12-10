@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { finishedNotice, sendTestNotification } from "../src/lib/notify.ts";
+import { competeNotice, finishedNotice, sendTestNotification } from "../src/lib/notify.ts";
 
 const answer = (text) => ({
   role: "assistant",
@@ -75,4 +75,12 @@ test("in a browser that hasn't been asked yet, the test asks and sends (sweep 32
   } finally {
     delete globalThis.window;
   }
+});
+
+test("a compete run is announced once per status: ranked needs you, failed is finished", () => {
+  const run = (status) => ({ id: "r1", status, task: "fix the parser" });
+  assert.equal(competeNotice(run("running")), null);
+  assert.deepEqual(competeNotice(run("ranked")), { kind: "waiting", title: "Compete: pick a winner", body: "fix the parser" });
+  assert.equal(competeNotice(run("ranked")), null);
+  assert.equal(competeNotice({ id: "r2", status: "failed", task: "t" }).kind, "finished");
 });

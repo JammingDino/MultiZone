@@ -421,6 +421,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Smart guides",
       "Dragging lines up with the edges and middles of what is near, and draws a line to show it.",
+      "Action bar on touch",
+      "Copy, delete, arrange and edit, just over what is selected, on a phone or tablet.",
+      "Action bar always",
+      "No action bar",
       "Snap to grid",
       "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
       "Snap measuring tools to points",
@@ -435,6 +439,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Moving around",
     "description": "Ctrl with the wheel, or a pinch, always zooms.",
     "keywords": [
+      "Zoom pad on touch",
+      "A round pad in the corner: drag up to zoom in, down to zoom out.",
+      "Zoom pad always",
+      "No zoom pad",
       "The wheel pans",
       "The wheel zooms"
     ]
@@ -459,12 +467,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",
-    "description": "Only while the window is in the background.",
+    "description": "Only while the window is in the background. On a phone: while the app is out of sight but still running — Android may close it, and then nothing can be sent.",
     "keywords": [
       "A run needs my input",
-      "Approvals, questions and plans.",
+      "Approvals, questions, plans and a compete run ready to pick.",
       "A run finishes",
-      "An answer, an error, or a stop at a limit."
+      "An answer, an error, a stop at a limit or a failed compete run."
     ]
   },
   {

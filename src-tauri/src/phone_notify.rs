@@ -1,0 +1,96 @@
+//! Notifications from a phone's own backend (0.24).
+//!
+//! The window's notifications (`src/lib/notify.ts`) are sent by the page, and a
+//! backgrounded Android WebView is paused: a run that ends or asks for approval
+//! with the app out of sight said nothing. So on a phone the backend says it
+//! itself, as long as its process is alive, while the page reports whether it
+//! is on screen (`set_app_visible`). Desktop builds compile this to nothing.
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static VISIBLE: AtomicBool = AtomicBool::new(true);
+
+#[tauri::command]
+pub fn set_app_visible(visible: bool) {
+    VISIBLE.store(visible, Ordering::Relaxed);
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    /// Needs the user: an approval or a question.
+    Waiting,
+    /// A run ended.
+    Finished,
+}
+
+/// Whether a notice of this kind should be sent, from the stored settings blob.
+/// Both kinds default on, as in the window.
+fn wanted(settings: Option<&str>, kind: Kind) -> (bool, bool) {
+    let v: serde_json::Value = settings.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    let flag = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(true);
+    let on = match kind {
+        Kind::Waiting => flag("notifyWhenWaiting"),
+        Kind::Finished => flag("notifyWhenFinished"),
+    };
+    (on, flag("notifyPreview"))
+}
+
+pub async fn notify(app: &tauri::AppHandle, db: &sqlx::SqlitePool, chat_id: &str, kind: Kind, title: &str, body: &str) {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        if VISIBLE.load(Ordering::Relaxed) {
+            return;
+        }
+        let settings: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+        let (on, preview) = wanted(settings.as_deref(), kind);
+        if !on {
+            return;
+        }
+        // A sub-agent's end is a step of someone else's turn.
+        let sub: Option<String> = sqlx::query_scalar("SELECT initiated_by_zone_id FROM chats WHERE id = ?1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        if sub.is_some() {
+            return;
+        }
+        let title_text = if preview {
+            let name: Option<String> = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1")
+                .bind(chat_id)
+                .fetch_optional(db)
+                .await
+                .ok()
+                .flatten();
+            format!("{title} · {}", name.unwrap_or_default())
+        } else {
+            title.to_string()
+        };
+        let mut n = app.notification().builder().title(title_text);
+        if preview && !body.is_empty() {
+            n = n.body(body);
+        }
+        let _ = n.show();
+    }
+    #[cfg(not(mobile))]
+    let _ = (app, db, chat_id, kind, title, body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_kinds_default_on_and_follow_the_settings() {
+        assert_eq!(wanted(None, Kind::Waiting), (true, true));
+        let s = r#"{"notifyWhenFinished":false,"notifyPreview":false}"#;
+        assert_eq!(wanted(Some(s), Kind::Finished), (false, false));
+        assert_eq!(wanted(Some(s), Kind::Waiting), (true, false));
+    }
+}

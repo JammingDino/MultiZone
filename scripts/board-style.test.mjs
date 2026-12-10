@@ -100,7 +100,7 @@ test("equal gaps: between two neighbours, and one more of the same", () => {
   assert.equal(snapMove([22, 0, 32, 10], [L, R], 0, 0, 5).gaps.length, 2);
 });
 
-import { pdfWithJpeg } from "../src/lib/pdfOnePage.ts";
+import { pdfPages, pdfWithJpeg } from "../src/lib/pdfOnePage.ts";
 test("a one-page PDF has a valid xref: every object starts where the table says", () => {
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   const pdf = pdfWithJpeg(jpeg, 10, 20, 100, 200), text = Buffer.from(pdf).toString("latin1");
@@ -129,4 +129,20 @@ test("a point snaps to a corner, an end or a middle within reach, and not beyond
   assert.deepEqual(snapPoint([r, l], 248, 3, 8), [250, 0], "the line's middle");
   assert.deepEqual(snapPoint([r, l], 150, 20, 8), [150, 20]);
   assert.deepEqual(snapPoint([{ t: "stroke", c: "ink", w: 2, p: [10, 10, 0.5] }], 10, 10, 8), [10, 10]);
+});
+
+test("a trimmed edge can be given back, but not past the whole picture", () => {
+  const im = { t: "image", x: 100, y: 0, w: 100, h: 50, src: "x" };
+  const [a] = cropImages([im], [0], 0, 0.5), [b] = cropImages([a], [0], 0, -1), [c] = cropImages([a], [0], 0, -3);
+  assert.deepEqual([a.x, a.w, b.x, b.w], [150, 50, 100, 100]);
+  assert.deepEqual([c.x, c.w], [100, 100]);
+});
+
+test("a PDF of three pages lists three, each object where the table says", () => {
+  const j = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), pg = { jpeg: j, pxW: 2, pxH: 2, wPt: 50, hPt: 60 };
+  const text = Buffer.from(pdfPages([pg, pg, pg])).toString("latin1");
+  assert.match(text, /\/Count 3/);
+  const table = [...text.matchAll(/(\d{10}) 00000 n /g)].map((m) => +m[1]);
+  assert.equal(table.length, 11);
+  table.forEach((o, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, o), `object ${i + 1}`));
 });

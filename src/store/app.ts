@@ -7,7 +7,7 @@ import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
 import type { SettingsBundle } from "@/lib/settingsBundle";
-import { clearAttention, finishedNotice, notifyWaiting } from "@/lib/notify";
+import { clearAttention, competeNotice, finishedNotice, notifyWaiting } from "@/lib/notify";
 import { toolLabel } from "@/lib/stepSummary";
 import { accentButton, accentInkOn, shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
@@ -1715,6 +1715,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         } else if (event.type === "tool_call_result" && event.name === "exit_plan_mode") {
           say("A plan to review", where);
         }
+      }
+      if (event.type === "compete") {
+        const c = competeNotice(event.run);
+        if (c && (c.kind === "waiting" ? s.appSettings.notifyWhenWaiting : s.appSettings.notifyWhenFinished)) say(c.title, c.body);
       }
       // Only the run the user started: a sub-agent finishing is a step of
       // someone else's turn, and a perspective ends alongside its primary.
