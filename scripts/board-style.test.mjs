@@ -156,3 +156,11 @@ test("an arc runs from a to b through the bulge, to either side", () => {
   }
   assert.equal(arcPoints([0, 0], [100, 0], 0, 20).length, 6);
 });
+
+import { rectOnBoard } from "../src/lib/boardSearch.ts";
+test("a PDF hit's box lands on the board where the page picture is, cropped or not", () => {
+  const im = { x: 100, y: 200, w: 400, h: 800 };
+  assert.deepEqual(rectOnBoard(im, { x: 0.25, y: 0.5, w: 0.5, h: 0.1 }), [200, 600, 200, 80]);
+  const cropped = { x: 100, y: 200, w: 200, h: 800, cr: [0.5, 0, 1, 1] }; // the right half of the page
+  assert.deepEqual(rectOnBoard(cropped, { x: 0.75, y: 0.5, w: 0.25, h: 0.1 }), [200, 600, 100, 80]);
+});

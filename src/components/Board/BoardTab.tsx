@@ -11,6 +11,7 @@ import { arcPoints } from "@/lib/boardArc";
 import { snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
+import { findInBoardPdfs } from "./pdfFind";
 import { openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
@@ -96,6 +97,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const gesture = useRef<"crop" | "draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
   const shapeDraft = useRef<BoardItem | null>(null); // the box, connector, dimension… being dragged out
   const makeDraft = useRef<(to: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
+  const findSeq = useRef(0); // a newer search ends an older one still reading PDF pages
+  const findRef = useRef<{ q: string; n: number; hits: Hit[] } | null>(null);
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
@@ -244,6 +247,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const sb = unionBox(sel.current.map((i) => strokes.current[i]).filter(Boolean));
     placeBar(sb, v, cv);
+    const fh = findRef.current; // words found inside a PDF page: every one on this page in yellow, the current one stronger
+    if (fh?.hits.length) {
+      ctx.setLineDash([]); ctx.fillStyle = "#facc15";
+      fh.hits.forEach((h, k) => { if (h.rects && h.page === cur.current) { ctx.globalAlpha = k === fh.n ? 0.55 : 0.28; for (const r of h.rects) ctx.fillRect(r[0], r[1], r[2], r[3]); } });
+      ctx.globalAlpha = 1;
+    }
     if (cropRef.current && sb) { // the four edge handles of the picture being cropped
       ctx.setLineDash([]); ctx.fillStyle = accent; const s = 10 / v.z;
       for (const [x, y] of [[sb[0], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[1]], [sb[2], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[3]]]) ctx.fillRect(x - s / 2, y - s / 2, s, s);
@@ -1023,18 +1032,31 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (h.page !== cur.current) goPage(h.page);
     const it = strokes.current[h.i], cv = canvasRef.current;
     if (!it || !cv) return;
-    const b = bounds(it), z = view.current.z;
+    const r = h.rects?.[0], b = r ? ([r[0], r[1], r[0] + r[2], r[1] + r[3]] as Box) : bounds(it), z = view.current.z;
     view.current = { ...view.current, x: cv.clientWidth / 2 - ((b[0] + b[2]) / 2) * z, y: cv.clientHeight / 2 - ((b[1] + b[3]) / 2) * z };
-    sel.current = [h.i];
-    setSelN(1);
+    if (h.rects) { sel.current = []; setSelN(0); } // words in a picture are shown by their highlight, not by choosing the picture
+    else { sel.current = [h.i]; setSelN(1); }
     redraw();
   };
   /** Look for `q` on every page; the first hit at or after place `n` is shown. */
-  const runFind = (q: string, n = 0) => {
+  const runFind = (q: string) => {
     lists.current[cur.current] = strokes.current;
-    const hits = findText(lists.current, q), k = hits.length ? ((n % hits.length) + hits.length) % hits.length : 0;
-    setFind({ q, n: k, hits });
-    if (hits.length) goHit(hits[k]);
+    const seq = ++findSeq.current, hits = findText(lists.current, q);
+    setFind({ q, n: 0, hits });
+    if (hits.length) goHit(hits[0]);
+    if (!q.trim()) return;
+    // Words inside the PDF pages placed on the board come a moment later, from each page's text layer.
+    void findInBoardPdfs(lists.current, q, () => seq !== findSeq.current).then((more) => {
+      if (seq !== findSeq.current || !more.length) return;
+      setFind((f) => { if (!f || f.q !== q) return f; const all = [...f.hits, ...more]; if (!f.hits.length) window.setTimeout(() => goHit(all[0]), 0); return { ...f, hits: all }; });
+    });
+  };
+  /** The next hit (or the one before). */
+  const stepFind = (d: number) => {
+    if (!find?.hits.length) return;
+    const k = (((find.n + d) % find.hits.length) + find.hits.length) % find.hits.length;
+    setFind({ ...find, n: k });
+    goHit(find.hits[k]);
   };
   const openFind = () => setFind((f) => f ?? { q: "", n: 0, hits: [] });
   /** The board a linked item points to, and a way to open it beside this one. */
@@ -1698,6 +1720,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   ctxOpen.current = !!ctx;
+  findRef.current = find;
   cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
@@ -1974,11 +1997,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
           <input autoFocus aria-label="Search the board" placeholder="Find words on this board" value={find.q}
             onChange={(e) => runFind(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); runFind(find.q, find.n + (e.shiftKey ? -1 : 1)); } else if (e.key === "Escape") setFind(null); }}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") setFind(null); }}
             className="min-w-0 flex-1 bg-transparent py-1 outline-none" />
           <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{find.q.trim() ? (find.hits.length ? `${find.n + 1} of ${find.hits.length}` : "none") : ""}</span>
-          <button type="button" aria-label="Previous match" disabled={!find.hits.length} onClick={() => runFind(find.q, find.n - 1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={14} /></button>
-          <button type="button" aria-label="Next match" disabled={!find.hits.length} onClick={() => runFind(find.q, find.n + 1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={14} /></button>
+          <button type="button" aria-label="Previous match" disabled={!find.hits.length} onClick={() => stepFind(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={14} /></button>
+          <button type="button" aria-label="Next match" disabled={!find.hits.length} onClick={() => stepFind(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={14} /></button>
           <button type="button" aria-label="Close search" onClick={() => setFind(null)} className="rounded p-1"><X size={14} /></button>
         </div>
       )}

@@ -445,33 +445,58 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("INSERT OR REPLACE INTO imported_chats (source, external_id, chat_id, imported_at) VALUES (?1, ?2, ?3, ?4)")
+        // The claim is made inside the transaction: two imports of one file at once (a double click, a retry over the
+        // API) both pass the check above, and the second would add every chat again. Whoever's insert lands first
+        // keeps the chat; the other rolls back. A deleted chat's row went with it (ON DELETE CASCADE), so it can come back.
+        let claimed = sqlx::query("INSERT INTO imported_chats (source, external_id, chat_id, imported_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source, external_id) DO NOTHING")
             .bind(c.source)
             .bind(&c.external_id)
             .bind(&chat_id)
             .bind(now)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+        if claimed == 0 {
+            tx.rollback().await?;
+            rep.imported -= 1;
+            rep.skipped += 1;
+            continue;
+        }
         tx.commit().await?;
         rep.chat_ids.push(chat_id);
     }
     Ok(rep)
 }
 
+/// The largest export read in one go: it is held in memory twice over (the bytes, then the parsed JSON).
+const MAX_EXPORT: u64 = 1536 * 1024 * 1024;
+
 pub async fn import_file(db: &SqlitePool, path: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
-    let bytes = std::fs::read(path).map_err(|e| AppError::Invalid(format!("read {path}: {e}")))?;
-    import_bytes(db, path, &bytes, zone_id, project_id, dry_run).await
+    // Reading and parsing a large export takes seconds of CPU: off the async workers, so the window and the API stay answering.
+    let p = path.to_string();
+    let chats = tokio::task::spawn_blocking(move || -> AppResult<Vec<ImpChat>> {
+        let len = std::fs::metadata(&p).map_err(|e| AppError::Invalid(format!("read {p}: {e}")))?.len();
+        if len > MAX_EXPORT {
+            return Err(AppError::Invalid(format!("{p} is {} MB: too large to import in one go (the limit is {} MB); split the export or import its conversations.json", len / 1_048_576, MAX_EXPORT / 1_048_576)));
+        }
+        let bytes = std::fs::read(&p).map_err(|e| AppError::Invalid(format!("read {p}: {e}")))?;
+        parse_file(&p, &bytes)
+    })
+    .await
+    .map_err(|e| AppError::Invalid(format!("import stopped: {e}")))??;
+    import_parsed(db, chats, zone_id.as_deref().filter(|s| !s.is_empty()), project_id.as_deref().filter(|s| !s.is_empty()), dry_run).await
 }
 
 /// The same, for a file the caller holds (a phone's upload): `name` is its file name, `data` its bytes as base64.
 pub async fn import_upload(db: &SqlitePool, name: &str, data: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| AppError::Invalid(format!("the file's bytes are not base64: {e}")))?;
-    import_bytes(db, name, &bytes, zone_id, project_id, dry_run).await
-}
-
-async fn import_bytes(db: &SqlitePool, path: &str, bytes: &[u8], zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
-    let chats = parse_file(path, bytes)?;
+    let (name, data) = (name.to_string(), data.to_string());
+    let chats = tokio::task::spawn_blocking(move || -> AppResult<Vec<ImpChat>> {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| AppError::Invalid(format!("the file's bytes are not base64: {e}")))?;
+        parse_file(&name, &bytes)
+    })
+    .await
+    .map_err(|e| AppError::Invalid(format!("import stopped: {e}")))??;
     import_parsed(db, chats, zone_id.as_deref().filter(|s| !s.is_empty()), project_id.as_deref().filter(|s| !s.is_empty()), dry_run).await
 }
 
@@ -598,6 +623,24 @@ mod tests {
         assert_eq!(n, 0);
         assert_eq!(import_upload(&pool, "conversations.json", &data, None, None, false).await.unwrap().imported, 1);
         assert!(import_upload(&pool, "x.json", "not base64!!", None, None, false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn two_imports_at_once_add_each_chat_once() {
+        let dir = std::env::temp_dir().join(format!("mz-import-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(4).connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&db).create_if_missing(true).busy_timeout(std::time::Duration::from_secs(10)).foreign_keys(true)).await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let go = |p: SqlitePool| async move { import_parsed(&p, parse_file("conversations.json", claude().to_string().as_bytes()).unwrap(), None, None, false).await.unwrap() };
+        let (a, b) = tokio::join!(go(pool.clone()), go(pool.clone()));
+        assert_eq!(a.imported + b.imported, 1, "one of them imports it, the other finds it taken");
+        assert_eq!(a.skipped + b.skipped, 1);
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats").fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 1);
+        let ix: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_imported_chats_chat'").fetch_one(&pool).await.unwrap();
+        assert_eq!(ix, 1, "deleting a chat finds its imported row by an index");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

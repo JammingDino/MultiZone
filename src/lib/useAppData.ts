@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { loadUiRow } from "@/lib/uiState";
+import { createResumeGate } from "@/lib/resumeGate";
 
 /**
  * Loads the app's lists and settings once, and keeps them current. It lives in
@@ -31,7 +32,11 @@ export function useAppData() {
   // Catch up when the screen comes back: events that fell in the gap are gone, so a finished answer must be read
   // rather than waited for. (The backend keeps the process alive meanwhile: keep_alive.rs.)
   useEffect(() => {
-    const resume = () => { if (document.visibilityState === "visible") void useApp.getState().resyncAfterReconnect(); };
+    const gate = createResumeGate();
+    const resume = () => {
+      if (document.visibilityState === "hidden") { gate.hidden(); return; }
+      if (gate.visible()) void gate.run(() => useApp.getState().resyncAfterReconnect());
+    };
     document.addEventListener("visibilitychange", resume);
     // The Android notification's Stop (MainActivity.onNewIntent) stops every run.
     (window as unknown as { __mzStopAll?: () => void }).__mzStopAll = () => {
