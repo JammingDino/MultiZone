@@ -1365,3 +1365,18 @@ Not yet benched: the next local-model pair should run with all of this (200-step
 | Total time | 188 min | 290 min |
 
 The CLI's two misses are the model's own (django-16631: it decided no change was needed; django-15629: half the fix). mz's one miss (django-13449, run 2) ran 45 minutes and 207 tool calls without settling: with the cap gone, a run that can't converge goes on until the backstop. From 12/20 at the old 30-step default to 19/20.
+
+## Leader and worker: a Sonnet lead, local workers (2026-12-10)
+
+A first, brief test of the user's idea (one rep, six tasks Sonnet found hard). `teamlocal`: the Code Team Lead on Sonnet through Claude Code, every specialist on the local Qwen4-35B-A3B (4-bit MLX), the lead told to plan, brief, check and send back, and to do as little reading, editing and testing itself as it can. Against mz on the local model alone (same round, 1210a, four cells at once) and Sonnet alone in mz (earlier rounds, same tasks).
+
+| | Solved | Claude spend, 6 tasks | Typical time |
+|---|---|---|---|
+| Local alone | 5/6 | $0 | 11–45 min |
+| Sonnet lead + local workers | 4/6 | $0.75 | 6 min once, otherwise at the 45-min cap |
+| Sonnet alone (history) | about 5.5/6 | about $1.19 | 1–13 min |
+
+- The lead's own planning and checking is most of what Sonnet costs, so the saving was about a third, not an order of magnitude. Cells cut off at the cap may be undercounted.
+- It was worse and much slower than either side alone: the lead waits on slow local workers, re-briefs them, and five of six cells ran into the 45-minute cap.
+- The one clear win: django-13449, which the local model failed alone, the lead got in 6 minutes for $0.09.
+- These tasks weren't hard for the local model (5/6), so the test can't show the lead adding much. A fair test needs tasks the local model fails alone, and a lead that checks and steers rather than re-briefing everything.
