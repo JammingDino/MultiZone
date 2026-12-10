@@ -162,9 +162,18 @@ pub fn as_tool_result(url: &str, caption: &str) -> String {
     json!([{ "type": "text", "text": caption }, { "type": "image_url", "image_url": { "url": url } }]).to_string()
 }
 
+const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
+fn is_png_data_url(s: &str) -> bool {
+    s.len() <= MAX_IMAGE_BYTES && s.strip_prefix("data:image/png;base64,").is_some_and(|b| !b.is_empty())
+}
+
 /// The window's answer: a PNG data URL, or why it could not draw.
 #[tauri::command]
 pub async fn resolve_board_snapshot(id: String, image: Option<String>, error: Option<String>) -> Result<(), String> {
+    // The picture goes to a model as an image URL: only a PNG data URL of sane size, never a link to fetch.
+    if let Some(i) = &image {
+        if !is_png_data_url(i) { return Err("image is a PNG data URL (data:image/png;base64,…) of at most 24 MB".into()); }
+    }
     if let Some(tx) = PENDING.lock().await.remove(&id) {
         let _ = tx.send(match (image, error) {
             (Some(i), _) => Ok(i),
@@ -215,6 +224,15 @@ mod tests {
         assert_eq!(frame(&items, &pages, &v(json!({}))).unwrap(), (0, None));
         assert!(frame(&items, &pages, &v(json!({ "page": 3 }))).is_err());
         assert!(frame(&[], &json!([]), &v(json!({}))).unwrap_err().contains("empty"));
+    }
+
+    #[test]
+    fn only_a_png_data_url_answers_a_picture() {
+        assert!(is_png_data_url("data:image/png;base64,iVBOR"));
+        for bad in ["https://evil.example/x.png", "data:text/html;base64,PGI+", "data:image/png;base64,", "javascript:1", ""] {
+            assert!(!is_png_data_url(bad), "{bad}");
+        }
+        assert!(!is_png_data_url(&format!("data:image/png;base64,{}", "A".repeat(MAX_IMAGE_BYTES))));
     }
 
     #[test]

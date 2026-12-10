@@ -269,11 +269,29 @@ pub fn check_kinds(key: &str, fields: &serde_json::Map<String, serde_json::Value
             wrong.push(format!("quickShortcut {why} (e.g. CmdOrCtrl+Shift+Space)"));
         }
     }
+    wrong.extend(board_ranges(fields));
     if wrong.is_empty() {
         Ok(())
     } else {
         Err(crate::error::AppError::Invalid(format!("nothing was saved: {}", wrong.join("; "))))
     }
+}
+
+/// The board pen settings the window reads without a second look: a width step, a 0 to 1 slider,
+/// a hold time that is a timer delay (below 0 snaps at once), colours that are drawn as given.
+fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    let num = |k: &str| fields.get(k).and_then(|v| v.as_f64());
+    let mut bad = vec![];
+    if num("boardSize").is_some_and(|n| ![0.0, 1.0, 2.0].contains(&n)) { bad.push("boardSize is 0 (thin), 1 or 2 (thick)".to_string()); }
+    if num("boardSmoothing").is_some_and(|n| !(0.0..=1.0).contains(&n)) { bad.push("boardSmoothing is between 0 and 1".into()); }
+    if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
+    for (k, empty) in [("boardColour", false), ("boardPaperColor", true)] {
+        if let Some(c) = fields.get(k).and_then(|v| v.as_str()) {
+            let hex = c.strip_prefix('#').is_some_and(|h| [3, 4, 6, 8].contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            if !(hex || (empty && c.is_empty()) || (k == "boardColour" && c == "ink")) { bad.push(format!("{k} is a #hex colour{}", if k == "boardColour" { " or ink" } else { " or empty" })); }
+        }
+    }
+    bad
 }
 
 /// Read, merge and write the row as one step under [`WRITES`].
@@ -438,6 +456,11 @@ mod merge_tests {
         assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
+        for bad in [json!({"boardSize": -5}), json!({"boardSize": 3}), json!({"boardSmoothing": 7}), json!({"boardHoldMs": -1}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
+            assert!(check_kinds("app_settings", &m(bad.clone())).is_err(), "{bad}");
+        }
+        assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardHoldMs": 0, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());
+        assert!(check_kinds("app_settings", &m(json!({"boardColour": "#2563eb", "boardPaperColor": "#fff"}))).is_ok());
         let err = check_kinds("app_settings", &m(json!({"quickShortcut": "Alt+Nope"}))).unwrap_err().to_string();
         assert!(err.contains("quickShortcut \"Alt+Nope\" is not a shortcut") && !err.contains("report"), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"quickShortcut": "CmdOrCtrl+Alt+Shift+J"}))).is_ok());

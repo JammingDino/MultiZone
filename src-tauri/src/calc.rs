@@ -159,7 +159,10 @@ struct P<'a> {
     t: &'a [Tok],
     vars: &'a HashMap<String, Q>,
     deg: bool,
+    /// Nesting of brackets and signs, so a line of 20,000 `(` is refused rather than overflowing the stack.
+    depth: usize,
 }
+const MAX_DEPTH: usize = 100;
 impl P<'_> {
     fn peek(&self, o: usize) -> Option<&Tok> {
         self.t.get(self.i + o)
@@ -224,6 +227,13 @@ impl P<'_> {
         }
     }
     fn unary(&mut self) -> Result<Q, String> {
+        if self.depth >= MAX_DEPTH { return Err("too deeply nested".into()); }
+        self.depth += 1;
+        let r = self.unary_();
+        self.depth -= 1;
+        r
+    }
+    fn unary_(&mut self) -> Result<Q, String> {
         if self.eat("-") { let mut a = self.unary()?; a.v = -a.v; return Ok(a); }
         if self.eat("+") { return self.unary(); }
         self.pow_()
@@ -244,10 +254,24 @@ impl P<'_> {
     fn pow_arg(&mut self) -> Result<Q, String> {
         let save = self.i;
         let a = self.atom()?;
-        if self.is("^") { self.i = save; return self.pow_(); }
+        if self.is("^") {
+            self.i = save;
+            if self.depth >= MAX_DEPTH { return Err("too deeply nested".into()); }
+            self.depth += 1;
+            let r = self.pow_();
+            self.depth -= 1;
+            return r;
+        }
         Ok(a)
     }
     fn atom(&mut self) -> Result<Q, String> {
+        if self.depth >= MAX_DEPTH { return Err("too deeply nested".into()); }
+        self.depth += 1;
+        let r = self.atom_();
+        self.depth -= 1;
+        r
+    }
+    fn atom_(&mut self) -> Result<Q, String> {
         let t = self.peek(0).ok_or("the sum ends too soon")?.clone();
         self.i += 1;
         if t.k == K::N { return Ok(plain(t.n)); }
@@ -320,7 +344,7 @@ pub fn lines(text: &str) -> Vec<serde_json::Value> {
             if let Some(n) = &name {
                 if FNS.contains(&n.as_str()) || ["pi", "e", "tau"].contains(&n.as_str()) { return Err(format!("{n} is already a name")); }
             }
-            let mut p = P { i: if name.is_some() { 2 } else { 0 }, t: &t, vars: &vars, deg: false };
+            let mut p = P { i: if name.is_some() { 2 } else { 0 }, t: &t, vars: &vars, deg: false, depth: 0 };
             let (q, target) = p.conv()?;
             if p.i < t.len() { return Err(format!("unexpected {}", t[p.i].s)); }
             Ok((name, fmt_q(&q, target.as_deref()), q))
@@ -342,6 +366,14 @@ mod tests {
     fn out(t: &str) -> Vec<String> {
         lines(t).iter().map(|l| l["err"].as_str().map(|e| format!("! {e}")).unwrap_or_else(|| l["out"].as_str().unwrap().to_string())).collect()
     }
+    #[test]
+    fn a_deeply_nested_line_is_an_error_not_a_crash() {
+        for src in ["(".repeat(20000), "-".repeat(50000) + "1", "sin(".repeat(5000), "2^".repeat(100000) + "1", "(".repeat(90) + "1" + &")".repeat(90)] {
+            let r = lines(&src);
+            assert!(r[0]["err"].is_string() || r[0]["out"] == "1", "{}", &src[..10]);
+        }
+    }
+
     #[test]
     fn sums_convert_and_check_their_units() {
         assert_eq!(out("5 km + 300 m"), ["5.3 km"]);
