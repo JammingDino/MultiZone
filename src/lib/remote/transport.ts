@@ -478,7 +478,11 @@ export async function invoke<T>(command: string, args: Record<string, any> = {})
   // minute-long TCP timeout. Only turn-starting commands are deadlined: they
   // answer as soon as the run is spawned, where other commands may legitimately wait.
   const controller = new AbortController();
-  const deadline = STREAMING.has(command) ? setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS) : null;
+  const deadline = STREAMING.has(command)
+    // Pictures ride in the body: the clock gets a second per 100 KB (a slow link must not cut an upload that is
+    // arriving, which then sends twice when the held message is retried).
+    ? setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS + (typeof body === "string" ? Math.ceil(body.length / 100_000) * 1000 : 0))
+    : null;
   let res: Response;
   try {
     res = await fetch(url, {
