@@ -1233,7 +1233,7 @@ export function HomeScreen() {
         {quickSelectedButUnavailable && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
             {mode.type === "smart" ? "Smart chat" : "Quick chat"} needs a default model.
-            <button onClick={openSettings} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline">
+            <button onClick={openSettings} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
               <SettingsIcon size={11} /> Open settings
             </button>
           </div>

@@ -460,7 +460,18 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
 
 pub async fn import_file(db: &SqlitePool, path: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
     let bytes = std::fs::read(path).map_err(|e| AppError::Invalid(format!("read {path}: {e}")))?;
-    let chats = parse_file(path, &bytes)?;
+    import_bytes(db, path, &bytes, zone_id, project_id, dry_run).await
+}
+
+/// The same, for a file the caller holds (a phone's upload): `name` is its file name, `data` its bytes as base64.
+pub async fn import_upload(db: &SqlitePool, name: &str, data: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| AppError::Invalid(format!("the file's bytes are not base64: {e}")))?;
+    import_bytes(db, name, &bytes, zone_id, project_id, dry_run).await
+}
+
+async fn import_bytes(db: &SqlitePool, path: &str, bytes: &[u8], zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
+    let chats = parse_file(path, bytes)?;
     import_parsed(db, chats, zone_id.as_deref().filter(|s| !s.is_empty()), project_id.as_deref().filter(|s| !s.is_empty()), dry_run).await
 }
 
@@ -471,6 +482,17 @@ pub async fn import_file(db: &SqlitePool, path: &str, zone_id: Option<String>, p
 pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, path: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
     let dry = dry_run.unwrap_or(false);
     let rep = import_file(&state.db, &path, zone_id, project_id, dry).await?;
+    if rep.imported > 0 && !dry {
+        use tauri::Emitter;
+        let _ = app.emit("chats-changed", serde_json::json!({}));
+    }
+    Ok(rep)
+}
+
+#[tauri::command]
+pub async fn import_chats_upload(app: tauri::AppHandle, state: State<'_, AppState>, name: String, data: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
+    let dry = dry_run.unwrap_or(false);
+    let rep = import_upload(&state.db, &name, &data, zone_id, project_id, dry).await?;
     if rep.imported > 0 && !dry {
         use tauri::Emitter;
         let _ = app.emit("chats-changed", serde_json::json!({}));
@@ -562,6 +584,20 @@ mod tests {
         ].join("\n");
         let c = &parse_file("rollout-x.jsonl", cx.as_bytes()).unwrap()[0];
         assert_eq!((c.source, c.external_id.as_str(), c.messages.len()), ("codex", "r-1", 2));
+    }
+
+    #[tokio::test]
+    async fn an_upload_is_base64_bytes_with_a_name() {
+        use base64::Engine;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(claude().to_string());
+        let dry = import_upload(&pool, "conversations.json", &data, None, None, true).await.unwrap();
+        assert_eq!((dry.found, dry.imported), (1, 1));
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats").fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(import_upload(&pool, "conversations.json", &data, None, None, false).await.unwrap().imported, 1);
+        assert!(import_upload(&pool, "x.json", "not base64!!", None, None, false).await.is_err());
     }
 
     #[test]

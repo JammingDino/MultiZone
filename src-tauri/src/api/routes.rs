@@ -389,6 +389,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}"),
+    r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path})"),
     r("GET", "/api/mirror/old", "Count the app's copies left in a folder the mirror used to write to (?dir=)"),
     r("DELETE", "/api/mirror/old", "Delete the app's copies from a folder the mirror used to write to (?dir=)"),
@@ -714,6 +715,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
     ("chat_import::import_chats", Route("POST /api/import/chats")),
+    ("chat_import::import_chats_upload", Route("POST /api/import/chats/upload")),
     ("mirror::import_chat_from_markdown", Route("POST /api/mirror/import")),
 
     // ── Deliberately GUI-only ────────────────────────────────────────────────
@@ -3381,6 +3383,16 @@ pub async fn delete_old_mirror_copies(
 pub async fn import_chats(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let dry = b(&body, "dryRun").unwrap_or(false);
     let rep = commands::chat_import::import_file(&st.db, &required(&body, "path")?, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
+    if rep.imported > 0 && !dry {
+        use tauri::Emitter;
+        let _ = st.app.emit("chats-changed", json!({}));
+    }
+    Ok(Json(rep).into_response())
+}
+
+pub async fn import_chats_upload(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let dry = b(&body, "dryRun").unwrap_or(false);
+    let rep = commands::chat_import::import_upload(&st.db, &required(&body, "name")?, &required(&body, "data")?, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
     if rep.imported > 0 && !dry {
         use tauri::Emitter;
         let _ = st.app.emit("chats-changed", json!({}));
