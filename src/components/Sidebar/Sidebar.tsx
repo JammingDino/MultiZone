@@ -330,7 +330,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               activeId={activeChatId}
               onSelect={(id) => setActiveChat(id)}
               projectId={null}
-              limit={filtering || !chatLimit ? undefined : chatLimit}
+              limit={filtering || !(chatLimit > 0) ? undefined : Math.floor(chatLimit)}
               step={500}
             />
           </>

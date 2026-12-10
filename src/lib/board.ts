@@ -244,7 +244,7 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
       case "ruler": return str(i.c) && [i.x1, i.y1, i.x2, i.y2].every(num);
       case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
-      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.every(str) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1));
+      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1));
       case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
       default: return false;

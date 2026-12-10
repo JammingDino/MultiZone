@@ -53,7 +53,8 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
     let mut out = Imported { title: title.to_string(), ..Default::default() };
     if let Some(k) = doc["meta"]["scale"]["k"].as_f64().filter(|k| *k > 0.0) {
         let mm = match doc["meta"]["scale"]["unit"].as_str().unwrap_or("mm") { "mm" => 1.0, "cm" => 10.0, "m" => 1000.0, "km" => 1e6, "in" => 25.4, "ft" => 304.8, _ => 0.0 };
-        if mm > 0.0 {
+        // A scale the board refuses (1e9 or more) is left out, not allowed to fail the whole import.
+        if mm > 0.0 && k * mm < 1e9 {
             out.units = Some(match doc["meta"]["scale"]["unit"].as_str() { Some("cm") => ("cm".into(), k), Some("in") => ("in".into(), k), _ => ("mm".into(), k * mm) });
         }
     }
@@ -233,6 +234,8 @@ mod tests {
         assert_eq!((dim["x1"].as_f64(), dim["x2"].as_f64(), dim["off"].as_f64()), (Some(100.0), Some(260.0), Some(30.0)));
         assert!(r.items.iter().any(|i| i["t"] == "symbol" && i["kind"] == "resistor" && i["s"] == "R1 = 4.7 k\u{3a9}"), "a resistor keeps its label");
         assert_eq!(r.units.as_ref().map(|u| (u.0.as_str(), u.1)), Some(("mm", 2.0)), "the drawing scale becomes the board's unit");
+        let huge = convert(&json!({ "meta": { "scale": { "k": 1e7, "unit": "km" } }, "items": [] }), "t", &|_| None);
+        assert!(huge.units.is_none(), "a scale the board would refuse is dropped, not fatal");
         let graph = r.items.iter().find(|i| i["t"] == "graph").expect("a graph maps");
         assert_eq!((graph["fns"][1].as_str(), graph["x0"].as_f64(), graph["y0"].is_null()), (Some("x^2/4 - 3"), Some(-10.0), true), "yAuto leaves the y range to the curves");
         for gone in ["pdfpage", "shape: moment"] {
