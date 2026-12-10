@@ -15,6 +15,8 @@ CREATE TABLE sync_log (
   UNIQUE (tbl, row_id)
 );
 CREATE INDEX idx_sync_log_chat ON sync_log(chat_id);
+-- Every trigger first deletes the row's previous entry by (tbl, row_id); without this each write scans the log.
+CREATE INDEX idx_sync_log_row ON sync_log(tbl, row_id);
 
 CREATE TABLE sync_meta (id INTEGER PRIMARY KEY CHECK (id = 1), origin TEXT);
 INSERT INTO sync_meta (id, origin) VALUES (1, NULL);
