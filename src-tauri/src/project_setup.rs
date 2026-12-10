@@ -410,6 +410,11 @@ pub async fn add_sources(
     project_id: &str,
     paths: &[String],
 ) -> AppResult<usize> {
+    for p in paths {
+        if let Some(n) = Path::new(p).file_name() {
+            crate::knowledge::check_readable(&n.to_string_lossy()).map_err(AppError::Invalid)?;
+        }
+    }
     let dir = source_dir(db, app, project_id).await?;
 
     let mut copied = Vec::new();
@@ -627,6 +632,7 @@ pub async fn add_uploaded_sources(
         let Some(name) = name else {
             return Err(AppError::Invalid(format!("\"{}\" is not a file name", f.name)));
         };
+        crate::knowledge::check_readable(&name.to_string_lossy()).map_err(AppError::Invalid)?;
         named.push((name, f.bytes));
     }
     if named.is_empty() {

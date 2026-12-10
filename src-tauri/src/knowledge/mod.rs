@@ -142,6 +142,15 @@ fn ext_lower(path: &Path) -> Option<String> {
         .map(|s| s.to_ascii_lowercase())
 }
 
+/// Refuse a knowledge source the indexer can't read, naming it and the types it
+/// reads, rather than saving a file that is never listed or searched.
+pub fn check_readable(name: &str) -> Result<(), String> {
+    if is_indexable(Path::new(name)) {
+        return Ok(());
+    }
+    Err(format!("{name} can't be read as knowledge. Readable types: pdf, {}", TEXT_EXTS.join(", ")))
+}
+
 fn is_indexable(path: &Path) -> bool {
     match ext_lower(path) {
         Some(e) => e == "pdf" || TEXT_EXTS.contains(&e.as_str()),
@@ -1072,6 +1081,14 @@ mod index_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_sources_are_named() {
+        assert!(check_readable("notes.MD").is_ok() && check_readable("a.pdf").is_ok());
+        let e = check_readable("blob.bin").unwrap_err();
+        assert!(e.starts_with("blob.bin") && e.contains("pdf, md"), "{e}");
+        assert!(check_readable("Makefile").is_err());
+    }
 
     #[test]
     fn the_walk_leaves_out_gitignored_skipped_and_hidden_files() {
