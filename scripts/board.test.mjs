@@ -95,3 +95,49 @@ test("paper colours: a light one asks for dark ink, a dark one for light, a name
   const { isLight } = await import("../src/lib/ink.ts");
   assert.deepEqual([isLight("#fffbe6"), isLight("#1e293b"), isLight("#fff"), isLight("tomato"), isLight("")], [true, false, true, null, null]);
 });
+
+// ── selection and objects (src/lib/board.ts) ──
+const B = await import("../src/lib/board.ts");
+const stroke = { t: "stroke", c: "ink", w: 2, p: [10, 10, 0.5, 50, 10, 0.5] };
+const rect = { t: "shape", k: "rect", c: "ink", w: 2, x1: 100, y1: 100, x2: 200, y2: 160 };
+const note = { t: "note", x: 300, y: 300, w: 160, h: 120, s: "hi", bg: "#fde68a" };
+const text = { t: "text", x: 0, y: 200, s: "ab\ncd", c: "ink", size: 20 };
+
+test("the eraser takes a shape by its outline, and a note or text anywhere on it", () => {
+  assert.equal(B.hits(rect, 150, 130, 1), false, "inside a rectangle is not touching it");
+  assert.equal(B.hits(rect, 150, 101, 1), true, "its edge is");
+  assert.equal(B.hits(note, 350, 350, 1), true);
+  assert.equal(B.hits(text, 5, 205, 1), true);
+  assert.equal(B.eraseAt([stroke, rect, note], 350, 350, 1).length, 2);
+});
+
+test("moving and resizing a selection: strokes, shapes, notes and text all follow", () => {
+  const m = B.moveItem(stroke, 5, -5);
+  assert.deepEqual(m.p, [15, 5, 0.5, 55, 5, 0.5]);
+  assert.deepEqual([B.moveItem(rect, 1, 2).x1, B.moveItem(note, 1, 2).y, B.moveItem(text, 1, 2).x], [101, 302, 1]);
+  const big = B.scaleItem(note, 2, 2, 300, 300);
+  assert.deepEqual([big.x, big.y, big.w, big.h], [300, 300, 320, 240]);
+  assert.equal(B.scaleItem(text, 2, 2, 0, 0).size, 40, "a text box scales its font");
+  assert.equal(B.scaleItem(stroke, 2, 2, 0, 0).w, 4);
+  const box = B.unionBox([rect, note]);
+  const r = B.resizeBy(box, 2, 460 + 40, 420 + 30);
+  assert.deepEqual([r.ox, r.oy], [box[0] - 0, box[1] - 0], "the opposite corner stays put");
+  assert.ok(r.sx > 1 && r.sy > 1);
+  assert.equal(B.resizeBy(box, 2, 0, 0).sx, 0.05, "a box does not flip");
+  assert.equal(B.cornerAt(box, box[2] + 3, box[3] - 3, 5), 2);
+  assert.equal(B.cornerAt(box, 200, 200, 5), -1);
+});
+
+test("box select takes what it touches; lasso takes what has a point inside", () => {
+  const all = [stroke, rect, note, text];
+  assert.deepEqual(B.inBox(all, [0, 0, 120, 120]), [stroke, rect]);
+  const lasso = [[290, 290], [480, 290], [480, 440], [290, 440]];
+  assert.deepEqual(B.inLasso(all, lasso), [note]);
+  assert.deepEqual(B.inLasso(all, lasso.slice(0, 2)), [], "two points are not a loop");
+});
+
+test("shapes, text, notes and pictures survive loading; broken ones do not", () => {
+  const img = { t: "image", x: 0, y: 0, w: 10, h: 10, src: "data:image/png;base64,AAAA" };
+  assert.deepEqual(B.cleanItems([stroke, rect, note, text, img]).length, 5);
+  assert.deepEqual(B.cleanItems([{ ...rect, k: "star" }, { ...text, size: "big" }, { ...note, bg: 3 }]), []);
+});

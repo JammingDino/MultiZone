@@ -168,3 +168,17 @@ export function cleanItems(v: unknown): BoardItem[] {
     }
   });
 }
+
+/** The corner of `b` within r of (x, y): 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left, or -1. */
+export function cornerAt(b: Box, x: number, y: number, r: number): number {
+  const c: [number, number][] = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+  return c.findIndex(([cx, cy]) => Math.abs(x - cx) <= r && Math.abs(y - cy) <= r);
+}
+
+/** Dragging corner `corner` of `b` to (x, y): the scale to apply about the opposite corner, which stays put. A box never flips or shrinks past 5%. */
+export function resizeBy(b: Box, corner: number, x: number, y: number): { sx: number; sy: number; ox: number; oy: number } {
+  const [ox, oy] = [corner === 0 || corner === 3 ? b[2] : b[0], corner < 2 ? b[3] : b[1]];
+  const [cx, cy] = [corner === 0 || corner === 3 ? b[0] : b[2], corner < 2 ? b[1] : b[3]];
+  const k = (to: number, from: number, o: number) => Math.max(0.05, (to - o) / (from - o || 1) || 0.05);
+  return { sx: k(x, cx, ox), sy: k(y, cy, oy), ox, oy };
+}
