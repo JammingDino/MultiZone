@@ -10,7 +10,8 @@ import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { fillFor, inkMix, inkOn } from "@/lib/color";
-import { toolOnThisDevice } from "@/lib/remote/phone";
+import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
+import { CODE_TEAM } from "@/lib/defaultZones";
 
 /** A zone's colour as text on the page, pulled toward the text colour where it would read under 4.5:1 (.mz-zone-ink).
  * shortcut: measured on the built-in panels (dark #14171c, light #fafafa); a custom theme's panel may read a little lower. */
@@ -122,7 +123,16 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   async function load() {
     setLoading(true);
     try {
-      setEntries(await api.listLibraryEntries());
+      const all = await api.listLibraryEntries();
+      // A standalone phone can't run file or shell tools, so entries built
+      // around them — the Code Team and its members, Code Companion — are
+      // dead ends there and stay out of the library. Desktop and a connected
+      // phone see everything.
+      setEntries(
+        phoneStandalone()
+          ? all.filter((e) => !parseTools(e.toolsEnabled).includes("shell_exec") && e.team !== CODE_TEAM)
+          : all,
+      );
     } finally {
       setLoading(false);
     }
