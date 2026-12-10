@@ -101,6 +101,7 @@ export function bounds(it: BoardItem): Box {
       const r = Math.max(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y));
       return [Math.min(it.x, it.x1, it.x2), Math.min(it.y, it.y1, it.y2), Math.max(it.x, it.x1, it.x2), Math.max(it.y, it.y1, it.y2)].map((v, i) => v + (i < 2 ? -1 : 1) * Math.min(r, 14)) as Box;
     }
+    case "frame": return [it.x, it.y - FRAME_LABEL, it.x + it.w, it.y + it.h]; // with its name
     default:
       return [it.x, it.y, it.x + it.w, it.y + it.h];
   }
@@ -267,11 +268,11 @@ const inPolygon = (poly: [number, number][], x: number, y: number) => {
 
 /** The items a lasso (a closed polygon) encloses: those with a point inside it. */
 export const inLasso = (items: BoardItem[], poly: [number, number][]) =>
-  poly.length < 3 ? [] : items.filter((it) => samples(it).some(([x, y]) => inPolygon(poly, x, y)));
+  poly.length < 3 ? [] : items.filter((it) => (it.t === "frame" ? samples(it).slice(0, 4).every(([x, y]) => inPolygon(poly, x, y)) : samples(it).some(([x, y]) => inPolygon(poly, x, y))));
 
 /** The items a rectangle touches. */
 export const inBox = (items: BoardItem[], b: Box) =>
-  items.filter((it) => { const q = bounds(it); return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
+  items.filter((it) => { const q = bounds(it); if (it.t === "frame") return q[0] >= b[0] && q[2] <= b[2] && q[1] >= b[1] && q[3] <= b[3]; /* a frame only when boxed whole, so a box drawn inside one picks what is in it */ return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const str = (v: unknown) => typeof v === "string";

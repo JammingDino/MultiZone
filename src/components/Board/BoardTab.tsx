@@ -40,6 +40,8 @@ const SIZES = [1.2, 2.2, 4.2]; // thin, medium, thick: as wide as the original's
 const HIGHLIGHT = [10, 22, 40]; // the original's highlighter widths, by pen size
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 400;
+/** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
+const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
 type Tool = "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
@@ -92,6 +94,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
+  const [frameN, setFrameN] = useState(-1); // the same, for the buttons
   const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
   const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View } | null>(null);
   const editIdx = useRef(-1);
@@ -320,7 +323,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           const n: [number, number] = [el0.offsetWidth, el0.offsetHeight], w = mathSizes.get(k);
           if (!n[0] || (w && w[0] === n[0] && w[1] === n[1])) return;
           mathSizes.set(k, n);
-          if (presenting.current) { const cv = canvasRef.current; view.current = fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); }
+          if (presenting.current) view.current = presentFit(strokes.current, frameAt.current, canvasRef.current);
           redraw();
         });
       }
@@ -430,11 +433,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     lists.current[cur.current] = strokes.current;
     views.current[cur.current] = view.current;
+    const back = i < cur.current;
     cur.current = i;
     setCurN(i);
     strokes.current = lists.current[i] ?? [];
     const cv = canvasRef.current;
-    view.current = !fit && views.current[i] ? views.current[i] : fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, fit ? 24 : 40, fit ? 4 : 1);
+    const nf = framesOf(strokes.current).length;
+    frameAt.current = fit && nf ? (back ? nf - 1 : 0) : -1;
+    setFrameN(frameAt.current); // stepping onto a page with frames starts at its first (or, going back, its last)
+    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, 1);
     sel.current = [];
     setSelN(0);
     undo.current = [];
@@ -444,7 +451,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setEdit(null);
     redraw();
     // Typeset maths on a page not drawn before is measured by that first draw: fit again with the real sizes.
-    if (fit) window.setTimeout(() => { if (presenting.current && cur.current === i) { view.current = fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); redraw(); } }, 80);
+    if (fit) window.setTimeout(() => { if (presenting.current && cur.current === i) { view.current = presentFit(strokes.current, frameAt.current, cv); redraw(); } }, 80);
   };
   /** Change the page list (and what is on the pages) and save it at once. */
   const setPageList = (ps: BoardPage[], order: number[], to: number) => {
@@ -509,7 +516,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (preView.current) view.current = preView.current;
     redraw();
   };
-  const presentStep = (d: number) => goPage(cur.current + d, true);
+  /** Next or previous: the next frame on this page if it has frames, else the next page. */
+  const presentStep = (d: number) => {
+    const n = frameAt.current + d, count = framesOf(strokes.current).length;
+    if (count && frameAt.current >= 0 && n >= 0 && n < count) { frameAt.current = n; setFrameN(n); view.current = presentFit(strokes.current, n, canvasRef.current); redraw(); }
+    else goPage(cur.current + d, true);
+  };
   // The top layer, so no pane's transform or clip can hold the page back from filling the window.
   useEffect(() => {
     const el = wrapRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
@@ -521,7 +533,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => {
     if (!present) return;
     // The wrapper grows to the whole window; fit the page once the canvas has its new size.
-    const id = window.setTimeout(() => { view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0, 24, 4); redraw(); }, 60);
+    const id = window.setTimeout(() => { frameAt.current = framesOf(strokes.current).length ? Math.max(0, frameAt.current) : -1; setFrameN(frameAt.current); view.current = presentFit(strokes.current, frameAt.current, canvasRef.current); redraw(); }, 60);
     return () => window.clearTimeout(id);
   }, [present, redraw]);
   useEffect(() => {
@@ -633,7 +645,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     let item: BoardItem | null = null;
     const old = ed.i >= 0 ? strokes.current[ed.i] : null;
     if (ed.kind === "label") {
-      if (old?.t === "shape") {
+      if (old?.t === "shape" || old?.t === "frame") {
         const { s: _gone, ...rest } = old;
         const next = [...strokes.current];
         next[ed.i] = ed.s.trim() ? { ...rest, s: ed.s } : rest;
@@ -1185,13 +1197,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (tool !== "select" && tool !== "lasso") return;
     const [x, y] = board(at(e));
-    const i = strokes.current.map((it) => it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
+    const i = strokes.current.map((it) => it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))) || (it.t === "frame" && hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
     const it = strokes.current[i];
-    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math")) return;
-    editIdx.current = it.t === "shape" ? -1 : i; // a shape stays drawn while its label is typed over it
+    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame")) return;
+    editIdx.current = it.t === "shape" || it.t === "frame" ? -1 : i; // a shape stays drawn while its label is typed over it
     sel.current = [];
     setSelN(0);
-    if (it.t === "shape") {
+    if (it.t === "frame") setEdit({ i, kind: "label", x: it.x, y: it.y - 26, w: Math.min(it.w, 260), h: 24, s: it.s ?? "" });
+    else if (it.t === "shape") {
       const [lx, ly] = labelPoint(it), closed = it.k !== "line" && it.k !== "arrow";
       const w = closed ? Math.abs(it.x2 - it.x1) : 140, h = closed ? Math.abs(it.y2 - it.y1) : 30;
       setEdit({ i, kind: "label", x: lx - w / 2, y: ly - h / 2, w, h, s: it.s ?? "" });
@@ -1534,9 +1547,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {present && (
         <div role="toolbar" aria-label="Presenting"
           className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs opacity-70 shadow-md transition-opacity focus-within:opacity-100 hover:opacity-100">
-          <button type="button" aria-label="Previous page" disabled={curN === 0} onClick={() => presentStep(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={16} /></button>
-          <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}</span>
-          <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1} onClick={() => presentStep(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={16} /></button>
+          <button type="button" aria-label="Previous page" disabled={curN === 0 && frameN <= 0} onClick={() => presentStep(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={16} /></button>
+          <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}{frameN >= 0 && ` · frame ${frameN + 1} / ${framesOf(strokes.current).length}`}</span>
+          <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1 && (frameN < 0 || frameN >= framesOf(strokes.current).length - 1)} onClick={() => presentStep(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={16} /></button>
           {divider}
           <button type="button" aria-label="Laser pointer" title="Laser pointer (L)" aria-pressed={laserOn} onClick={() => { presentTool.current = "laser"; setLaserOn(true); }}
             className={`rounded p-1 ${laserOn ? "text-[var(--color-accent)]" : ""}`}><Crosshair size={15} /></button>

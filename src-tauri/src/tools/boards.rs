@@ -179,7 +179,7 @@ fn one_line(t: &str) -> String {
 
 fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" | "graph" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" | "graph" | "frame" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -284,6 +284,7 @@ pub fn read_text(b: &boards::Board) -> String {
                 let y = if it["y0"].is_number() { format!(", y {} to {}", num(it, "y0"), num(it, "y1")) } else { String::new() };
                 out += &format!("#{i} graph of {fns} over x {} to {}{y} at {}\n", num(it, "x0"), num(it, "x1"), r0(&rect_of(it).unwrap()));
             }
+            "frame" => out += &format!("#{i} frame{} {}\n", if s(it, "s").is_empty() { String::new() } else { format!(" \"{}\"", one_line(&s(it, "s"))) }, r0(&rect_of(it).unwrap())),
             "math" => out += &format!("#{i} maths {}: {}\n", r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "symbol" => out += &format!("#{i} symbol {} {}{}\n", s(it, "kind"), r0(&rect_of(it).unwrap()), if s(it, "s").is_empty() { String::new() } else { format!(": {}", one_line(&s(it, "s"))) }),
             "shape" => {

@@ -378,6 +378,9 @@ test("a frame is hit by its edge or name, and holds what lies inside", async () 
   assert.ok(hits(f, 10, 90, 3), "its name");
   assert.ok(!hits(f, 200, 250, 3), "inside is for what is written there");
   assert.equal(cleanItems([f, { t: "frame", x: 0, y: 0, w: 0, h: 5 }]).length, 1);
+  const { inBox } = await import("../src/lib/board.ts");
+  assert.deepEqual(inBox([f, noteAt(50, 150, 40, 40)], [40, 140, 100, 200]).map((i) => i.t), ["note"], "a box inside a frame picks what is in it, not the frame");
+  assert.equal(inBox([f], [-10, 60, 500, 500]).length, 1, "boxed whole, the frame is picked");
   const inner = noteAt(50, 150, 40, 40), outer = noteAt(500, 150, 40, 40);
   assert.deepEqual(insideFrames([f, inner, outer], [0]), [1]);
   const g = { ...f, y: 600 };

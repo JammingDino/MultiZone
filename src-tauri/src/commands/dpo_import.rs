@@ -19,8 +19,6 @@ pub struct Imported {
     /// The board's measuring unit and how many of it one board unit is, from the drawing scale.
     pub units: Option<(String, f64)>,
     pub items: Vec<Value>,
-    /// `[{id, name}]` when the file has two or more frames: one page each (and an "Unframed" first page for what lies outside them).
-    pub pages: Vec<Value>,
     /// Item type (and kind) → how many were left out.
     pub dropped: BTreeMap<String, usize>,
 }
@@ -60,7 +58,6 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
             out.units = Some(match doc["meta"]["scale"]["unit"].as_str() { Some("cm") => ("cm".into(), k), Some("in") => ("in".into(), k), _ => ("mm".into(), k * mm) });
         }
     }
-    let mut frames: Vec<(String, [f64; 4])> = vec![];
     let mut boxes: HashMap<String, (String, [f64; 4])> = HashMap::new(); // id -> (shape kind, box)
     let items = doc["items"].as_array().cloned().unwrap_or_default();
     // Nodes and shapes first, so an edge written before its ends still finds them.
@@ -152,11 +149,10 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                 if out.paper.is_none() {
                     out.paper = it["paper"].as_str().filter(|p| ["plain", "lined", "grid", "dots"].contains(p)).map(str::to_string);
                 }
-                frames.push((s(it, "name"), [x, y, x + w, y + h]));
-                out.items.push(json!({ "t": "shape", "k": "rect", "c": "#8b95a5", "w": 1, "x1": x, "y1": y, "x2": x + w, "y2": y + h }));
-                if !s(it, "name").is_empty() {
-                    out.items.push(text_item(x, y - 22.0, &s(it, "name"), 14.0, "#8b95a5"));
-                }
+                // A frame stays a frame (a named rectangle on the same board, so Present steps through them), under what is on it.
+                let mut f = json!({ "t": "frame", "x": x, "y": y, "w": w.max(1.0), "h": h.max(1.0) });
+                if !s(it, "name").is_empty() { f["s"] = json!(s(it, "name")); }
+                out.items.insert(0, f);
             }
             "node" => {
                 let k = boxes.get(&s(it, "id")).map_or("rect", |b| b.0.as_str()).to_string();
@@ -187,22 +183,6 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
             },
             other => drop(&mut out, other),
         }
-    }
-    // Two or more frames are sheets: one page each, an item on the page whose frame holds its middle.
-    if frames.len() >= 2 {
-        let inside: Vec<Option<usize>> = out.items.iter().map(|it| {
-            let e = crate::tools::boards::extent(std::slice::from_ref(it))?;
-            let (cx, cy) = ((e[0] + e[2]) / 2.0, (e[1] + e[3]) / 2.0);
-            frames.iter().position(|(_, f)| cx >= f[0] && cx <= f[2] && cy >= f[1] && cy <= f[3])
-        }).collect();
-        let loose = inside.iter().any(Option::is_none);
-        let first = usize::from(loose);
-        let mut pages: Vec<Value> = if loose { vec![json!({ "id": "p1", "name": "Unframed" })] } else { vec![] };
-        pages.extend(frames.iter().enumerate().map(|(i, (name, _))| json!({ "id": format!("p{}", i + first + 1), "name": if name.is_empty() { format!("Sheet {}", i + 1) } else { name.clone() } })));
-        for (it, f) in out.items.iter_mut().zip(&inside) {
-            if let Some(f) = f.filter(|f| f + first > 0) { it["pg"] = json!(format!("p{}", f + first + 1)); }
-        }
-        out.pages = pages;
     }
     out
 }
@@ -244,6 +224,8 @@ mod tests {
         assert!(r.items.iter().any(|i| i["t"] == "stroke" && i["e"] == true), "the multiply stroke is a highlighter");
         assert_eq!(r.paper.as_deref(), Some("grid"));
         assert_eq!(count("note"), 1);
+        let frame = r.items.iter().find(|i| i["t"] == "frame").expect("a frame stays a frame");
+        assert_eq!((frame["s"].as_str(), frame["w"].as_f64(), r.items[0]["t"].as_str()), (Some("Sheet 1"), Some(794.0), Some("frame")), "named, sized, and under what is on it");
         assert_eq!(count("image"), 1);
         assert!(r.items.iter().any(|i| i["t"] == "image" && i["src"].as_str().unwrap().starts_with("data:image/png;base64,iVBO")));
         // the decision-tree edge becomes a connector between a diamond and a box, with its label and elbow route
