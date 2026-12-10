@@ -12,6 +12,7 @@ import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { sharpen } from "./sharpPdf";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
 import { PEN_COLOURS, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
@@ -49,7 +50,7 @@ const NOTE_BG = "#fde68a";
 const NOTE_COLOURS = [NOTE_BG, "#bbf7d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#e9d5ff"];
 /** What Copy took, kept for the page so a paste can land on another board. */
 const clip = { items: [] as BoardItem[], n: 0 };
-const IMAGE_MAX = 1200; // longest side kept of a pasted picture, in pixels
+const IMAGE_MAX = 2400; // longest side kept of a pasted picture, in pixels
 const IMAGE_SHOWN = 400; // longest side a pasted picture opens at, in board units
 type Pt = { x: number; y: number };
 const round = (n: number, k: number) => Math.round(n * k) / k;
@@ -198,8 +199,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (presenting.current) paintPointer(ctx, dpr);
     syncMath(ink, shown);
     const w = window as unknown as { __boardDrawMs?: number[] };
+    (w as { __boardView?: View }).__boardView = v; // read by the test scripts
     (w.__boardDrawMs ??= []).push(performance.now() - t0);
     if (w.__boardDrawMs.length > 600) w.__boardDrawMs.shift();
+    window.clearTimeout(sharpTimer.current); // once the view is still, PDF pages in view are drawn at this zoom's pixels
+    sharpTimer.current = window.setTimeout(() => void sharpen(strokes.current, view.current, dpr, cv.clientWidth, cv.clientHeight, () => { imgVer.current++; redraw(); }), 300);
   }, []);
   /**
    * Settled items are painted into an offscreen bitmap (per page, thrown away when the items, the theme, the paper,
@@ -210,6 +214,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cache = useRef<{ bmp: HTMLCanvasElement; items: BoardItem[]; ink: string; k: string; img: number; edit: number; v: View; ms: number } | null>(null);
   const imgVer = useRef(0);
   const settleTimer = useRef(0);
+  const sharpTimer = useRef(0);
   function paintSettled(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, items: BoardItem[], v: View, dpr: number, ink: string) {
     const m = metaRef.current;
     const k = `${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${cv.width}x${cv.height}`;

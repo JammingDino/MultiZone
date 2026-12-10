@@ -2974,7 +2974,7 @@ export interface BoardText { t: "text"; id?: string; x: number; y: number; s: st
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
-export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string }
+export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
 export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */

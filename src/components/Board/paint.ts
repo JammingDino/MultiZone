@@ -120,6 +120,10 @@ const images = new Map<string, HTMLImageElement>();
 let onImage: () => void = () => {};
 export const setImageLoaded = (f: () => void) => { onImage = f; };
 
+/** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
+export const hires = new Map<string, HTMLCanvasElement>();
+export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.pn}`;
+
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>) {
   let img = images.get(it.src);
   if (!img) {
@@ -128,8 +132,14 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     img.src = it.src;
     images.set(it.src, img);
   }
-  if (img.complete && img.naturalWidth) ctx.drawImage(img, it.x, it.y, it.w, it.h);
-  else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
+  if (img.complete && img.naturalWidth) {
+    let src: CanvasImageSource = img;
+    const h = it.pdf ? hires.get(hiresKey(it)) : undefined;
+    // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
+    if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(src, it.x, it.y, it.w, it.h);
+  } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
 }
 
 function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
