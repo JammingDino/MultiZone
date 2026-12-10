@@ -34,6 +34,7 @@ android {
     namespace = "com.multizone.desktop"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         applicationId = "com.multizone.desktop"
         minSdk = 24
         targetSdk = 36
@@ -53,6 +54,9 @@ android {
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            // A debug build installs beside the released app as "MultiZone Dev", with its own data.
+            versionNameSuffix = "-dev"
+            manifestPlaceholders["appLabel"] = "MultiZone Dev"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
