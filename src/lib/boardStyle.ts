@@ -1,4 +1,4 @@
-import { moveItem, scaleItem, unionBox, type Box } from "./board.ts";
+import { bounds, moveItem, scaleItem, unionBox, type Box } from "./board.ts";
 import type { BoardItem } from "./types.ts";
 
 // What the right-click menu does to a selection (the original's press menu, plus colour and size): pure functions over the item list.
@@ -112,4 +112,47 @@ export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardIt
     if (look.bg !== undefined && it.t === "note") n.bg = look.bg;
     return n as unknown as BoardItem;
   });
+}
+
+/** The items in `ix` turned a quarter turn clockwise about the middle of their box. Words, pictures, symbols and graphs keep upright and move round; notes and frames swap width and height. */
+export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {
+  const b = unionBox(ix.map((i) => items[i]).filter(Boolean));
+  if (!b) return items;
+  const [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], X = (x: number, y: number) => cx - (y - cy), Y = (x: number) => cy + (x - cx);
+  return some(items, ix, (it) => {
+    switch (it.t) {
+      case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1]) : n)) };
+      case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
+      case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x), x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
+      default: {
+        const [x0, y0, x1, y1] = it.t === "frame" ? [it.x, it.y, it.x + it.w, it.y + it.h] : bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], [nx, ny] = [X(mx, my), Y(mx)];
+        const turn = it.t === "note" || it.t === "frame", w = turn ? y1 - y0 : x1 - x0, h = turn ? x1 - x0 : y1 - y0;
+        return { ...it, x: nx - w / 2, y: ny - h / 2, ...(turn ? { w, h } : {}) } as BoardItem;
+      }
+    }
+  });
+}
+
+/** Copies of the items in `ix`, `n` more, each stepped by (dx, dy), or turned `deg` more about the middle when `deg` is given (a ring). New items go on the end. */
+export function repeatItems(items: BoardItem[], ix: number[], n: number, step: { dx: number; dy: number } | { ringOf: number }, clone: (src: BoardItem[], all: BoardItem[]) => BoardItem[]): BoardItem[] {
+  const src = ix.map((i) => items[i]).filter(Boolean), out = [...items];
+  if ("ringOf" in step) {
+    const b = unionBox(src)!, [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], r = Math.max(b[2] - b[0], b[3] - b[1]);
+    for (let k = 1; k < step.ringOf; k++) { // about a point one box-size above the middle, so a ring of the item
+      const a = (2 * Math.PI * k) / step.ringOf, [ox, oy] = [cx, cy - r];
+      out.push(...clone(src, out).map((it) => rotateAbout(it, ox, oy, a)));
+    }
+  } else for (let k = 1; k <= n; k++) out.push(...clone(src, out).map((it) => moveItem(it, step.dx * k, step.dy * k)));
+  return out;
+}
+
+/** An item turned by `a` radians about (ox, oy): its points turn, a box's middle goes round and it stays upright. */
+function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardItem {
+  const c = Math.cos(a), s = Math.sin(a), X = (x: number, y: number) => ox + (x - ox) * c - (y - oy) * s, Y = (x: number, y: number) => oy + (x - ox) * s + (y - oy) * c;
+  switch (it.t) {
+    case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1], n) : n)) };
+    case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
+    case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x, it.y), x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
+    default: { const [x0, y0, x1, y1] = bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]; return moveItem(it, X(mx, my) - mx, Y(mx, my) - my); }
+  }
 }

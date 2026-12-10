@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Search, Link2, Link2Off, ImageDown } from "lucide-react";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, RotateCw, Search, Link2, Link2Off, ImageDown } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
-import { GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide } from "@/lib/boardArrange";
-import { HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
+import { repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
@@ -98,6 +98,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
+  const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
   const [frameN, setFrameN] = useState(-1); // the same, for the buttons
   const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
@@ -219,6 +220,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) for (const [x, y] of [[one.x1, one.y1], [one.x2, one.y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 / v.z, 0, Math.PI * 2); ctx.fill(); } // its ends can be dragged off
+    if (gaps.current.length) { // equal gaps, each marked with its size
+      ctx.strokeStyle = ctx.fillStyle = "#f0389b"; ctx.lineWidth = 1 / v.z; ctx.setLineDash([]); ctx.font = `${11 / v.z}px sans-serif`; ctx.textAlign = "center";
+      for (const g of gaps.current) {
+        const [x0, y0, x1, y1] = g.axis === "x" ? [g.a, g.at, g.b, g.at] : [g.at, g.a, g.at, g.b], t = 4 / v.z;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+        if (g.axis === "x") { ctx.moveTo(x0, y0 - t); ctx.lineTo(x0, y0 + t); ctx.moveTo(x1, y1 - t); ctx.lineTo(x1, y1 + t); } else { ctx.moveTo(x0 - t, y0); ctx.lineTo(x0 + t, y0); ctx.moveTo(x1 - t, y1); ctx.lineTo(x1 + t, y1); }
+        ctx.stroke(); ctx.fillText(String(Math.round(g.b - g.a)), (x0 + x1) / 2, (y0 + y1) / 2 - 5 / v.z);
+      }
+      ctx.textAlign = "start";
+    }
     if (guides.current.length) {
       ctx.strokeStyle = "#f0389b";
       ctx.lineWidth = 1 / v.z;
@@ -932,7 +943,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize") strokes.current = eraseBase.current;
     gesture.current = null;
     pointers.current.clear();
-    guides.current = [];
+    guides.current = []; gaps.current = [];
     openMenu(at(e));
   };
 
@@ -1025,6 +1036,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         { k: "tiles", items: [
           A("Smaller", ZoomOut, () => scaleSel(0.8)), A("Bigger", ZoomIn, () => scaleSel(1.25)),
           A("Flip ↔", FlipHorizontal2, () => flipSel("x")), A("Flip ↕", FlipVertical2, () => flipSel("y")),
+          A("Turn 90°", RotateCw, () => applyAll((all, k) => turnItems(all, k)), { hint: "Shift+R" }),
           A("To front", BringToFront, () => arrangeSel("front")), A("To back", SendToBack, () => arrangeSel("back")),
           A(grp ? "Ungroup" : "Group", grp ? Ungroup : Group, groupSel, { off: !grp && picked.length < 2 }), A("Lock", Lock, () => commit(lockItems(items, ix, true))),
         ] },
@@ -1032,6 +1044,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
+          { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
           ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem] : []),
           ...(one ? [{ label: one.ln ? "Link: change…" : "Link to a board…", Icon: Link2, sub: "link" } as MenuItem] : []),
           ...(one?.ln ? [A("Follow the link", Link2, () => followLink(one.ln!)), A("Remove the link", Link2Off, () => applyAll((all, k) => all.map((it, i) => { if (!k.includes(i)) return it; const { ln: _l, ...rest } = it; return rest as BoardItem; })))] : []),
@@ -1044,10 +1057,26 @@ export function BoardTab({ boardId }: { boardId: string }) {
         redoUndo,
       );
       const al = (how: Align, label: string, Icon: MenuItem["Icon"], off = false) => A(label, Icon, () => applyAll((all, k) => alignItems(all, k, how)), { off });
+      /** n copies a box's width (or height) apart along a direction, or a ring. */
+      const rep = (n: number, st: { dx: number; dy: number } | { ringOf: number }) => {
+        const bx = unionBox(picked)!, gap = 24;
+        const step = "ringOf" in st ? st : { dx: st.dx * (bx[2] - bx[0] + gap), dy: st.dy * (bx[3] - bx[1] + gap) };
+        const first = strokes.current.length;
+        commit(repeatItems(strokes.current, ix, n, step, cloneItems));
+        sel.current = strokes.current.map((_, i) => i).slice(first);
+        setSelN(sel.current.length);
+        redraw();
+      };
       const boards = useApp.getState().boards.filter((b) => b.id !== boardId).slice(0, 14);
       const PAPERS_SIZE: [string, number, number][] = [["A4", 794, 1123], ["A3", 1123, 1587], ["A5", 559, 794], ["Letter", 816, 1056], ["Slide 16:9", 1280, 720], ["Slide 4:3", 1024, 768], ["Square", 800, 800]];
       const sized = (w: number, h: number) => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "frame" ? { ...it, w, h } : it)));
       return { title: "Selection", main, subs: {
+        repeat: [
+          { k: "title", text: "Repeat the selection" },
+          { k: "rows", items: [3, 5].flatMap((n) => [
+            A(`${n} more to the right`, Copy, () => rep(n, { dx: 1, dy: 0 })), A(`${n} more down`, Copy, () => rep(n, { dx: 0, dy: 1 })),
+          ]).concat([A("In a ring of 6", Copy, () => rep(0, { ringOf: 6 })), A("In a ring of 12", Copy, () => rep(0, { ringOf: 12 }))]) },
+        ],
         paper: [
           { k: "title", text: "A frame's paper size (portrait)" },
           { k: "rows", items: [...PAPERS_SIZE.map(([n, w, h]) => A(n, Frame, () => sized(w, h), { hint: `${w}×${h}` })), A("Turn sideways", Frame, () => { const f = one as { w: number; h: number }; sized(f.h, f.w); })] },
@@ -1286,7 +1315,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (gesture.current === "move" && d.carry) for (const i of d.carry) chosenSet.add(i);
       d.moved = true;
       let mv: [number, number] = [x - d.from[0], y - d.from[1]];
-      guides.current = [];
+      guides.current = []; gaps.current = [];
       if (gesture.current === "move" && !d.end && !(e.ctrlKey || e.metaKey || e.altKey)) { // Ctrl or Alt places freely
         const gridded = prefs.current.boardSnapGrid && (metaRef.current.paper === "grid" || metaRef.current.paper === "dots");
         if (gridded) { const g = snapGrid(d.box, mv[0], mv[1], GRID_STEP); mv = [g.dx, g.dy]; }
@@ -1296,6 +1325,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           const g = snapMove(d.box, d.targets, mv[0], mv[1], (e.pointerType === "touch" ? 11 : e.pointerType === "pen" ? 9 : 6) / z);
           mv = [g.dx, g.dy];
           guides.current = g.guides;
+          gaps.current = g.gaps;
         }
       }
       const ids = new Set(chosenSet.size ? [...chosenSet].flatMap((i) => { const it = eraseBase.current[i] as { id?: string } | undefined; return it?.id ? [it.id] : []; }) : []);
@@ -1370,7 +1400,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (g === "move" || g === "resize") {
       const after = strokes.current, keep = sel.current;
       strokes.current = eraseBase.current;
-      guides.current = [];
+      guides.current = []; gaps.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { redraw(); return; }
       const ix = keep[0];
       commit(drag.current.end && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
@@ -1469,7 +1499,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const k = e.key.toLowerCase(), plain = !(e.ctrlKey || e.metaKey || e.altKey), n = e.shiftKey ? 10 : 1;
       const done = plain && (k === "arrowleft" ? (nudge(-n, 0), true) : k === "arrowright" ? (nudge(n, 0), true) : k === "arrowup" ? (nudge(0, -n), true) : k === "arrowdown" ? (nudge(0, n), true)
         : e.key === "]" ? (arrangeSel("front"), true) : e.key === "[" ? (arrangeSel("back"), true)
-        : e.shiftKey && k === "h" ? (flipSel("x"), true) : e.shiftKey && k === "v" ? (flipSel("y"), true) : e.shiftKey && k === "f" ? (frameSel(), true) : false);
+        : e.shiftKey && k === "r" ? (applyAll((all, ks) => turnItems(all, ks)), true) : e.shiftKey && k === "h" ? (flipSel("x"), true) : e.shiftKey && k === "v" ? (flipSel("y"), true) : e.shiftKey && k === "f" ? (frameSel(), true) : false);
       if (done) { e.preventDefault(); return; }
       if ((e.ctrlKey || e.metaKey) && k === "d") { e.preventDefault(); duplicateSel(); return; }
       if ((e.ctrlKey || e.metaKey) && k === "g") { e.preventDefault(); groupSel(); return; }
@@ -1700,6 +1730,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
             [grouped ? "Ungroup (Ctrl+G)" : "Group (Ctrl+G)", grouped ? Ungroup : Group, groupSel],
             ["Flip left to right (Shift+H)", FlipHorizontal2, () => flipSel("x")],
             ["Flip top to bottom (Shift+V)", FlipVertical2, () => flipSel("y")],
+            ["Turn 90° (Shift+R)", RotateCw, () => applyAll((all, k) => turnItems(all, k))],
             ["Frame the selection (Shift+F)", Frame, frameSel],
           ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
             <button key={label} type="button" aria-label={label} title={label} onClick={run}

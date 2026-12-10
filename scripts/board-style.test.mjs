@@ -72,3 +72,30 @@ test("a copied look goes only where it means something", () => {
   assert.equal(n.bg, "#fde68a", "a note has no ink");
   assert.equal(t.c, "#e5484d"); assert.equal(t.size, 20, "a font size is not a line width");
 });
+
+import { turnItems, repeatItems } from "../src/lib/boardStyle.ts";
+import { equalGaps, snapMove } from "../src/lib/boardArrange.ts";
+import { cloneItems } from "../src/lib/board.ts";
+test("a quarter turn: points go clockwise about the middle; a note swaps its sides", () => {
+  const a = { t: "shape", k: "line", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 0 }, n = box(0, 20, 20, 10);
+  const [l, m] = turnItems([a, n], [0, 1]);
+  assert.deepEqual([l.x1, l.y1, l.x2, l.y2], [24, 5, 24, 15]);
+  assert.equal(m.w, 10); assert.equal(m.h, 20);
+  const four = turnItems(turnItems(turnItems(turnItems([a, n], [0, 1]), [0, 1]), [0, 1]), [0, 1]);
+  assert.deepEqual([four[1].x, four[1].y, four[1].w], [0, 20, 20], "four turns come home");
+});
+test("repeat: steps, and a ring", () => {
+  const a = box(0, 0, 10, 10);
+  const r = repeatItems([a], [0], 3, { dx: 20, dy: 0 }, cloneItems);
+  assert.deepEqual(r.map((i) => i.x), [0, 20, 40, 60]);
+  assert.equal(repeatItems([a], [0], 0, { ringOf: 6 }, cloneItems).length, 6);
+});
+test("equal gaps: between two neighbours, and one more of the same", () => {
+  const L = [0, 0, 10, 10], R = [50, 0, 60, 10];
+  const g = equalGaps([22, 0, 32, 10], [L, R], "x", 5);
+  assert.equal(Math.round(g.d), 3, "centred: gaps 12 and 18 become 15 and 15");
+  assert.equal(equalGaps([40, 0, 50, 10], [L, R], "x", 2), null, "touching R, nothing equal");
+  const s = equalGaps([38, 0, 48, 10], [[0, 0, 10, 10], [20, 0, 30, 10]], "x", 5);
+  assert.equal(s.d, 2, "the same 10 gap as the two before it");
+  assert.equal(snapMove([22, 0, 32, 10], [L, R], 0, 0, 5).gaps.length, 2);
+});
