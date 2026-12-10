@@ -10,6 +10,7 @@ import type { LibraryEntry, Provider, Zone } from "@/lib/types";
 import { ALL_TOOLS } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { fillFor, inkMix, inkOn } from "@/lib/color";
+import { toolOnThisDevice } from "@/lib/remote/phone";
 
 /** A zone's colour as text on the page, pulled toward the text colour where it would read under 4.5:1 (.mz-zone-ink).
  * shortcut: measured on the built-in panels (dark #14171c, light #fafafa); a custom theme's panel may read a little lower. */
@@ -834,7 +835,7 @@ function ZoneCard({
 }) {
   const Icon = getZoneIcon(entry.icon);
   const accent = entry.accentColor ?? "var(--color-accent)";
-  const tools = parseTools(entry.toolsEnabled);
+  const tools = parseTools(entry.toolsEnabled).filter(toolOnThisDevice);
   const shown = tools.slice(0, 3);
   const stop = (e: React.MouseEvent, fn: () => void) => { e.stopPropagation(); fn(); };
 
@@ -958,7 +959,7 @@ function DetailView({
 }) {
   const Icon = getZoneIcon(entry.icon);
   const accent = entry.accentColor ?? "var(--color-accent)";
-  const tools = parseTools(entry.toolsEnabled);
+  const tools = parseTools(entry.toolsEnabled).filter(toolOnThisDevice);
   const meta = [entry.author, entry.version, entry.source].filter(Boolean).join("   ·   ");
 
   return (
