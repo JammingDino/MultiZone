@@ -566,6 +566,7 @@ function ProjectForm({
             </div>
           </div>
           <button
+            type="button" role="switch" aria-checked={defaultContextEnabled} aria-label="Enable context by default"
             onClick={(e) => { e.stopPropagation(); setDefaultContextEnabled((v) => !v); }}
             className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors ${defaultContextEnabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
           >

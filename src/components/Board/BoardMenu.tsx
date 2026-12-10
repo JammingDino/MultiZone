@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ChevronRight } from "lucide-react";
 
@@ -22,6 +22,18 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
   const ref = useRef<HTMLDivElement>(null);
   const [sub, setSub] = useState<string | null>(null);
   const [at, setAt] = useState({ left: x, top: y });
+  // Keyboard: the menu takes focus when it opens (so Escape and the arrows work) and gives it back to the board when it closes.
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null, board = ref.current?.closest<HTMLElement>("[data-board-tab]");
+    ref.current?.focus({ preventScroll: true });
+    return () => { (board ?? back)?.focus({ preventScroll: true }); };
+  }, []);
+  const arrow = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled), [role=group] button") ?? [])], i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
+    e.preventDefault(); e.stopPropagation(); items[next]?.focus();
+  };
   // Kept wholly inside the board: measured once it is drawn, and again when a sub-menu changes its size.
   useLayoutEffect(() => {
     const el = ref.current, parent = el?.offsetParent as HTMLElement | null;
@@ -34,8 +46,9 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
   return (
     <div ref={ref} role="menu" aria-label="Board menu" data-board-menu style={{ left: at.left, top: at.top, maxHeight: "calc(100% - 8px)" }}
       onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (sub) setSub(null); else onClose(); } }}
-      className="pointer-events-auto absolute z-30 flex w-[15.5rem] max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-lg">
+      tabIndex={-1}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (sub) setSub(null); else onClose(); } else arrow(e); }}
+      className="pointer-events-auto absolute z-30 flex w-[15.5rem] outline-none max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-lg">
       {sub && <button type="button" onClick={() => setSub(null)} className={`${itemCls} font-medium`}>← {model.title}</button>}
       {sections.map((s, n) => {
         if (s.k === "title") return <p key={n} className="px-2 pt-1 text-[11px] uppercase tracking-wide text-[var(--color-text-muted)]">{s.text}</p>;

@@ -1708,14 +1708,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const divider = <span className="mx-1 h-5 w-px bg-[var(--color-border)]" aria-hidden />;
 
   return (
-    <div ref={wrapRef} data-board-tab={boardId} tabIndex={-1} onKeyDown={onKey} onPaste={onPaste}
+    <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { if (ctx && !(e.target as HTMLElement).closest("[data-board-menu]")) setCtx(null); }}
       onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
       onDrop={(e) => { const w = e.dataTransfer.getData("text/plain"); if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); } }}
       style={meta.paperColor ? { background: meta.paperColor } : undefined}
-      className={`overflow-hidden bg-[var(--color-bg)] outline-none ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
+      className={`overflow-hidden bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
       <canvas
         ref={canvasRef}
         aria-label="Drawing board"
@@ -1906,7 +1906,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       )}
       {padOn && wrapRef.current && createPortal(
-        <div role="slider" aria-label="Zoom pad" aria-valuetext={`${Math.round(view.current.z * 100)}%`} title="Zoom pad: drag up to zoom in, down to zoom out; double-tap to fit" tabIndex={0}
+        <div role="slider" aria-label="Zoom pad" aria-orientation="vertical" aria-valuemin={5} aria-valuemax={2400} aria-valuenow={Math.round(view.current.z * 100)} aria-valuetext={`${Math.round(view.current.z * 100)}%`} title="Zoom pad: drag up to zoom in, down to zoom out; double-tap to fit" tabIndex={0}
           style={{ touchAction: "none" }}
           onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); padLast.current = e.clientY; }}
           onPointerMove={(e) => {

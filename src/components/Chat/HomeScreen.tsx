@@ -1148,7 +1148,7 @@ export function HomeScreen() {
                       style={{ background: t.color ?? "var(--color-accent)" }}
                     >
                       {t.name}
-                      <button onClick={() => setSelectedTagIds((s) => { const n = new Set(s); n.delete(tid); return n; })} className="opacity-70 hover:opacity-100">
+                      <button type="button" aria-label="Remove this tag filter" title="Remove this tag filter" onClick={() => setSelectedTagIds((s) => { const n = new Set(s); n.delete(tid); return n; })} className="opacity-70 hover:opacity-100">
                         <X size={9} />
                       </button>
                     </span>

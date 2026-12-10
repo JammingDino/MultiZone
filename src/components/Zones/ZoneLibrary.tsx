@@ -607,7 +607,7 @@ function LibraryView(props: {
                 <div>
                   <div className="mb-3 flex items-center justify-between">
                     <span className="text-[13px] font-semibold">Add a zone to your library</span>
-                    <button onClick={p.onCloseAdd} className={`rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>
+                    <button type="button" aria-label="Close" title="Close" onClick={p.onCloseAdd} className={`rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>
                   </div>
                   <div
                     onDragOver={p.onDragOver}

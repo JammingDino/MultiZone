@@ -1411,6 +1411,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Files sync two-way with the database.",
       "Choose an output folder below to start.",
       "Choose folder…",
+      "Stop mirroring to that folder",
       "No output folder set",
       "The old folder",
       "still has",
