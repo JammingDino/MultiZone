@@ -386,3 +386,10 @@ test("a frame is hit by its edge or name, and holds what lies inside", async () 
   const g = { ...f, y: 600 };
   assert.deepEqual(framesOf([g, f]), [f, g], "down the board");
 });
+
+test("a locked item is not erased", () => {
+  const a = { t: "stroke", c: "ink", w: 4, p: [0, 0, 0.5, 100, 0, 0.5], lk: true };
+  const all = [a];
+  assert.equal(eraseAt(all, 50, 0, 3), all);
+  assert.equal(erasePart(all, 50, 0, 3), all);
+});

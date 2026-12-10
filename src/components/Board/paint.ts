@@ -74,6 +74,20 @@ export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string
     ctx.globalAlpha = 1;
     return;
   }
+  if (s.nib === "chisel") { // the sweep of a flat nib held at 45 degrees: thick across it, a hairline along it
+    const n = p.length / 3, c = Math.SQRT1_2;
+    ctx.beginPath();
+    for (let k = 0; k < Math.max(1, n - 1); k++) {
+      const [ax, ay, bx, by] = [p[k * 3], p[k * 3 + 1], p[(k + 1) * 3] ?? p[k * 3], p[(k + 1) * 3 + 1] ?? p[k * 3 + 1]];
+      const h = widthAt(s.w, p[k * 3 + 2]) * 1.6, dx = c * h, dy = -c * h; // half the nib's length, up and to the right
+      const q = [[ax - dx, ay - dy], [ax + dx, ay + dy], [bx + dx, by + dy], [bx - dx, by - dy]];
+      if (2 * (dx * (by - ay) - dy * (bx - ax)) < 0) q.reverse(); // one winding for every piece, so overlaps never cancel
+      q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+    }
+    ctx.fill();
+    return;
+  }
   if (p.length < 6) {
     ctx.beginPath();
     ctx.arc(p[0], p[1], widthAt(s.w, p[2]) / 2, 0, 2 * Math.PI);

@@ -1353,6 +1353,12 @@ export interface AppSettings {
   boardPaperColor: string;
   /** What one finger does on a new board. */
   boardTouch: "draw" | "pan";
+  /** Pen setups: saved pens to switch between (toolbar, right-click menu, Alt+1…8), at most eight. */
+  boardPens: BoardPen[];
+  /** Holding a finger still on a board opens the right-click menu there. */
+  boardHoldMenu: boolean;
+  /** The nib a board opens with: round, or a flat chisel that draws thick and thin like a calligraphy pen. */
+  boardNib: "round" | "chisel";
   /**
    * How streamed text arrives (0.18.3) — see lib/streamReveal.ts. Smoothing
    * trails the model by about this many ms to even out bursty tokens; 0 shows
@@ -1930,7 +1936,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   notifyWhenFinished: true,
   notifyPreview: true,
   notifyFlashTaskbar: true,
-  boardRightClick: "erase",
+  boardRightClick: "menu",
   boardTool: "pen",
   boardColour: "ink",
   boardSize: 1,
@@ -1946,6 +1952,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardPaper: "plain",
   boardPaperColor: "",
   boardTouch: "draw",
+  boardPens: [],
+  boardHoldMenu: true,
+  boardNib: "round",
   streamSmoothingMs: 250,
   streamUnit: "adaptive",
   streamAnimation: "fade",
@@ -2983,6 +2992,8 @@ export interface BoardStroke {
   p: number[];
   /** A highlighter: drawn translucent, under the ink. */
   e?: boolean;
+  /** A chisel nib: the line is as wide as the flat of the nib is across its way (45 degrees), thin along it. */
+  nib?: "chisel";
 }
 /** A shape snapped from a stroke: a line or arrow from (x1, y1) to (x2, y2), a rectangle or ellipse in that box. */
 export interface BoardShape {
@@ -3021,7 +3032,9 @@ export interface BoardMath { t: "math"; c: string; x: number; y: number; s: stri
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
 export interface BoardFrame { t: "frame"; id?: string; x: number; y: number; w: number; h: number; s?: string }
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number };
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string };
+/** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
+export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thin, 1 medium, 2 thick */ size: 0 | 1 | 2; pressure?: boolean; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

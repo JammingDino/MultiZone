@@ -300,14 +300,19 @@ stops; faster boards repaint every frame as before. 20,000 strokes and 6 picture
 pan was already at one frame (its worst frame, the first, is the same). While dragging, erasing or resizing the bitmap is
 rebuilt every move (the items change), so those still cost a full paint on a board this size.
 
-**Right click.** Right click and a pen's barrel button do what Settings -> Boards says: erase (default), pan, select,
-a small menu (undo, redo, paste, select all, fit), or nothing. The middle button pans; the pen's eraser end erases.
+**Right click.** (round five, 10 Dec) Right click and a pen's barrel button open the original's press menu by default
+(`boardRightClick: "menu"`; it was "erase"): a click opens it, a drag draws a box selection. The menu suits what is under the
+pointer: on an item or a selection, Copy / Cut / Duplicate / Delete, Colour, Paper (notes), Size (thin, medium, thick, - and +),
+Smaller / Bigger, Flip, To front / To back, Group, Lock, Edit the text, Align and space, Frame the selection, Paper size (a
+frame), Link to a board, Copy style / Paste style, Copy as a picture, Paste here, Send to chat, Undo / Redo; on a locked item,
+Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, Pen setups, Chisel nib, Search, Unlock all, Present.
+On touch a held finger (500 ms) opens the same menu (`boardHoldMenu`, on). Erase, pan, select and nothing stay as choices.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
 `boardColour`, `boardSize` (0-2), `boardPressure`, `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
 `boardScribbleErase`, `boardWheel` (`pan`|`zoom`), and for new boards `boardPaper`, `boardPaperColor`, `boardTouch`. New
 boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right
-click (erase) and smoothing (0.5, the original's default; it was none).
+click (menu, as the original; it was erase) and smoothing (0.5, the original's default; it was none).
 
 **Other round-two items.**
 - *History:* a version holds a picture as `blob:<sha256>` and the picture is stored once per board (`board_blobs`, migration
@@ -341,20 +346,45 @@ steadied as they are drawn, behind the Smoothing setting, never in the stored po
 Kept as ours: one finger draws by default (the setting says otherwise), 1.2 / 2.2 / 4.2 as three sizes, the eraser measured in screen pixels
 (the original's is in board units, so it shrinks as you zoom), no taper setting.
 
-Still not the same:
-- **Stroke shape:** we stroke each piece with a round cap at its own width, which looks the same as the original's one filled outline; a very
-  fast pressure jump can show a step the outline would smooth. Nibs (chisel with an angle) are not here.
-- **Large zoom:** a PDF page is one texture up to 8192 px, not tiles, so past about 1000% it softens again; a window opened remotely
-  (phone, browser) has no file scheme and keeps the 1568 px page.
-- **Selection:** matched on 10 Dec (round four): smart guides to other items' edges and middles (Settings -> Boards -> Selection, `boardGuides`,
-  on; Ctrl or Alt while dragging places freely), snap to grid on grid or dots paper (`boardSnapGrid`, off), flip (Shift+H / V), arrow nudge
-  (Shift: 10), duplicate (Ctrl+D), bring to front / send to back (`]` `[`), group (Ctrl+G; a group is picked and copied whole, `g` on each item).
-  Not here: the equal-gap guides with their size labels, lock, align and distribute, turning by 90 degrees, favourites. Grid snap moves the
-  selection's corner (the original snaps each item's own position).
-- **Pan and zoom:** two-finger tap undoes and three-finger redoes (`boardTapUndo`, on). Not here: two fingers held still keep undoing.
-- **Frames:** `{t: "frame", x, y, w, h, s}`: a named rectangle drawn under the items (tool `F`, Shapes menu, or Shift+F around the selection;
-  double-click to name). Dragging one carries what lies inside it (by each item's middle); a box or lasso picks a frame only when it goes
-  right round it. Present steps frame by frame on a page that has them, then on to the next page. A `.dpo`'s frames import as frames. The
-  original's frames are also sheets with a paper size, ruling, PDF export per frame and a pages list: ours are plain rectangles (pages stay
-  separate), with no size presets and no per-frame export.
-- **Not here at all:** laser tool as a tool (we have it in present mode), press menu (hold), repeat, stencils, search, links, zoom pad.
+Still not the same: strokes are drawn piecewise with round caps at their own width (a very fast pressure jump can show a step the
+original's one outline smooths); a PDF page is one texture up to 8192 px, not tiles, so past about 1000% it softens (a window
+opened remotely keeps the 1568 px page); the original's frames are sheets with ruling and a pages list, ours are rectangles
+with a paper size. The rest is the checklist below. Round five (10 Dec) changed the lines that said "not here" about the press menu,
+lock, align and distribute, favourites, search, links, the laser tool, the chisel nib and frame paper sizes.
+
+## Port checklist (draw-plan-order, 10 Dec round five)
+
+Ported (P), not yet (N), won't (W, with why). Ordered by how much a user of the original would miss it.
+
+P  press menu on right click and long press (above), with colour, size, scale, lock, align, group
+P  pen setups (the original's favourite pens): Settings -> Boards `boardPens` (up to 8: tool, colour, width, nib, pressure,
+   smoothing, hold), toolbar bookmark button, menu, Alt+1 to 8
+P  lock in place (`lk` on an item): not picked, moved or erased; Unlock from the menu on it or on bare paper
+P  align left / centre / right / top / middle / bottom, space across / down (groups move as one)
+P  search the board (Ctrl+F, toolbar, menu): text, notes, maths, labels, frame names, graph functions, all pages
+P  links between boards (`ln` on an item): menu Link to a board, Follow the link, Ctrl+click
+P  laser pointer as a tool (toolbar, menu), not only in Present
+P  chisel nib (`nib: "chisel"` on a stroke; `boardNib` setting, pen setups, menu)
+P  frame paper sizes (A4, A3, A5, Letter, 16:9, 4:3, square, turn sideways) and copy a selection or frame as a picture
+P  copy style / paste style
+P  pen pressure curve, taper, steadying, sizes, highlighter, eraser (object and partial), scribble erase, shape snap on hold
+P  smart guides, snap to grid, flip, nudge, duplicate, front / back, group, frames, tap undo
+P  pages, presenting (frame by frame), history, sound recording and replay, PDFs, pictures, `.dpo` import
+P  connectors that follow items, elbow routes, tree layout, flowcharts, graphs, typeset maths, calculator, units, symbols,
+   dimensions, ruler, protractor
+N  equal-gap guides with size labels (the guides show edges and middles only)
+N  turn by 90 degrees (text and pictures cannot be rotated here yet)
+N  stencils: a ruler and protractor to draw along (ours are items, a stroke does not run along them)
+N  repeat (copy along a line or around a point)
+N  zoom pad; two fingers held still keep undoing
+N  per-frame PDF and PNG export, and a pages list per frame (copy as a picture works; saving a binary file needs a native command)
+N  search inside a PDF's text layer; the original's quieter shading of the other matches
+N  calc blocks (a calculator written on the board that keeps answering); we have the calculator panel
+N  drawing aids: snapping to ends, corners and midpoints, arcs, regular polygons, hatching, arrow heads, the measure tool
+N  cropping a picture
+N  the action bar that follows a selection on touch (ours is the fixed arrange bar, and the long-press menu)
+P  a small padlock drawn on locked items
+W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
+W  merging a board changed on two machines by hand: boards sync through the app's own sync
+
+Counts (lines above): ported 14, not yet 12, won't 2.
