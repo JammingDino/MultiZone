@@ -14,7 +14,7 @@
     "check": "tsc -b && npm test",
     "check:push": "tsc -b && npm test && node scripts/ensure-dist.mjs && cargo test --lib --manifest-path src-tauri/Cargo.toml",
     "check:all": "npm run build && npm test && npm run test:rust && npm run check:android",
-    "check:android": "node scripts/check-android.mjs",
+    "check:android": "node scripts/sync-android-icons.mjs --check && node scripts/check-android.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
     "tauri": "tauri",
     "tauri:build:fast": "tauri build --no-bundle",
