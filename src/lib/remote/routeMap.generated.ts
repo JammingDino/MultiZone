@@ -96,6 +96,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   get_limit_resume: { method: "GET", path: "/api/chats/:id/resume" },
   get_mcp_prompt: { method: "POST", path: "/api/mcp/servers/:id/prompts/get", unwrap: "text" },
   get_messages: { method: "GET", path: "/api/chats/:id/messages" },
+  get_plan: { method: "GET", path: "/api/plans/:id" },
   get_review: { method: "GET", path: "/api/reviews/:id" },
   get_setting: { method: "GET", path: "/api/settings/:key", unwrap: "value" },
   get_study_scratchpad: { method: "GET", path: "/api/projects/:id/scratchpad" },
