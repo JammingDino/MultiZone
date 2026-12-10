@@ -73,11 +73,24 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
     val cr = activity.contentResolver
     return try {
       var name = uri.lastPathSegment ?: "shared"
-      cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) c.getString(0)?.let { name = it }
+      cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+          c.getString(0)?.let { name = it }
+          if (!c.isNull(1) && c.getLong(1) > MAX_BYTES) return null
+        }
       }
-      val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: return null
-      if (bytes.size > MAX_BYTES) return null
+      // Read at most one byte past the limit: a huge PDF must not be loaded whole just to be refused (out of memory).
+      val buf = java.io.ByteArrayOutputStream()
+      cr.openInputStream(uri)?.use { ins ->
+        val chunk = ByteArray(64 * 1024)
+        while (true) {
+          val n = ins.read(chunk)
+          if (n < 0) break
+          buf.write(chunk, 0, n)
+          if (buf.size() > MAX_BYTES) return null
+        }
+      } ?: return null
+      val bytes = buf.toByteArray()
       JSObject().put("name", name).put("mime", cr.getType(uri) ?: "").put("b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
     } catch (_: Exception) { null }
   }
