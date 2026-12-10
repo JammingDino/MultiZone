@@ -157,7 +157,8 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
         }
         "interval" => {
             let m = input.interval_minutes.filter(|m| *m > 0).ok_or_else(|| bad("Repeat every how many minutes?"))?;
-            let first = next_after("interval", Some(m), None, &[], now).ok_or_else(|| bad("That interval is too long."))?;
+            // ten years: further out is a typo, and a date nothing can show
+            let first = next_after("interval", Some(m), None, &[], now).filter(|_| m <= 5_256_000).ok_or_else(|| bad("That interval is too long."))?;
             Some(input.run_at.unwrap_or(first))
         }
         "daily" | "weekly" => {
@@ -495,6 +496,15 @@ mod tests {
 
     fn local(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, mo, d, h, mi, 0).earliest().unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_interval_of_thousands_of_years_is_refused() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let mk = |m| ScheduleInput { name: "n".into(), prompt: "p".into(), repeat: Some("interval".into()), interval_minutes: Some(m), ..Default::default() };
+        assert!(upsert(&db, mk(99_999_999_999)).await.is_err());
+        assert!(upsert(&db, mk(60)).await.is_ok());
     }
 
     #[test]
