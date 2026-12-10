@@ -1,4 +1,4 @@
-import { toBoard, widthAt, type View } from "@/lib/board";
+import { connectorPath, labelPoint, toBoard, widthAt, type View } from "@/lib/board";
 import { PAPER_STEP } from "@/lib/ink";
 import type { BoardItem, BoardNote, BoardPaper, BoardShape, BoardStroke, BoardText } from "@/lib/types";
 
@@ -6,17 +6,35 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   ctx.strokeStyle = s.c === "ink" ? ink : s.c;
   ctx.lineWidth = s.w;
   ctx.beginPath();
-  if (s.k === "rect") ctx.rect(Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1));
-  else if (s.k === "ellipse") ctx.ellipse((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, Math.abs(s.x2 - s.x1) / 2, Math.abs(s.y2 - s.y1) / 2, 0, 0, 2 * Math.PI);
-  else {
-    ctx.moveTo(s.x1, s.y1);
-    ctx.lineTo(s.x2, s.y2);
+  const [x0, y0, x1, y1] = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
+  if (s.k === "rect") ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  else if (s.k === "ellipse") ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, 2 * Math.PI);
+  else if (s.k === "diamond") {
+    const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    ctx.moveTo(cx, y0); ctx.lineTo(x1, cy); ctx.lineTo(cx, y1); ctx.lineTo(x0, cy); ctx.closePath();
+  } else {
+    const p = connectorPath(s);
+    ctx.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
     if (s.k === "arrow") {
-      const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1), h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3);
-      for (const d of [-0.5, 0.5]) { ctx.moveTo(s.x2, s.y2); ctx.lineTo(s.x2 - h * Math.cos(a + d), s.y2 - h * Math.sin(a + d)); }
+      const [px, py, qx, qy] = p.slice(-4);
+      const a = Math.atan2(qy - py, qx - px), h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3);
+      for (const d of [-0.5, 0.5]) { ctx.moveTo(qx, qy); ctx.lineTo(qx - h * Math.cos(a + d), qy - h * Math.sin(a + d)); }
     }
   }
   ctx.stroke();
+  if (s.s) {
+    // A closed shape's label is centred in it (a diamond's room is its middle half); a connector's sits at its middle.
+    const closed = s.k !== "line" && s.k !== "arrow", size = s.size ?? 15, [lx, ly] = labelPoint(s);
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.font = `${size}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const room = closed ? (x1 - x0) * (s.k === "rect" ? 0.94 : s.k === "diamond" ? 0.62 : 0.8) : 160;
+    const lines = wrap(ctx, s.s, room);
+    lines.forEach((l, i) => ctx.fillText(l, lx, ly + (i - (lines.length - 1) / 2) * size * 1.25 - (closed ? 0 : size * 0.8)));
+    ctx.textAlign = "start";
+  }
 }
 
 export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {

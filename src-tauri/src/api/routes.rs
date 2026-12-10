@@ -578,6 +578,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::delete_board", Route("DELETE /api/boards/:id")),
     ("boards::import_dpo_board", Route("POST /api/boards/import-dpo")),
     ("boards::add_flowchart", Route("POST /api/boards/:id/flowchart")),
+    ("boards::layout_board_tree", Route("POST /api/boards/:id/tree")),
     ("boards::add_pdf_pages", Route("POST /api/boards/:id/pdf")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
     ("window::get_window", Route("GET /api/window")),
@@ -2738,6 +2739,13 @@ pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) ->
 pub async fn board_flowchart(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let mermaid = body.get("mermaid").and_then(Value::as_str).unwrap_or("").to_string();
     let out = commands::boards::flowchart(&st.db, &id, &mermaid).await?;
+    commands::boards::announce(&st.app, &id, false, None);
+    Ok(Json(out).into_response())
+}
+
+pub async fn board_tree(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let root = match &body["root"] { Value::String(s) => s.clone(), Value::Number(n) => n.to_string(), _ => String::new() };
+    let out = commands::boards::layout_tree(&st.db, &id, &root, body.get("direction").and_then(Value::as_str).unwrap_or("down")).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
 }

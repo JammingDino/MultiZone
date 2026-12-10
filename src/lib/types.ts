@@ -2909,14 +2909,29 @@ export interface BoardStroke {
   e?: boolean;
 }
 /** A shape snapped from a stroke: a line or arrow from (x1, y1) to (x2, y2), a rectangle or ellipse in that box. */
-export interface BoardShape { t: "shape"; k: "line" | "arrow" | "rect" | "ellipse"; c: string; w: number; x1: number; y1: number; x2: number; y2: number }
+export interface BoardShape {
+  t: "shape";
+  k: "line" | "arrow" | "rect" | "ellipse" | "diamond";
+  c: string; w: number; x1: number; y1: number; x2: number; y2: number;
+  /** Names the item so a connector can stay attached to it. */
+  id?: string;
+  /** A closed shape's label, centred inside; a connector's, at its middle. */
+  s?: string;
+  /** The label's font size in board units. */
+  size?: number;
+  /** A line or arrow's ends: the `id`s of the items it stays attached to, which it follows. */
+  a?: string; b?: string;
+  /** A connector's route: straight (the default) or with right angles. */
+  r?: "elbow";
+}
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
-export interface BoardText { t: "text"; x: number; y: number; s: string; c: string; size: number }
+export interface BoardText { t: "text"; id?: string; x: number; y: number; s: string; c: string; size: number }
 /** A sticky note: a coloured box (`bg`) with text. */
-export interface BoardNote { t: "note"; x: number; y: number; w: number; h: number; s: string; bg: string }
+export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
-export interface BoardImage { t: "image"; x: number; y: number; w: number; h: number; src: string }
+export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string }
 export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage;
+export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */
 export interface Board {
@@ -2932,6 +2947,9 @@ export interface Board {
   touch: "draw" | "pan";
   /** How a pen's pressure sets the width. */
   pressure: "light" | "normal" | "firm";
+  /** What a dimension line reads in, and how many of it one board unit is. */
+  unit: BoardUnit;
+  scale: number;
   items?: BoardItem[];
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];

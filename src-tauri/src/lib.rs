@@ -640,6 +640,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::boards::update_board,
         commands::boards::delete_board,
         commands::boards::add_flowchart,
+        commands::boards::layout_board_tree,
         commands::boards::import_dpo_board,
         commands::boards::add_pdf_pages,
         commands::tool_usage::get_tool_usage,

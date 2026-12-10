@@ -161,3 +161,48 @@ test("a board's words become lines for the chat, and Mermaid is told from other 
   assert.equal(lines, "- note at 10,20: Buy milk / and eggs\n- arrow from 0,0 to 50,5\n- 1 pen stroke");
   assert.ok(B.isFlowchart("flowchart TD\nA-->B") && B.isFlowchart("  graph LR;\nA-->B") && !B.isFlowchart("graph of the week"));
 });
+
+import { bindEnds, cloneItems, connectorPath, edgePoint, ensureId, hits, relink, moveItem } from "../src/lib/board.ts";
+
+const box = (id, x, y, k = "rect") => ({ t: "shape", k, id, c: "ink", w: 2, x1: x, y1: y, x2: x + 100, y2: y + 60 });
+
+test("a connector drawn between two items attaches to both and follows them", () => {
+  const items = [box("a", 0, 0), box("b", 300, 0, "diamond"), { t: "shape", k: "arrow", c: "ink", w: 2, x1: 98, y1: 30, x2: 303, y2: 30 }];
+  const bound = bindEnds(items, 2, 8);
+  assert.deepEqual([bound[2].a, bound[2].b], ["a", "b"]);
+  assert.equal(bound[2].x1, 100, "it leaves the box's edge");
+  assert.equal(bound[2].x2, 300, "and meets the diamond's left point");
+  // Move the diamond down: the connector's far end follows, its near end re-aims.
+  const moved = relink(bound.map((it, i) => (i === 1 ? moveItem(it, 0, 200) : it)));
+  assert.equal(moved[2].y2 > 100, true);
+  assert.ok(moved[2].x1 > 0 && moved[2].y1 > 30, "the near end slides along the box toward the diamond");
+  assert.equal(relink(moved), moved, "nothing moved: the same array, so nothing saves");
+  // A deleted end lets go and stays where it was.
+  const cut = relink(moved.filter((it) => it.id !== "b"));
+  assert.equal(cut[1].b, undefined);
+  assert.equal(cut[1].a, "a");
+});
+
+test("a diamond's outline is where a connector meets it; a click inside a closed shape is not on its outline", () => {
+  const d = box("d", 0, 0, "diamond");
+  const [x, y] = edgePoint(d, 500, 30);
+  assert.ok(Math.abs(x - 100) < 1e-6 && Math.abs(y - 30) < 1e-6);
+  const [dx, dy] = edgePoint(d, 150, -200);
+  assert.ok(Math.abs(Math.abs(dx - 50) / 50 + Math.abs(dy - 30) / 30 - 1) < 1e-6, "on the diamond");
+  assert.equal(hits(d, 50, 30, 2), false);
+  assert.equal(hits(d, 50, 0, 2), true, "its top corner");
+});
+
+test("an elbow routes with right angles and a pasted copy gets its own ids", () => {
+  const e = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 40, r: "elbow" };
+  assert.deepEqual(connectorPath(e), [0, 0, 50, 0, 50, 40, 100, 40]);
+  assert.equal(hits(e, 50, 20, 2), true);
+  const items = [box("a", 0, 0), box("b", 300, 0), { t: "shape", k: "arrow", c: "ink", w: 2, x1: 100, y1: 30, x2: 300, y2: 30, a: "a", b: "b" }];
+  const copy = cloneItems(items, items);
+  assert.ok(copy[0].id !== "a" && copy[1].id !== "b");
+  assert.deepEqual([copy[2].a, copy[2].b], [copy[0].id, copy[1].id]);
+  const half = cloneItems([items[0], items[2]], items);
+  assert.equal(half[1].b, undefined, "the end that was not copied is let go");
+  const [withId, id] = ensureId([{ t: "text", x: 0, y: 0, s: "x", c: "ink", size: 10 }], 0);
+  assert.equal(withId[0].id, id);
+});

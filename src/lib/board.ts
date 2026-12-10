@@ -1,4 +1,4 @@
-import type { BoardItem, BoardStroke } from "./types.ts";
+import type { BoardItem, BoardShape, BoardStroke } from "./types.ts";
 
 /**
  * The maths behind a board (Workings phase 1): where a screen point is on the
@@ -79,7 +79,16 @@ export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
   if (it.t === "shape") {
     const reach = r + it.w / 2;
     const [x0, y0, x1, y1] = [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)];
-    if (it.k === "line" || it.k === "arrow") return distToSegment(x, y, it.x1, it.y1, it.x2, it.y2) <= reach;
+    if (it.k === "line" || it.k === "arrow") {
+      const p = connectorPath(it);
+      for (let i = 0; i + 3 < p.length; i += 2) if (distToSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) <= reach) return true;
+      return false;
+    }
+    if (it.k === "diamond") {
+      const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+      const c: [number, number][] = [[cx, y0], [x1, cy], [cx, y1], [x0, cy]];
+      return c.some(([ax, ay], i) => distToSegment(x, y, ax, ay, c[(i + 1) % 4][0], c[(i + 1) % 4][1]) <= reach);
+    }
     if (it.k === "rect")
       return distToSegment(x, y, x0, y0, x1, y0) <= reach || distToSegment(x, y, x1, y0, x1, y1) <= reach ||
         distToSegment(x, y, x1, y1, x0, y1) <= reach || distToSegment(x, y, x0, y1, x0, y0) <= reach;
@@ -87,6 +96,11 @@ export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
     const d = Math.hypot((x - (x0 + x1) / 2) / a, (y - (y0 + y1) / 2) / b);
     return Math.abs(d - 1) * Math.min(a, b) <= reach; // shortcut: exact on a circle, close on a thin ellipse
   }
+  return within(it, x, y, r);
+}
+
+/** Whether (x, y) is within r of the item's box: where a connector's end counts as landing on it. */
+export function within(it: BoardItem, x: number, y: number, r: number): boolean {
   const [x0, y0, x1, y1] = bounds(it);
   return x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r;
 }
@@ -156,17 +170,17 @@ const str = (v: unknown) => typeof v === "string";
 /** What came over the API, keeping only items the canvas can draw. */
 export function cleanItems(v: unknown): BoardItem[] {
   if (!Array.isArray(v)) return [];
-  return v.filter((i): i is BoardItem => {
+  return relink(v.filter((i): i is BoardItem => {
     if (!i || typeof i !== "object") return false;
     switch (i.t) {
       case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
-      case "shape": return ["line", "arrow", "rect", "ellipse"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num);
+      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num);
       case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
       case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
       case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
       default: return false;
     }
-  });
+  }));
 }
 
 /** The corner of `b` within r of (x, y): 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left, or -1. */
@@ -211,3 +225,125 @@ export function itemsText(items: BoardItem[]): string {
 
 /** Whether pasted or dropped text is a Mermaid flowchart. */
 export const isFlowchart = (s: string) => /^\s*(flowchart|graph)\s+(TD|TB|BT|LR|RL)\b/i.test(s);
+
+// ---------------------------------------------------------------- connectors
+
+const eq = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+
+/** Items a connector can attach to: closed shapes, words, notes and pictures, not strokes or lines. */
+export const bindable = (it: BoardItem): boolean =>
+  it.t === "note" || it.t === "text" || it.t === "image" || (it.t === "shape" && it.k !== "line" && it.k !== "arrow");
+
+/** The box an item's outline runs along: a shape without its line width. */
+const geom = (it: BoardItem): Box => it.t === "shape" ? [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] : bounds(it);
+const centre = (b: Box): [number, number] => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+
+/** Where a line from the middle of `it` toward (tx, ty) leaves it: its outline for an ellipse or diamond, its box otherwise. */
+export function edgePoint(it: BoardItem, tx: number, ty: number): [number, number] {
+  const b = geom(it), [cx, cy] = centre(b), [hw, hh] = [Math.max((b[2] - b[0]) / 2, 0.01), Math.max((b[3] - b[1]) / 2, 0.01)];
+  const [dx, dy] = [tx - cx, ty - cy];
+  if (!dx && !dy) return [cx, cy];
+  const k = it.t === "shape" && it.k === "ellipse" ? 1 / Math.hypot(dx / hw, dy / hh)
+    : it.t === "shape" && it.k === "diamond" ? 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh)
+    : Math.min(hw / Math.max(Math.abs(dx), 1e-9), hh / Math.max(Math.abs(dy), 1e-9));
+  return [cx + dx * k, cy + dy * k];
+}
+
+/** A connector's route as x, y pairs: straight, or with right angles through the middle. */
+export function connectorPath(s: BoardShape): number[] {
+  if (s.r !== "elbow") return [s.x1, s.y1, s.x2, s.y2];
+  return Math.abs(s.x2 - s.x1) >= Math.abs(s.y2 - s.y1)
+    ? [s.x1, s.y1, (s.x1 + s.x2) / 2, s.y1, (s.x1 + s.x2) / 2, s.y2, s.x2, s.y2]
+    : [s.x1, s.y1, s.x1, (s.y1 + s.y2) / 2, s.x2, (s.y1 + s.y2) / 2, s.x2, s.y2];
+}
+
+/** Where an elbow leaves `it` toward the other end: the middle of the side that faces it. */
+function sidePoint(it: BoardItem, tx: number, ty: number): [number, number] {
+  const b = geom(it), [cx, cy] = centre(b);
+  return Math.abs(tx - cx) >= Math.abs(ty - cy) ? [tx > cx ? b[2] : b[0], cy] : [cx, ty > cy ? b[3] : b[1]];
+}
+
+/**
+ * Every attached connector with its ends back on the items they follow. A
+ * connector whose item is gone lets go of that end and stays where it was.
+ * The same array when nothing moved, so nothing saves.
+ */
+export function relink(items: BoardItem[]): BoardItem[] {
+  let ids: Map<string, BoardItem> | null = null;
+  let out = items;
+  items.forEach((it, i) => {
+    if (it.t !== "shape" || !(it.a || it.b)) return;
+    ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
+    const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
+    const n: BoardShape = { ...it };
+    if (it.a && !A) delete n.a;
+    if (it.b && !B) delete n.b;
+    const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
+    const at = it.r === "elbow" ? sidePoint : edgePoint;
+    if (A) [n.x1, n.y1] = at(A, cb[0], cb[1]);
+    if (B) [n.x2, n.y2] = at(B, ca[0], ca[1]);
+    if (n.a !== it.a || n.b !== it.b || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
+      if (out === items) out = [...items];
+      out[i] = n;
+    }
+  });
+  return out;
+}
+
+const newId = (taken: Set<string>) => {
+  for (;;) { const id = Math.random().toString(36).slice(2, 8); if (!taken.has(id)) return id; }
+};
+const idsOf = (items: BoardItem[]) => new Set(items.flatMap((x) => ("id" in x && x.id ? [x.id] : [])));
+
+/**
+ * Item `i` (a line or arrow) attached at each end to the topmost item the end
+ * lands on, within `tol`; those items get an `id` if they have none. The same array when neither end lands.
+ */
+export function bindEnds(items: BoardItem[], i: number, tol: number): BoardItem[] {
+  const s = items[i];
+  if (s?.t !== "shape" || (s.k !== "line" && s.k !== "arrow")) return items;
+  const taken = idsOf(items), out = [...items];
+  const land = (x: number, y: number): string | undefined => {
+    for (let j = out.length - 1; j >= 0; j--) {
+      const it = out[j];
+      if (j === i || !bindable(it) || !within(it, x, y, tol)) continue;
+      if (!("id" in it && it.id)) { const id = newId(taken); taken.add(id); out[j] = { ...it, id } as BoardItem; }
+      return (out[j] as { id: string }).id;
+    }
+  };
+  const [a, b] = [land(s.x1, s.y1), land(s.x2, s.y2)];
+  if (!a && !b) return items;
+  out[i] = { ...s, ...(a ? { a } : {}), ...(b ? { b } : {}) };
+  return relink(out);
+}
+
+/** `items` with item `i` given an id if it has none, and that id. */
+export function ensureId(items: BoardItem[], i: number): [BoardItem[], string] {
+  const it = items[i] as BoardItem & { id?: string };
+  if (it.id) return [items, it.id];
+  const id = newId(idsOf(items)), out = [...items];
+  out[i] = { ...it, id } as BoardItem;
+  return [out, id];
+}
+
+/** Copies of `items` with fresh ids; a connector keeps the ends that are among the copies and lets go of the rest. */
+export function cloneItems(items: BoardItem[], all: BoardItem[]): BoardItem[] {
+  const taken = idsOf(all), map = new Map<string, string>();
+  for (const it of items) if ("id" in it && it.id) { const id = newId(taken); taken.add(id); map.set(it.id, id); }
+  return items.map((it) => {
+    const c = { ...it } as BoardItem & { id?: string };
+    if (c.id) c.id = map.get(c.id);
+    if (c.t === "shape") {
+      if (c.a) { const m = map.get(c.a); if (m) c.a = m; else delete c.a; }
+      if (c.b) { const m = map.get(c.b); if (m) c.b = m; else delete c.b; }
+    }
+    return c;
+  });
+}
+
+/** Where the label of a labelled item sits: the middle of a connector's route, else the item's centre. */
+export function labelPoint(it: BoardShape): [number, number] {
+  if (it.k !== "line" && it.k !== "arrow") return centre(geom(it));
+  const p = connectorPath(it), k = ((p.length / 2 - 2) / 2) | 0; // the middle segment
+  return [(p[2 * k] + p[2 * k + 2]) / 2, (p[2 * k + 1] + p[2 * k + 3]) / 2];
+}

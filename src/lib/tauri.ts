@@ -11,6 +11,7 @@ import type {
   Board,
   BoardItem,
   BoardPaper,
+  BoardUnit,
   InterruptedRun,
   TurnState,
   PlanUsage,
@@ -324,9 +325,10 @@ export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards",
 export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
-export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm" }, source?: string) =>
+export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, source });
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
+export const layoutTree = (boardId: string, root: string) => invoke<{ board: Board; moved: number }>("layout_board_tree", { boardId, root });
 export const addFlowchart = (boardId: string, mermaid: string) => invoke<{ board: Board; added: number; notCarriedOver: string[] }>("add_flowchart", { boardId, mermaid });
 export const addPdfPages = (boardId: string, path: string, pages?: string) =>
   invoke<{ board: Board; placed: number[]; pageCount: number; truncated: boolean }>("add_pdf_pages", { boardId, path, pages });

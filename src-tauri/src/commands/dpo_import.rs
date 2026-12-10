@@ -3,9 +3,8 @@
 //! or a bare `{v, items}`. What maps becomes board items; the rest is counted
 //! by type so the importer can say what was left behind.
 //!
-//! shortcut: fills, dashes, rotation, arrowheads, elbow edges and a node's
-//! other kinds are not carried over; PDF pages, graphs, dimensions, symbols
-//! and controls are dropped. Add item types to boards before mapping more of them.
+//! shortcut: fills, dashes, rotation and arrowheads are not carried over; PDF
+//! pages and controls are dropped. Add item types to boards before mapping more of them.
 
 use crate::error::{AppError, AppResult};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -50,14 +49,18 @@ fn drop(out: &mut Imported, what: impl Into<String>) {
 /// `assets` finds a picture's mime type and bytes by its asset id.
 pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String, Vec<u8>)>) -> Imported {
     let mut out = Imported { title: title.to_string(), ..Default::default() };
-    let mut boxes: HashMap<String, [f64; 4]> = HashMap::new();
+    let mut boxes: HashMap<String, (String, [f64; 4])> = HashMap::new(); // id -> (shape kind, box)
     let items = doc["items"].as_array().cloned().unwrap_or_default();
     // Nodes and shapes first, so an edge written before its ends still finds them.
     for it in &items {
         let (x, y, w, h) = (n(it, "x"), n(it, "y"), n(it, "w"), n(it, "h"));
-        if it["type"] == "node" || (it["type"] == "shape" && matches!(it["kind"].as_str(), Some("rect" | "ellipse"))) {
-            boxes.insert(s(it, "id"), [x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)]);
-        }
+        let kind = match (it["type"].as_str(), it["kind"].as_str()) {
+            (Some("node"), Some("decision")) | (Some("shape"), Some("diamond")) => "diamond",
+            (Some("node"), Some("terminator" | "start" | "end")) | (Some("shape"), Some("ellipse")) => "ellipse",
+            (Some("node"), _) | (Some("shape"), Some("rect")) => "rect",
+            _ => continue,
+        };
+        boxes.insert(s(it, "id"), (kind.into(), [x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)]));
     }
     for it in &items {
         let (x, y, w, h) = (n(it, "x"), n(it, "y"), n(it, "w"), n(it, "h"));
@@ -77,12 +80,18 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                 out.items.push(st);
             }
             "shape" => match it["kind"].as_str().unwrap_or("") {
-                k @ ("rect" | "ellipse") => {
-                    out.items.push(json!({ "t": "shape", "k": k, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h }));
+                k @ ("rect" | "ellipse" | "diamond") => {
+                    out.items.push(json!({ "t": "shape", "k": k, "id": s(it, "id"), "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h }));
                 }
                 k @ ("line" | "arrow") => {
                     let kind = if k == "arrow" && it["head2"] != "none" { "arrow" } else { "line" };
-                    out.items.push(json!({ "t": "shape", "k": kind, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h }));
+                    let mut line = json!({ "t": "shape", "k": kind, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h });
+                    // An end bound to a shape stays attached to it.
+                    for (end, key) in [("a", "bind1"), ("b", "bind2")] {
+                        let target = s(&it[key], "id");
+                        if boxes.contains_key(&target) { line[end] = json!(target); }
+                    }
+                    out.items.push(line);
                 }
                 k => drop(&mut out, format!("shape: {k}")),
             },
@@ -107,13 +116,10 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                 }
             }
             "node" => {
-                let k = if matches!(it["kind"].as_str(), Some("decision" | "terminator" | "start" | "end")) { "ellipse" } else { "rect" };
-                out.items.push(json!({ "t": "shape", "k": k, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h }));
-                let text = s(it, "text");
-                let size = it["textSize"].as_f64().unwrap_or(15.0);
-                let tw = text.split('\n').map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.6;
-                let lines = text.split('\n').count() as f64;
-                out.items.push(text_item(x + (w - tw) / 2.0, y + (h - lines * size * 1.25) / 2.0, &text, size, "ink"));
+                let k = boxes.get(&s(it, "id")).map_or("rect", |b| b.0.as_str()).to_string();
+                let mut node = json!({ "t": "shape", "k": k, "id": s(it, "id"), "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h });
+                if !s(it, "text").is_empty() { node["s"] = json!(s(it, "text")); node["size"] = json!(it["textSize"].as_f64().unwrap_or(15.0)); }
+                out.items.push(node);
             }
             "edge" => {
                 let (Some(a), Some(b)) = (boxes.get(&s(&it["from"], "id")), boxes.get(&s(&it["to"], "id"))) else {
@@ -121,12 +127,12 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                     continue;
                 };
                 let c = |r: &[f64; 4]| ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
-                let ((ax, ay), (bx, by)) = (crate::tools::boards::exit(a, c(b).0, c(b).1), crate::tools::boards::exit(b, c(a).0, c(a).1));
+                let ((ax, ay), (bx, by)) = (crate::tools::boards::anchor(&a.0, &a.1, c(&b.1).0, c(&b.1).1), crate::tools::boards::anchor(&b.0, &b.1, c(&a.1).0, c(&a.1).1));
                 let kind = if it["arrowEnd"] == false && it["arrowStart"] != true { "line" } else { "arrow" };
-                out.items.push(json!({ "t": "shape", "k": kind, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": ax, "y1": ay, "x2": bx, "y2": by }));
-                if !s(it, "label").is_empty() {
-                    out.items.push(text_item((ax + bx) / 2.0 + 6.0, (ay + by) / 2.0 - 10.0, &s(it, "label"), 14.0, "ink"));
-                }
+                let mut edge = json!({ "t": "shape", "k": kind, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": ax, "y1": ay, "x2": bx, "y2": by, "a": s(&it["from"], "id"), "b": s(&it["to"], "id") });
+                if it["style"] == "elbow" { edge["r"] = json!("elbow"); }
+                if !s(it, "label").is_empty() { edge["s"] = json!(s(it, "label")); edge["size"] = json!(14); }
+                out.items.push(edge);
             }
             "image" => match assets(&s(it, "asset")) {
                 Some((mime, bytes)) => {
@@ -181,9 +187,10 @@ mod tests {
         assert_eq!(count("note"), 1);
         assert_eq!(count("image"), 1);
         assert!(r.items.iter().any(|i| i["t"] == "image" && i["src"].as_str().unwrap().starts_with("data:image/png;base64,iVBO")));
-        // the decision-tree edge becomes an arrow with its label
-        assert!(r.items.iter().any(|i| i["t"] == "shape" && i["k"] == "arrow" && i["x1"].as_f64() == Some(185.0)), "{:?}", r.items.iter().filter(|i| i["k"] == "arrow").collect::<Vec<_>>());
-        assert!(r.items.iter().any(|i| i["t"] == "text" && i["s"] == "yes"));
+        // the decision-tree edge becomes a connector between a diamond and a box, with its label and elbow route
+        let edge = r.items.iter().find(|i| i["t"] == "shape" && i["k"] == "arrow" && i["a"] == "d1").expect("the edge");
+        assert_eq!((edge["b"].as_str(), edge["s"].as_str(), edge["r"].as_str()), (Some("d2"), Some("yes"), Some("elbow")));
+        assert!(r.items.iter().any(|i| i["id"] == "d1" && i["k"] == "diamond" && i["s"] == "Load > 5 kN?"), "a decision is a diamond");
         for gone in ["pdfpage", "graph", "dim", "shape: moment"] {
             assert!(r.dropped.contains_key(gone), "{gone} should be reported: {:?}", r.dropped);
         }

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { ArrowUpRight, BoxSelect, Circle, CornerDownRight, Diamond, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, Network, Pen, Redo2, Shapes, Square, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { cleanItems, cornerAt, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, relink, within, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { boardPng } from "./exportPng";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, wrap } from "./paint";
 import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
@@ -26,9 +26,10 @@ const SIZES = [2, 4, 8];
 const HIGHLIGHT = 5; // a highlighter is this many times the pen's width
 const ERASER_PX = 10;
 const SAVE_MS = 400;
-type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note";
+type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow";
+const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow"] as const;
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
-type Edit = { i: number; kind: "text" | "note"; x: number; y: number; w: number; h: number; s: string };
+type Edit = { i: number; kind: "text" | "note" | "label"; x: number; y: number; w: number; h: number; s: string };
 const NOTE_BG = "#fde68a";
 /** A sticky note's pastels: yellow, green, blue, pink, orange, purple. */
 const NOTE_COLOURS = [NOTE_BG, "#bbf7d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#e9d5ff"];
@@ -60,7 +61,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const undo = useRef<BoardItem[][]>([]);
   const redo = useRef<BoardItem[][]>([]);
   const pointers = useRef(new Map<number, Pt>());
-  const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | null>(null);
+  const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
+  const shapeDraft = useRef<BoardShape | null>(null); // the box or connector being dragged out
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
@@ -80,6 +82,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
+  const [shapesOpen, setShapesOpen] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
   const [noteColour, setNoteColour] = useState(NOTE_BG);
@@ -101,7 +104,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.lineCap = ctx.lineJoin = "round";
     const ink = inkOf(cv, metaRef.current.paperColor);
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
-    const live = snap.current ?? draft.current;
+    const live = snap.current ?? draft.current ?? shapeDraft.current;
     const all = live ? [...strokes.current, live] : strokes.current;
     for (const s of all) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink); // highlighter under the ink
     all.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && i !== editIdx.current) paintItem(ctx, s, ink); });
@@ -135,7 +138,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     api.updateBoard(boardId, { items: strokes.current }, SOURCE).catch((e) => setState(plainError(e)));
   }, [boardId]);
 
-  const commit = useCallback((next: BoardItem[]) => {
+  const commit = useCallback((to: BoardItem[]) => {
+    const next = relink(to); // a connector follows what it is attached to, and lets go of what was deleted
     if (next === strokes.current) return;
     sel.current = [];
     setSelN(0);
@@ -273,6 +277,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const ctx = canvasRef.current?.getContext("2d");
     let item: BoardItem | null = null;
     const old = ed.i >= 0 ? strokes.current[ed.i] : null;
+    if (ed.kind === "label") {
+      if (old?.t === "shape") {
+        const { s: _gone, ...rest } = old;
+        const next = [...strokes.current];
+        next[ed.i] = ed.s.trim() ? { ...rest, s: ed.s } : rest;
+        commit(next);
+      }
+      redraw();
+      return;
+    }
     if (ed.s.trim()) {
       if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: size * 4 + 8 };
       else {
@@ -377,7 +391,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const pasteClip = () => {
     if (!clip.items.length) return false;
     const off = 24 * ++clip.n;
-    const copies = clip.items.map((it) => moveItem(it, off, off));
+    const copies = cloneItems(clip.items, strokes.current).map((it) => moveItem(it, off, off));
     const first = strokes.current.length;
     commit([...strokes.current, ...copies]);
     sel.current = copies.map((_, i) => first + i);
@@ -402,6 +416,23 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(keep.length);
       redraw();
     }
+  };
+  const bindableSel = () => { const it = chosen()[0]; return !!it && bindable(it); };
+  /** What hangs off the selected item, by connectors, laid out as a tree below it; the board reloads from the change. */
+  const layoutTree = async () => {
+    const i = sel.current[0];
+    if (i === undefined) return;
+    try {
+      const [items, id] = ensureId(strokes.current, i);
+      strokes.current = items;
+      save();
+      const r = await api.layoutTree(boardId, id);
+      strokes.current = cleanItems(r.board.items);
+      sel.current = [];
+      setSelN(0);
+      setNote(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
+      redraw();
+    } catch (e) { setNote(plainError(e)); }
   };
   const deleteSelection = () => {
     if (!sel.current.length) return;
@@ -441,6 +472,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
         sel.current = [];
         setSelN(0);
       }
+      redraw();
+    } else if ((SHAPE_TOOLS as readonly string[]).includes(tool)) {
+      sel.current = [];
+      setSelN(0);
+      gesture.current = "shape";
+      const link = tool === "connector" || tool === "elbow";
+      shapeDraft.current = { t: "shape", k: link ? "arrow" : (tool as "rect"), c: colour, w: 2, x1: bx, y1: by, x2: bx, y2: by, ...(tool === "elbow" ? { r: "elbow" as const } : {}) };
       redraw();
     } else if (tool === "text" || tool === "note") {
       sel.current = [];
@@ -497,7 +535,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const f = gesture.current === "move"
         ? (it: BoardItem) => moveItem(it, x - d.from[0], y - d.from[1])
         : (() => { const r = resizeBy(d.box, d.corner, x, y); return (it: BoardItem) => scaleItem(it, r.sx, r.sy, r.ox, r.oy); })();
-      strokes.current = eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it));
+      strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
+      redraw();
+    } else if (gesture.current === "shape" && shapeDraft.current) {
+      [shapeDraft.current.x2, shapeDraft.current.y2] = board(p);
       redraw();
     } else if (gesture.current === "marquee" && marquee.current) {
       marquee.current.pts.push(board(p));
@@ -527,7 +568,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const s = draft.current, shape = snap.current;
       draft.current = snap.current = null;
       if (e.type === "pointercancel") redraw();
-      else if (shape) commit([...strokes.current, shape]);
+      else if (shape) { const all = [...strokes.current, shape]; commit(bindEnds(all, all.length - 1, 8 / view.current.z)); }
       else if (!s.e && isScribble(s.p)) {
         // Scrubbing out: whatever the scribble crossed goes, and the scribble itself is not kept.
         const reach = 3 / view.current.z;
@@ -547,6 +588,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
+    } else if (g === "shape") {
+      const s = shapeDraft.current;
+      shapeDraft.current = null;
+      if (s && e.type !== "pointercancel" && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * view.current.z > 8) {
+        const all = [...strokes.current, s];
+        commit(s.k === "arrow" ? bindEnds(all, all.length - 1, 8 / view.current.z) : all);
+        if (s.k !== "arrow") { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
+      }
+      redraw();
     } else if (g === "place") {
       if (e.type !== "pointercancel") { editIdx.current = -1; setEdit({ i: -1, kind: tool === "note" ? "note" : "text", x: drag.current.from[0], y: drag.current.from[1], w: 160, h: 120, s: "" }); }
     } else if (g === "marquee" && marquee.current) {
@@ -557,7 +607,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       let found: BoardItem[];
       if (e.type === "pointercancel") found = [];
       else if (tap) {
-        const top = [...items].reverse().find((it) => hits(it, m.from[0], m.from[1], 6 / view.current.z));
+        const top = [...items].reverse().find((it) => hits(it, m.from[0], m.from[1], 6 / view.current.z) || (it.t === "shape" && bindable(it) && within(it, m.from[0], m.from[1], 0)));
         found = top ? [top] : [];
       } else if (m.lasso) found = inLasso(items, m.pts);
       else found = inBox(items, [Math.min(m.from[0], end[0]), Math.min(m.from[1], end[1]), Math.max(m.from[0], end[0]), Math.max(m.from[1], end[1])]);
@@ -571,13 +621,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (tool !== "select" && tool !== "lasso") return;
     const [x, y] = board(at(e));
-    const i = strokes.current.map((it) => (it.t === "text" || it.t === "note") && hits(it, x, y, 2)).lastIndexOf(true);
+    const i = strokes.current.map((it) => it.t === "text" || it.t === "note" ? hits(it, x, y, 2) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
     const it = strokes.current[i];
-    if (!it || (it.t !== "text" && it.t !== "note")) return;
-    editIdx.current = i;
+    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape")) return;
+    editIdx.current = it.t === "shape" ? -1 : i; // a shape stays drawn while its label is typed over it
     sel.current = [];
     setSelN(0);
-    setEdit({ i, kind: it.t, x: it.x, y: it.y, w: it.t === "note" ? it.w : 0, h: it.t === "note" ? it.h : 0, s: it.s });
+    if (it.t === "shape") {
+      const [lx, ly] = labelPoint(it), closed = it.k !== "line" && it.k !== "arrow";
+      const w = closed ? Math.abs(it.x2 - it.x1) : 140, h = closed ? Math.abs(it.y2 - it.y1) : 30;
+      setEdit({ i, kind: "label", x: lx - w / 2, y: ly - h / 2, w, h, s: it.s ?? "" });
+    } else setEdit({ i, kind: it.t, x: it.x, y: it.y, w: it.t === "note" ? it.w : 0, h: it.t === "note" ? it.h : 0, s: it.s });
     redraw();
   };
 
@@ -637,6 +691,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {toolButton("lasso", "Lasso select", Lasso)}
         {toolButton("text", "Text", Type)}
         {toolButton("note", "Sticky note", StickyNote)}
+        <button type="button" aria-label="Shapes and connectors" title="Shapes and connectors" aria-pressed={shapesOpen || (SHAPE_TOOLS as readonly string[]).includes(tool)} onClick={() => setShapesOpen((o) => !o)}
+          className={`rounded p-1.5 ${shapesOpen || (SHAPE_TOOLS as readonly string[]).includes(tool) ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Shapes size={15} /></button>
+        {shapesOpen && (
+          <span role="group" aria-label="Shapes" className="flex items-center gap-0.5 rounded bg-[var(--color-bg)] px-0.5">
+            {toolButton("rect", "Box", Square)}
+            {toolButton("ellipse", "Ellipse", Circle)}
+            {toolButton("diamond", "Diamond (a decision)", Diamond)}
+            {toolButton("connector", "Connector: drag from one item to another", ArrowUpRight)}
+            {toolButton("elbow", "Elbow connector", CornerDownRight)}
+            <button type="button" aria-label="Lay out as a tree" title="Lay out what hangs off the selected item as a tree" disabled={selN !== 1 || !bindableSel()} onClick={() => void layoutTree()}
+              className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Network size={15} /></button>
+          </span>
+        )}
         {(tool === "note" || (selN > 0 && chosen().some((i) => i.t === "note"))) && (
           <span role="group" aria-label="Note colour" className="flex items-center gap-0.5 px-0.5">
             {NOTE_COLOURS.map((c) => (
@@ -745,13 +812,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
       {edit && (
         <textarea
           autoFocus
-          aria-label={edit.kind === "note" ? "Note text" : "Text"}
+          aria-label={edit.kind === "note" ? "Note text" : edit.kind === "label" ? "Label" : "Text"}
           value={edit.s}
           onChange={(e) => setEdit({ ...edit, s: e.target.value })}
           onBlur={() => finishEdit(edit)}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") e.currentTarget.blur(); }}
-          className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent outline-none"
-          style={edit.kind === "note"
+          className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"
+          style={edit.kind === "label"
+            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, fontSize: 15 * view.current.z, lineHeight: 1.25, color: "var(--color-text)", background: "var(--color-bg)" }
+            : edit.kind === "note"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
             : { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, minWidth: 120 * view.current.z, height: Math.max(1, edit.s.split("\n").length) * (size * 4 + 8) * 1.25 * view.current.z, fontSize: (size * 4 + 8) * view.current.z, lineHeight: 1.25, color: colour === "ink" ? "var(--color-text)" : colour }}
         />
