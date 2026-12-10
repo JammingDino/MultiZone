@@ -19,7 +19,7 @@ async function wordsOf(path: string, pn: number) {
       out = { items: tc.items.filter((i): i is typeof i & PdfTextItem => "str" in i) as PdfTextItem[], w: vp.width, h: vp.height };
       page.cleanup();
     }
-  } catch (e) { console.warn("pdfFind", String(e)); }
+  } catch { /* unreadable, or no such page: no words from it */ }
   texts.set(key, out);
   if (texts.size > KEEP) texts.delete(texts.keys().next().value!);
   return out;
