@@ -100,6 +100,9 @@ function PhoneTab({ tab, selected, onSelect, onClose }: {
   const name = useApp((s) => nameOf(tab, s));
   return (
     <div
+      // Middle-click closes, as on the desktop strip (BW 3), behind tabs too.
+      onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+      onAuxClick={(e) => { if (e.button === 1) onClose?.(); }}
       className={`flex max-w-[11rem] shrink-0 items-center border-b-2 ${
         selected ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)]"
       }`}
