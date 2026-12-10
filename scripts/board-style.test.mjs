@@ -130,3 +130,10 @@ test("a point snaps to a corner, an end or a middle within reach, and not beyond
   assert.deepEqual(snapPoint([r, l], 150, 20, 8), [150, 20]);
   assert.deepEqual(snapPoint([{ t: "stroke", c: "ink", w: 2, p: [10, 10, 0.5] }], 10, 10, 8), [10, 10]);
 });
+
+test("a trimmed edge can be given back, but not past the whole picture", () => {
+  const im = { t: "image", x: 100, y: 0, w: 100, h: 50, src: "x" };
+  const [a] = cropImages([im], [0], 0, 0.5), [b] = cropImages([a], [0], 0, -1), [c] = cropImages([a], [0], 0, -3);
+  assert.deepEqual([a.x, a.w, b.x, b.w], [150, 50, 100, 100]);
+  assert.deepEqual([c.x, c.w], [100, 100]);
+});

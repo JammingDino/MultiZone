@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, RotateCw, Search, Link2, Link2Off, ImageDown } from "lucide-react";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, RotateCw, Search, Link2, Link2Off, ImageDown } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -91,7 +91,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const undo = useRef<BoardItem[][]>([]);
   const redo = useRef<BoardItem[][]>([]);
   const pointers = useRef(new Map<number, Pt>());
-  const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
+  const gesture = useRef<"crop" | "draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
   const shapeDraft = useRef<BoardItem | null>(null); // the box, connector, dimension… being dragged out
   const makeDraft = useRef<(to: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
@@ -141,6 +141,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number } | null>(null);
   const edge = useRef<[number, number, number, number] | null>(null); // the ruler edge a stroke is running along
+  const [cropOn, setCropOn] = useState(false); // dragging a picture's edges trims it
+  const cropSide = useRef<0 | 1 | 2 | 3>(0);
+  const cropRef = useRef(false);
   const barRef = useRef<HTMLDivElement>(null);
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
@@ -238,6 +241,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const sb = unionBox(sel.current.map((i) => strokes.current[i]).filter(Boolean));
     placeBar(sb, v, cv);
+    if (cropRef.current && sb) { // the four edge handles of the picture being cropped
+      ctx.setLineDash([]); ctx.fillStyle = accent; const s = 10 / v.z;
+      for (const [x, y] of [[sb[0], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[1]], [sb[2], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[3]]]) ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
     if (sb) {
       ctx.strokeRect(sb[0], sb[1], sb[2] - sb[0], sb[3] - sb[1]);
       ctx.setLineDash([]);
@@ -1063,6 +1070,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } catch (e) { setNote(`Could not save: ${plainError(e)}`); }
   };
 
+  /** A text block whose lines are sums, each answered beside it; opened for typing. */
+  const addCalcBlock = (x: number, y: number) => {
+    commit([...strokes.current, { t: "text", c: "ink", x, y, s: "a = 2 m\nb = 3 m\na * b", size: 18, calc: true }]);
+    sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); startEdit(strokes.current.length - 1);
+  };
   /** What the menu offers for what is chosen (or, on bare paper, for the board). */
   const buildMenu = (c: { bx: number; by: number; locked: number }): MenuModel => {
     const items = strokes.current, ix = sel.current, picked = ix.map((i) => items[i]).filter(Boolean);
@@ -1101,6 +1113,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           A("Frame the selection", Frame, frameSel),
           { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
           ...(picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") ? [A(picked.some((i) => i.t === "shape" && i.hatch) ? "Remove hatching" : "Hatch", Square, () => applyAll((all, k) => { const on = !picked.some((i) => i.t === "shape" && i.hatch); return all.map((it, i) => (k.includes(i) && it.t === "shape" && it.k !== "line" && it.k !== "arrow" ? { ...it, hatch: on || undefined } : it)); }))] : []),
+          ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),
           ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem] : []),
           ...(one ? [{ label: one.ln ? "Link: change…" : "Link to a board…", Icon: Link2, sub: "link" } as MenuItem] : []),
@@ -1165,7 +1178,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [A("New calc block here", Calculator, () => { const t: BoardItem = { t: "text", c: "ink", x: c.bx, y: c.by, s: "a = 2 m\nb = 3 m\na * b", size: 18, calc: true }; commit([...strokes.current, t]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); startEdit(strokes.current.length - 1); }), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
   };
@@ -1253,7 +1266,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
       tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
     }
     if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
-    else if (tl === "select" || tl === "lasso") {
+    else if (tl === "select" && cropRef.current && sel.current.length === 1 && (() => {
+      const [x0, y0, x1, y1] = bounds(strokes.current[sel.current[0]]), r = 16 / view.current.z, inY = by >= y0 - r && by <= y1 + r, inX = bx >= x0 - r && bx <= x1 + r;
+      const side = inY && Math.abs(bx - x0) <= r ? 0 : inX && Math.abs(by - y0) <= r ? 1 : inY && Math.abs(bx - x1) <= r ? 2 : inX && Math.abs(by - y1) <= r ? 3 : -1;
+      if (side < 0) return false;
+      cropSide.current = side as 0 | 1 | 2 | 3; return true;
+    })()) {
+      eraseBase.current = strokes.current;
+      gesture.current = "crop";
+    } else if (tl === "select" || tl === "lasso") {
       if (e.ctrlKey || e.metaKey) { // Ctrl or Cmd with a click follows a link
         const hit = strokes.current[pickAt(bx, by)];
         if (hit?.ln) { followLink(hit.ln); return; }
@@ -1383,6 +1404,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
       for (let k = 1; k <= steps; k++) strokes.current = rub(strokes.current, last ? last[0] + ((x - last[0]) * k) / steps : x, last ? last[1] + ((y - last[1]) * k) / steps : y, r);
       eraseLast.current = [x, y];
       redraw();
+    } else if (gesture.current === "crop") {
+      const [x, y] = board(p), im = eraseBase.current[sel.current[0]], side = cropSide.current;
+      if (im?.t === "image") {
+        const f = side === 0 ? (x - im.x) / im.w : side === 2 ? (im.x + im.w - x) / im.w : side === 1 ? (y - im.y) / im.h : (im.y + im.h - y) / im.h;
+        strokes.current = eraseBase.current.map((it, i) => (i === sel.current[0] ? cropImages([im], [0], side, f)[0] : it));
+        redraw();
+      }
     } else if (gesture.current === "move" || gesture.current === "resize") {
       const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
       if (gesture.current === "move" && d.carry) for (const i of d.carry) chosenSet.add(i);
@@ -1470,6 +1498,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
       strokes.current = eraseBase.current;
       noteErased(eraseBase.current, after);
       commit(after); // nothing erased: the same array, so no undo step and no save
+    } else if (g === "crop") {
+      const after = strokes.current, keep = sel.current;
+      strokes.current = eraseBase.current;
+      if (e.type !== "pointercancel") commit(after);
+      sel.current = keep; setSelN(keep.length); redraw();
     } else if (g === "move" || g === "resize") {
       const after = strokes.current, keep = sel.current;
       strokes.current = eraseBase.current;
@@ -1566,6 +1599,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
     if (e.key === "Escape" && find) { setFind(null); return; }
+    if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
     if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
@@ -1596,6 +1630,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   ctxOpen.current = !!ctx;
+  cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
   const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
@@ -1660,6 +1695,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
             {toolButton("graph", "Graph: drag a box, then type the functions", Activity)}
             {toolButton("frame", "Frame: drag a named rectangle that holds what is inside it (F)", Frame)}
             {toolButton("math", "Typeset maths (TeX)", Sigma)}
+            <button type="button" aria-label="Calc block" title="Calc block: text whose lines are sums, each answered beside it" onClick={() => { const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 }); addCalcBlock(cx, cy); }}
+              className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Equal size={15} /></button>
             <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
               className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={15} /></button>
             <button type="button" aria-label="Symbols" title="Symbols: circuits, logic, mechanics" aria-pressed={symbolsOpen || tool === "symbol"} onClick={() => setSymbolsOpen((o) => !o)}
