@@ -118,6 +118,10 @@ pub fn parse_chatgpt(v: &Value, images: &Images) -> Vec<ImpChat> {
                 Some("assistant") => "assistant",
                 _ => continue,
             };
+            // An assistant message addressed to a tool (python, browser, dalle) is a call, not something it said.
+            if m.get("recipient").and_then(Value::as_str).is_some_and(|r| r != "all") {
+                continue;
+            }
             if m.pointer("/metadata/is_visually_hidden_from_conversation").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
@@ -702,6 +706,17 @@ mod tests {
         }
         let c = &parse_file("export.zip", buf.get_ref()).unwrap()[0];
         assert!(matches!(&c.messages[0].parts[1], ContentPart::ImageUrl { .. }));
+    }
+
+    #[test]
+    fn a_message_to_a_tool_is_not_part_of_the_chat() {
+        let mut c = chatgpt();
+        let msg = c[0]["mapping"]["n4"]["message"].clone();
+        let mut call = msg.clone();
+        call["recipient"] = json!("python");
+        let before = parse_chatgpt(&c, &Images::default())[0].messages.len();
+        c[0]["mapping"]["n4"]["message"] = call;
+        assert_eq!(parse_chatgpt(&c, &Images::default())[0].messages.len(), before - 1);
     }
 
     #[test]
