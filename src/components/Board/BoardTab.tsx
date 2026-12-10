@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, Crosshair, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { Activity, ArrowUpRight, Crosshair, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -100,6 +100,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
+  /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
+  const [narrow, setNarrow] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [shapesOpen, setShapesOpen] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
@@ -422,6 +425,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const wrap = wrapRef.current, cv = canvasRef.current;
     if (!wrap || !cv) return;
     const ro = new ResizeObserver(() => {
+      setNarrow(wrap.clientWidth < 560);
       const dpr = window.devicePixelRatio || 1;
       cv.width = Math.round(wrap.clientWidth * dpr);
       cv.height = Math.round(wrap.clientHeight * dpr);
@@ -985,6 +989,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {toolButton("eraser", "Eraser", Eraser)}
         {toolButton("pan", "Pan", Hand)}
         {toolButton("select", "Select (box)", BoxSelect)}
+        {(!narrow || moreOpen) && (
+        <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
         {toolButton("lasso", "Lasso select", Lasso)}
         {toolButton("text", "Text", Type)}
         {toolButton("note", "Sticky note", StickyNote)}
@@ -1036,10 +1042,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
           </button>
         ))}
         {divider}
+        </div>
+        )}
         <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.u} onClick={() => step(true)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 size={15} /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 size={15} /></button>
+        {narrow && (
+          <button type="button" aria-label="More tools" title="More tools: shapes, colours, sizes, paper, pages, history" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
+            className={`order-2 rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={15} /></button>
+        )}
+        {(!narrow || moreOpen) && (
+        <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
         <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board" onClick={fitNow}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
         {divider}
@@ -1074,6 +1088,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{clock(sound.mode === "idle" ? sound.ms : sound.pos)}</span>
             <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 size={13} /></button>
           </span>
+        )}
+        </div>
         )}
       </div>
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
