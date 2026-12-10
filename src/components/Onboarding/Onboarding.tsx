@@ -220,7 +220,7 @@ export function Onboarding() {
           taller than the window then starts at the top instead of overflowing
           above it, where its header could not be scrolled back into view. */}
       <div className="absolute inset-0 flex overflow-y-auto p-4">
-      <div className="m-auto w-[460px] rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-6 shadow-2xl">
+      <div className="m-auto w-[460px] max-w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-6 shadow-2xl">
         <div className="mb-5 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-accent)]">
             <Layers size={18} color="white" />

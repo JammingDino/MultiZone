@@ -21,6 +21,7 @@ import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } fro
 import { ZoneForm } from "./ZoneForm";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
+import { Popover } from "@/components/common/Popover";
 import { NavItem } from "@/components/common/NavRail";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
@@ -555,6 +556,8 @@ function LibraryView(props: {
   onDrop: (e: React.DragEvent) => void;
 }) {
   const p = props;
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
   return (
     <>
       {/* header */}
@@ -564,16 +567,16 @@ function LibraryView(props: {
           {/* Save a zone */}
           <div className="relative">
             <button
+              ref={saveRef}
               onClick={p.onToggleSave}
               disabled={p.zones.length === 0}
               className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Bookmark size={13} /> Save a zone…
             </button>
-            {p.savePicker && (
+            {/* A Popover, not an absolute box: on a phone the box hung off the screen's edge. */}
+            <Popover open={p.savePicker} onClose={p.onToggleSave} anchorRef={saveRef} align="end" className="min-w-[210px] rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-xl">
               <>
-                <div className="fixed inset-0 z-40" onClick={p.onToggleSave} />
-                <div className="absolute right-0 top-9 z-50 max-h-72 min-w-[210px] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-xl">
                   {p.zones.map((z) => {
                     const Icon = getZoneIcon(z.icon);
                     return (
@@ -585,13 +588,13 @@ function LibraryView(props: {
                       </button>
                     );
                   })}
-                </div>
               </>
-            )}
+            </Popover>
           </div>
           {/* Add zones */}
           <div className="relative">
             <button
+              ref={addRef}
               onClick={p.onToggleAdd}
               className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-semibold transition ${
                 p.addOpen ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
@@ -599,10 +602,9 @@ function LibraryView(props: {
             >
               <Download size={13} /> Add zones <ChevronDown size={12} />
             </button>
-            {p.addOpen && (
+            <Popover open={p.addOpen} onClose={p.onCloseAdd} anchorRef={addRef} align="end" className="w-[340px] rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-2xl">
               <>
-                <div className="fixed inset-0 z-40" onClick={p.onCloseAdd} />
-                <div className="absolute right-0 top-10 z-50 w-[340px] rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-4 shadow-2xl">
+                <div>
                   <div className="mb-3 flex items-center justify-between">
                     <span className="text-[13px] font-semibold">Add a zone to your library</span>
                     <button onClick={p.onCloseAdd} className={`rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>
@@ -640,7 +642,7 @@ function LibraryView(props: {
                   </div>
                 </div>
               </>
-            )}
+            </Popover>
           </div>
         </div>
       </div>

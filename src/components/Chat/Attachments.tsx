@@ -631,7 +631,7 @@ export function AttachmentPreview({
         aria-modal="true"
         aria-label={attachment.fileName}
         tabIndex={-1}
-        className="relative rounded-xl outline-none border border-[var(--color-border)] bg-[var(--color-panel)] p-5 shadow-2xl"
+        className="relative max-h-full max-w-full overflow-auto rounded-xl outline-none border border-[var(--color-border)] bg-[var(--color-panel)] p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
