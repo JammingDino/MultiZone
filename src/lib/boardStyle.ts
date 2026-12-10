@@ -157,16 +157,17 @@ function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardIte
   }
 }
 
-/** The picture in `ix` trimmed `f` (of what is shown) off one side: 0 left, 1 top, 2 right, 3 bottom. The box shrinks with it, so what is left stays where it was. */
+/** The picture in `ix` trimmed `f` (of what is shown) off one side: 0 left, 1 top, 2 right, 3 bottom, as it looks (a mirrored picture is cut on the other side of its source). The box shrinks with it, so what is left stays where it was. */
 export function cropImages(items: BoardItem[], ix: number[], side: 0 | 1 | 2 | 3, f: number): BoardItem[] {
   return some(items, ix, (it) => {
     if (it.t !== "image") return it;
     const [l, t, r, b] = it.cr ?? [0, 0, 1, 1], vw = r - l, vh = b - t, n = { ...it };
-    f = Math.min(0.95, Math.max(f, -(side === 0 ? l / vw : side === 1 ? t / vh : side === 2 ? (1 - r) / vw : (1 - b) / vh))); // trimmed off may be given back, never past the whole picture
-    if (side === 0) { n.cr = [l + f * vw, t, r, b]; n.x = it.x + f * it.w; n.w = it.w * (1 - f); }
-    else if (side === 2) { n.cr = [l, t, r - f * vw, b]; n.w = it.w * (1 - f); }
-    else if (side === 1) { n.cr = [l, t + f * vh, r, b]; n.y = it.y + f * it.h; n.h = it.h * (1 - f); }
-    else { n.cr = [l, t, r, b - f * vh]; n.h = it.h * (1 - f); }
+    const s = (it.fx && side % 2 === 0 ? 2 - side : it.fy && side % 2 === 1 ? 4 - side : side) as 0 | 1 | 2 | 3; // the side of the source
+    const g = Math.min(0.95, Math.max(f, -(s === 0 ? l / vw : s === 1 ? t / vh : s === 2 ? (1 - r) / vw : (1 - b) / vh))); // trimmed off may be given back, never past the whole picture
+    n.cr = [s === 0 ? l + g * vw : l, s === 1 ? t + g * vh : t, s === 2 ? r - g * vw : r, s === 3 ? b - g * vh : b];
+    if (side === 0) n.x = it.x + g * it.w;
+    if (side === 1) n.y = it.y + g * it.h;
+    if (side % 2 === 0) n.w = it.w * (1 - g); else n.h = it.h * (1 - g);
     return n;
   });
 }
@@ -175,6 +176,6 @@ export function uncrop(items: BoardItem[], ix: number[]): BoardItem[] {
   return some(items, ix, (it) => {
     if (it.t !== "image" || !it.cr) return it;
     const [l, t, r, b] = it.cr, fw = it.w / (r - l), fh = it.h / (b - t), { cr: _c, ...rest } = it;
-    return { ...rest, x: it.x - l * fw, y: it.y - t * fh, w: fw, h: fh } as BoardItem;
+    return { ...rest, x: it.x - (it.fx ? 1 - r : l) * fw, y: it.y - (it.fy ? 1 - b : t) * fh, w: fw, h: fh } as BoardItem;
   });
 }
