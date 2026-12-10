@@ -541,6 +541,7 @@ pub async fn cancel_stream(
 /// `POST /api/questions/:id/answer` from a phone or a script). `nobody` says why not to wait.
 /// Stop, the model's own `timeout_secs`, or the user's "decide yourself" end the wait as skipped.
 async fn ask_call(
+    db_for_notify: &SqlitePool,
     sink: &StreamSink,
     chat_id: &str,
     persp: Option<&str>,
@@ -559,6 +560,7 @@ async fn ask_call(
     };
     let (id, rx) = questions::open(chat_id, qs.clone());
     sink.emit_for(chat_id, persp, StreamPayload::QuestionAsked { id: id.clone(), questions: qs.clone() });
+    crate::phone_notify::notify(sink.app(), db_for_notify, chat_id, crate::phone_notify::Kind::Waiting, "A question for you", "").await;
     let wait = args.get("timeout_secs").and_then(Value::as_u64).map(|s| s.max(30));
     let timed_out = async {
         match wait {
@@ -1297,7 +1299,14 @@ pub async fn run_send_entry(
 
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
 
-        end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
+        let stopped = cancel.load(Ordering::SeqCst);
+        end_turn(ctx, sink, chat_id, stopped).await;
+        if !stopped && !ov.agent_driven && !ov.unattended {
+            match &result {
+                Ok(()) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Finished", "").await,
+                Err(e) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Run failed", &e.to_string().chars().take(160).collect::<String>()).await,
+            }
+        }
 
         if let Err(e) = &result {
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -4070,6 +4079,7 @@ async fn run_participant_turn_inner(
                     },
                 );
 
+                crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Waiting, "Waiting for your approval", &tc.function.name).await;
                 sink.emit_for(chat_id, persp, StreamPayload::ToolApprovalRequired {
                     index: 0,
                     name: tc.function.name.clone(),
@@ -4143,7 +4153,7 @@ async fn run_participant_turn_inner(
                     out
                 } else if tc.function.name == "ask_user" && !cli {
                     let nobody = crate::questions::nobody_to_ask(unattended || agent_driven, &zone.tool_config);
-                    ask_call(sink, chat_id, persp, &call_arguments, nobody, &cancel).await
+                    ask_call(&ctx.db, sink, chat_id, persp, &call_arguments, nobody, &cancel).await
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
                     lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults).await

@@ -7,7 +7,7 @@ import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { imeEnter } from "./lib/keyboard";
-import { syncPhoneMode } from "./lib/remote/phone";
+import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
@@ -25,6 +25,14 @@ entrances();
 
 // The phone's "Connect to my computer" mode, as its HTTP API may have set it.
 void syncPhoneMode();
+
+// A phone's backend posts its own notifications while the app is out of sight
+// (a paused page cannot); it needs to be told when that is.
+if (phoneStandalone() && "__TAURI_INTERNALS__" in window) {
+  const report = () => void import("@tauri-apps/api/core").then((m) => m.invoke("set_app_visible", { visible: !document.hidden })).catch(() => {});
+  document.addEventListener("visibilitychange", report);
+  report();
+}
 
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");

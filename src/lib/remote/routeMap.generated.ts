@@ -334,6 +334,7 @@ export const GUI_ONLY: Record<string, string> = {
   save_pdf_attachment: "same, for a PDF the window has rasterized",
   scan_claude_code: "the window's scan carries credentials for its own import; an agent uses GET /api/claude-code/scan and POST /api/claude-code/import, which leave env and header values out",
   set_app_lock_password: "setting or changing a password is the user's; an agent that could set one could open every chat it covers",
+  set_app_visible: "the phone telling its own backend whether the app is on screen, so the backend knows when to post a notification",
   start_dictation: "captures from this machine's microphone",
   stop_dictation: "ends a capture that only the window could have started",
   take_pending_launch: "hands the desktop window the path this machine launched it on",
