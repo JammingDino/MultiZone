@@ -33,14 +33,16 @@ pub fn definition() -> Tool {
             name: "bash".into(),
             description: format!(
                 "Run a shell command in the working directory and get back stdout, stderr and the \
-                 exit code. On Windows the shell is PowerShell; elsewhere bash/sh. Output longer \
-                 than {MAX_RETURN_CHARS} characters is cut to its tail and the full text saved to a \
-                 file whose path is returned.\n\n\
-                 This tool is for terminal operations — git, package managers, builds, tests, \
-                 scripts. Do NOT use it to read, write or edit files; the `read`, `write` and \
-                 `edit` tools do that and show the user what happened. Search with `grep` and \
-                 `glob`; use a shell search only for what they cannot do.\n\n\
-                 Git: only commit, push or open a PR when asked. Before committing, look at \
+                 exit code. Output longer than {MAX_RETURN_CHARS} characters is cut to its tail \
+                 and the full text saved to a file whose path is returned.\n\n\
+                 For terminal operations — git, package managers, builds, tests, \
+                 scripts. Do NOT use it for files: `read`, `write` and `edit` do that and show \
+                 the user what happened. Search with `grep`/`glob`; shell search only for what \
+                 they cannot do.\n\n\
+                 A command is stopped after {DEFAULT_TIMEOUT_SECS} seconds unless the call passes \
+                 `timeout` (max {MAX_TIMEOUT_SECS}). For a server or watcher that never ends, run \
+                 it in the background with output to a file and `read` it.\n\n\
+                 Git: only commit, push or open a PR when asked. Before committing: \
                  `git status` and `git diff`, stage only what you changed, never commit secrets, \
                  never skip hooks or force-push unless told to."
             ),
@@ -62,7 +64,7 @@ pub fn definition() -> Tool {
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": format!("Seconds before the command is stopped (default {DEFAULT_TIMEOUT_SECS}). Raise it for a long build, test suite or benchmark, to about what the command should take: one that hangs (a test that loops) runs until its timeout. Run the tests for the code you changed before a whole suite. Output printed before a timeout is still returned.")
+                        "description": "Seconds before the command is stopped. Raise it for a long build or test suite: one that hangs (a test that loops) runs until its timeout. Run the tests for the code you changed before a whole suite. Output printed before a timeout is still returned."
                     }
                 },
                 "required": ["command"]
@@ -423,6 +425,14 @@ mod tests {
     fn the_timeout_is_described_as_a_ceiling_a_hang_uses_up() {
         let d = definition().function.parameters["properties"]["timeout"]["description"].to_string();
         assert!(d.contains("hangs") && d.contains("before a whole suite"), "{d}");
+    }
+
+    /// The main description carries the default, not only the parameter's.
+    #[test]
+    fn the_main_description_mentions_the_default_timeout() {
+        let d = definition().function.description;
+        assert!(d.contains("timeout"), "{d}");
+        assert!(d.contains(&DEFAULT_TIMEOUT_SECS.to_string()), "{d}");
     }
 
     #[test]
