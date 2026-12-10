@@ -101,6 +101,7 @@ export function BoardsTab() {
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Moving around</h3>
+        <div className="mb-3"><OptionCards value={s.boardZoomPad} onChange={(boardZoomPad) => set({ boardZoomPad })} options={[["touch", "Zoom pad on touch", "A round pad in the corner: drag up to zoom in, down to zoom out."], ["always", "Zoom pad always"], ["off", "No zoom pad"]]} /></div>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Ctrl with the wheel, or a pinch, always zooms.</p>
         <OptionCards
           value={s.boardWheel}

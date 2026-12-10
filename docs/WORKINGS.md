@@ -367,6 +367,12 @@ P  laser pointer as a tool (toolbar, menu), not only in Present
 P  chisel nib (`nib: "chisel"` on a stroke; `boardNib` setting, pen setups, menu)
 P  frame paper sizes (A4, A3, A5, Letter, 16:9, 4:3, square, turn sideways) and copy a selection or frame as a picture
 P  copy style / paste style
+P  zoom pad (`boardZoomPad`: touch, always, off): a round pad, drag up to zoom in, down to out, double-tap to fit
+P  cropping by dragging a picture's edges (menu: Crop by dragging the edges); crop by tenths stays
+P  calc block toolbar button (shapes flyout), and the menu row
+P  save the whole board as a PDF, a page for each board page (menu, toolbar)
+P  a frame's own ruling (lined, grid, dots) and a Frames on this page list (menu) that goes to one
+P  regular polygons (tool; Sides in the menu), arcs (tool; drawn as ink), a measure tool (length, angle, deltas; nothing kept), arrow / dot / filled heads at either end of a line (menu: Line ends)
 P  hatching on closed shapes; dimensions, rulers and protractors snap to ends, corners and middles (`boardSnapPoints`)
 P  stencils, as far as drawing goes: a stroke begun on a ruler's edge runs straight along it (our ruler is an item)
 P  calc blocks: text with `calc` draws each line's answer after it (menu: New calc block here, Calculate each line)
@@ -380,13 +386,11 @@ P  smart guides, snap to grid, flip, nudge, duplicate, front / back, group, fram
 P  pages, presenting (frame by frame), history, sound recording and replay, PDFs, pictures, `.dpo` import
 P  connectors that follow items, elbow routes, tree layout, flowcharts, graphs, typeset maths, calculator, units, symbols,
    dimensions, ruler, protractor
-N  zoom pad; two fingers held still keep undoing
-N  CAD: arcs, regular polygons, the measure tool, snapping the other tools, arrow-head choices; stencils that follow a protractor's curve
-N  per-frame ruling and a pages list; saving a whole board as PDF
+N  arcs with a second click for the bulge (ours bulge a fixed amount); snapping for the other tools; stencils that follow a protractor's curve
 N  search inside a PDF's text layer; the original's quieter shading of the other matches
 P  the action bar that follows a selection (`boardActionBar`: touch, always, off): copy, cut, duplicate, delete, arrange, turn, flip, group, edit
 P  a small padlock drawn on locked items
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync
 
-Counts (lines above): ported 23, not yet 5, won't 2.
+Counts (lines above): ported 30, not yet 2, won't 2.

@@ -439,6 +439,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Moving around",
     "description": "Ctrl with the wheel, or a pinch, always zooms.",
     "keywords": [
+      "Zoom pad on touch",
+      "A round pad in the corner: drag up to zoom in, down to zoom out.",
+      "Zoom pad always",
+      "No zoom pad",
       "The wheel pans",
       "The wheel zooms"
     ]

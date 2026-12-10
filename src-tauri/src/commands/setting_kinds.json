@@ -77,6 +77,11 @@
   "pan",
   "zoom"
  ],
+ "boardZoomPad": [
+  "touch",
+  "always",
+  "off"
+ ],
  "changedFilesShow": [
   "dropdown",
   "tool"

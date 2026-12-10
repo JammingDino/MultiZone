@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, RotateCw, Search, Link2, Link2Off, ImageDown } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
@@ -52,8 +53,8 @@ const SAVE_MS = 400;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
-const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
+type Tool = "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+const SHAPE_TOOLS = ["polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -703,7 +704,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const board = (p: Pt) => toBoard(view.current, p.x, p.y);
   /** The measuring tools' points land on the ends, corners and middles of what is near. */
-  const sp = (t: Tool, pt: [number, number]): [number, number] => (t === "dim" || t === "ruler" || t === "angle") && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
+  const sp = (t: Tool, pt: [number, number]): [number, number] => (t === "dim" || t === "ruler" || t === "angle" || t === "measure") && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
   const chosen = () => sel.current.map((i) => strokes.current[i]).filter(Boolean);
 
   const finishEdit = (ed: Edit | null) => {
@@ -1132,10 +1133,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
           { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
+          ...(picked.some((i) => i.t === "shape" && i.k === "poly") ? [{ label: "Sides…", Icon: Square, sub: "sides" } as MenuItem] : []),
+          ...(picked.some((i) => i.t === "shape" && (i.k === "line" || i.k === "arrow")) ? [{ label: "Line ends…", Icon: ArrowUpRight, sub: "ends" } as MenuItem] : []),
           ...(picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") ? [A(picked.some((i) => i.t === "shape" && i.hatch) ? "Remove hatching" : "Hatch", Square, () => applyAll((all, k) => { const on = !picked.some((i) => i.t === "shape" && i.hatch); return all.map((it, i) => (k.includes(i) && it.t === "shape" && it.k !== "line" && it.k !== "arrow" ? { ...it, hatch: on || undefined } : it)); }))] : []),
           ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),
-          ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem] : []),
+          ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem, { label: "Ruling…", Icon: Frame, sub: "rule" } as MenuItem] : []),
           ...(one ? [{ label: one.ln ? "Link: change…" : "Link to a board…", Icon: Link2, sub: "link" } as MenuItem] : []),
           ...(one?.ln ? [A("Follow the link", Link2, () => followLink(one.ln!)), A("Remove the link", Link2Off, () => applyAll((all, k) => all.map((it, i) => { if (!k.includes(i)) return it; const { ln: _l, ...rest } = it; return rest as BoardItem; })))] : []),
           A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
@@ -1167,11 +1170,23 @@ export function BoardTab({ boardId }: { boardId: string }) {
           { k: "title", text: "Trim the picture by a tenth" },
           { k: "rows", items: [A("From the left", Frame, () => applyAll((all, k) => cropImages(all, k, 0, 0.1))), A("From the top", Frame, () => applyAll((all, k) => cropImages(all, k, 1, 0.1))), A("From the right", Frame, () => applyAll((all, k) => cropImages(all, k, 2, 0.1))), A("From the bottom", Frame, () => applyAll((all, k) => cropImages(all, k, 3, 0.1))), A("Show the whole picture", Frame, () => applyAll((all, k) => uncrop(all, k)), { off: !picked.some((i) => i.t === "image" && i.cr) })] },
         ],
+        sides: [
+          { k: "title", text: "Sides of the polygon" },
+          { k: "rows", items: [3, 4, 5, 6, 7, 8, 10, 12].map((n) => A(`${n} sides`, Hexagon, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "shape" && it.k === "poly" ? { ...it, n } : it))))) },
+        ],
+        ends: [
+          { k: "title", text: "Heads on a line" },
+          { k: "rows", items: ([["No heads", "none", "none"], ["Open arrow at the end", "none", "open"], ["Filled arrow at the end", "none", "closed"], ["Arrows at both ends", "open", "open"], ["Filled at both ends", "closed", "closed"], ["Dot at the end", "none", "dot"], ["Dots at both ends", "dot", "dot"]] as const).map(([n, hs, he]) => A(n, ArrowUpRight, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "shape" && (it.k === "line" || it.k === "arrow") ? { ...it, hs, he } : it))))) },
+        ],
         repeat: [
           { k: "title", text: "Repeat the selection" },
           { k: "rows", items: [3, 5].flatMap((n) => [
             A(`${n} more to the right`, Copy, () => rep(n, { dx: 1, dy: 0 })), A(`${n} more down`, Copy, () => rep(n, { dx: 0, dy: 1 })),
           ]).concat([A("In a ring of 6", Copy, () => rep(0, { ringOf: 6 })), A("In a ring of 12", Copy, () => rep(0, { ringOf: 12 }))]) },
+        ],
+        rule: [
+          { k: "title", text: "Ruling on the sheet" },
+          { k: "rows", items: [["Plain", undefined], ["Lined", "lined"], ["Grid", "grid"], ["Dots", "dots"]].map(([n, r]) => A(n as string, Frame, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "frame" ? (() => { const { rule: _r, ...rest } = it; return (r ? { ...rest, rule: r } : rest) as BoardItem; })() : it))), { on: (one as { rule?: string } | null)?.rule === r })) },
         ],
         paper: [
           { k: "title", text: "A frame's paper size (portrait)" },
@@ -1188,7 +1203,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size));
     const tl = (label: string, to: Tool, Icon: MenuItem["Icon"]): MenuItem => A(label, Icon, () => setTool(to), { on: tool === to });
-    return { title: "Board", main: [
+    const fr = framesOf(strokes.current).slice(0, 16);
+    const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) { view.current = fitView([f], cv.clientWidth, cv.clientHeight, 24, 4); redraw(); } };
+    return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}` })) }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
@@ -1198,7 +1215,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
   };
@@ -1336,6 +1353,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       makeDraft.current = ([x, y]) => {
         if (tl === "frame") return { t: "frame", x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(1, Math.abs(x - fx)), h: Math.max(1, Math.abs(y - fy)) };
         if (tl === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
+        if (tl === "measure") return { t: "dim", c: "#f0389b", w: 1.5, x1: fx, y1: fy, x2: x, y2: y, off: -22 };
+        if (tl === "arc") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
+        if (tl === "polygon") return { t: "shape", k: "poly", n: 6, c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
@@ -1540,6 +1560,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (e.type !== "pointercancel") {
         if (tool === "angle") {
           if (far) { anglePend.current = { x: from[0], y: from[1], x1: to[0], y1: to[1] }; shapeDraft.current = { t: "angle", c: colour, w: 2, x: from[0], y: from[1], x1: to[0], y1: to[1], x2: to[0], y2: to[1] }; }
+        } else if (tool === "measure") { // a reading, not a drawing: nothing is kept
+          if (far) { const [dx, dy] = [to[0] - from[0], to[1] - from[1]]; setNote(`${fmtLen(Math.hypot(dx, dy), metaRef.current)}  at ${((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(1)}°   Δx ${fmtLen(Math.abs(dx), metaRef.current)}  Δy ${fmtLen(Math.abs(dy), metaRef.current)}`); }
+        } else if (tool === "arc") { // the chord's arc, bulging to the left of the way it was drawn, as ink
+          if (far) {
+            const [cx, cy] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2], ch = Math.hypot(to[0] - from[0], to[1] - from[1]), sag = ch * 0.3, r = (ch * ch / 4 + sag * sag) / (2 * sag);
+            const [nx, ny] = [(to[1] - from[1]) / ch, -(to[0] - from[0]) / ch], [ox, oy] = [cx - nx * (r - sag), cy - ny * (r - sag)];
+            const a0 = Math.atan2(from[1] - oy, from[0] - ox), a1 = Math.atan2(to[1] - oy, to[0] - ox);
+            let d = a1 - a0; while (d > 0) d -= 2 * Math.PI; // the short way round, the bulge side
+            const p: number[] = [], n = Math.max(12, Math.round(ch * view.current.z / 8));
+            for (let i = 0; i <= n; i++) { const a = a0 + (d * i) / n; p.push(+(ox + r * Math.cos(a)).toFixed(2), +(oy + r * Math.sin(a)).toFixed(2), 0.5); }
+            commit([...strokes.current, { t: "stroke", c: colour, w: size, p }]);
+          }
         } else if (tool === "symbol") {
           commit([...strokes.current, far && s ? s : { t: "symbol", kind: symbol, c: colour, x: from[0] - SYMBOL_W / 2, y: from[1] - SYMBOL_H / 2, w: SYMBOL_W, h: SYMBOL_H }]);
         } else if (s && far) {
@@ -1653,6 +1685,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
+  const padMode = useApp((st) => st.appSettings.boardZoomPad) ?? "touch";
+  const padOn = !present && (padMode === "always" || (padMode === "touch" && (coarse || narrow)));
+  const padLast = useRef<number | null>(null);
   const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
   const toolButton = (t: Tool, label: string, Icon: typeof Pen) => (
     <button type="button" aria-label={label} title={label} aria-pressed={tool === t} onClick={() => setTool(t)}
@@ -1707,6 +1742,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
             {toolButton("rect", "Box", Square)}
             {toolButton("ellipse", "Ellipse", Circle)}
             {toolButton("diamond", "Diamond (a decision)", Diamond)}
+            {toolButton("polygon", "Regular polygon: drag a box (sides in the right-click menu)", Hexagon)}
+            {toolButton("arc", "Arc: drag the chord; the arc bulges to the left of the way you drag", Spline)}
+            {toolButton("measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler)}
             {toolButton("connector", "Connector: drag from one item to another", ArrowUpRight)}
             {toolButton("elbow", "Elbow connector", CornerDownRight)}
             {toolButton("dim", "Dimension: drag along what to measure", MoveHorizontal)}
@@ -1857,7 +1895,25 @@ export function BoardTab({ boardId }: { boardId: string }) {
             className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Add to the board</button>
         </div>
       )}
-      {selN > 0 && !present && barOn && (
+      {padOn && wrapRef.current && createPortal(
+        <div role="slider" aria-label="Zoom pad" aria-valuetext={`${Math.round(view.current.z * 100)}%`} title="Zoom pad: drag up to zoom in, down to zoom out; double-tap to fit" tabIndex={0}
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); padLast.current = e.clientY; }}
+          onPointerMove={(e) => {
+            if (padLast.current === null) return;
+            const cv = canvasRef.current!, dy = padLast.current - e.clientY;
+            padLast.current = e.clientY;
+            view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, Math.exp(dy * 0.01));
+            redraw();
+          }}
+          onPointerUp={() => { padLast.current = null; }} onPointerCancel={() => { padLast.current = null; }}
+          onDoubleClick={fitNow}
+          onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, e.key === "ArrowUp" ? 1.15 : 1 / 1.15); redraw(); e.preventDefault(); e.stopPropagation(); } }}
+          className="pointer-events-auto absolute bottom-14 right-3 z-10 flex h-16 w-16 select-none flex-col items-center justify-between rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] py-1.5 text-[var(--color-text-muted)] opacity-90 shadow-md">
+          <ZoomIn size={14} /><span className="h-px w-6 bg-[var(--color-border)]" /><ZoomOut size={14} />
+        </div>
+      , wrapRef.current)}
+      {selN > 0 && !present && barOn && wrapRef.current && createPortal(
         <div ref={(el) => { barRef.current = el; if (el) requestAnimationFrame(() => draw()); }} role="toolbar" aria-label="Selection actions" style={{ position: "absolute", left: 0, top: 0, visibility: "hidden" }}
           className="pointer-events-auto z-20 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-1 shadow-lg">
           {([
@@ -1876,7 +1932,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--color-panel-hover)] ${label === "Delete" ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-text)]"}`}><Icon size={18} /></button>
           ))}
         </div>
-      )}
+      , wrapRef.current)}
       {selN > 0 && !present && !barOn && (
         <div role="group" aria-label="Arrange the selection" className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
           {([
