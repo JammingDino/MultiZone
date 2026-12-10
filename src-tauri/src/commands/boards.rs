@@ -108,7 +108,7 @@ fn clean_title(title: &str) -> AppResult<String> {
 }
 
 fn items_text(items: &Value) -> AppResult<String> {
-    if !items.is_array() {
+    if !items.as_array().is_some_and(|a| a.iter().all(|i| i.get("t").is_some_and(Value::is_string))) {
         return Err(AppError::Invalid("items must be an array of {t: stroke|shape|text|note|image, ...}".into()));
     }
     let text = items.to_string();
@@ -651,6 +651,15 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn items_are_objects_with_a_type() {
+        assert!(items_text(&json!([{ "t": "note", "s": "a" }])).is_ok());
+        assert!(items_text(&json!([])).is_ok());
+        for bad in [json!("x"), json!([1, null, "a"]), json!([{ "s": "no type" }]), json!([{ "t": 5 }])] {
+            assert!(items_text(&bad).is_err(), "{bad}");
+        }
+    }
 
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
