@@ -40,6 +40,7 @@ import {
   unwrapValue,
 } from "./mapping";
 import { readWithin, STALL_MS } from "./stall";
+import { phoneStandalone } from "./phone";
 import {
   activate,
   activeConnection,
@@ -233,7 +234,8 @@ async function appVersion(): Promise<string> {
   return ((await readBody(res)) as { version?: string } | undefined)?.version ?? "";
 }
 
-if (!localBrowser) session = fromSaved();
+// A phone on its own keeps its saved computers but talks to its own backend.
+if (!localBrowser && !phoneStandalone()) session = fromSaved();
 
 /**
  * The active saved connection, as a session.

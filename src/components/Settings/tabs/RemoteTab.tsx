@@ -7,6 +7,7 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { ToggleRow } from "@/components/common/Toggle";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
+import { isPhoneApp, phoneMode, phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 
 /**
  * Its own tab as of 0.17.3.
@@ -77,9 +78,40 @@ export function RemoteTab() {
           <ErrorNote error={error} className="min-w-0" />
         </div>
       )}
-      <OpenIn />
-      <RemoteAccess apply={apply} busy={busy} />
+      {isPhoneApp() && <PhoneMode />}
+      {/* The computer's own switches: nothing to set on a phone on its own. */}
+      {!phoneStandalone() && (
+        <>
+          <OpenIn />
+          <RemoteAccess apply={apply} busy={busy} />
+        </>
+      )}
     </div>
+  );
+}
+
+/**
+ * The phone's one big switch (0.24, docs/PHONE_STANDALONE.md). Off, the phone
+ * works on its own: chat, the web, memory, knowledge, plans and research, with
+ * its own API-key providers. On, it is a remote for the computer, paired as
+ * before. Also `PUT /api/settings/phone_mode` on the phone's own API.
+ */
+function PhoneMode() {
+  const on = phoneMode() === "computer";
+  return (
+    <section className="rounded-lg border border-[var(--color-border)] p-3">
+      <h3 className="mb-1 text-base font-medium">Connect to my computer</h3>
+      <ToggleRow
+        label={on ? "On: this phone is a remote for your computer" : "Off: this phone works on its own"}
+        description={
+          on
+            ? "Chats, files and tools are the computer's, over your network or Tailscale. Turn off to use the phone on its own."
+            : "Chat, web search, memory, knowledge, plans and research run here, with API-key providers saved on this phone. Files, the shell, MCP servers and CLI providers need the computer."
+        }
+        checked={on}
+        onChange={(v) => void setPhoneMode(v ? "computer" : "standalone")}
+      />
+    </section>
   );
 }
 

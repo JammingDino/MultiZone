@@ -10,6 +10,9 @@
  * move faster than releases do, so it is only pre-filled when the provider's
  * model list can't be fetched without a key, and the user can always override.
  */
+
+import { phoneStandalone } from "@/lib/remote/phone";
+
 export type ProviderPreset = {
   id: string;
   /** Name pre-filled into the provider form. */
@@ -35,7 +38,7 @@ export type ProviderPreset = {
   freeTier?: string;
 };
 
-export const PROVIDER_PRESETS: ProviderPreset[] = [
+const ALL_PRESETS: ProviderPreset[] = [
   {
     id: "openai",
     name: "OpenAI",
@@ -201,6 +204,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
 ];
 
+/** What can be added here: on a phone on its own, everything but the CLIs,
+ *  which run a program on a computer (docs/PHONE_STANDALONE.md). */
+export const PROVIDER_PRESETS: ProviderPreset[] = ALL_PRESETS.filter(
+  (p) => !(phoneStandalone() && p.baseUrl.startsWith("cli://")),
+);
+
 /**
  * The providers someone with no key and no local model can actually start on,
  * best allowance first.
@@ -262,6 +271,6 @@ export function presetForBaseUrl(baseUrl: string | null | undefined): ProviderPr
   const url = baseUrl?.trim().replace(/\/+$/, "").toLowerCase();
   if (!url) return null;
   return (
-    PROVIDER_PRESETS.find((p) => p.baseUrl.replace(/\/+$/, "").toLowerCase() === url) ?? null
+    ALL_PRESETS.find((p) => p.baseUrl.replace(/\/+$/, "").toLowerCase() === url) ?? null
   );
 }

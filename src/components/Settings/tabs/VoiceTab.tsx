@@ -3,11 +3,16 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { isRemote } from "@/lib/remote/transport";
+import { isPhoneApp } from "@/lib/remote/phone";
+
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import type { Provider } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { OptionCards, SettingSelect, SliderRow } from "../controls";
 import { LocalDictation, LOCAL_STT_PROVIDER } from "../LocalDictation";
+
+// The phone app (0.24) records in its window too, and has no local engine.
+const recordsHere = () => isRemote() || isPhoneApp();
 
 export function VoiceTab() {
   const appSettings = useApp((s) => s.appSettings);
@@ -36,7 +41,7 @@ export function VoiceTab() {
     <div className="flex flex-col gap-6">
       {/* The download and the server live on the desktop, so a phone
           driving it remotely cannot set this up from here. */}
-      {!isRemote() && <LocalDictation />}
+      {!recordsHere() && <LocalDictation />}
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Dictation provider</h3>
@@ -162,7 +167,9 @@ export function VoiceTab() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Input device</h3>
-        {isRemote() ? (
+        {isPhoneApp() && !isRemote() ? (
+          <p className="text-xs text-[var(--color-text-muted)]">Recorded on this phone and sent to the provider above.</p>
+        ) : isRemote() ? (
           /* The list is the *desktop's* microphones, and a phone does not use
              them: it records here and sends the audio over for your computer to
              transcribe with the provider above. Offering the choice anyway
@@ -215,7 +222,7 @@ export function VoiceTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Re-transcribes the recording on an interval. Each pass is a full request — free against
           a local server, billed per call against a hosted one.
-          {isRemote() && (
+          {recordsHere() && (
             /* The desktop re-transcribes the utterance so far every couple of
                seconds. Doing that from a phone means re-uploading the whole
                recording on every tick, so the phone does not — and a switch

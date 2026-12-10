@@ -290,6 +290,7 @@ export const GUI_ONLY: Record<string, string> = {
   create_cloned_voice: "reads a sample from a path the native file dialog picked; POST /api/voice/cloned takes the clip itself",
   dictation_level: "live meter for the window's mic button",
   dictation_partial: "provisional transcript of a capture only the window could have started",
+  discover_desktops: "the phone asking its own network which computers run MultiZone, before it has one to call",
   drop_paths: "reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it",
   generate_api_token: "a token minted over an already-authenticated channel adds nothing; the point is to hand it to someone who has none",
   get_attachment_images: "hands the window back image bytes it is about to render",

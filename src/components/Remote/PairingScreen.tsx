@@ -51,6 +51,7 @@ import {
 import { discoverDesktops, type FoundDesktop } from "@/lib/remote/discovery";
 import { browserDeviceName } from "@/lib/remote/mapping";
 import { ErrorNote } from "@/components/common/ErrorNote";
+import { isPhoneApp, setPhoneMode } from "@/lib/remote/phone";
 
 /** What the desktop should call this device. Editable, because "Pixel 8" is a
  *  better answer than a model number and "my phone" is a better one still. */
@@ -196,6 +197,15 @@ function Frame({ children }: { children: React.ReactNode }) {
           </p>
         )}
         {children}
+        {/* The way back from "Connect to my computer" (0.24): the phone works on its own too. */}
+        {isPhoneApp() && (
+          <button
+            onClick={() => void setPhoneMode("standalone")}
+            className="mz-tap mt-8 w-full rounded-lg border border-[var(--color-border)] px-4 py-3 text-sm"
+          >
+            Use this phone on its own
+          </button>
+        )}
       </div>
     </div>
   );

@@ -28,6 +28,7 @@
 
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
+import { isPhoneApp } from "@/lib/remote/phone";
 
 /** A capture in progress in the WebView. */
 interface WebSession {
@@ -48,7 +49,8 @@ let kept: { name: string; data: string } | null = null;
 /** True when capture has to happen in this window rather than on the machine
  *  the app is running on. */
 function capturesLocally(): boolean {
-  return isRemote();
+  // A phone on its own records here too: its backend has no microphone capture.
+  return isRemote() || isPhoneApp();
 }
 
 /**

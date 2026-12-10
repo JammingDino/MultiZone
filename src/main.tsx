@@ -7,6 +7,7 @@ import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { imeEnter } from "./lib/keyboard";
+import { syncPhoneMode } from "./lib/remote/phone";
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
@@ -21,6 +22,9 @@ const entrances = () => {
 };
 document.addEventListener("visibilitychange", entrances);
 entrances();
+
+// The phone's "Connect to my computer" mode, as its HTTP API may have set it.
+void syncPhoneMode();
 
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");

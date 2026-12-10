@@ -733,8 +733,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Input device",
-    "description": "Recorded here, converted on your computer (needs ffmpeg).",
+    "description": "Recorded on this phone and sent to the provider above.",
     "keywords": [
+      "Recorded here, converted on your computer (needs ffmpeg).",
       "Microphone used for dictation.",
       "System default"
     ]
@@ -1018,6 +1019,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Search memories",
       "No memory mentions that.",
       "No memories yet."
+    ]
+  },
+  {
+    "tab": "remote",
+    "tabLabel": "Phone & remote",
+    "heading": "Connect to my computer",
+    "description": "",
+    "keywords": [
+      "On: this phone is a remote for your computer",
+      "Off: this phone works on its own",
+      "Chats, files and tools are the computer's, over your network or Tailscale. Turn off to use the phone on its own.",
+      "Chat, web search, memory, knowledge, plans and research run here, with API-key providers saved on this phone. Files, the shell, MCP servers and CLI providers need the computer."
     ]
   },
   {

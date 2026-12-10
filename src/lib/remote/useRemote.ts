@@ -22,6 +22,7 @@ import {
   type ConnectionState,
   type RemoteSession,
 } from "./transport";
+import { phoneStandalone } from "./phone";
 
 /**
  * True when this build can *only* be a remote — a phone or tablet, where there
@@ -75,7 +76,9 @@ export function useRemote(): RemoteState {
   return {
     session,
     shell,
-    needsPairing: shell && !isRemote() && session === null,
+    // A phone on its own has a backend of its own (0.24); pairing is for the
+    // "Connect to my computer" mode.
+    needsPairing: shell && !isRemote() && session === null && !phoneStandalone(),
     browserEnded: session === null && localSessionEnded(),
     connection: state,
   };

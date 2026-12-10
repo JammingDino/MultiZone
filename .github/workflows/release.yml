@@ -117,7 +117,7 @@ jobs:
             |-----------|-------------|
             | `*_x64-setup.exe` | Windows installer |
             | `*_aarch64.dmg` | macOS (Apple silicon). Not notarised: the first time, right-click the app → Open, or allow it in System Settings → Privacy & Security. |
-            ${{ needs.check.outputs.android == 'true' && '| `MultiZone-*.apk` | Android — a remote for your computer, not a second app. Pair it under Settings → Phone & remote. |' || '' }}
+            ${{ needs.check.outputs.android == 'true' && '| `MultiZone-*.apk` | Android — works on its own (chat, web search, memory, plans, research, with your API keys), or as a remote for your computer: Settings → Phone & remote → Connect to my computer. |' || '' }}
 
             Existing installs update themselves — see Settings → Data → Updates.
 

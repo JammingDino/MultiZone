@@ -25,10 +25,15 @@ import { SpeechTab } from "./tabs/SpeechTab";
 import { VoiceTab } from "./tabs/VoiceTab";
 import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
+import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 
 type Tab = "providers" | "zones" | "appearance" | "chat" | "notifications" | "agents" | "approvals" | "schedules" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
 const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data"];
+/** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
+ *  computer". On its own, a phone has no MCP servers or schedules to set up. */
+const PHONE = isPhoneApp();
+const PHONE_ALONE = phoneStandalone();
 
 /** The nav label for each tab, reused when a tab fails to render so the message
  * names the screen the user actually clicked. */
@@ -152,6 +157,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
   // second rail, and moving between the two changed the whole left side.
   const rail = (zoneItems?: React.ReactNode) => (
     <NavRail>
+      {PHONE && <NavItem active={tab === "remote"} icon={<Smartphone size={14} />} label="Phone & remote" onClick={() => setTab("remote")} />}
       <NavGroup label="Models" />
       <NavItem active={tab === "providers"} icon={<Server size={14} />} label="Providers" onClick={() => setTab("providers")} />
       <NavItem active={tab === "zones"} icon={<Layers size={14} />} label="Zones" onClick={() => setTab("zones")} />
@@ -167,19 +173,19 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavGroup label="Agents" />
       <NavItem active={tab === "agents"} icon={<Bot size={14} />} label="Runs" onClick={() => setTab("agents")} />
       <NavItem active={tab === "approvals"} icon={<ShieldCheck size={14} />} label="Approvals" onClick={() => setTab("approvals")} />
-      <NavItem active={tab === "schedules"} icon={<CalendarClock size={14} />} label="Schedules" onClick={() => setTab("schedules")} />
+      {!PHONE_ALONE && <NavItem active={tab === "schedules"} icon={<CalendarClock size={14} />} label="Schedules" onClick={() => setTab("schedules")} />}
       <NavItem active={tab === "savedRuns"} icon={<Bookmark size={14} />} label="Saved runs" onClick={() => setTab("savedRuns")} />
 
       <NavGroup label="Tools & context" />
       <NavItem active={tab === "skills"} icon={<Sparkles size={14} />} label="Skills" onClick={() => setTab("skills")} />
       <NavItem active={tab === "knowledge"} icon={<Library size={14} />} label="Knowledge" onClick={() => setTab("knowledge")} />
       <NavItem active={tab === "memory"} icon={<Brain size={14} />} label="Memory" onClick={() => setTab("memory")} />
-      <NavItem active={tab === "mcp"} icon={<Plug size={14} />} label="MCP" onClick={() => setTab("mcp")} />
+      {!PHONE_ALONE && <NavItem active={tab === "mcp"} icon={<Plug size={14} />} label="MCP" onClick={() => setTab("mcp")} />}
 
       <NavGroup label="System" />
       {/* Its own tab above API (0.17.3): someone connecting a phone is not
           thinking about REST, even though the two share a socket. */}
-      <NavItem active={tab === "remote"} icon={<Smartphone size={14} />} label="Phone & remote" onClick={() => setTab("remote")} />
+      {!PHONE && <NavItem active={tab === "remote"} icon={<Smartphone size={14} />} label="Phone & remote" onClick={() => setTab("remote")} />}
       <NavItem active={tab === "api"} icon={<Globe size={14} />} label="API" onClick={() => setTab("api")} />
       <NavItem active={tab === "usage"} icon={<ChartColumn size={14} />} label="Usage" onClick={() => setTab("usage")} />
       <NavItem active={tab === "data"} icon={<Database size={14} />} label="Data" onClick={() => setTab("data")} />
