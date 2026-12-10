@@ -232,7 +232,7 @@ function PlanRows({
         </span>
         {planHalted(plan) && (
           <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">
-            stopped
+            {plan.status === "paused" ? "paused" : "stopped"}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">

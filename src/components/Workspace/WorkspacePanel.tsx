@@ -294,7 +294,7 @@ function PlanSection({ chatId }: { chatId: string }) {
               : livePlans.some((p) => p.status === "approved" || p.status === "executing")
                 ? "your approved plan is running"
                 : livePlans.some((p) => p.status === "paused" || p.status === "stopped")
-                  ? "your plan stopped with steps left"
+                  ? `your plan ${livePlans.some((p) => p.status === "stopped") ? "stopped" : "paused"} with steps left`
                   : "off · or type /plan"}
           </span>
         </span>

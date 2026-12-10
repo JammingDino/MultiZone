@@ -47,7 +47,7 @@ export async function continuePlanRun(chatId: string, plan: Plan) {
   await api.sendMessage(chatId, systemTurnParts(PLAN_CONTINUE));
 }
 
-/** A turn ended with this plan's steps left (paused or stopped): it reads as stopped, and Continue picks it up. */
+/** A turn ended with this plan's steps left (paused by itself, or stopped by Stop): Continue picks it up. */
 export const planHalted = (plan: Plan) => plan.status === "paused" || plan.status === "stopped";
 
 /** "Comment" (was "Keep planning", BU 4): the plan stays waiting and the cursor goes to the chat's
@@ -144,7 +144,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
     : plan.stopRequested
       ? "Stopping after this step"
       : planHalted(plan)
-        ? "Stopped"
+        ? plan.status === "paused" ? "Paused" : "Stopped"
         : plan.approvedVia === "message"
           ? "Approved from your message"
           : plan.status === "approved"
