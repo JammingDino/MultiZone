@@ -320,9 +320,16 @@ export function retryNow() {
  * was added to work around. It should not need a button.
  */
 if (typeof window !== "undefined") {
+  // A screen that was off left the stream half-open: the phone was frozen, the socket still reads "live" and the events
+  // from the gap are gone. Coming back after a few seconds hidden drops the old socket and opens a fresh one, whose
+  // "live" makes the app catch up (App.tsx -> resyncAfterReconnect).
+  let hiddenAt = 0;
   const wake = () => {
-    if (!session || connectionState === "live") return;
-    if (document.visibilityState === "hidden") return;
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+    if (!session) return;
+    const away = hiddenAt && Date.now() - hiddenAt > 3000;
+    hiddenAt = 0;
+    if (connectionState === "live" && !away) return;
     retryNow();
   };
   window.addEventListener("online", wake);

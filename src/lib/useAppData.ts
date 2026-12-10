@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { loadUiRow } from "@/lib/uiState";
+import { startKeepAlive } from "@/lib/keepAlive";
 
 /**
  * Loads the app's lists and settings once, and keeps them current. It lives in
@@ -26,6 +27,15 @@ export function useAppData() {
     // Tool calls and the context panel name MCP servers, so the list is needed
     // from the start rather than only once Settings → MCP has been opened.
     s.refreshMcpServers().catch(() => {});
+  }, []);
+
+  // On the Android app: hold the process (service + wake lock) while a chat is working, and catch up when the screen
+  // comes back: events that fell in the gap are gone, so a finished answer must be read rather than waited for.
+  useEffect(() => {
+    const stop = startKeepAlive();
+    const resume = () => { if (document.visibilityState === "visible") void useApp.getState().resyncAfterReconnect(); };
+    document.addEventListener("visibilitychange", resume);
+    return () => { stop(); document.removeEventListener("visibilitychange", resume); };
   }, []);
 
   // A preference can now be changed from outside this window — over the HTTP

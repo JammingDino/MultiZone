@@ -2,6 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Keeps a chat's run going with the screen off (KeepAliveService): a foreground service of the data-sync kind,
+         its ongoing notification (Android 13+ asks once), and a partial wake lock for the length of the work. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Dictation (0.17.4). The recording happens here because this is where
          the microphone is; the transcription happens on the paired computer,
          with the speech provider it is already configured with. wry's
@@ -45,6 +52,11 @@
                 <data android:scheme="multizone" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
           android:name="androidx.core.content.FileProvider"
