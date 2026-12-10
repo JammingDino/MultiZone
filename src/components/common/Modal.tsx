@@ -26,6 +26,12 @@ const WORKSPACE_SIZE = "h-[700px] w-[980px] short:h-full short:max-h-full short:
 const MOBILE_SIZE = "narrow:h-full narrow:max-h-full narrow:w-full narrow:max-w-full narrow:rounded-none narrow:border-0";
 
 /**
+ * A question-sized dialog on a phone is a bottom sheet: it sits on the bottom edge at the height of its
+ * content (capped, scrolling inside), thumb-reachable, instead of a screen with one button in a corner.
+ */
+const SHEET_SIZE = "narrow:h-auto narrow:max-h-[92%] narrow:w-full narrow:max-w-full narrow:overflow-y-auto narrow:rounded-b-none narrow:rounded-t-xl narrow:border-x-0 narrow:border-b-0";
+
+/**
  * Shared modal shell (0.7.3 consistency pass). Standardises the overlay, panel
  * chrome, header height/padding, and close-button placement so every modal —
  * Settings, Zone editor, Zone library, Projects — looks and behaves the same.
@@ -74,7 +80,7 @@ export function Modal({
   // whose own keys (F6, Ctrl+Shift+Enter) then acted on the panes behind it.
   return createPortal(
     <div
-      className="mz-overlay mz-safe-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      className={`mz-overlay mz-safe-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60 ${size === "dialog" ? "narrow:items-end" : ""}`}
       onClick={onClose}
     >
       <div
@@ -84,7 +90,7 @@ export function Modal({
         // Named by its header ("Settings", "Projects", a zone's name).
         aria-labelledby={headerId}
         tabIndex={-1}
-        className={`flex max-h-[94vh] outline-none max-w-[96vw] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl ${MOBILE_SIZE} ${size === "workspace" ? WORKSPACE_SIZE : ""} ${className}`}
+        className={`flex max-h-[94vh] outline-none max-w-[96vw] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl ${size === "workspace" ? `${MOBILE_SIZE} ${WORKSPACE_SIZE}` : SHEET_SIZE} ${className}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex h-14 short:h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-5">
