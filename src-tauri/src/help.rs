@@ -19,7 +19,8 @@ pub fn topics() -> Vec<Topic> {
         .map(|t| {
             let (title, body) = t.split_once('\n').unwrap_or((t, ""));
             let title = title.trim().to_string();
-            let id = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>().trim_matches('-').to_string();
+            // Runs of anything but a-z0-9 become one dash, as in src/lib/help.ts.
+            let id = title.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
             Topic { id, title, body: body.trim().to_string() }
         })
         .collect()
@@ -56,5 +57,7 @@ mod tests {
         assert_eq!(hits[0].id, "phone-and-pairing");
         assert!(search("zzzz-not-there").is_empty());
         assert_eq!(search("").len(), all.len());
+        // Every id is what the page's own split makes of the title (no doubled dashes).
+        assert!(all.iter().all(|t| !t.id.contains("--") && !t.id.starts_with('-') && !t.id.ends_with('-')));
     }
 }

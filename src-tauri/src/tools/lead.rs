@@ -73,12 +73,15 @@ pub async fn check(db: &SqlitePool, tool_config: &str) -> Result<(), String> {
 
 /// What a consult cost from `modelPrices` (dollars per million tokens), when the
 /// provider did not say and the model has a price.
-fn priced(prices: &Value, model: &str, input: i64, cached: i64, output: i64) -> Option<f64> {
+fn priced(prices: &Value, model: &str, input: i64, cached: i64, (writes, writes_1h): (i64, i64), output: i64) -> Option<f64> {
     let p = &prices[model];
     let num = |k: &str| p[k].as_f64().filter(|n| *n >= 0.0);
     let (pi, po) = (num("input")?, num("output")?);
     let pc = num("cachedInput").unwrap_or(pi);
-    Some(((input - cached).max(0) as f64 * pi + cached as f64 * pc + output as f64 * po) / 1e6)
+    // Cache writes cost more than input (as in usage_history): 1.25× for 5 minutes, 2× for an hour, unless priced.
+    let (w5, w1h) = (num("cacheWrite").unwrap_or(pi * 1.25), num("cacheWrite1h").unwrap_or(pi * 2.0));
+    let plain = (input - cached - writes).max(0) as f64;
+    Some((plain * pi + cached as f64 * pc + (writes - writes_1h).max(0) as f64 * w5 + writes_1h as f64 * w1h + output as f64 * po) / 1e6)
 }
 
 /// The plain answer once a turn has used its consults.
@@ -267,7 +270,7 @@ async fn ask(
     let answer = crate::llm::thinking::strip_thinking_blocks(&answer).trim().to_string();
     let usage = resp.usage.unwrap_or_default();
     let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
-    let cost = usage.cost.or_else(|| priced(&prices, &model, usage.prompt_tokens, usage.cached_prompt_tokens(), usage.completion_tokens));
+    let cost = usage.cost.or_else(|| priced(&prices, &model, usage.prompt_tokens, usage.cached_prompt_tokens(), usage.cache_write_tokens(), usage.completion_tokens));
     Ok(json!({
         "lead": format!("{} · {model}", provider.name),
         "point": point,
@@ -303,9 +306,12 @@ mod tests {
     #[test]
     fn a_consult_is_priced_when_unreported() {
         let p = json!({"m": {"input": 3.0, "cachedInput": 0.3, "output": 15.0}});
-        let c = priced(&p, "m", 1_000_000, 500_000, 100_000).unwrap();
+        let c = priced(&p, "m", 1_000_000, 500_000, (0, 0), 100_000).unwrap();
         assert!((c - (1.5 + 0.15 + 1.5)).abs() < 1e-9);
-        assert!(priced(&p, "other", 1, 0, 1).is_none());
+        assert!(priced(&p, "other", 1, 0, (0, 0), 1).is_none());
+        // 200k written (50k of them for an hour): 150k at 1.25×, 50k at 2×, the other 300k plain.
+        let w = priced(&p, "m", 1_000_000, 500_000, (200_000, 50_000), 0).unwrap();
+        assert!((w - (0.15 + 0.9 + 150_000.0 * 3.75e-6 + 50_000.0 * 6e-6)).abs() < 1e-9, "{w}");
     }
 
     #[test]

@@ -818,10 +818,11 @@ pub fn wait_definition() -> Tool {
 /// Serve the lead's `compete_wait`: a message or a stop for one candidate, then the wait.
 pub async fn wait_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<String> {
     let db = &ctx.db;
-    let Some(run) = open(db, chat_id).await.filter(|r| r.status == "running") else {
+    // A run that finished since the last report is "ranked": its result is still waiting to be read.
+    let Some(run) = open(db, chat_id).await.filter(|r| matches!(r.status.as_str(), "running" | "ranked")) else {
         return refuse("No compete run is running in this chat.");
     };
-    if let Some(k) = args.get("candidate").and_then(Value::as_u64).map(|k| k as usize) {
+    if let Some(k) = args.get("candidate").and_then(Value::as_u64).map(|k| k as usize).filter(|_| run.status == "running") {
         let Some(c) = run.candidates.iter().find(|c| c.k == k && c.status == "working") else {
             return refuse(&format!("Candidate {k} is not working any more (or there is none): only a working one can be messaged or stopped."));
         };
@@ -1180,6 +1181,10 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         });
     }
     let run = get(db, &run.id).await?;
+    // A fix round and the review take minutes; a Stop in that time has already removed the copies.
+    if run.status != "ranked" {
+        return refuse("The compete run was stopped while you were choosing, so nothing was applied. Tell the user.");
+    }
     let c = run.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
     let project = run.project_dir.clone().unwrap_or_default();
     if let Err(e) = apply_diff(db, chat_id, turn_id, zone_id, &project, &c.diff, false).await {
