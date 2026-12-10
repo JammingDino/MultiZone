@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { AlertCircle, Code2, Eye, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
 import * as api from "@/lib/tauri";
 import { currentSession, isLocalBrowser } from "@/lib/remote/transport";
@@ -10,7 +10,8 @@ import { Markdown } from "@/components/Renderers/Markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import { oneDark, oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { useIsLightMode } from "@/components/Renderers/CodeBlock";
-import { openPdf, drawPdfPage, type PdfDoc } from "@/lib/pdf";
+import { openPdf, drawPdfPage, findInPdf, type PdfDoc } from "@/lib/pdf";
+import type { PdfMatch, PdfRect } from "@/lib/pdfSearch";
 import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -525,6 +526,32 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const url = usePreviewUrl(path);
+  // Find in the document (Mod+F with the viewer focused): hits on the pages drawn.
+  const [find, setFind] = useState<string | null>(null); // null = closed
+  const [hits, setHits] = useState<PdfMatch[]>([]);
+  const [at, setAt] = useState(0);
+  const scroller = useRef<HTMLDivElement>(null);
+  const shownPages = doc ? Math.min(doc.numPages, MAX_PAGES) : 0;
+
+  useEffect(() => {
+    setHits([]);
+    setAt(0);
+    if (!doc || !find?.trim()) return;
+    const stop = new AbortController();
+    const t = setTimeout(() => {
+      findInPdf(doc, find, shownPages, stop.signal)
+        .then((m) => { if (!stop.signal.aborted) setHits(m); })
+        .catch(() => {});
+    }, 200);
+    return () => { clearTimeout(t); stop.abort(); };
+  }, [doc, find, shownPages]);
+
+  // Bring the current hit to the middle of the view.
+  useEffect(() => {
+    scroller.current?.querySelector("[data-pdf-current]")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [hits, at]);
+
+  const step = (d: number) => hits.length && setAt((i) => (i + d + hits.length) % hits.length);
 
   useEffect(() => {
     if (!url) return;
@@ -567,7 +594,38 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
 
   const shown = Math.min(doc.numPages, MAX_PAGES);
   return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--color-panel)] px-4 py-4">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    {find !== null && (
+      <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-[11px]">
+        <Search size={12} className="text-[var(--color-text-muted)]" />
+        <input
+          autoFocus
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+            if (e.key === "Escape") { e.stopPropagation(); setFind(null); }
+          }}
+          placeholder="Find in this PDF"
+          aria-label="Find in this PDF"
+          className="min-w-0 flex-1 bg-transparent outline-none"
+        />
+        <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">
+          {find.trim() ? (hits.length ? `${at + 1} of ${hits.length}` : "No matches") : ""}
+        </span>
+        <button type="button" aria-label="Previous match" disabled={!hits.length} onClick={() => step(-1)} className="rounded p-0.5 disabled:opacity-40"><ChevronUp size={12} /></button>
+        <button type="button" aria-label="Next match" disabled={!hits.length} onClick={() => step(1)} className="rounded p-0.5 disabled:opacity-40"><ChevronDown size={12} /></button>
+        <button type="button" aria-label="Close find" onClick={() => setFind(null)} className="rounded p-0.5"><X size={12} /></button>
+      </div>
+    )}
+    <div
+      ref={scroller}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); setFind((f) => f ?? ""); }
+      }}
+      className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[var(--color-panel)] px-4 py-4 outline-none"
+    >
       {/* Zoom widens the column and each page re-renders into it, so a zoomed
           page is drawn at that size rather than being a stretched bitmap —
           which is the whole point of zooming into a document. */}
@@ -576,7 +634,8 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
         style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "48rem" : "none" }}
       >
         {Array.from({ length: shown }, (_, i) => (
-          <PdfPage key={i} doc={doc} n={i + 1} total={doc.numPages} zoom={zoom} />
+          <PdfPage key={i} doc={doc} n={i + 1} total={doc.numPages} zoom={zoom}
+            marks={hits.flatMap((h, k) => (h.page === i + 1 ? h.rects.map((r) => ({ r, current: k === at })) : []))} />
         ))}
         {shown < doc.numPages && (
           <p className="pb-2 text-center text-[11px] text-[var(--color-text-muted)]">
@@ -585,10 +644,11 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
         )}
       </div>
     </div>
+    </div>
   );
 }
 
-function PdfPage({ doc, n, total, zoom }: { doc: PdfDoc; n: number; total: number; zoom: number }) {
+function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total: number; zoom: number; marks: { r: PdfRect; current: boolean }[] }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
 
@@ -620,6 +680,14 @@ function PdfPage({ doc, n, total, zoom }: { doc: PdfDoc; n: number; total: numbe
       <span className="pointer-events-none absolute -top-0.5 right-1.5 translate-y-[-100%] font-mono text-[10px] text-[var(--color-text-muted)]">
         {n}/{total}
       </span>
+      {marks.map(({ r, current }, i) => (
+        <span
+          key={i}
+          {...(current ? { "data-pdf-current": "" } : {})}
+          className={`pointer-events-none absolute rounded-[2px] mix-blend-multiply ${current ? "bg-orange-400/60 ring-1 ring-orange-500" : "bg-yellow-300/60"}`}
+          style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+        />
+      ))}
       {failed && (
         <span className="absolute inset-0 flex items-center justify-center text-[11px] text-[var(--color-danger)]">
           Page {n} could not be drawn.
