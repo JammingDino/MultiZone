@@ -248,8 +248,12 @@ test("closing the last chat leaves a new-chat pane beside the sidebar", () => {
   let l = ensureHome(navigate(dockPanel(initialLayout(), [SIDEBAR_TAB], "left", 0.2), A));
   l = ensureHome(closeTab(l, A));
   assert.deepEqual(shape(l.root), { row: [[SIDEBAR_TAB], [HOME_TAB]] });
-  // A bare window is left bare: Trellis draws its own empty screen.
-  assert.deepEqual(shape(ensureHome(initialLayout()).root), []);
+  // A bare window gets the new-chat tab: a lone empty group sent Trellis into an endless re-render.
+  assert.deepEqual(shape(ensureHome(initialLayout()).root), [HOME_TAB]);
+  // Closing the sidebar and then the last tab ends the same way.
+  let bare = ensureHome(navigate(initialLayout(), A));
+  bare = ensureHome(closeTab(bare, A));
+  assert.deepEqual(shape(bare.root), [HOME_TAB]);
 });
 
 test("a section is revealed in place, joins the sections' pane, or docks the workspace", () => {

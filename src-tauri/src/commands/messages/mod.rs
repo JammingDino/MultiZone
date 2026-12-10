@@ -489,6 +489,10 @@ impl StreamSink {
     /// Emit on the primary channel when `persp` is `None`, or on a perspective
     /// zone's channel when `Some`. Lets one code path drive both kinds of turn.
     fn emit_for(&self, chat_id: &str, persp: Option<&str>, payload: StreamPayload) {
+        // A finished turn on a phone on its own is sent to its computer, however it was started.
+        if matches!(payload, StreamPayload::Done) {
+            crate::sync::kick(&self.app);
+        }
         match persp {
             Some(z) => self.emit_persp(chat_id, z, payload),
             None => self.emit(chat_id, payload),
@@ -1129,7 +1133,7 @@ pub async fn send_message(
     override_model: Option<String>,
 ) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
-    let sink = StreamSink::tauri(app.clone());
+    let sink = StreamSink::tauri(app);
     let ov = TurnOverride {
         zone_id: override_zone_id.filter(|s| !s.is_empty()),
         model: override_model.filter(|s| !s.trim().is_empty()),
@@ -1141,10 +1145,7 @@ pub async fn send_message(
         limit_attempt: 0,
         continues: false,
     };
-    let done = run_send_entry(&ctx, &sink, &chat_id, parts, ov).await;
-    // A phone on its own sends its finished turn to the paired computer.
-    crate::sync::kick(&app);
-    done
+    run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
 
 /// Shared entry point for "send" used by both the Tauri command and the HTTP
