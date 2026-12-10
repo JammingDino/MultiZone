@@ -304,6 +304,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PATCH", "/api/window", "Move, resize or arrange the app window ({x?, y?, width?, height?, maximized?, fullscreen?, minimized?, alwaysOnTop?, focus?, visible?}); visible false puts it away to the tray as its close button does (it never quits), true brings it back as the tray's Open app window does; a new frame leaves maximised or full screen first, and the OS keeps it at least 900 by 600. Refused when the title bar would end up off every display. Returns the window as GET does, once it has settled: animations (minimise, maximise, full screen) are waited for, up to about three seconds. Not remembered: the next launch opens where it always has"),
     r("GET", "/api/sync/changes", "Phone sync (phase B): this device's synced rows (chats, messages, chat tags, tags, memories, plans) changed after ?since= (a sync_log seq), leaving out those ?exclude= (a device id) wrote; ?limit= (default 500). Returns {changes:[{seq,tbl,id,chatId,deleted,row}], next, more, now}. ?chat=<id> instead returns that chat and all its messages. Locked chats are left out"),
     r("POST", "/api/sync/apply", "Phone sync: write {origin, changes} as they are (upsert by id, deletes as tombstones), logged as made by origin so they are not sent back to it"),
+    r("POST", "/api/wake", "Send a Wake-on-LAN magic packet (UDP broadcast, port 9) from this device ({mac: \"aa:bb:cc:dd:ee:ff\"}). Same network only, and the target needs Wake-on-LAN enabled. A phone stores the computer's MAC from GET /api/health (`mac`, with a valid token) and POST /api/pair (`mac`)"),
     r("POST", "/api/sync/now", "On a phone on its own with a paired computer: sync chats with it now and return the status (as GET /api/sync/status). Turn sync off with PATCH /api/settings/app_settings {\"phoneSync\": false}; the computer comes from the setting sync_peer ({baseUrl, token, id}), which the phone's window writes from its saved connection"),
     r("GET", "/api/sync/status", "Phone sync status: {lastOk, lastAttempt, lastError, pulled, pushed, branched, running, blocked} — blocked says why this device does not sync (off, connected to the computer, no paired computer)"),
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
@@ -552,6 +553,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::set_layout", Route("PUT /api/layout")),
     ("layout::show_tab", Route("POST /api/layout/show")),
     ("sync::sync_now", Route("POST /api/sync/now")),
+    ("wake::wake_computer", Route("POST /api/wake -> sent")),
     ("sync::sync_status", Route("GET /api/sync/status")),
     ("layout::open_window", Route("POST /api/layout/windows -> window")),
     ("layout::move_tab", Route("POST /api/layout/move -> window")),
@@ -3407,7 +3409,10 @@ pub async fn pair(
     // The device list changed, and the desktop's pairing dialog is the one
     // window most likely to be open at this exact moment.
     let _ = st.app.emit("devices-changed", json!({ "deviceId": grant.device_id }));
-    Ok(Json(grant).into_response())
+    let bind = crate::commands::api::read_bind_state(&st.db).await;
+    let mut out = serde_json::to_value(&grant).unwrap_or(Value::Null);
+    out["mac"] = json!(crate::wake::local_mac(bind.as_ref().map(|b| b.address.as_str())));
+    Ok(Json(out).into_response())
 }
 
 /// A device asks the desktop to show it a code (0.17.4).
@@ -4035,6 +4040,12 @@ pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>)
         let _ = st.app.emit("chats-changed", json!({}));
     }
     Ok(Json(json!({ "applied": n })).into_response())
+}
+
+pub async fn wake(Json(body): Json<Value>) -> ApiResult<Response> {
+    let mac = required(&body, "mac")?;
+    let sent = crate::wake::wake_computer(mac).await?;
+    Ok(Json(json!({ "sent": sent })).into_response())
 }
 
 pub async fn sync_now(State(st): State<ApiState>) -> ApiResult<Response> {

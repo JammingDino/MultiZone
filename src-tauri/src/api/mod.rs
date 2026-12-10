@@ -502,6 +502,7 @@ fn build_router(state: ApiState) -> Router {
         // A tool output can be tens of MB: this route takes what the default 2 MB limit refuses.
         .route("/api/sync/apply", post(h::sync_apply).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/api/sync/now", post(h::sync_now))
+        .route("/api/wake", post(h::wake))
         .route("/api/sync/status", get(h::sync_status))
         .route("/api/layout/windows", post(h::open_window))
         .route("/api/layout/windows/:window", axum::routing::delete(h::close_window))
@@ -868,6 +869,8 @@ async fn health(State(st): State<ApiState>, req: axum::extract::Request) -> impl
         // For a browser pairing itself: what to call the desktop, and itself.
         "machine": crate::remote::local::machine_name(),
         "clientAddress": peer_address(&req),
+        // For a phone's Wake-on-LAN; only shown to a paired device.
+        "mac": if token_accepted { crate::wake::local_mac(bind.as_ref().map(|b| b.address.as_str())) } else { None },
     }))
 }
 

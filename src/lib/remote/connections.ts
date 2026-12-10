@@ -32,6 +32,8 @@ export interface SavedConnection {
    *  address is at least true; the user can rename it. */
   label: string;
   lastUsedAt: number;
+  /** The computer's MAC (from pairing and health), for Wake-on-LAN. */
+  mac?: string;
 }
 
 const LIST_KEY = "multizone.remote.connections";
@@ -130,6 +132,10 @@ export function activate(id: string): SavedConnection | null {
   write(LIST_KEY, [touched, ...listConnections().filter((c) => c.id !== id)]);
   write(ACTIVE_KEY, id);
   return touched;
+}
+
+export function setConnectionMac(id: string, mac: string) {
+  write(LIST_KEY, listConnections().map((c) => (c.id === id ? { ...c, mac } : c)));
 }
 
 export function renameConnection(id: string, label: string) {

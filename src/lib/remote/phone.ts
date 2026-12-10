@@ -72,6 +72,13 @@ async function localSetting(cmd: "get_setting" | "set_setting" | "sync_now", arg
   return invoke<string | null>(cmd, args);
 }
 
+/** Wake-on-LAN from this phone's own backend (the computer is the thing that is off). */
+export async function wakeComputer(mac: string) {
+  if (!tauriShell) throw new Error("Waking a computer needs the phone app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("wake_computer", { mac });
+}
+
 /** Flip "Connect to my computer". The window reloads onto the other backend;
  *  a saved computer stays saved, so switching back reconnects in one tap. */
 export async function setPhoneMode(mode: PhoneMode) {

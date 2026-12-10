@@ -837,7 +837,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "speech",
     "tabLabel": "Speech",
     "heading": "Auto-speak",
-    "description": "Reads answers aloud as they arrive.",
+    "description": "Reads answers aloud as they arrive. With no speech provider set, the device's own voice reads each finished answer.",
     "keywords": [
       "Speak responses automatically"
     ]

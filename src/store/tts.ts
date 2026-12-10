@@ -36,6 +36,8 @@ interface TtsStore {
   errorMessageId: string | null;
   clearError: () => void;
 
+  /** Speaks with the device's own voice (Web Speech) when no TTS provider is set. */
+  speakDevice: (messageId: string, text: string) => void;
   readAloud: (messageId: string, chatId: string, text: string, voice: string | null) => Promise<void>;
   startStreaming: (messageId: string, voice: string | null) => void;
   feedStreaming: (fullTextSoFar: string) => void;
@@ -268,6 +270,7 @@ function resetBuffers() {
 }
 
 function stopEngine() {
+  if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
   sessionToken++;
   streamingOpen = false;
   paused = false;
@@ -319,6 +322,19 @@ export const useTts = create<TtsStore>((set, get) => {
     error: null,
     errorMessageId: null,
     clearError: () => set({ error: null, errorMessageId: null }),
+
+    speakDevice(messageId, text) {
+      if (typeof speechSynthesis === "undefined" || !text.trim()) return;
+      stopEngine();
+      const u = new SpeechSynthesisUtterance(text);
+      const done = () => {
+        if (get().activeMessageId === messageId) set({ activeMessageId: null, status: "idle" });
+      };
+      u.onend = done;
+      u.onerror = done;
+      set({ activeMessageId: messageId, status: "playing", error: null, errorMessageId: null });
+      speechSynthesis.speak(u);
+    },
 
     async readAloud(messageId, chatId, text, v) {
       // Toggle off if this message is already the active one.

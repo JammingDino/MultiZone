@@ -13,6 +13,8 @@
 
 import { CloudOff, Loader2, RefreshCw, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
+import { activeConnection } from "@/lib/remote/connections";
+import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
 import { currentSession, disconnect, isLocalBrowser, retryNow } from "@/lib/remote/transport";
 import type { ConnectionState } from "@/lib/remote/transport";
 
@@ -23,6 +25,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
   // handover and reconnects in under a second, and a banner that flashes on
   // each one trains people to ignore it.
   const [settled, setSettled] = useState(false);
+  const [woke, setWoke] = useState<"idle" | "sending" | "sent" | "failed">("idle");
   useEffect(() => {
     if (state === "live") {
       setSettled(false);
@@ -35,6 +38,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
   if (state === "live" || !settled || !session) return null;
 
   const asleep = state === "offline";
+  const mac = isPhoneApp() ? activeConnection()?.mac : undefined;
 
   return (
     <div
@@ -75,6 +79,18 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
           >
             <RefreshCw size={12} /> Try again
           </button>
+          {mac && (
+            <button
+              onClick={() => {
+                setWoke("sending");
+                wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"));
+              }}
+              className="mz-tap rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
+              title="Same network only; the computer needs Wake-on-LAN turned on"
+            >
+              {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
+            </button>
+          )}
           {/* Disconnect, not sign out: every token is kept, and this drops back
               to the list of computers so switching to the laptop is one tap. */}
           {!isLocalBrowser() && (
