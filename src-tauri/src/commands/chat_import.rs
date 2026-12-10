@@ -354,7 +354,8 @@ pub fn parse_file(name: &str, bytes: &[u8]) -> AppResult<Vec<ImpChat>> {
 
 fn read_zip(bytes: &[u8]) -> AppResult<(Vec<u8>, Images)> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| AppError::Invalid(format!("not a readable zip: {e}")))?;
-    let mut json = None;
+    // Newer ChatGPT exports split the chats over conversations-000.json, conversations-001.json, …
+    let mut shards: Vec<(String, Vec<u8>)> = Vec::new();
     let mut images = Images::default();
     let mut total = 0u64;
     for i in 0..zip.len() {
@@ -362,10 +363,10 @@ fn read_zip(bytes: &[u8]) -> AppResult<(Vec<u8>, Images)> {
         let name = f.name().to_string();
         let base = name.rsplit('/').next().unwrap_or(&name).to_string();
         let low = base.to_lowercase();
-        if base == "conversations.json" && json.is_none() {
+        if low.starts_with("conversations") && low.ends_with(".json") && (low == "conversations.json" || low[13..low.len() - 5].trim_start_matches('-').chars().all(|c| c.is_ascii_digit())) {
             let mut b = Vec::new();
-            f.read_to_end(&mut b).map_err(|e| AppError::Invalid(format!("reading conversations.json: {e}")))?;
-            json = Some(b);
+            f.read_to_end(&mut b).map_err(|e| AppError::Invalid(format!("reading {base}: {e}")))?;
+            shards.push((low, b));
         } else if [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| low.ends_with(e)) && f.size() <= MAX_IMAGE && total + f.size() <= MAX_IMAGES_TOTAL {
             let mut b = Vec::new();
             if f.read_to_end(&mut b).is_ok() {
@@ -374,7 +375,21 @@ fn read_zip(bytes: &[u8]) -> AppResult<(Vec<u8>, Images)> {
             }
         }
     }
-    json.map(|j| (j, images)).ok_or_else(|| AppError::Invalid("no conversations.json in this zip".into()))
+    shards.sort();
+    let json = match shards.len() {
+        0 => return Err(AppError::Invalid("no conversations.json in this zip".into())),
+        1 => shards.remove(0).1,
+        // The arrays joined into one: "[a]" + "[b]" → "[a,b]".
+        _ => {
+            let parts: Vec<String> = shards
+                .iter()
+                .map(|(_, b)| String::from_utf8_lossy(b).trim().trim_start_matches('[').trim_end_matches(']').trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
+            format!("[{}]", parts.join(",")).into_bytes()
+        }
+    };
+    Ok((json, images))
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
@@ -687,5 +702,23 @@ mod tests {
         }
         let c = &parse_file("export.zip", buf.get_ref()).unwrap()[0];
         assert!(matches!(&c.messages[0].parts[1], ContentPart::ImageUrl { .. }));
+    }
+
+    #[test]
+    fn a_zip_with_shards_gives_every_conversation() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            let mut second = chatgpt();
+            second[0]["conversation_id"] = json!("other");
+            for (name, body) in [("conversations-001.json", second), ("conversations-000.json", chatgpt()), ("conversations-empty.json", json!([]))] {
+                z.start_file(name, o).unwrap();
+                z.write_all(body.to_string().as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        assert_eq!(parse_file("export.zip", buf.get_ref()).unwrap().len(), 2);
     }
 }
