@@ -49,6 +49,7 @@
 //                  "times": n streams the text n times over, one copy per
 //                  delta ("pace" ms apart, default 5): a reply that loops on
 //                  itself. Logs how many copies went out before a hang-up.
+//                  "also": [{"tool","args"},...] adds more calls to the same round (parallel tool calls).
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
 //   review={...}   what the app's reviewer (0.24) replies about this message,
 //                  one line of JSON put before any script=: a request whose
@@ -158,6 +159,8 @@ async function streamStep(res, step, key = "") {
     sse(res, chunk({ tool_calls: [{ index: 0, id, type: "function", function: { name: step.tool, arguments: args.slice(0, cut) } }] }));
     sse(res, chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(cut) } }] }));
   }
+  // "also": [{tool,args},...] — more calls in the same round, for a model that fans out in one step.
+  (step.also ?? []).forEach((a, i) => sse(res, chunk({ tool_calls: [{ index: i + 1, id: `call_mock_${step.round}_${i + 1}`, type: "function", function: { name: a.tool, arguments: JSON.stringify(a.args ?? {}) } }] })));
   sse(res, chunk({}, step.tool ? "tool_calls" : "stop"));
   res.write("data: [DONE]\n\n");
   res.end();
