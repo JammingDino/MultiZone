@@ -877,6 +877,12 @@ export function onPdfReadRequest(
   return listen<PdfReadRequest>("pdf-read-request", (e) => handler(e.payload));
 }
 
+/** The backend asks this window to draw a board as a PNG (`board_read` with `view`, POST /api/boards/:id/snapshot). */
+export interface BoardSnapshotRequest { id: string; boardId: string; page: number; rect: [number, number, number, number] | null; maxPx: number }
+export const resolveBoardSnapshot = (id: string, image: string | null, error: string | null) => invoke<void>("resolve_board_snapshot", { id, image, error });
+export const onBoardSnapshotRequest = (handler: (req: BoardSnapshotRequest) => void): Promise<UnlistenFn> =>
+  listen<BoardSnapshotRequest>("board-snapshot-request", (e) => handler(e.payload));
+
 // Settings
 export const getSetting = (key: string) =>
   invoke<string | null>("get_setting", { key });

@@ -25,6 +25,7 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useApp } from "./store/app";
 import { useGlobalShortcuts } from "./lib/useGlobalShortcuts";
 import { usePdfReadBridge } from "./lib/usePdfReadBridge";
+import { useBoardSnapshotBridge } from "./lib/useBoardSnapshotBridge";
 import { seedCuratedLibrary, CURATED_LIBRARY_VERSION } from "./lib/zoneLibrary";
 import { seedDefaultZones } from "./lib/defaultZones";
 import { seedDefaultSkills, SKILL_SEED_VERSION } from "./lib/defaultSkills";
@@ -133,6 +134,7 @@ export default function App() {
   // Answers `read`'s PDF page requests — the rasterizer is PDF.js, and it
   // lives in the window (see lib/usePdfReadBridge.ts).
   usePdfReadBridge();
+  useBoardSnapshotBridge(); // board pictures for `board_read` view
   // `multizone <path>` and Explorer's "Open in MultiZone" (0.19.3). Desktop
   // only, and only once the settings it reads the default zone from are in.
   // Never on a phone: after a revoke it has no session, and still no launch path.

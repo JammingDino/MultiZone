@@ -85,7 +85,14 @@ pub fn definitions() -> Vec<Tool> {
                 description: "Read a drawing board as text: items, positions, a summary of pen strokes. Without board_id, list boards.".into(),
                 parameters: json!({
                     "type": "object",
-                    "properties": { "board_id": { "type": "string" } }
+                    "properties": {
+                        "board_id": { "type": "string" },
+                        "view": { "type": "boolean", "description": "Return a picture" },
+                        "page": { "type": "number" },
+                        "items": { "type": "array", "items": { "type": "string" }, "description": "Frame #n ids" },
+                        "around": { "type": "string", "description": "Frame the item with this text" },
+                        "rect": { "type": "object", "description": "Frame {x,y,w,h}" }
+                    }
                 }),
             },
         },
@@ -309,6 +316,21 @@ pub async fn read(args: &Value, db: &SqlitePool) -> AppResult<String> {
         Ok(b) => Ok(read_text(&b)),
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
+}
+
+/// `board_read` with `view: true`: a picture of the board (see `board_snapshot`).
+pub async fn view(args: &Value, db: &SqlitePool, app: &tauri::AppHandle, can_see: bool) -> AppResult<String> {
+    let Some(id) = args["board_id"].as_str().filter(|i| !i.is_empty()) else {
+        return Ok(json!({ "error": "view needs a board_id" }).to_string());
+    };
+    if !can_see {
+        return Ok(json!({ "error": "The active model can't accept images; read the board as text with board_read (no view)." }).to_string());
+    }
+    let v = match crate::board_snapshot::parse(args) { Ok(v) => v, Err(e) => return Ok(json!({ "error": e }).to_string()) };
+    Ok(match crate::board_snapshot::snapshot(app, db, id, &v).await {
+        Ok((url, caption)) => crate::board_snapshot::as_tool_result(&url, &caption),
+        Err(e) => json!({ "error": e.to_string() }).to_string(),
+    })
 }
 
 // ---------------------------------------------------------------- Mermaid

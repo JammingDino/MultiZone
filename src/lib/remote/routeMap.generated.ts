@@ -208,6 +208,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   render_saved_run: { method: "POST", path: "/api/runs/:id/render" },
   request_plan_stop: { method: "POST", path: "/api/plans/:id/stop" },
   reset_tool_usage: { method: "DELETE", path: "/api/tool-usage" },
+  resolve_board_snapshot: { method: "POST", path: "/api/board-snapshots/:id" },
   respond_tool_approval: { method: "POST", path: "/api/chats/:id/approval" },
   restore_board_version: { method: "POST", path: "/api/boards/:id/versions/:versionId/restore" },
   restore_checkpoint: { method: "POST", path: "/api/checkpoints/:id/restore" },
