@@ -1419,6 +1419,14 @@ function putReview(set: (fn: (s: AppStore) => Partial<AppStore>) => void, r: Rev
   });
 }
 
+/** A first read can lose to a backend still starting (the phone's own, on its first run) and nothing else would ask again, which left the
+ *  "settings could not be read" banner up for good. Ask again a few times, a little later each time. */
+const loadTries: Record<string, number> = {};
+function retryLoad(key: string, again: () => void) {
+  const n = (loadTries[key] = (loadTries[key] ?? 0) + 1);
+  if (n <= 5) setTimeout(again, 700 * n);
+}
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
@@ -2585,6 +2593,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // Left *unloaded* on purpose: a read that failed says nothing about what
       // is stored, and `setTheme` refuses rather than overwriting it blind.
       console.warn("failed to load theme", e);
+      retryLoad("theme", () => void get().loadThemeFromBackend());
     }
     applyThemeToDom(DEFAULT_THEME);
   },
@@ -2622,6 +2631,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // stored. Marking it loaded after a failure is how defaults get written
       // over a real settings row.
       console.warn("failed to load app settings", e);
+      retryLoad("app_settings", () => void get().loadAppSettings());
     }
   },
   async setAppSettings(partial) {
