@@ -10,7 +10,7 @@ import { boardPng } from "./exportPng";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
-import { joinPages, newPageId, normPages, pageName, replayAt, splitPages, type BoardPage } from "@/lib/boardPages";
+import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, wrap } from "./paint";
 import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
@@ -134,11 +134,28 @@ export function BoardTab({ boardId }: { boardId: string }) {
   // Sound: recording time stamps new items; replay (ms into the sound) draws only what existed by then.
   const replay = useRef<number | null>(null);
   const recAt = useRef<number | null>(null);
+  const recEvents = useRef<RecEvent[]>([]);
+  const replayPg = useRef<number | null>(null);
+  const preReplay = useRef<View | null>(null);
 
   const draw = useCallback(() => {
     const cv = canvasRef.current;
     const ctx = cv?.getContext("2d");
     if (!cv || !ctx) return;
+    let shown = strokes.current;
+    if (replay.current !== null) {
+      lists.current[cur.current] = strokes.current;
+      const f = replayFrame(lists.current, pagesRef.current, recEvents.current, replay.current, cur.current);
+      shown = f.items;
+      if (replayPg.current !== f.page) { // the recording changed page: show that page's view, and give ours back afterwards
+        preReplay.current ??= view.current;
+        view.current = f.page === cur.current ? preReplay.current : (views.current[f.page] ?? fitView(f.items, cv.clientWidth, cv.clientHeight));
+        replayPg.current = f.page;
+      }
+    } else if (replayPg.current !== null) {
+      if (preReplay.current) view.current = preReplay.current;
+      preReplay.current = replayPg.current = null;
+    }
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
@@ -149,7 +166,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const t0 = performance.now();
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
     const live = snap.current ?? draft.current ?? shapeDraft.current;
-    const shown = replay.current === null ? strokes.current : replayAt(strokes.current, replay.current);
     paintSettled(ctx, cv, shown, v, dpr, ink);
     if (live) paintItem(ctx, live, ink, metaRef.current);
     const accent = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
@@ -298,7 +314,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     sel.current = [];
     setSelN(0);
   };
-  const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
+  const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
   const commit = useCallback((to: BoardItem[]) => {
     let next = relink(to); // a connector follows what it is attached to, and lets go of what was deleted
@@ -365,6 +381,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** Bring page `i` to the front: the one leaving keeps its items and its view; undo starts afresh. */
   const goPage = (i: number, fit = false) => {
     if (i < 0 || i >= pagesRef.current.length || i === cur.current) return;
+    if (recAt.current !== null) { // a recording replays its page changes
+      const at = Math.round(performance.now() - recAt.current);
+      if (!recEvents.current.length) recEvents.current.push({ at: 0, k: "page", id: pagesRef.current[cur.current].id });
+      recEvents.current.push({ at, k: "page", id: pagesRef.current[i].id });
+    }
     lists.current[cur.current] = strokes.current;
     views.current[cur.current] = view.current;
     cur.current = i;
@@ -714,9 +735,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
     } catch (e) { setNote(plainError(e)); }
   };
+  /** While recording, remember what was erased and when, so the replay shows it until then. */
+  const noteErased = (before: BoardItem[], after: BoardItem[]) => {
+    if (recAt.current === null) return;
+    const at = Math.round(performance.now() - recAt.current), left = new Set(after), page = pagesRef.current[cur.current].id;
+    for (const item of before) if (!left.has(item)) recEvents.current.push({ at, k: "erase", page, item });
+  };
   const deleteSelection = () => {
     if (!sel.current.length) return;
     const gone = new Set(sel.current);
+    noteErased(strokes.current, strokes.current.filter((_, i) => !gone.has(i)));
     commit(strokes.current.filter((_, i) => !gone.has(i)));
     redraw();
   };
@@ -906,6 +934,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (g === "erase") {
       const after = strokes.current;
       strokes.current = eraseBase.current;
+      noteErased(eraseBase.current, after);
       commit(after); // nothing erased: the same array, so no undo step and no save
     } else if (g === "move" || g === "resize") {
       const after = strokes.current, keep = sel.current;

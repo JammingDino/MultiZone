@@ -284,3 +284,17 @@ test("pages split the items by `pg` and join back with the first page's items un
   assert.equal(replayAt([s], 1500)[0], s, "after it, the stroke whole");
   assert.equal(replayAt([t("x")], 0).length, 1, "an item with no time is always there");
 });
+
+test("a replay follows page changes and brings an erased item back until it was erased", async () => {
+  const { replayFrame } = await import("../src/lib/boardPages.ts");
+  const pages = [{ id: "a", name: "" }, { id: "b", name: "" }];
+  const t = (s, at) => ({ t: "text", x: 0, y: 0, s, c: "ink", size: 16, ...(at === undefined ? {} : { at }) });
+  const lists = [[t("keep", 100)], [t("on b", 3000)]];
+  const events = [{ at: 0, k: "page", id: "a" }, { at: 2500, k: "page", id: "b" }, { at: 1500, k: "erase", page: "a", item: t("erased", 200) }];
+  const at = (ms) => { const f = replayFrame(lists, pages, events, ms, 0); return [f.page, f.items.map((i) => i.s)]; };
+  assert.deepEqual(at(1000), [0, ["keep", "erased"]], "not erased yet");
+  assert.deepEqual(at(1600), [0, ["keep"]], "erased");
+  assert.deepEqual(at(2600), [1, []], "page two, its item not drawn yet");
+  assert.deepEqual(at(3100), [1, ["on b"]]);
+  assert.equal(replayFrame(lists, pages, [], 500, 1).page, 1, "no page events: the page the board is on");
+});

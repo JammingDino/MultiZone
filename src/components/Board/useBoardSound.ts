@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
+import type { RecEvent } from "@/lib/boardPages";
 
 type Opts = {
   boardId: string;
@@ -10,6 +11,8 @@ type Opts = {
   replay: MutableRefObject<number | null>;
   /** While recording: `performance.now()` when it began; null otherwise. New strokes carry the time since. */
   recAt: MutableRefObject<number | null>;
+  /** Page changes and erasing while recording (kept with the sound); what was loaded while playing. */
+  events: MutableRefObject<RecEvent[]>;
   redraw: () => void;
   /** Saves the board now, so its strokes (with their times) are stored before the sound is. */
   save: () => void;
@@ -30,7 +33,7 @@ export function useBoardSound(o: Opts) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const raf = useRef(0);
   const lastPos = useRef(0);
-  const { replay, recAt, redraw, save, say, boardId, source } = o;
+  const { replay, recAt, events, redraw, save, say, boardId, source } = o;
 
   const halt = useCallback(() => {
     cancelAnimationFrame(raf.current);
@@ -64,10 +67,11 @@ export function useBoardSound(o: Opts) {
         const fr = new FileReader();
         fr.onload = () => {
           save();
-          api.setBoardAudio(boardId, String(fr.result), len, source).then(() => { setMs(len); say("The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
+          api.setBoardAudio(boardId, String(fr.result), len, source, events.current).then(() => { setMs(len); say("The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
         };
         fr.readAsDataURL(new Blob(chunks, { type: r.mimeType || "audio/webm" }));
       };
+      events.current = [];
       rec.current = { r, stream, len: 0 };
       r.start();
       recAt.current = performance.now();
@@ -92,7 +96,9 @@ export function useBoardSound(o: Opts) {
   const play = async () => {
     try {
       if (!audio.current) {
-        const a = new Audio((await api.getBoardAudio(boardId)).src);
+        const got = await api.getBoardAudio(boardId);
+        events.current = got.events ?? [];
+        const a = new Audio(got.src);
         a.onended = finish;
         audio.current = a;
       }
