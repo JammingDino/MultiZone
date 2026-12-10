@@ -20,13 +20,9 @@ import { reportError } from "@/lib/reportError";
  * Renders nothing when the queue is empty, which is every chat in the default
  * configuration — the panel exists only when there is something to review.
  */
-export function ReviewQueue({ chatId, embedded }: { chatId: string; embedded?: boolean }) {
+/** The chat's staged edits, kept current: the queue's own state, and what decides whether it gets a section. */
+export function useStagedEdits(chatId: string) {
   const [edits, setEdits] = useState<StagedEdit[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  /** Per-edit hunk selection; absent means "all of it". */
-  const [selection, setSelection] = useState<Record<string, Set<number>>>({});
-
   const refresh = useCallback(async () => {
     try {
       setEdits(await api.listStagedEdits(chatId));
@@ -36,8 +32,6 @@ export function ReviewQueue({ chatId, embedded }: { chatId: string; embedded?: b
   }, [chatId]);
 
   useEffect(() => {
-    setNote(null);
-    setSelection({});
     void refresh();
   }, [chatId, refresh]);
 
@@ -56,8 +50,30 @@ export function ReviewQueue({ chatId, embedded }: { chatId: string; embedded?: b
     const t = setInterval(() => void refresh(), 2000);
     return () => clearInterval(t);
   }, [refresh, anyLive]);
+  return { edits, refresh };
+}
 
-  if (edits.length === 0) return null;
+/** Review is a section of its own only when it needs a review (edits are staged)
+ *  or expects one (the review queue is on, so the next write will be). */
+export function useReviewSection(chatId: string) {
+  const { edits } = useStagedEdits(chatId);
+  const expects = useApp((s) => s.appSettings.reviewQueue);
+  return { waiting: edits.length, shown: edits.length > 0 || expects };
+}
+
+export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embedded?: boolean; empty?: React.ReactNode }) {
+  const { edits, refresh } = useStagedEdits(chatId);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  /** Per-edit hunk selection; absent means "all of it". */
+  const [selection, setSelection] = useState<Record<string, Set<number>>>({});
+
+  useEffect(() => {
+    setNote(null);
+    setSelection({});
+  }, [chatId]);
+
+  if (edits.length === 0) return <>{empty ?? null}</>;
 
   function summarise(outcomes: ApplyOutcome[]): string {
     const counts = new Map<string, number>();

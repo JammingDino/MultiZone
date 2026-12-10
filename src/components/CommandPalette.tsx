@@ -28,7 +28,7 @@ import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
 import { reportError } from "@/lib/reportError";
 
-const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research" };
+const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
 const WORKSPACE_TABS = TABS.map((t) => ({ ...t, name: NAMES[t.id] ?? t.label }));
 
 /**
@@ -142,7 +142,7 @@ function Palette() {
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
       { id: "act:keys", label: "Keyboard shortcuts", group: "Actions", icon: <Keyboard size={14} />, run: go(s.openShortcutsHelp) },
       // Brings a closed workspace tab back, or forward if it is behind another.
-      ...WORKSPACE_TABS.filter((t) => t.id !== "study" || inStudyProject(s)).map((t) => ({
+      ...WORKSPACE_TABS.filter((t) => (t.id !== "study" || inStudyProject(s)) && (t.id !== "review" || s.appSettings.reviewQueue)).map((t) => ({
         id: `act:show:${t.id}`, label: `Show ${t.name[0].toLowerCase()}${t.name.slice(1)}`, detail: t.title, group: "Actions", icon: t.icon,
         run: go(() => s.focusWorkspace(t.id)),
       })),
