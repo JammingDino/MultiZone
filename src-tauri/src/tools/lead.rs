@@ -71,6 +71,21 @@ pub async fn check(db: &SqlitePool, tool_config: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What a consult cost from `modelPrices` (dollars per million tokens), when the
+/// provider did not say and the model has a price.
+fn priced(prices: &Value, model: &str, input: i64, cached: i64, output: i64) -> Option<f64> {
+    let p = &prices[model];
+    let num = |k: &str| p[k].as_f64().filter(|n| *n >= 0.0);
+    let (pi, po) = (num("input")?, num("output")?);
+    let pc = num("cachedInput").unwrap_or(pi);
+    Some(((input - cached).max(0) as f64 * pi + cached as f64 * pc + output as f64 * po) / 1e6)
+}
+
+/// The plain answer once a turn has used its consults.
+pub fn refusal(done: u32, s: &LeadSetting) -> Option<String> {
+    (done >= s.max()).then(|| json!({ "error": "lead budget for this turn used up; carry on" }).to_string())
+}
+
 /// The tool, for a zone with a lead.
 pub fn offer(tool_config: &str) -> Option<Tool> {
     setting(tool_config)?;
@@ -240,18 +255,26 @@ async fn ask(
         stream_options: None,
         stream: false,
     };
+    let measure = {
+        let cpt = crate::llm::tokens::chars_per_token(db, &model).await;
+        crate::llm::tokens::measure_request(&req, cpt)
+    };
     let client = LlmClient::new(http, &provider.base_url, provider.api_key.as_deref()).for_chat(chat_id);
     let resp = crate::commands::chats::request_quietly(&client, req).await?;
+    // The lead's spend lands in the chat's usage and the usage history, on the lead's provider and model.
+    crate::llm::tokens::record_request_on(db, chat_id, Some(&zone.id), &pid, &model, &measure, resp.usage.as_ref()).await;
     let answer = resp.choices.first().map(|c| text_of(&c.message)).unwrap_or_default();
     let answer = crate::llm::thinking::strip_thinking_blocks(&answer).trim().to_string();
     let usage = resp.usage.unwrap_or_default();
+    let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
+    let cost = usage.cost.or_else(|| priced(&prices, &model, usage.prompt_tokens, usage.cached_prompt_tokens(), usage.completion_tokens));
     Ok(json!({
         "lead": format!("{} · {model}", provider.name),
         "point": point,
         "question": question,
         "answer": if answer.is_empty() { "Go on.".to_string() } else { answer },
         "packetChars": body.chars().count(),
-        "usage": { "promptTokens": usage.prompt_tokens, "completionTokens": usage.completion_tokens, "costUsd": usage.cost },
+        "usage": { "promptTokens": usage.prompt_tokens, "completionTokens": usage.completion_tokens, "costUsd": cost },
         "advice": "Advice from your lead. Weigh it and carry on with your turn.",
     }))
 }
@@ -267,6 +290,22 @@ mod tests {
         assert_eq!((s.model.as_deref(), s.max()), (Some("opus"), 2));
         assert_eq!(setting(r#"{"lead":{}}"#).unwrap().max(), DEFAULT_MAX);
         assert!(offer(r#"{"lead":{}}"#).is_some() && offer("{}").is_none());
+    }
+
+    #[test]
+    fn the_cap_refuses_plainly() {
+        let s = setting(r#"{"lead":{"maxConsults":2}}"#).unwrap();
+        assert!(refusal(1, &s).is_none());
+        assert!(refusal(2, &s).unwrap().contains("lead budget for this turn used up; carry on"));
+        assert!(refusal(DEFAULT_MAX - 1, &LeadSetting::default()).is_none() && refusal(DEFAULT_MAX, &LeadSetting::default()).is_some());
+    }
+
+    #[test]
+    fn a_consult_is_priced_when_unreported() {
+        let p = json!({"m": {"input": 3.0, "cachedInput": 0.3, "output": 15.0}});
+        let c = priced(&p, "m", 1_000_000, 500_000, 100_000).unwrap();
+        assert!((c - (1.5 + 0.15 + 1.5)).abs() < 1e-9);
+        assert!(priced(&p, "other", 1, 0, 1).is_none());
     }
 
     #[test]
