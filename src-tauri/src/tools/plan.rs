@@ -147,6 +147,54 @@ pub async fn run(
     .to_string())
 }
 
+/// The approved steps with the model's reported progress folded in: statuses,
+/// notes and errors are the model's; a step the user skipped stays skipped,
+/// since models resend it as pending or done without reading the mark.
+fn merge_progress(approved: &[plans::PlanStep], incoming: &[plans::PlanStep]) -> Vec<plans::PlanStep> {
+    // Match by id where the model echoed one, else positionally.
+    let mut merged = approved.to_vec();
+    for (i, step) in merged.iter_mut().enumerate() {
+        if step.status == "skipped" {
+            continue;
+        }
+        let src = incoming.iter().find(|s| s.id == step.id).unwrap_or(&incoming[i]);
+        step.status = src.status.clone();
+        if src.note.is_some() {
+            step.note = src.note.clone();
+        }
+        if src.error.is_some() {
+            step.error = src.error.clone();
+        }
+        // A step reported as failed with no reason is worse than useless
+        // afterwards — the replay shows a red mark and nothing else.
+        if step.status == "failed" && step.error.is_none() {
+            step.error = Some("the model reported this step as failed without a reason".into());
+        }
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_the_user_skipped_stays_skipped_when_the_model_reports_progress() {
+        let approved = plans::sanitize_steps(&[
+            json!({"step": "a", "status": "pending"}),
+            json!({"step": "b", "status": "skipped"}),
+            json!({"step": "c", "status": "pending"}),
+        ]);
+        let said = plans::sanitize_steps(&[
+            json!({"step": "a", "status": "done"}),
+            json!({"step": "b", "status": "pending"}),
+            json!({"step": "c", "status": "in_progress"}),
+        ]);
+        let got: Vec<String> = merge_progress(&approved, &said).into_iter().map(|s| s.status).collect();
+        assert_eq!(got, ["done", "skipped", "in_progress"]);
+    }
+}
+
 /// Fold an `update_plan` call into the approved plan it is reporting progress
 /// against.
 ///
@@ -179,26 +227,7 @@ async fn sync_active_plan(args: &Value, db: &SqlitePool, plan: plans::Plan) -> A
         .to_string());
     }
 
-    // Match by id where the model echoed one, else positionally.
-    let mut merged = approved.clone();
-    for (i, step) in merged.iter_mut().enumerate() {
-        let src = incoming
-            .iter()
-            .find(|s| s.id == step.id)
-            .unwrap_or(&incoming[i]);
-        step.status = src.status.clone();
-        if src.note.is_some() {
-            step.note = src.note.clone();
-        }
-        if src.error.is_some() {
-            step.error = src.error.clone();
-        }
-        // A step reported as failed with no reason is worse than useless
-        // afterwards — the replay shows a red mark and nothing else.
-        if step.status == "failed" && step.error.is_none() {
-            step.error = Some("the model reported this step as failed without a reason".into());
-        }
-    }
+    let merged = merge_progress(&approved, &incoming);
 
     plans::write_steps(db, &plan.id, &merged).await?;
     let terminal = merged
