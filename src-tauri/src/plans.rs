@@ -1075,6 +1075,11 @@ pub async fn sweep_orphan_docs(db: &SqlitePool, root: &Path) -> usize {
 /// immediately: the turn is mid-tool-call, and interrupting there is the
 /// cancellation this exists to avoid.
 pub async fn request_stop(db: &SqlitePool, id: &str) -> AppResult<()> {
+    // A flag left on a waiting plan would stop its run after the first step.
+    let status = get(db, id).await?.status;
+    if !matches!(status.as_str(), "approved" | "executing") {
+        return Err(crate::error::AppError::Invalid(format!("that plan is {status}, so there is nothing to stop")));
+    }
     sqlx::query("UPDATE plans SET stop_requested = 1, updated_at = ?1 WHERE id = ?2")
         .bind(now_ts())
         .bind(id)
@@ -2152,6 +2157,19 @@ mod tests {
         settle_after_turn(&db, "c1", false).await.unwrap();
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "done");
         assert!(resume_plan(&db, &plan.id).await.is_err(), "nothing left to continue");
+    }
+
+    /// Stop-after-step is for a plan that is running: on a waiting one it would
+    /// leave a flag that stops the run after its first step.
+    #[tokio::test]
+    async fn stop_after_step_only_asks_a_running_plan() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        assert!(request_stop(&db, &plan.id).await.is_err(), "a waiting plan has nothing to stop");
+        assert!(!get(&db, &plan.id).await.unwrap().stop_requested);
+        approve(&db, &plan.id, None, false).await.unwrap();
+        request_stop(&db, &plan.id).await.unwrap();
+        assert!(get(&db, &plan.id).await.unwrap().stop_requested);
     }
 
     /// Only the waiting plan can be turned down (twice is once); an approved
