@@ -364,6 +364,10 @@ test("front and back keep the order of what moves; groups select together and co
   const grouped = toggleGroup([a, b, c], [0, 2], "G");
   assert.deepEqual(withGroups(grouped, [2]), [0, 2], "picking one picks the group");
   assert.equal(toggleGroup(grouped, [0, 2], "H")[2].g, undefined, "any grouped: all let go");
+  const mixed = toggleGroup(grouped, [0, 1, 2], "M");
+  assert.ok(mixed.every((i) => i.g === "M"), "a group plus a free item becomes one group, not let go");
+  const two = toggleGroup(toggleGroup(mixed.map(({ g: _g, ...r }) => r), [0, 1], "P"), [2], "Q");
+  assert.ok(toggleGroup(two, [0, 1, 2], "R").every((i) => i.g === "R"), "two groups merge");
   const copies = cloneItems([grouped[0], grouped[2], b], grouped);
   assert.equal(copies[0].g, copies[1].g);
   assert.notEqual(copies[0].g, "G", "a copy is a group of its own");

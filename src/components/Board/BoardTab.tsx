@@ -8,7 +8,7 @@ import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints } from "@/lib/boardArc";
-import { snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
+import { snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
@@ -1139,7 +1139,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ] };
     }
     if (picked.length) {
-      const grp = picked.some((i) => i.g), one = picked.length === 1 ? picked[0] : null, units = unitsOf(items, ix).length;
+      const grp = isOneGroup(items, ix), one = picked.length === 1 ? picked[0] : null, units = unitsOf(items, ix).length;
       const edit = one && (one.t === "text" || one.t === "note" || one.t === "math" || one.t === "shape" || one.t === "frame") ? one : null;
       const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
       const main: MenuSection[] = [
