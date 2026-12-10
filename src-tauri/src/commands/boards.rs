@@ -248,6 +248,23 @@ pub async fn update_board(
     Ok(b)
 }
 
+/// Drop a Mermaid flowchart onto a board as boxes and arrows: `{board, added, notCarriedOver}`.
+pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str) -> AppResult<Value> {
+    let g = crate::tools::boards::parse_mermaid(mermaid).map_err(AppError::Invalid)?;
+    if g.nodes.is_empty() {
+        return Err(AppError::Invalid("the flowchart has no nodes".into()));
+    }
+    let (b, added) = crate::tools::boards::add_graph(db, id, &g).await?;
+    Ok(json!({ "board": b, "added": added, "notCarriedOver": g.dropped }))
+}
+
+#[tauri::command]
+pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id: String, mermaid: String) -> AppResult<Value> {
+    let out = flowchart(&state.db, &board_id, &mermaid).await?;
+    announce(&app, &board_id, false, None);
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<()> {
     delete(&state.db, &board_id).await?;

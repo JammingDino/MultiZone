@@ -19,6 +19,7 @@ export interface RouteBinding {
 
 export const ROUTE_MAP: Record<string, RouteBinding> = {
   add_chat_tag: { method: "POST", path: "/api/chats/:id/tags" },
+  add_flowchart: { method: "POST", path: "/api/boards/:id/flowchart" },
   add_perspective_zone: { method: "POST", path: "/api/chats/:id/perspectives" },
   add_project_url: { method: "POST", path: "/api/projects/:id/sources/url", unwrap: "name" },
   answer_study_question: { method: "POST", path: "/api/study/questions/:id/answer" },

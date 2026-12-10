@@ -30,6 +30,7 @@ pub mod wsl;
 pub mod terminal;
 pub mod app_control;
 pub mod study;
+pub mod boards;
 pub mod presets;
 
 use crate::commands::messages::{EngineCtx, StreamSink};
@@ -174,6 +175,8 @@ pub enum ToolId {
     AppControl,
     /// 0.18 — prompts put on a clock: once, every N minutes, daily, weekly.
     Schedule,
+    /// 0.21 — read and write the user's drawing boards (docs/WORKINGS.md).
+    Boards,
 }
 
 impl ToolId {
@@ -214,6 +217,7 @@ impl ToolId {
             "terminal" => Some(Self::Terminal),
             "app_control" => Some(Self::AppControl),
             "schedule" => Some(Self::Schedule),
+            "boards" => Some(Self::Boards),
             // `save_output` is the legacy id for this group (briefly shipped as a
             // write+present tool); it now maps to the present-only tool.
             "present_file" | "save_output" => Some(Self::PresentFile),
@@ -249,6 +253,7 @@ impl ToolId {
             Self::Terminal => "terminal",
             Self::AppControl => "app_control",
             Self::Schedule => "schedule",
+            Self::Boards => "boards",
         }
     }
 
@@ -291,6 +296,7 @@ impl ToolId {
             Self::Terminal => terminal::definitions(),
             Self::AppControl => app_control::definitions(),
             Self::Schedule => schedule::definitions(),
+            Self::Boards => boards::definitions(),
         }
     }
 
@@ -319,7 +325,9 @@ impl ToolId {
             // enables them.
             Self::SmartSearch | Self::SmartFetch
             | Self::SmartCrawl | Self::FileSystem | Self::FileSearch
-            | Self::SwitchZone | Self::Subchat | Self::Compact => 1,
+            | Self::SwitchZone | Self::Subchat | Self::Compact
+            // Boards add to what the user sees and can undo or delete; nothing leaves the app.
+            | Self::Boards => 1,
             // FileManage contains `delete_file`; the group is dangerous so it never
             // lands in a default toolset, and per-call gating keeps move/copy at
             // moderate while every delete prompts.
@@ -345,7 +353,7 @@ impl ToolId {
 /// Every built-in tool group. The single source of truth for enumerating tools
 /// (e.g. `list_tool_functions`, which flattens each group into the functions the
 /// model actually sees). Keep in step with the `ToolId` variants.
-pub const ALL_TOOL_IDS: [ToolId; 25] = [
+pub const ALL_TOOL_IDS: [ToolId; 26] = [
     ToolId::DateTime,
     ToolId::SmartSearch,
     ToolId::SmartFetch,
@@ -371,6 +379,7 @@ pub const ALL_TOOL_IDS: [ToolId; 25] = [
     ToolId::Terminal,
     ToolId::AppControl,
     ToolId::Schedule,
+    ToolId::Boards,
 ];
 
 /// Tool ids classified as "safe" (safety level 0). Used as the default toolset
@@ -451,6 +460,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "list_scheduled_runs"
         // The study tools write only to the project's own study state, which
         // the user is shown the moment it exists.
+        // Reading a board is a read of the user's own drawing; writing is moderate below.
+        | "board_read"
         | "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress"
         // A research run's notebook (0.22.x): its own row, nothing else.
         | "research_note"
@@ -462,7 +473,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "read"
         | "write" | "edit" | "list_zones" | "change_zone"
         | "spawn_subagent" | "send_subchat_message" | "compete" | "compete_pick"
-        | "update_skill"
+        | "update_skill" | "board_write"
         | "glob" | "grep"
         | "move_file" | "copy_file" | "create_folder"
         | "compact_context"
@@ -756,6 +767,8 @@ async fn dispatch_inner(
         "terminal_read" => terminal::read(args, db, chat_id).await,
         "terminal_list" => terminal::list(db, chat_id).await,
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
+        "board_read" => boards::read(args, db).await,
+        "board_write" => boards::write(args, db, chat_id, sink.app()).await,
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
         "team_status" => teamwork::status(db, chat_id).await,
@@ -900,7 +913,7 @@ mod tests {
         // optional argument, 750 bytes.
         // 0.18 also adds the `schedule` group: `schedule_run` carries a real
         // schema (when, how often, where), and list/cancel are one line each.
-        const BUDGET_BYTES: usize = 46_600;
+        const BUDGET_BYTES: usize = 48_400;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),

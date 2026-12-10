@@ -28,7 +28,7 @@ const READ: [&str; 13] = [
 ];
 
 pub fn presets() -> Vec<ToolPreset> {
-    let research: Vec<&str> = READ.iter().copied().chain(["compact"]).collect();
+    let research: Vec<&str> = READ.iter().copied().chain(["compact", "boards"]).collect();
     let code: Vec<&str> = research
         .iter()
         .copied()
