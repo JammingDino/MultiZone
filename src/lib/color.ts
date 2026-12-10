@@ -113,6 +113,13 @@ export function accentInk(accent: string, surface: string): string {
   return ink;
 }
 
+/** The accent as text that has to read on several surfaces (page background, panel, hovered row): on the worst of them. */
+export function accentInkOn(accent: string, surfaces: string[]): string {
+  const ok = surfaces.filter((c) => normalizeHex(c));
+  if (!ok.length) return accent;
+  return accentInk(accent, ok.reduce((a, b) => (contrast(accent, b) < contrast(accent, a) ? b : a)));
+}
+
 /** A filled button's colours for an accent: white text on the accent darkened
  *  until it reads at 4.5:1 (as far as a third of the way to black, so the button
  *  is still that colour), else dark text on the accent itself (yellow, green);
