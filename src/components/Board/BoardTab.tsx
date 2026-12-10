@@ -218,6 +218,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
         mathEls.current.set(key, el);
         const was = mathSizes.get(mathKey(it)), now: [number, number] = [el.offsetWidth, el.offsetHeight];
         if (now[0] && (!was || was[0] !== now[0] || was[1] !== now[1])) { mathSizes.set(mathKey(it), now); measured = true; }
+        // KaTeX's fonts load on first use, so that first size can be of the fallback font: measure again once they are in.
+        const el0 = el, k = mathKey(it);
+        void document.fonts.ready.then(() => {
+          const n: [number, number] = [el0.offsetWidth, el0.offsetHeight], w = mathSizes.get(k);
+          if (!n[0] || (w && w[0] === n[0] && w[1] === n[1])) return;
+          mathSizes.set(k, n);
+          if (presenting.current) { const cv = canvasRef.current; view.current = fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); }
+          redraw();
+        });
       }
       el.style.color = it.c === "ink" ? ink : it.c;
       el.style.transform = `translate(${it.x * v.z + v.x}px, ${it.y * v.z + v.y}px) scale(${v.z})`;
@@ -333,6 +342,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     editIdx.current = -1;
     setEdit(null);
     redraw();
+    // Typeset maths on a page not drawn before is measured by that first draw: fit again with the real sizes.
+    if (fit) window.setTimeout(() => { if (presenting.current && cur.current === i) { view.current = fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); redraw(); } }, 80);
   };
   /** Change the page list (and what is on the pages) and save it at once. */
   const setPageList = (ps: BoardPage[], order: number[], to: number) => {
