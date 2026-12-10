@@ -45,7 +45,7 @@ export interface TraceAttachment {
   fileName: string;
   /** How it was sent: rendered PDF pages, extracted PDF text, a text file, or a
    *  transcribed audio upload. */
-  mode: "images" | "text" | "file" | "audio";
+  mode: "images" | "text" | "file" | "audio" | "board";
   /** Page count, for a PDF sent as page images. */
   pages: number | null;
   /** Character count of the text the model received, when it was text. */
@@ -127,7 +127,7 @@ function attachmentsOf(m: Message): TraceAttachment[] {
     fileName: a.fileName,
     mode: a.mode,
     pages: a.mode === "images" ? a.pages.length : null,
-    characters: a.mode === "images" ? null : a.text.length,
+    characters: a.mode === "images" || a.mode === "board" ? null : a.text.length,
   }));
 }
 

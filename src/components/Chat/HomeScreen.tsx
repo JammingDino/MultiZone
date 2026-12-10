@@ -334,7 +334,7 @@ export function HomeScreen() {
       ? { type: "zone", id: projZone }
       : quickAvailable ? { type: "quick" } : zones[0] ? { type: "zone", id: zones[0].id } : { type: "quick" });
     setSelectedTagIds(new Set());
-    tray.clear();
+    tray.setPending(useApp.getState().homeScreenAttachments);
     setPendingPaths([]);
     setDropNotice(null);
     pasteOffers.clear();
@@ -394,7 +394,7 @@ export function HomeScreen() {
     effectiveModel != null && !resolveVisionCapable(effectiveModel, visionOverrides);
   mediaCaps.audio = resolveMediaCapable(effectiveModel, "audio", audioOverrides);
   mediaCaps.video = resolveMediaCapable(effectiveModel, "video", videoOverrides);
-  const hasVisualAttachment = pending.some((a) => a.fileType === "image" || a.fileType === "pdf");
+  const hasVisualAttachment = pending.some((a) => a.fileType === "image" || a.fileType === "pdf" || a.fileType === "board");
 
   // One of the phrases for this hour, chosen per mount — so it changes when you
   // come back to the landing view, not while you sit reading it.

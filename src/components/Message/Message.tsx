@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { BoardCard, BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { createPortal } from "react-dom";
 import type { ContentPart, Message, InputPart } from "@/lib/types";
 import { Markdown } from "@/components/Renderers/Markdown";
@@ -26,6 +27,7 @@ import {
 import {
   fileAttachmentToPending,
   parseFileAttachments,
+  type BoardRef,
   splitAttachments,
 } from "@/lib/attachmentParts";
 import { attachmentToParts, type PendingAttachment } from "@/lib/attachFiles";
@@ -140,7 +142,8 @@ type MessagePreview =
   | { kind: "image"; url: string }
   | { kind: "pdf-images"; fileName: string; pages: string[] }
   | { kind: "pdf-text"; fileName: string; text: string }
-  | { kind: "file-text"; fileName: string; text: string };
+  | { kind: "file-text"; fileName: string; text: string }
+  | { kind: "board"; board: BoardRef; image: string };
 
 function UserMessageImpl({ message }: { message: Message }) {
   const parts = parseParts(message.content);
@@ -325,9 +328,12 @@ function UserMessageImpl({ message }: { message: Message }) {
               <audio key={`m${i}`} src={m.url} controls className="w-72 max-w-full" />
             ),
           )}
-          {fileAttachments.length > 0 && (
+          {fileAttachments.map((f, i) => f.mode === "board" && (
+            <BoardCard key={`b${i}`} board={f.board} image={f.image} align={editorial ? "start" : "end"} onOpen={() => setPreview({ kind: "board", board: f.board, image: f.image })} />
+          ))}
+          {fileAttachments.some((f) => f.mode !== "board") && (
             <div className={`flex flex-wrap gap-1.5 ${editorial ? "" : "justify-end"}`}>
-              {fileAttachments.map((f, i) => (
+              {fileAttachments.map((f, i) => f.mode !== "board" && (
                 <button
                   key={i}
                   onClick={() =>
@@ -412,7 +418,7 @@ function MessagePreviewModal({
   useDialogFocus(panelRef);
 
   const title =
-    preview.kind === "image" ? "Image preview" : preview.fileName;
+    preview.kind === "image" ? "Image preview" : preview.kind === "board" ? preview.board.title : preview.fileName;
 
   let body: React.ReactNode;
   if (preview.kind === "image") {
@@ -423,6 +429,8 @@ function MessagePreviewModal({
         className="max-h-[75vh] max-w-full rounded object-contain"
       />
     );
+  } else if (preview.kind === "board") {
+    body = <BoardPreviewBody board={preview.board} image={preview.image} onClose={onClose} />;
   } else if (preview.kind === "pdf-images") {
     body = (
       <div className="flex max-h-[75vh] max-w-[80vw] flex-col gap-4 overflow-y-auto">

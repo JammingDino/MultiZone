@@ -1,4 +1,4 @@
-import type { ContentPart } from "@/lib/types";
+import type { ContentPart, InputPart } from "@/lib/types";
 import type { PendingAttachment } from "@/lib/attachFiles";
 
 /**
@@ -15,7 +15,47 @@ export type FileAttachment =
   | { fileName: string; mode: "images"; pages: string[] }
   | { fileName: string; mode: "text"; text: string }
   | { fileName: string; mode: "file"; text: string }
-  | { fileName: string; mode: "audio"; text: string };
+  | { fileName: string; mode: "audio"; text: string }
+  | { fileName: string; mode: "board"; board: BoardRef; /** The model-only note, kept whole so an edited turn sends it again. */ marker: string; image: string };
+
+/** Which board a picture of one came from, and which part of it. */
+export interface BoardRef {
+  id: string;
+  title: string;
+  /** 1-based page, and how many pages the board has. */
+  page?: number;
+  pages?: number;
+  /** Only the selected part of the page. */
+  selection?: boolean;
+}
+
+/**
+ * The model-only note that goes with a board's picture (the picture itself is the
+ * `hidden_image` after it, so the chat shows a card, not text). With the boards
+ * tools the note points at them; without, the board's text rides along instead.
+ */
+export function boardMarker(b: BoardRef, tools: boolean, dump = ""): string {
+  const where = `${b.pages && b.pages > 1 ? `page ${b.page ?? 1} of ${b.pages}` : "the board"}${b.selection ? ", the part the user selected" : ""}`;
+  const tail = tools
+    ? `Use board_read with board_id ${b.id} (or the board snapshot tool, if you have it) to read its exact items.`
+    : `Its items as text:\n\`\`\`\n${dump}\n\`\`\``;
+  return `[Attached board] ${JSON.stringify(b)}\nThe next image is the user's drawing board "${b.title}" (${where}). ${tail}`;
+}
+
+/** Whether a zone's saved tool list (JSON) includes the boards tools. */
+export function zoneHasBoards(toolsEnabled?: string | null): boolean {
+  try { const a = JSON.parse(toolsEnabled ?? "[]"); return Array.isArray(a) && a.includes("boards"); } catch { return false; }
+}
+
+/** A board's picture staged in a composer, with the note the model will read. */
+export function boardPending(ref: BoardRef, image: string, tools: boolean, dump = ""): PendingAttachment {
+  return { id: crypto.randomUUID(), fileName: ref.title, fileType: "board", payload: image, board: { ref, marker: boardMarker(ref, tools, dump) } };
+}
+
+/** The parts a staged board becomes: a hidden note, then the picture (hidden too: the chat shows a card). */
+export function boardParts(att: PendingAttachment): InputPart[] {
+  return att.board ? [{ type: "hidden_text", text: att.board.marker }, { type: "hidden_image", data_url: att.payload as string }] : [];
+}
 
 /** Marker for a PDF whose pages follow as hidden images. */
 export function pdfImagesMarker(fileName: string, pageCount: number): string {
@@ -84,11 +124,22 @@ export function splitAttachments(parts: ContentPart[]): {
 } {
   const attachments: FileAttachment[] = [];
   const unclaimedHidden: ContentPart[] = [];
-  let current: { fileName: string; pages: string[] } | null = null;
+  let current: { fileName: string; pages: string[]; board?: BoardRef; marker?: string } | null = null;
+  const close = () => {
+    if (!current) return;
+    const { board, marker, ...rest } = current;
+    attachments.push(board ? { fileName: board.title, mode: "board", board, marker: marker ?? "", image: rest.pages[0] ?? "" } : { ...rest, mode: "images" });
+    current = null;
+  };
 
   for (const p of parts) {
     if (p.type === "hidden_text") {
-      if (current) { attachments.push({ ...current, mode: "images" }); current = null; }
+      close();
+
+      const boardMatch = p.text.match(/^\[Attached board\] (\{.*\})\n/);
+      if (boardMatch) {
+        try { const board = JSON.parse(boardMatch[1]) as BoardRef; current = { fileName: board.title, pages: [], board, marker: p.text }; continue; } catch { /* not ours: falls through to unclaimed */ }
+      }
 
       const imgMatch = p.text.match(/^\[Attached PDF: (.+) — \d+ pages follow as images\]$/);
       if (imgMatch) { current = { fileName: imgMatch[1], pages: [] }; continue; }
@@ -109,10 +160,10 @@ export function splitAttachments(parts: ContentPart[]): {
       // parser knows about — keep it rather than lose it.
       else unclaimedHidden.push(p);
     } else {
-      if (current) { attachments.push({ ...current, mode: "images" }); current = null; }
+      close();
     }
   }
-  if (current) attachments.push({ ...current, mode: "images" });
+  close();
   return { attachments, unclaimedHidden };
 }
 
@@ -126,6 +177,7 @@ export function fileAttachmentToPending(f: FileAttachment): PendingAttachment {
     // Re-staged as an already-finished transcript: the audio itself is long gone
     // (only the text was ever stored), so re-editing the turn edits the words,
     // and there is nothing left to re-transcribe.
+    case "board":  return { id, fileName: f.fileName, fileType: "board", payload: f.image, board: { ref: f.board, marker: f.marker } };
     case "audio":  return { id, fileName: f.fileName, fileType: "audio", payload: f.text, audio: { status: "ready", edited: true } };
   }
 }
