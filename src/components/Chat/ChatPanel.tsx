@@ -439,6 +439,25 @@ function ChatPane({ chatId }: { chatId: string }) {
   const inputDisabled = isSmartChat || isSimpleChat ? !quickAvailable : !activeZone;
   const messagesByChat = useApp((s) => s.messagesByChat);
 
+  // A turn paused on `ask_user` (the question arrives as a stream event, or is read back here
+  // for a window or phone that joined after it was asked).
+  const liveQuestion = useApp((s) => (chatId ? s.questionsByChat[chatId]?.[0] : undefined)) ?? null;
+  const turnLive = useApp((s) => (chatId ? Boolean(s.streamingByChat[chatId]) : false));
+  useEffect(() => {
+    if (!chatId || !turnLive) return;
+    let off = false;
+    const read = () =>
+      api.pendingQuestions(chatId).then((list) => {
+        if (off) return;
+        const cur = useApp.getState().questionsByChat;
+        if ((cur[chatId]?.map((q) => q.id).join() ?? "") !== list.map((q) => q.id).join())
+          useApp.setState({ questionsByChat: { ...cur, [chatId]: list } });
+      }).catch(() => {});
+    void read();
+    const t = setInterval(read, 3000);
+    return () => { off = true; clearInterval(t); };
+  }, [chatId, turnLive]);
+
   // Detect a pending ask_user that hasn't been answered yet.
   // Walk the tail of the message list: if the most recent non-user messages
   // include a tool result with rendered === "ask_user" before hitting a user
@@ -474,7 +493,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   // the old stacked layout, where nothing sits on top of it.
   const showElsewhere = isActive && elsewhereApprovals.length > 0;
   const floatComposer =
-    !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser;
+    !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
   const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   useEffect(() => {
@@ -701,6 +720,13 @@ function ChatPane({ chatId }: { chatId: string }) {
                 onDeny={() => respondApproval(chatId!, pa.zoneId, false)}
               />
             ))}
+          </div>
+        </div>
+      ) : liveQuestion ? (
+        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3" data-testid="live-question">
+          <div className="mx-auto max-w-3xl">
+            {subchatNotice}
+            <AskUserCard key={liveQuestion.id} chatId={liveQuestion.chatId} questionId={liveQuestion.id} questions={liveQuestion.questions} />
           </div>
         </div>
       ) : pendingAskUser ? (

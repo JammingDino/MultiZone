@@ -290,6 +290,9 @@ pub enum StreamPayload<'a> {
         arguments: String,
         diff: Option<crate::diffs::FileDiff>,
     },
+    /// `ask_user` is waiting for the user's answer (0.24): the turn is paused inside the call.
+    /// Answered over `POST /api/questions/:id/answer`; the call's result then arrives as usual.
+    QuestionAsked { id: String, questions: serde_json::Value },
     ToolCallExecuting { index: usize, name: String },
     ToolCallResult { index: usize, name: String, result: String },
     ToolMessageSaved { message: &'a Message },
@@ -534,6 +537,63 @@ pub async fn cancel_stream(
     Ok(())
 }
 
+/// `ask_user`, served by the engine: the turn waits here for the answer (a card in the chat, or
+/// `POST /api/questions/:id/answer` from a phone or a script). `nobody` says why not to wait.
+/// Stop, the model's own `timeout_secs`, or the user's "decide yourself" end the wait as skipped.
+async fn ask_call(
+    sink: &StreamSink,
+    chat_id: &str,
+    persp: Option<&str>,
+    arguments: &str,
+    nobody: Option<&str>,
+    cancel: &Arc<AtomicBool>,
+) -> String {
+    use crate::questions::{self, Reply};
+    if let Some(why) = nobody {
+        return questions::skipped_result(why);
+    }
+    let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    let qs = match crate::tools::ask_user::normalize(&args) {
+        Ok(q) => Value::Array(q),
+        Err(e) => return serde_json::json!({ "error": e }).to_string(),
+    };
+    let (id, rx) = questions::open(chat_id, qs.clone());
+    sink.emit_for(chat_id, persp, StreamPayload::QuestionAsked { id: id.clone(), questions: qs.clone() });
+    let wait = args.get("timeout_secs").and_then(Value::as_u64).map(|s| s.max(30));
+    let timed_out = async {
+        match wait {
+            Some(s) => tokio::time::sleep(tokio::time::Duration::from_secs(s)).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let reply = tokio::select! {
+        r = rx => r.ok(),
+        _ = timed_out => None,
+        _ = crate::llm::streaming::until_cancelled(cancel) => None,
+    };
+    questions::close(&id);
+    match reply {
+        Some(Reply::Answers(a)) => questions::answered_result(&qs, &a),
+        Some(Reply::Skipped) => questions::skipped_result("The user chose to skip."),
+        None => questions::skipped_result("No answer came."),
+    }
+}
+
+/// Every question waiting now, or one chat's.
+#[tauri::command]
+pub async fn pending_questions(chat_id: Option<String>) -> AppResult<Vec<crate::questions::PendingQuestion>> {
+    Ok(crate::questions::pending(chat_id.as_deref()))
+}
+
+/// Answer a waiting question: `answers` has one entry per question (a string, or an array of
+/// strings for a multi-select); `skip` is "decide yourself".
+#[tauri::command]
+pub async fn answer_question(id: String, answers: Option<Vec<Value>>, skip: Option<bool>) -> AppResult<()> {
+    crate::questions::answer(&id, answers.unwrap_or_default(), skip.unwrap_or(false))
+        .map(|_| ())
+        .ok_or_else(|| AppError::NotFound("no such question is waiting: it was already answered, or its turn ended (GET /api/questions lists what is)".into()))
+}
+
 /// Stop a chat's turn and everything it started. Shared by the window and the
 /// HTTP API, which used to only flip the flag — leaving an approval prompt and
 /// every background sub-agent running behind a "stopped" chat.
@@ -569,6 +629,7 @@ pub async fn cancel_chat(
         crate::compete::run::announce(app, &run);
     }
 
+    crate::questions::cancel_chats(&targets);
     {
         let map = active_streams.read().await;
         for id in &targets {
@@ -3748,10 +3809,13 @@ async fn run_participant_turn_inner(
         // If the model called ask_user, execute it (it just echoes the question),
         // emit its result so the UI can render the widget, then hand control back
         // to the human — we don't loop into another assistant turn until they reply.
-        let asked_user = agg
-            .tool_calls
-            .iter()
-            .any(|tc| tc.function.name == "ask_user");
+        // Only the Claude Code / Codex bridge still hands the question back as the turn's end;
+        // everything else waits for the answer inside the call (`ask_call`).
+        let asked_user = cli
+            && agg
+                .tool_calls
+                .iter()
+                .any(|tc| tc.function.name == "ask_user");
 
         // A filed plan ends the turn the same way a question does: the plan is
         // now the user's to edit and approve, and anything the model said after
@@ -4067,6 +4131,9 @@ async fn run_participant_turn_inner(
                 if let Some((out, run)) = served {
                     sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
                     out
+                } else if tc.function.name == "ask_user" && !cli {
+                    let nobody = crate::questions::nobody_to_ask(unattended || agent_driven, &zone.tool_config);
+                    ask_call(sink, chat_id, persp, &call_arguments, nobody, &cancel).await
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
                     lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults).await

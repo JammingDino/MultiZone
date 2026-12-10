@@ -40,6 +40,7 @@ import type {
   PairedDevice,
   PairingView,
   PendingApproval,
+  PendingQuestion,
   RemoteStatus,
   Checkpoint,
   QuickStatus,
@@ -1036,6 +1037,14 @@ export const browserLoginUrl = (open = true) => invoke<string>("browser_login_ur
  * you walked away.
  */
 export const pendingApprovals = () => invoke<PendingApproval[]>("pending_approvals");
+
+/** Questions a running turn is paused on (`ask_user`), all chats or one. */
+export const pendingQuestions = (chatId?: string) =>
+  invoke<PendingQuestion[]>("pending_questions", { chatId: chatId ?? null });
+
+/** Answer one: an entry per question (a string, or strings for a multi-select), or `skip` = decide yourself. */
+export const answerQuestion = (questionId: string, answers: (string | string[])[], skip = false) =>
+  invoke<void>("answer_question", { id: questionId, answers, skip });
 
 /** Emitted when a device asks a waiting desktop for a code (0.17.4), so the
  *  panel that armed it shows the digits without anyone pressing refresh. */

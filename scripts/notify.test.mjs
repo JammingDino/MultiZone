@@ -22,7 +22,7 @@ test("a plain turn ends with the first line of its answer", () => {
 
 test("a question is not announced again as finished", () => {
   finishedNotice("b", { type: "user_message_saved" }, []);
-  finishedNotice("b", { type: "tool_call_result", name: "ask_user", index: 0, result: "{}" }, []);
+  finishedNotice("b", { type: "tool_call_result", name: "ask_user", index: 0, result: '{"status":"waiting_for_user"}' }, []);
   assert.equal(finishedNotice("b", { type: "done" }, [answer("Which one?")]), null);
 });
 

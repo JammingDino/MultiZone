@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
+import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
@@ -503,6 +503,8 @@ interface AppStore {
   /** Pending tool approvals per chat: chatId → one entry per participant (primary
    * + perspective zones) currently awaiting approval. */
   pendingApprovalByChat: Record<string, PendingApproval[]>;
+  /** Questions a turn is paused on (`ask_user`), per chat: answered with the card, a phone or the API. */
+  questionsByChat: Record<string, PendingQuestion[]>;
   /**
    * A request waiting out a backoff before it is retried, per chat. One entry
    * whichever participant is waiting: the banner and its stop button are the
@@ -1443,6 +1445,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   perspectiveTurnByChat: {},
   regeneratingTitles: new Set(),
   pendingApprovalByChat: {},
+  questionsByChat: {},
   retryByChat: {},
   routingByChat: {},
   errorsByChat: {},
@@ -1699,7 +1702,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       if (s.appSettings.notifyWhenWaiting) {
         if (event.type === "tool_approval_required") {
           say("Waiting for your approval", `${toolLabel(event.name)} in ${where}`);
-        } else if (event.type === "tool_call_result" && event.name === "ask_user") {
+        } else if (event.type === "question_asked" || (event.type === "tool_call_result" && event.name === "ask_user" && event.result.includes("waiting_for_user"))) {
           say("A question for you", where);
         } else if (event.type === "tool_call_result" && event.name === "exit_plan_mode") {
           say("A plan to review", where);
@@ -1773,6 +1776,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         const messagesByChat = { ...s.messagesByChat };
         const statsByMessage = { ...s.statsByMessage };
         const pendingApprovalByChat = { ...s.pendingApprovalByChat };
+        const questionsByChat = { ...s.questionsByChat };
         const errorsByChat = { ...s.errorsByChat };
         const spendLimitByChat = { ...s.spendLimitByChat };
         const msgs = messagesByChat[chatId] ?? [];
@@ -1837,6 +1841,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
               };
             }
             break;
+          case "question_asked":
+            questionsByChat[chatId] = [...(questionsByChat[chatId] ?? []).filter((q) => q.id !== event.id), { id: event.id, chatId, questions: event.questions, requestedAt: Date.now() }];
+            break;
           case "tool_approval_required":
             pendingApprovalByChat[chatId] = [
               ...dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId),
@@ -1854,6 +1861,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
               chatPersp[perspectiveZoneId] = { ...current, runningTool: null };
             }
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
+            if (event.name === "ask_user") delete questionsByChat[chatId];
             break;
           case "tool_message_saved":
             messagesByChat[chatId] = [...msgs, event.message];
@@ -1930,6 +1938,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           messagesByChat,
           statsByMessage,
           pendingApprovalByChat,
+          questionsByChat,
           errorsByChat,
           spendLimitByChat,
         });
@@ -1946,6 +1955,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const turnByChat = { ...s.turnByChat };
       const perspectiveTurnByChat = { ...s.perspectiveTurnByChat };
       const pendingApprovalByChat = { ...s.pendingApprovalByChat };
+      const questionsByChat = { ...s.questionsByChat };
       const routingByChat = { ...s.routingByChat };
       const errorsByChat = { ...s.errorsByChat };
       const pendingByChat = { ...s.pendingByChat };
@@ -2040,6 +2050,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           }
           break;
 
+        case "question_asked":
+          questionsByChat[chatId] = [...(questionsByChat[chatId] ?? []).filter((q) => q.id !== event.id), { id: event.id, chatId, questions: event.questions, requestedAt: now }];
+          break;
+
         case "tool_approval_required":
           pendingApprovalByChat[chatId] = [
             ...dropApproval(pendingApprovalByChat[chatId], undefined),
@@ -2065,6 +2079,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           }
           // Also clear any lingering approval state (e.g. denied tool).
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
+          if (event.name === "ask_user") delete questionsByChat[chatId];
           break;
 
         case "tool_message_saved":
@@ -2131,6 +2146,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           delete turnByChat[chatId];
           routingByChat[chatId] = null;
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
+          delete questionsByChat[chatId];
           break;
 
         case "runaway":
@@ -2165,6 +2181,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Only clear the primary's approval; perspective zones may still be
           // mid-stream with their own pending approvals.
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
+          delete questionsByChat[chatId];
           break;
       }
       return keepUnchangedMaps(s, {
@@ -2174,6 +2191,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         turnByChat,
         perspectiveTurnByChat,
         pendingApprovalByChat,
+        questionsByChat,
         routingByChat,
         errorsByChat,
         pendingByChat,

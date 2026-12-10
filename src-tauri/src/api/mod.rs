@@ -550,6 +550,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/pairing", get(h::pairing_status).post(h::open_pairing).delete(h::close_pairing))
         .route("/api/pairing/arm", post(h::arm_pairing))
         .route("/api/approvals", get(h::pending_approvals))
+        .route("/api/questions", get(h::pending_questions))
+        .route("/api/chats/:id/questions", get(h::chat_questions))
+        .route("/api/questions/:id/answer", post(h::answer_question))
         // The other half of the frontend's one seam: `listen`, as a stream.
         .route("/api/events", get(events::events))
         .route("/api/mirror", post(h::mirror_all))

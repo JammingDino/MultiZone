@@ -502,6 +502,16 @@ function renderToolOutput(
     const caption = typeof parsed.caption === "string" ? parsed.caption : undefined;
     return <ChartBlock data={data} caption={caption} />;
   }
+  if (name === "ask_user" && Array.isArray(parsed.answers) && "skipped" in parsed) {
+    // An answered (or skipped) question stays in the thread as what was asked and what came back.
+    return (
+      <div className="my-1 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs" data-testid="ask-answered">
+        {parsed.skipped ? <div className="text-[var(--color-text-muted)]">Skipped: the assistant decided for itself.</div> : parsed.answers.map((a: any, i: number) => (
+          <div key={i}><span className="text-[var(--color-text-muted)]">{String(a.question)}</span>{" "}<span className="font-medium">{Array.isArray(a.answer) ? a.answer.join(", ") : String(a.answer ?? "")}</span></div>
+        ))}
+      </div>
+    );
+  }
   if (name === "update_plan") {
     const data = toPlanData(parsed);
     return data ? <PlanBlock {...data} /> : null;
@@ -558,6 +568,8 @@ interface AskQuestion {
   question: string;
   options?: unknown[];
   allow_free_text?: boolean;
+  recommended?: string | null;
+  multi_select?: boolean;
 }
 
 /** One option as text, whether it arrived as a string or as an object. */
@@ -577,16 +589,22 @@ function optionLabel(o: unknown): string | null {
 export function AskUserCard({
   chatId,
   questions,
+  questionId,
 }: {
   chatId: string;
   questions: AskQuestion[];
+  /** Set when the turn is paused on this question: answering resumes it, no new message. */
+  questionId?: string;
 }) {
   const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
+  const [picks, setPicks] = useState<string[][]>(() => questions.map(() => []));
   const [idx, setIdx] = useState(0);
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const refreshChats = useApp((s) => s.refreshChats);
-  const isStreaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const isStreamingNow = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  // A paused turn is streaming by definition; only a card for a finished turn waits for it to end.
+  const isStreaming = isStreamingNow && !questionId;
 
   const total = questions.length;
   const isLast = idx === total - 1;
@@ -597,6 +615,9 @@ export function AskUserCard({
   // string out of whatever is there rather than hand React an object.
   const opts = (q.options ?? []).map(optionLabel).filter((o): o is string => !!o);
   const currentAnswer = answers[idx] ?? "";
+  const multi = q.multi_select === true;
+  const hasAnswer = (i: number) => !!(answers[i] ?? "").trim() || (picks[i]?.length ?? 0) > 0;
+  const hasCurrent = hasAnswer(idx);
 
   // Shaped like a useState setter so `useDictation` can splice a transcript into
   // whatever is already typed. `idx` is the one from the render that stopped the
@@ -612,8 +633,26 @@ export function AskUserCard({
   const answerRef = useRef<HTMLInputElement>(null);
   const dictation = useDictation({ taRef: answerRef, setText: setAnswer, cancelKey: chatId });
 
+  // A paused turn takes its answers (or "decide yourself") by id and carries on itself.
+  async function resume(final: (string | string[])[], skip = false) {
+    setSubmitting(true);
+    setSent(true);
+    try {
+      await api.answerQuestion(questionId!, final, skip);
+      useApp.setState((st) => ({ questionsByChat: { ...st.questionsByChat, [chatId]: (st.questionsByChat[chatId] ?? []).filter((x) => x.id !== questionId) } }));
+    } catch (e) {
+      console.error(e);
+      setSent(false);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  const finalAnswers = (a: string[], pk: string[][]): (string | string[])[] =>
+    questions.map((qq, i) => (qq.multi_select ? [...(pk[i] ?? []), ...(a[i]?.trim() ? [a[i].trim()] : [])] : a[i]?.trim() ?? ""));
+
   async function submit() {
-    if (sent || submitting || isStreaming) return;
+    if (sent || submitting || (isStreaming && !questionId)) return;
+    if (questionId) return resume(finalAnswers(answers, picks));
     setSubmitting(true);
     setSent(true);
     try {
@@ -636,7 +675,15 @@ export function AskUserCard({
   }
 
   async function pickOption(opt: string) {
-    if (sent || submitting || isStreaming) return;
+    if (sent || submitting || (isStreaming && !questionId)) return;
+    if (multi) {
+      setPicks((prev) => prev.map((p, i) => (i === idx ? (p.includes(opt) ? p.filter((x) => x !== opt) : [...p, opt]) : p)));
+      return;
+    }
+    if (questionId && total === 1) {
+      setAnswers([opt]);
+      return resume([opt]);
+    }
     if (total === 1) {
       // Single question: selecting an option submits immediately.
       setAnswers([opt]);
@@ -688,17 +735,21 @@ export function AskUserCard({
               key={opt}
               onClick={() => pickOption(opt)}
               disabled={sent || submitting || isStreaming}
+              data-testid="ask-option"
               className={`rounded border px-2.5 py-1 text-xs transition
-                ${currentAnswer === opt
+                ${(multi ? picks[idx]?.includes(opt) : currentAnswer === opt)
                   ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
                   : "border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]"
                 } disabled:cursor-not-allowed disabled:opacity-50`}
             >
+              {multi && <span className="mr-1">{picks[idx]?.includes(opt) ? "☑" : "☐"}</span>}
               {opt}
+              {q.recommended === opt && <span className="ml-1.5 text-[10px] uppercase tracking-wide text-[var(--color-accent)]">recommended</span>}
             </button>
           ))}
         </div>
       )}
+      {multi && <div className="mb-2 text-[11px] text-[var(--color-text-muted)]">Pick as many as you like.</div>}
 
       {/* Free text input — type it or say it */}
       {allowFreeText && (
@@ -712,8 +763,8 @@ export function AskUserCard({
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   if (total === 1) submit();
-                  else if (isLast && currentAnswer.trim()) submit();
-                  else if (currentAnswer.trim()) setIdx((v) => v + 1);
+                  else if (isLast && hasCurrent) submit();
+                  else if (hasCurrent) setIdx((v) => v + 1);
                 }
               }}
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}
@@ -732,7 +783,7 @@ export function AskUserCard({
 
       {/* Navigation row */}
       {!sent && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={() => setIdx((v) => v - 1)}
             disabled={idx === 0 || submitting || isStreaming}
@@ -740,11 +791,23 @@ export function AskUserCard({
           >
             ← Back
           </button>
+          {questionId && (
+            <button
+              onClick={() => resume([], true)}
+              disabled={submitting}
+              data-testid="ask-skip"
+              title="Let the assistant choose for itself and carry on"
+              className={`rounded px-3 py-1.5 text-xs ${CHROME_OUTLINED} disabled:opacity-40`}
+            >
+              Decide yourself
+            </button>
+          )}
 
           {isLast ? (
             <button
               onClick={submit}
-              disabled={!currentAnswer.trim() || submitting || isStreaming}
+              disabled={!hasCurrent || submitting || isStreaming}
+              data-testid="ask-submit"
               className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
             >
               {submitting ? <Loader2 size={11} className="animate-spin" /> : <Send size={11} />}
@@ -753,7 +816,7 @@ export function AskUserCard({
           ) : (
             <button
               onClick={() => setIdx((v) => v + 1)}
-              disabled={!currentAnswer.trim() || submitting || isStreaming}
+              disabled={!hasCurrent || submitting || isStreaming}
               className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}
             >
               Next →
@@ -763,7 +826,7 @@ export function AskUserCard({
       )}
 
       {sent && (
-        <div className="text-xs text-[var(--color-text-muted)]">Answers sent to the model.</div>
+        <div className="text-xs text-[var(--color-text-muted)]">{questionId ? "Answered. The assistant is carrying on…" : "Answers sent to the model."}</div>
       )}
     </div>
   );

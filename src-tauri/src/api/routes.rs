@@ -380,6 +380,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/pairing/arm", "Wait for a device to ask for a code"),
     r("DELETE", "/api/pairing", "Take the pairing code off screen"),
     r("GET", "/api/approvals", "Every tool call waiting on a human, with what it would do and how long is left"),
+    r("GET", "/api/questions", "Questions a running turn is waiting on (ask_user), all chats or one with ?chatId="),
+    r("GET", "/api/chats/:id/questions", "The questions this chat's turn is waiting on"),
+    r("POST", "/api/questions/:id/answer", "Answer a waiting question: {answers: [string | string[]]} one per question, or {skip: true} for decide-yourself"),
     r("GET", "/api/events", "SSE: every app event a window would receive — the turn, the sidebar, settings, devices"),
 
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
@@ -784,6 +787,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("remote::close_pairing", Route("DELETE /api/pairing")),
     ("remote::browser_login_url", GuiOnly("mints a sign-in link for a browser tab on this machine; a caller that could ask for one could sign itself in as the user")),
     ("messages::pending_approvals", Route("GET /api/approvals")),
+    ("messages::pending_questions", Route("GET /api/questions")),
+    ("messages::answer_question", Route("POST /api/questions/:id/answer")),
 
 ];
 
@@ -3493,6 +3498,24 @@ pub async fn close_pairing(State(st): State<ApiState>) -> ApiResult<Response> {
 /// five minutes after you walked away.
 pub async fn pending_approvals(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::messages::pending_approvals(app_state(&st)).await?).into_response())
+}
+
+/// Questions a running turn is waiting on (`ask_user`): all of them, or one chat's with `?chatId=`.
+pub async fn pending_questions(
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::messages::pending_questions(q.get("chatId").cloned()).await?).into_response())
+}
+
+pub async fn chat_questions(Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::messages::pending_questions(Some(id)).await?).into_response())
+}
+
+/// Body: `{ "answers": ["B", ["x","y"]] }` (one per question; an array for a multi-select), or `{ "skip": true }`.
+pub async fn answer_question(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let answers = body.get("answers").and_then(Value::as_array).cloned();
+    commands::messages::answer_question(id, answers, b(&body, "skip")).await?;
+    Ok(NO_CONTENT)
 }
 
 /// Redeem a pairing code for a per-device token. The only unauthenticated write

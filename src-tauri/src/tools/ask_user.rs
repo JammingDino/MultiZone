@@ -8,106 +8,93 @@ pub fn definition() -> Tool {
         function: ToolFunction {
             name: "ask_user".into(),
             description:
-                "Pause and ask the user one or more clarifying questions with optional \
-                 multiple-choice answers. IMPORTANT: always call this as a proper tool call — \
-                 never write the call inline in your text response. The user's reply arrives as \
-                 the next message; do not produce any other output or call any other tools in \
-                 this turn.\n\n\
-                 • Single question: set `question` (and optionally `options` / `allow_free_text`).\n\
-                 • Multiple questions at once: set `questions` — an array where each item has \
-                   `question`, optional `options`, and optional `allow_free_text`. All answers are \
-                   collected before the model receives them."
+                "Ask the user one to four short questions mid-task and wait for the answers. Use it \
+                 when a choice is the user's to make and guessing would waste work. Each question has \
+                 2 to 4 options (mark at most one `recommended`); the user can always type their own \
+                 answer, and may skip with \"decide yourself\". The call returns the answers in the \
+                 same turn: carry on from them. If it returns `skipped`, decide yourself and say what \
+                 you chose. Always call it as a proper tool call, never inline in your text."
                     .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "question": {
-                        "type": "string",
-                        "description": "Single question to ask the user. Omit when using `questions`."
-                    },
-                    "options": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Suggested answer options for the single-question form (max 6).",
-                        "maxItems": 6
-                    },
-                    "allow_free_text": {
-                        "type": "boolean",
-                        "description": "Whether the user may type a custom answer (default true).",
-                        "default": true
-                    },
                     "questions": {
                         "type": "array",
-                        "description": "Use instead of `question` to ask multiple questions at once. Each entry: { question, options?, allow_free_text? }.",
+                        "description": "One to four questions asked together.",
+                        "minItems": 1,
+                        "maxItems": 4,
                         "items": {
                             "type": "object",
                             "properties": {
                                 "question": { "type": "string" },
-                                "options": { "type": "array", "items": { "type": "string" }, "maxItems": 6 },
+                                "options": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 4 },
+                                "recommended": { "type": "string", "description": "The option you would pick; must be one of `options`." },
+                                "multi_select": { "type": "boolean", "description": "More than one option may be chosen (default false)." },
                                 "allow_free_text": { "type": "boolean", "default": true }
                             },
                             "required": ["question"]
-                        },
-                        "maxItems": 6
-                    }
+                        }
+                    },
+                    "question": { "type": "string", "description": "Shorthand for a single question; use with `options`." },
+                    "options": { "type": "array", "items": { "type": "string" }, "maxItems": 4 },
+                    "recommended": { "type": "string" },
+                    "multi_select": { "type": "boolean" },
+                    "allow_free_text": { "type": "boolean", "default": true },
+                    "timeout_secs": { "type": "integer", "minimum": 30, "description": "Give up waiting after this long and decide yourself. Omit to wait for the user." }
                 }
             }),
         },
     }
 }
 
+/// The questions as the card and the API carry them: 1 to 4, each with at most 4 options
+/// (whatever shape they arrived in), an optional recommended option that is one of them, and a
+/// multi-select flag. `Err` is the sentence the model reads when there is nothing to ask.
+pub fn normalize(args: &Value) -> Result<Vec<Value>, String> {
+    let raw: Vec<Value> = match args.get("questions").and_then(Value::as_array) {
+        Some(a) if !a.is_empty() => a.clone(),
+        Some(_) => return Err("ask_user: questions array must not be empty".into()),
+        None => vec![args.clone()],
+    };
+    let out: Vec<Value> = raw
+        .iter()
+        .filter_map(|q| {
+            let question = q.get("question").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if question.is_empty() {
+                return None;
+            }
+            let mut options = option_labels(q.get("options"));
+            options.truncate(4);
+            let recommended = q.get("recommended").and_then(Value::as_str).map(str::trim).filter(|r| options.iter().any(|o| o == r));
+            Some(json!({
+                "question": question,
+                "options": options,
+                "recommended": recommended,
+                "multi_select": q.get("multi_select").and_then(Value::as_bool).unwrap_or(false),
+                "allow_free_text": q.get("allow_free_text").and_then(Value::as_bool).unwrap_or(true),
+            }))
+        })
+        .take(4)
+        .collect();
+    if out.is_empty() { Err("ask_user requires a question".into()) } else { Ok(out) }
+}
+
 /// Returns the question/options structure so the UI can render an interactive widget.
 /// The agentic loop in messages.rs special-cases this tool and terminates the turn
 /// instead of looping into another assistant response.
 pub async fn run(args: &Value) -> AppResult<String> {
-    // Multi-question mode: `questions` array takes precedence.
-    if let Some(questions) = args.get("questions").and_then(|v| v.as_array()) {
-        if questions.is_empty() {
-            return Ok(json!({ "error": "ask_user: questions array must not be empty" }).to_string());
-        }
-        let q_list: Vec<Value> = questions
-            .iter()
-            .map(|q| {
-                let question = q.get("question").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let options = option_labels(q.get("options"));
-                let allow_free_text = q
-                    .get("allow_free_text")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-                json!({
-                    "question": question,
-                    "options": options,
-                    "allow_free_text": allow_free_text
-                })
-            })
-            .collect();
-        return Ok(json!({
-            "rendered": "ask_user",
-            "mode": "multi",
-            "questions": q_list,
-            "status": "waiting_for_user"
-        })
-        .to_string());
+    let qs = match normalize(args) {
+        Ok(q) => q,
+        Err(e) => return Ok(json!({ "error": e }).to_string()),
+    };
+    if args.get("questions").and_then(Value::as_array).is_some() {
+        return Ok(json!({ "rendered": "ask_user", "mode": "multi", "questions": qs, "status": "waiting_for_user" }).to_string());
     }
-
-    // Single-question mode (existing behaviour).
-    let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
-    if question.is_empty() {
-        return Ok(json!({ "error": "ask_user requires a question" }).to_string());
-    }
-    let options = option_labels(args.get("options"));
-    let allow_free_text = args
-        .get("allow_free_text")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-
+    let q = &qs[0];
     Ok(json!({
-        "rendered": "ask_user",
-        "mode": "single",
-        "question": question,
-        "options": options,
-        "allow_free_text": allow_free_text,
-        "status": "waiting_for_user"
+        "rendered": "ask_user", "mode": "single", "question": q["question"], "options": q["options"],
+        "recommended": q["recommended"], "multi_select": q["multi_select"],
+        "allow_free_text": q["allow_free_text"], "status": "waiting_for_user"
     })
     .to_string())
 }
@@ -155,6 +142,22 @@ mod tests {
         assert_eq!(option_labels(Some(&raw)), vec!["Yes", "No", "maybe", "3"]);
         assert!(option_labels(None).is_empty());
         assert!(option_labels(Some(&json!("not a list"))).is_empty());
+    }
+
+    #[test]
+    fn questions_are_capped_and_the_recommendation_must_be_an_option() {
+        let qs = normalize(&json!({ "questions": [
+            { "question": "A?", "options": ["1", "2", "3", "4", "5"], "recommended": "2", "multi_select": true },
+            { "question": "B?", "options": ["x", "y"], "recommended": "z" },
+            { "question": "" }, { "question": "C?" }, { "question": "D?" }, { "question": "E?" }
+        ] })).unwrap();
+        assert_eq!(qs.len(), 4);
+        assert_eq!(qs[0]["options"].as_array().unwrap().len(), 4);
+        assert_eq!(qs[0]["recommended"], "2");
+        assert_eq!(qs[0]["multi_select"], true);
+        assert!(qs[1]["recommended"].is_null());
+        assert!(normalize(&json!({})).is_err());
+        assert_eq!(normalize(&json!({ "question": "One?", "options": ["a", "b"] })).unwrap().len(), 1);
     }
 
     #[tokio::test]
