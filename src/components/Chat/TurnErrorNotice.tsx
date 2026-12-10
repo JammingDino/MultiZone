@@ -84,7 +84,7 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
     void f(chatId).catch(reportError("Couldn't change the usage-limit wait")).finally(() => setBusy(false));
   };
   const button =
-    "flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+    "flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
   return (
     <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="limit-resume">
       <div className="flex items-start gap-2.5">
@@ -142,7 +142,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
                 setBusy(true);
                 void resume(chatId).finally(() => setBusy(false));
               }}
-              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
             >
               <Play size={12} />
               {reason === "stopped" ? "Continue" : "Resume"}
@@ -223,7 +223,7 @@ function ErrorCard({
             {action === "settings" && (
               <button
                 onClick={onOpenSettings}
-                className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <SettingsIcon size={12} />
                 Open settings

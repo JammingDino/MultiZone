@@ -68,7 +68,7 @@ export function ProvidersTab() {
         <h3 className="text-sm font-medium">Providers</h3>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
-          className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add provider
         </button>
@@ -83,7 +83,7 @@ export function ProvidersTab() {
             onClick={() => (confirmFollow ? void followTheChat() : setConfirmFollow(true))}
             disabled={following}
             title="Each zone then runs on the base zone's model unless a chat picks another. The base zone keeps its own."
-            className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+            className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >
             {confirmFollow ? `Unpin ${pinned.length} — sure?` : "Make them follow the chat"}
           </button>
@@ -125,7 +125,7 @@ export function ProvidersTab() {
             >
               <button
                 onClick={() => setOpenId(open ? null : p.id)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:text-[var(--color-accent)]"
+                className="flex w-full items-center gap-2 px-3 py-2 coarse:min-h-10 text-left text-sm hover:text-[var(--color-accent)]"
               >
                 <ChevronRight
                   size={12}

@@ -139,7 +139,7 @@ export function ModelCombobox({ value, onChange, options, placeholder, className
         // Focus to the field, not the chevron, so the keys work after a click.
         onMouseDown={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
         onClick={() => (open ? close() : openList())}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 coarse:p-3 coarse:right-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"
       >
         <ChevronDown size={14} />
       </button>

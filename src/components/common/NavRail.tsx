@@ -38,7 +38,7 @@ export function NavGroup({ label }: { label: string }) {
 
 /** Row classes, exported for rows that carry more than an icon and a label. */
 export function navItemClass(active: boolean): string {
-  return `flex w-full items-center gap-2 rounded px-2 py-1.5 text-left narrow:w-auto narrow:shrink-0 narrow:whitespace-nowrap narrow:px-3 narrow:py-2 ${
+  return `flex w-full items-center gap-2 rounded px-2 py-1.5 text-left narrow:w-auto narrow:shrink-0 narrow:whitespace-nowrap narrow:px-3 narrow:py-2 coarse:min-h-10 ${
     active
       ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]"
       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"

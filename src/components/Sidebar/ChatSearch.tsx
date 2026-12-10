@@ -138,7 +138,7 @@ export function ChatSearch({
           }}
           placeholder="Search messages"
           aria-label="Search messages across all chats"
-          className={`h-8 w-full rounded-md border border-[var(--color-border)] bg-transparent pl-8 ${query || busy ? "pr-7" : "pr-2"} text-sm outline-none transition placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
+          className={`h-8 coarse:h-10 w-full rounded-md border border-[var(--color-border)] bg-transparent pl-8 ${query || busy ? "pr-7" : "pr-2"} text-sm outline-none transition placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
         />
         {busy ? (
           <Loader2

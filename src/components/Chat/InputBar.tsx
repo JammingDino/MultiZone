@@ -918,7 +918,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               </button>
               <button
                 onClick={() => useApp.getState().stopChat(chatId).catch(reportError("Couldn't stop the run"))}
-                className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 text-[var(--color-text)] hover:bg-[var(--color-border)]"
+                className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-10 coarse:min-w-10 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
                 title="Stop generating"
               >
                 <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />

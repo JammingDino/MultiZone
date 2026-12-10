@@ -76,7 +76,7 @@ export function NoProviderBanner() {
           </button>}
           <button
             onClick={openSettings}
-            className="rounded border border-[var(--color-border)] px-2.5 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            className="rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             Open settings
           </button>

@@ -178,7 +178,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         ref={tagBtnRef}
         onClick={() => setTagMenuOpen((v) => !v)}
         title={filtering ? `Filtering by ${tagFilter.size} tag${tagFilter.size === 1 ? "" : "s"}` : "Filter by tag"}
-        className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${
+        className={`relative flex h-8 w-8 coarse:h-10 coarse:w-10 shrink-0 items-center justify-center rounded-md ${
           filtering || tagMenuOpen ? CHROME_ACTIVE : CHROME_OUTLINED
         }`}
       >
@@ -254,7 +254,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
-          className="flex h-8 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
           aria-label="New chat"
         >
@@ -263,7 +263,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
-          className="flex h-8 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="New board: draw, sketch, mark up PDFs"
           aria-label="New board"
         >
@@ -291,7 +291,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <SectionLabel
           label="Projects"
           action={
-            <button onClick={() => openProjectsPanel("__new__")} title="New project" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+            <button onClick={() => openProjectsPanel("__new__")} title="New project" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>
               <Plus size={13} />
             </button>
           }
@@ -344,7 +344,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
                 {!phoneStandalone() && <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
                   <FileDown size={13} />
                 </button>}
-                <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+                <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>
                   <Plus size={13} />
                 </button>
                 </>
@@ -482,7 +482,7 @@ function ProjectFolderHeader({
       <button
         onClick={(e) => { e.stopPropagation(); onNewChat(); }}
         title="New chat in this project"
-        className={`hidden shrink-0 rounded p-0.5 group-hover:block group-focus-within:block ${CHROME_QUIET}`}
+        className={`hidden shrink-0 rounded p-0.5 group-hover:block group-focus-within:block coarse:block coarse:p-3 ${CHROME_QUIET}`}
       >
         <Plus size={13} />
       </button>
@@ -527,9 +527,9 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
 /** A quiet heading over a part of the list, with an optional action on the right. */
 function SectionLabel({ label, action, open, onToggle }: { label: string; action?: React.ReactNode; open?: boolean; onToggle?: () => void }) {
   return (
-    <div className="flex h-7 items-center justify-between px-2 pt-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+    <div className="flex h-7 coarse:h-10 items-center justify-between px-2 pt-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
       {onToggle ? (
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex items-center gap-0.5 uppercase hover:text-[var(--color-text)]">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex items-center gap-0.5 uppercase hover:text-[var(--color-text)] coarse:h-10">
           <ChevronRight size={11} className={open ? "rotate-90" : ""} />
           {label}
         </button>
@@ -553,7 +553,7 @@ function RailButton({
       onClick={onClick}
       disabled={disabled}
       title={label}
-      className={`flex h-8 shrink-0 items-center gap-2 rounded-md text-sm disabled:cursor-not-allowed disabled:opacity-50 ${CHROME_QUIET} ${
+      className={`flex h-8 coarse:h-10 shrink-0 items-center gap-2 rounded-md text-sm disabled:cursor-not-allowed disabled:opacity-50 ${CHROME_QUIET} ${
         open ? "w-full px-2" : "w-8 justify-center"
       }`}
     >
