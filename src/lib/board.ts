@@ -20,8 +20,20 @@ export function zoomAt(v: View, sx: number, sy: number, factor: number): View {
   return { x: sx - bx * z, y: sy - by * z, z };
 }
 
-/** A stroke's drawn width at a point's pressure (0–1). */
-export const widthAt = (w: number, pressure: number) => w * (0.5 + pressure);
+/**
+ * A stroke's drawn width at a point's pressure (0 to 1): the original app's curve (a smoothstep, thinning 0.6), scaled so the
+ * middle pressure (a mouse, or a pen at rest) draws exactly `w`; the ends are 0.57 w and 1.43 w.
+ */
+export const widthAt = (w: number, pressure: number) => {
+  const p = Math.min(1, Math.max(0, pressure));
+  return (w * (0.4 + 0.6 * p * p * (3 - 2 * p))) / 0.7;
+};
+
+/** The ends of a stroke run narrower, as the original's nib does: from 0.6 of the width at the tip to full over `2.5 w` of line. */
+export const taperAt = (along: number, total: number, w: number) => {
+  const k = (d: number) => Math.min(1, Math.sqrt(Math.min(1, Math.max(0, d / (w * 2.5)))) * 0.4 + 0.6);
+  return k(along) * k(total - along);
+};
 
 function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay;
@@ -162,6 +174,32 @@ export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
 export function within(it: BoardItem, x: number, y: number, r: number): boolean {
   const [x0, y0, x1, y1] = bounds(it);
   return x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r;
+}
+
+/** The items left after rubbing out the part of each stroke within r of (x, y) (other items go whole); the same array when nothing was touched. */
+export function erasePart(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
+  let changed = false;
+  const out: BoardItem[] = [];
+  for (const s of items) {
+    if (!hits(s, x, y, r)) { out.push(s); continue; }
+    changed = true;
+    if (s.t !== "stroke" || s.p.length < 6) continue;
+    const gap = Math.max(0.2, r * 0.4), reach = r + s.w / 2;
+    let run: number[] = [];
+    const flush = () => { if (run.length >= 6) { const { id: _id, ...rest } = s as typeof s & { id?: string }; out.push({ ...rest, p: run }); } run = []; };
+    const keep = (px: number, py: number, pp: number) => {
+      if (Math.hypot(px - x, py - y) > reach) run.push(px, py, pp); else flush();
+    };
+    for (let i = 0; i + 2 < s.p.length; i += 3) {
+      if (i + 5 < s.p.length) { // points along a long segment too, so a cut can land anywhere on it
+        const [ax, ay, ap, bx, by, bp] = [s.p[i], s.p[i + 1], s.p[i + 2], s.p[i + 3], s.p[i + 4], s.p[i + 5]];
+        const n = Math.floor(Math.hypot(bx - ax, by - ay) / gap);
+        for (let k = 0; k < Math.max(1, n); k++) keep(ax + ((bx - ax) * k) / Math.max(1, n), ay + ((by - ay) * k) / Math.max(1, n), ap + ((bp - ap) * k) / Math.max(1, n));
+      } else keep(s.p[i], s.p[i + 1], s.p[i + 2]);
+    }
+    flush();
+  }
+  return changed ? out : items;
 }
 
 /** The items left after erasing at (x, y); the same array when none was touched, so nothing saves. */

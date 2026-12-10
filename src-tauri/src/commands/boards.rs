@@ -583,6 +583,10 @@ pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, p
     let ids = crate::tools::boards::page_ids(&board.pages);
     let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
     let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
+    for (it, (n, _)) in placed.iter_mut().zip(&got) {
+        it["pdf"] = json!(path); // so the window can draw the page sharper when zoomed
+        it["pn"] = json!(n);
+    }
     crate::tools::boards::tag_page(&mut placed, &ids, page);
     all.extend(placed);
     let b = update(db, id, &json!({ "items": all })).await?;

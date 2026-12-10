@@ -11,15 +11,19 @@ import type { BoardShape } from "./types.ts";
 export const STREAMLINE = 0.42;
 
 /** Append the smoothed form of `raw`'s last sample to `sm`; each output depends only on the previous one, so a stroke in progress is never refiltered. */
-export function smoothStep(raw: number[], sm: number[]): void {
+export function smoothStep(raw: number[], sm: number[], amount = STREAMLINE): void {
   const i = raw.length - 3, n = sm.length;
   if (!n) { sm.push(raw[i], raw[i + 1], raw[i + 2]); return; }
   sm.push(
-    sm[n - 3] + (raw[i] - sm[n - 3]) * (1 - STREAMLINE),
-    sm[n - 2] + (raw[i + 1] - sm[n - 2]) * (1 - STREAMLINE),
+    sm[n - 3] + (raw[i] - sm[n - 3]) * (1 - amount),
+    sm[n - 2] + (raw[i + 1] - sm[n - 2]) * (1 - amount),
     sm[n - 1] + (raw[i + 2] - sm[n - 1]) * 0.5,
   );
 }
+
+/** How hard the live low-pass pulls for the Smoothing setting (0 to 1) and the pen's speed (screen px between samples): a slow pen, where a shaky hand shows, is smoothed most; a quick one keeps up with the nib. As in the original app. */
+export const liveAmount = (smooth: number, speed: number) =>
+  smooth <= 0 ? STREAMLINE : STREAMLINE + (0.9 - STREAMLINE) * Math.min(1, smooth) * Math.min(1, Math.max(0.15, 1 - speed / 10));
 
 /** The radius, in screen px, a finished stroke is steadied over for the Smoothing setting `smooth` (0 to 1); as in the original app. */
 export const relaxPx = (smooth: number) => 1.5 + Math.min(1, Math.max(0, smooth)) * 24;

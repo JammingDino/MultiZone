@@ -1,7 +1,7 @@
-import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
-import { PAPER_STEP } from "@/lib/ink";
+import { PAPER_STEP, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
@@ -41,13 +41,30 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   }
 }
 
+/**
+ * Strokes saved before the finish-steadying existed (and before points kept a thousandth of a unit) are all on a 0.01 grid
+ * and look stepped zoomed in. When the Smoothing setting is on they are steadied as they are drawn, once each, never in the
+ * stored points. The radius is the setting's, in board units as at 100%, but no more than 4 pen widths, so small writing keeps its shape.
+ */
+export const oldInk = { smooth: 0 };
+const steadied = new WeakMap<BoardStroke, { smooth: number; p: number[] }>();
+const onGrid = (p: number[]) => { for (let i = 0; i < Math.min(p.length, 24); i++) if (i % 3 < 2 && Math.abs(p[i] * 100 - Math.round(p[i] * 100)) > 1e-6) return false; return true; };
+function steady(s: BoardStroke): number[] {
+  if (s.e || oldInk.smooth <= 0 || s.p.length < 15 || !onGrid(s.p)) return s.p;
+  const c = steadied.get(s);
+  if (c && c.smooth === oldInk.smooth) return c.p;
+  const p = settle(s.p, undefined, Math.min(relaxPx(oldInk.smooth), 4 * s.w));
+  steadied.set(s, { smooth: oldInk.smooth, p });
+  return p;
+}
+
 export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {
-  const p = s.p;
+  const p = steady(s);
   const colour = s.c === "ink" ? ink : s.c;
   ctx.strokeStyle = ctx.fillStyle = colour;
   if (s.e) {
     // One path at one width, so the see-through ink does not darken where segments meet.
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = 0.4;
     ctx.lineWidth = s.w;
     ctx.beginPath();
     ctx.moveTo(p[0], p[1]);
@@ -66,8 +83,12 @@ export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string
   // Curves through the midpoints of the samples, each bent toward its sample, so far-apart samples do not show as corners.
   const n = p.length / 3;
   const mx = (k: number) => (p[k * 3] + p[k * 3 + 3]) / 2, my = (k: number) => (p[k * 3 + 1] + p[k * 3 + 4]) / 2;
+  // Length along the line to each sample, so the ends can taper.
+  const along = new Float64Array(n);
+  for (let k = 1; k < n; k++) along[k] = along[k - 1] + Math.hypot(p[k * 3] - p[k * 3 - 3], p[k * 3 + 1] - p[k * 3 - 2]);
+  const total = along[n - 1];
   const piece = (k: number, draw: () => void) => {
-    ctx.lineWidth = widthAt(s.w, p[k * 3 + 2]);
+    ctx.lineWidth = widthAt(s.w, p[k * 3 + 2]) * taperAt(along[k], total, s.w);
     ctx.beginPath();
     draw();
     ctx.stroke();
@@ -120,6 +141,10 @@ const images = new Map<string, HTMLImageElement>();
 let onImage: () => void = () => {};
 export const setImageLoaded = (f: () => void) => { onImage = f; };
 
+/** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
+export const hires = new Map<string, HTMLCanvasElement>();
+export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.pn}`;
+
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>) {
   let img = images.get(it.src);
   if (!img) {
@@ -128,8 +153,14 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     img.src = it.src;
     images.set(it.src, img);
   }
-  if (img.complete && img.naturalWidth) ctx.drawImage(img, it.x, it.y, it.w, it.h);
-  else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
+  if (img.complete && img.naturalWidth) {
+    let src: CanvasImageSource = img;
+    const h = it.pdf ? hires.get(hiresKey(it)) : undefined;
+    // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
+    if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(src, it.x, it.y, it.w, it.h);
+  } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
 }
 
 function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
