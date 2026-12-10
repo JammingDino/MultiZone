@@ -28,6 +28,10 @@ pub struct Board {
     pub touch: String,
     /// How a pen's pressure maps to width: `light`, `normal` or `firm`.
     pub pressure: String,
+    /// What a dimension reads in: `px`, `mm`, `cm` or `in`.
+    pub unit: String,
+    /// How many `unit`s one board unit is (a drawing scale); 1 for px.
+    pub scale: f64,
     /// Left out of lists: only `get` and writes carry items and strokes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Value>,
@@ -36,10 +40,10 @@ pub struct Board {
     pub strokes: Option<Value>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String);
+type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64);
 
 fn board(r: Row, with_items: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure) = r;
+    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale) = r;
     let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
@@ -61,12 +65,14 @@ fn board(r: Row, with_items: bool) -> Board {
         paper_color,
         touch,
         pressure,
+        unit,
+        scale,
         strokes: if with_items { strokes.map(Value::Array) } else { None },
         items: with_items.then_some(items),
     }
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
@@ -137,6 +143,14 @@ fn one_of(body: &Value, key: &str, allowed: &[&str]) -> AppResult<Option<String>
 const PAPERS: &[&str] = &["plain", "lined", "grid", "dots"];
 const TOUCH: &[&str] = &["draw", "pan"];
 const PRESSURE: &[&str] = &["light", "normal", "firm"];
+const UNITS: &[&str] = &["px", "mm", "cm", "in"];
+
+fn scale_of(body: &Value) -> AppResult<Option<f64>> {
+    match body.get("scale") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().filter(|s| s.is_finite() && *s > 0.0 && *s < 1e9).map(Some).ok_or_else(|| AppError::Invalid("scale must be a positive number: how many units one board unit is".into())),
+    }
+}
 
 /// `{title, projectId?, items?, strokes?, paper?, paperColor?, touch?}`.
 pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
@@ -146,9 +160,11 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let touch = one_of(body, "touch", TOUCH)?.unwrap_or_else(|| "draw".into());
     let pressure = one_of(body, "pressure", PRESSURE)?.unwrap_or_else(|| "normal".into());
     let colour = body.get("paperColor").and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
+    let unit = one_of(body, "unit", UNITS)?.unwrap_or_else(|| "px".into());
+    let scale = scale_of(body)?.unwrap_or(1.0);
     let id = super::new_id();
     let now = super::now_ts();
-    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, unit, unit_scale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&title)
         .bind(body.get("projectId").and_then(Value::as_str).filter(|p| !p.is_empty()))
@@ -157,6 +173,8 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(&colour)
         .bind(&touch)
         .bind(&pressure)
+        .bind(&unit)
+        .bind(scale)
         .bind(now)
         .bind(now)
         .execute(db)
@@ -164,19 +182,22 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     get(db, &id).await
 }
 
-/// Any of `{title, items, strokes, paper, paperColor, touch}`; what is left out stays.
+/// Any of `{title, items, strokes, paper, paperColor, touch, pressure, unit, scale}`; what is left out stays.
 pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
     let title = body.get("title").and_then(Value::as_str).map(clean_title).transpose()?;
     let paper = one_of(body, "paper", PAPERS)?;
     let touch = one_of(body, "touch", TOUCH)?;
     let pressure = one_of(body, "pressure", PRESSURE)?;
     let colour = body.get("paperColor").and_then(Value::as_str).map(|c| c.chars().take(64).collect::<String>());
+    let unit = one_of(body, "unit", UNITS)?;
+    let scale = scale_of(body)?;
     let current: Option<(String,)> = sqlx::query_as("SELECT items FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
     let current = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?.0;
     let items = merged_items(&current, body)?;
     sqlx::query(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
-         paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), updated_at = ? WHERE id = ?",
+         paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), \
+         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), updated_at = ? WHERE id = ?",
     )
     .bind(title)
     .bind(items)
@@ -184,6 +205,8 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     .bind(colour)
     .bind(touch)
     .bind(pressure)
+    .bind(unit)
+    .bind(scale)
     .bind(super::now_ts())
     .bind(id)
     .execute(db)
@@ -238,10 +261,12 @@ pub async fn update_board(
     paper_color: Option<String>,
     touch: Option<String>,
     pressure: Option<String>,
+    unit: Option<String>,
+    scale: Option<f64>,
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure });
+    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());
@@ -254,8 +279,25 @@ pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str) -> AppResult<Va
     if g.nodes.is_empty() {
         return Err(AppError::Invalid("the flowchart has no nodes".into()));
     }
-    let (b, added) = crate::tools::boards::add_graph(db, id, &g).await?;
+    let (b, added) = crate::tools::boards::add_graph(db, id, &g, &[]).await?;
     Ok(json!({ "board": b, "added": added, "notCarriedOver": g.dropped }))
+}
+
+/// Lay out what hangs off item `root` (an id, or an item's number) as a tree: `{board, moved}`.
+/// `direction` is `down` (default) or `right`. An item with no id yet is given one.
+pub async fn layout_tree(db: &SqlitePool, id: &str, root: &str, direction: &str) -> AppResult<Value> {
+    use crate::tools::boards::{new_id, tree_layout};
+    let b = get(db, id).await?;
+    let mut items: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let at = items.iter().position(|i| i["id"].as_str() == Some(root))
+        .or_else(|| root.trim_start_matches('#').parse::<usize>().ok().filter(|n| *n < items.len()))
+        .ok_or_else(|| AppError::Invalid(format!("no item {root} on this board; give an item's id or its number from board_read")))?;
+    if items[at]["id"].as_str().is_none() {
+        items[at]["id"] = json!(new_id());
+    }
+    let moved = tree_layout(&mut items, at, direction == "right");
+    let b = update(db, id, &json!({ "items": items })).await?;
+    Ok(json!({ "board": b, "moved": moved }))
 }
 
 const PAGE_W: f64 = 800.0;
@@ -328,7 +370,8 @@ pub async fn import_dpo(db: &SqlitePool, path: &str, project_id: Option<&str>) -
         let (x, y) = crate::tools::boards::extent(&r.items).map_or((40.0, 40.0), |e| (e[0], e[1] - 150.0));
         r.items.push(json!({ "t": "note", "x": x, "y": y, "w": 320, "h": 120, "s": format!("Imported from Workings. Left out: {list}."), "bg": "#fecaca" }));
     }
-    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper })).await?;
+    let (unit, scale) = r.units.clone().map_or((None, None), |(u, k)| (Some(u), Some(k)));
+    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper, "unit": unit, "scale": scale })).await?;
     Ok(json!({ "board": b, "imported": imported, "dropped": r.dropped }))
 }
 
@@ -349,6 +392,13 @@ pub async fn add_pdf_pages(app: AppHandle, state: State<'_, AppState>, board_id:
 #[tauri::command]
 pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id: String, mermaid: String) -> AppResult<Value> {
     let out = flowchart(&state.db, &board_id, &mermaid).await?;
+    announce(&app, &board_id, false, None);
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn layout_board_tree(app: AppHandle, state: State<'_, AppState>, board_id: String, root: String, direction: Option<String>) -> AppResult<Value> {
+    let out = layout_tree(&state.db, &board_id, &root, direction.as_deref().unwrap_or("down")).await?;
     announce(&app, &board_id, false, None);
     Ok(out)
 }
@@ -419,6 +469,10 @@ mod tests {
         assert_eq!((items[3]["x"].as_f64(), items[3]["y"].as_f64()), (Some(10.0), Some(180.0 + 1067.0 + 40.0)), "the fourth starts a row");
     }
 
+    async fn b_unit(pool: &SqlitePool, out: &Value) -> String {
+        get(pool, out["board"]["id"].as_str().unwrap()).await.unwrap().unit
+    }
+
     #[tokio::test]
     async fn a_dpo_file_becomes_a_board_with_a_note_of_what_was_left_out() {
         let pool = pool().await;
@@ -426,12 +480,14 @@ mod tests {
         std::fs::write(&f, include_str!("../../tests/fixtures/dpo-every-item.json")).unwrap();
         let out = import_dpo(&pool, f.to_str().unwrap(), None).await.unwrap();
         std::fs::remove_file(&f).ok();
-        assert_eq!(out["dropped"]["graph"], 1);
+        assert_eq!(out["dropped"]["pdfpage"], 1);
+        assert!(out["dropped"].get("graph").is_none(), "graphs, dimensions and symbols now come across");
+        assert_eq!((b_unit(&pool, &out).await, ), ("mm".to_string(), ));
         let b = get(&pool, out["board"]["id"].as_str().unwrap()).await.unwrap();
         assert_eq!(b.paper, "grid");
         let items = b.items.unwrap();
         let last = items.as_array().unwrap().last().unwrap();
-        assert!(last["s"].as_str().unwrap().starts_with("Imported from Workings. Left out:") && last["s"].as_str().unwrap().contains("1 graph"), "{last}");
+        assert!(last["s"].as_str().unwrap().starts_with("Imported from Workings. Left out:") && last["s"].as_str().unwrap().contains("1 pdfpage"), "{last}");
         assert!(import_dpo(&pool, "rel.dpo", None).await.is_err());
     }
 

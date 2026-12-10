@@ -1,22 +1,42 @@
-import { toBoard, widthAt, type View } from "@/lib/board";
+import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
+import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
 import { PAPER_STEP } from "@/lib/ink";
-import type { BoardItem, BoardNote, BoardPaper, BoardShape, BoardStroke, BoardText } from "@/lib/types";
+import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   ctx.strokeStyle = s.c === "ink" ? ink : s.c;
   ctx.lineWidth = s.w;
   ctx.beginPath();
-  if (s.k === "rect") ctx.rect(Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1));
-  else if (s.k === "ellipse") ctx.ellipse((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2, Math.abs(s.x2 - s.x1) / 2, Math.abs(s.y2 - s.y1) / 2, 0, 0, 2 * Math.PI);
-  else {
-    ctx.moveTo(s.x1, s.y1);
-    ctx.lineTo(s.x2, s.y2);
+  const [x0, y0, x1, y1] = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
+  if (s.k === "rect") ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  else if (s.k === "ellipse") ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, 2 * Math.PI);
+  else if (s.k === "diamond") {
+    const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    ctx.moveTo(cx, y0); ctx.lineTo(x1, cy); ctx.lineTo(cx, y1); ctx.lineTo(x0, cy); ctx.closePath();
+  } else {
+    const p = connectorPath(s);
+    ctx.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
     if (s.k === "arrow") {
-      const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1), h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3);
-      for (const d of [-0.5, 0.5]) { ctx.moveTo(s.x2, s.y2); ctx.lineTo(s.x2 - h * Math.cos(a + d), s.y2 - h * Math.sin(a + d)); }
+      const [px, py, qx, qy] = p.slice(-4);
+      const a = Math.atan2(qy - py, qx - px), h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3);
+      for (const d of [-0.5, 0.5]) { ctx.moveTo(qx, qy); ctx.lineTo(qx - h * Math.cos(a + d), qy - h * Math.sin(a + d)); }
     }
   }
   ctx.stroke();
+  if (s.s) {
+    // A closed shape's label is centred in it (a diamond's room is its middle half); a connector's sits at its middle.
+    const closed = s.k !== "line" && s.k !== "arrow", size = s.size ?? 15, [lx, ly] = labelPoint(s);
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.font = `${size}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const room = closed ? (x1 - x0) * (s.k === "rect" ? 0.94 : s.k === "diamond" ? 0.62 : 0.8) : 160;
+    const lines = wrap(ctx, s.s, room);
+    lines.forEach((l, i) => ctx.fillText(l, lx, ly + (i - (lines.length - 1) / 2) * size * 1.25 - (closed ? 0 : size * 0.8)));
+    ctx.textAlign = "start";
+  }
 }
 
 export function paint(ctx: CanvasRenderingContext2D, s: BoardStroke, ink: string) {
@@ -135,10 +155,185 @@ function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25));
 }
 
-export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string) {
+const colourOf = (c: string, ink: string) => (c === "ink" ? ink : c);
+
+function head(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number, size: number) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - size * Math.cos(ang - 0.35), y - size * Math.sin(ang - 0.35));
+  ctx.lineTo(x - size * Math.cos(ang + 0.35), y - size * Math.sin(ang + 0.35));
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** Text along a direction, kept upright (never upside down), centred on (x, y). */
+function labelAlong(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, ang: number, size: number, lift: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.cos(ang) < 0 ? ang + Math.PI : ang);
+  ctx.font = `${size}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(text, 0, -lift);
+  ctx.restore();
+}
+
+function paintDim(ctx: CanvasRenderingContext2D, d: BoardDim, ink: string, u: Units) {
+  const g = dimGeometry(d), c = colourOf(d.c, ink), ang = Math.atan2(g.u[1], g.u[0]), size = Math.max(10, 12 + d.w);
+  ctx.strokeStyle = ctx.fillStyle = c;
+  ctx.lineWidth = Math.max(1, d.w / 2);
+  const side = d.off < 0 ? -1 : 1, over = 6 * side;
+  ctx.beginPath();
+  // Extension lines, from just off the measured point to a little past the dimension line.
+  for (const [pt, at] of [[g.a, g.p], [g.b, g.q]] as const) {
+    ctx.moveTo(pt[0] + g.n[0] * 3 * side, pt[1] + g.n[1] * 3 * side);
+    ctx.lineTo(at[0] + g.n[0] * over, at[1] + g.n[1] * over);
+  }
+  ctx.moveTo(g.p[0], g.p[1]);
+  ctx.lineTo(g.q[0], g.q[1]);
+  ctx.stroke();
+  const hs = Math.min(9 + d.w, g.len / 3);
+  head(ctx, g.p[0], g.p[1], ang + Math.PI, hs);
+  head(ctx, g.q[0], g.q[1], ang, hs);
+  labelAlong(ctx, d.s || fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4);
+}
+
+function paintRuler(ctx: CanvasRenderingContext2D, r: BoardRuler, ink: string, u: Units) {
+  const g = rulerGeometry(r), c = colourOf(r.c, ink), ang = Math.atan2(g.u[1], g.u[0]);
+  ctx.strokeStyle = ctx.fillStyle = c;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.08;
+  ctx.beginPath();
+  ctx.moveTo(r.x1, r.y1); ctx.lineTo(r.x2, r.y2); ctx.lineTo(g.c[0], g.c[1]); ctx.lineTo(g.d[0], g.d[1]); ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.stroke();
+  const step = tickStep(u), per = 1 / u.scale; // board units per unit
+  const n = Math.min(2000, Math.floor(g.len / (step * per)));
+  ctx.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const at = i * step * per, major = i % 10 === 0, mid = i % 5 === 0;
+    const [px, py] = [r.x1 + g.u[0] * at, r.y1 + g.u[1] * at], k = (major ? 0.5 : mid ? 0.35 : 0.2);
+    ctx.moveTo(px, py);
+    ctx.lineTo(px + g.n[0] * k, py + g.n[1] * k);
+    if (major && i) { /* the label is drawn below, once the path is stroked */ }
+  }
+  ctx.stroke();
+  for (let i = 10; i <= n; i += 10) {
+    const at = i * step * per;
+    labelAlong(ctx, String(+(i * step).toFixed(6)), r.x1 + g.u[0] * at + g.n[0] * 0.7, r.y1 + g.u[1] * at + g.n[1] * 0.7 + g.u[1] * 0, ang, 10, -4);
+  }
+  labelAlong(ctx, fmtLen(g.len, u), (g.c[0] + g.d[0]) / 2, (g.c[1] + g.d[1]) / 2, ang, 12, -4);
+}
+
+function paintAngle(ctx: CanvasRenderingContext2D, a: BoardAngle, ink: string) {
+  ctx.strokeStyle = ctx.fillStyle = colourOf(a.c, ink);
+  ctx.lineWidth = Math.max(1, a.w / 2);
+  ctx.beginPath();
+  ctx.moveTo(a.x1, a.y1); ctx.lineTo(a.x, a.y); ctx.lineTo(a.x2, a.y2);
+  ctx.stroke();
+  const [a1, a2] = [Math.atan2(a.y1 - a.y, a.x1 - a.x), Math.atan2(a.y2 - a.y, a.x2 - a.x)];
+  let d = a2 - a1;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d <= -Math.PI) d += 2 * Math.PI;
+  const r = Math.min(Math.hypot(a.x1 - a.x, a.y1 - a.y), Math.hypot(a.x2 - a.x, a.y2 - a.y)) * 0.4;
+  ctx.beginPath();
+  ctx.arc(a.x, a.y, r, a1, a1 + d, d < 0);
+  ctx.stroke();
+  const mid = a1 + d / 2;
+  ctx.font = "13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`${angleDeg([a.x, a.y], [a.x1, a.y1], [a.x2, a.y2]).toFixed(1)}°`, a.x + Math.cos(mid) * (r + 18), a.y + Math.sin(mid) * (r + 18));
+  ctx.textAlign = "start";
+}
+
+function paintSymbol(ctx: CanvasRenderingContext2D, s: BoardSymbol, ink: string) {
+  const def = SYMBOLS[s.kind];
+  if (!def) return;
+  const [kx, ky] = [s.w / SYMBOL_W, s.h / SYMBOL_H], X = (x: number) => s.x + x * kx, Y = (y: number) => s.y + y * ky;
+  ctx.strokeStyle = ctx.fillStyle = colourOf(s.c, ink);
+  ctx.lineWidth = 2;
+  for (const [k, ...v] of def.parts) {
+    ctx.beginPath();
+    if (k === "l" || k === "p") {
+      for (let i = 0; i + 1 < v.length; i += 2) { const [x, y] = [X(v[i]!), Y(v[i + 1]!)]; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      if (k === "p") ctx.closePath();
+    } else if (k === "c" || k === "d") ctx.ellipse(X(v[0]), Y(v[1]), v[2] * kx, v[2] * ky, 0, 0, 2 * Math.PI);
+    else ctx.ellipse(X(v[0]), Y(v[1]), v[2] * kx, v[2] * ky, 0, (v[3]! * Math.PI) / 180, (v[4]! * Math.PI) / 180);
+    if (k === "d") ctx.fill(); else ctx.stroke();
+  }
+  if (s.s) {
+    ctx.font = "13px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(s.s, s.x + s.w / 2, s.y + s.h + 4);
+    ctx.textAlign = "start";
+  }
+}
+
+function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
+  const c = colourOf(g.c, ink), P = GRAPH_PAD;
+  const [px, py, pw, ph] = [g.x + P.l, g.y + P.t, Math.max(10, g.w - P.l - P.r), Math.max(10, g.h - P.t - P.b)];
+  const { curves, y0, y1 } = sampleGraph(g);
+  const X = (x: number) => px + ((x - g.x0) / (g.x1 - g.x0)) * pw, Y = (y: number) => py + ph - ((y - y0) / (y1 - y0)) * ph;
+  ctx.strokeStyle = ctx.fillStyle = c;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(px, py, pw, ph);
+  ctx.font = "10px sans-serif";
+  ctx.globalAlpha = 0.14;
+  ctx.beginPath();
+  const xt = niceTicks(g.x0, g.x1), yt = niceTicks(y0, y1);
+  for (const x of xt) { ctx.moveTo(X(x), py); ctx.lineTo(X(x), py + ph); }
+  for (const y of yt) { ctx.moveTo(px, Y(y)); ctx.lineTo(px + pw, Y(y)); }
+  ctx.stroke();
+  ctx.globalAlpha = 0.6;
+  ctx.beginPath(); // the axes, where x = 0 and y = 0 are in view
+  if (y0 < 0 && y1 > 0) { ctx.moveTo(px, Y(0)); ctx.lineTo(px + pw, Y(0)); }
+  if (g.x0 < 0 && g.x1 > 0) { ctx.moveTo(X(0), py); ctx.lineTo(X(0), py + ph); }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "center";
+  for (const x of xt) ctx.fillText(String(x), X(x), py + ph + 4);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const y of yt) ctx.fillText(String(y), px - 4, Y(y));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(px, py, pw, ph);
+  ctx.clip();
+  curves.forEach((cv, k) => {
+    ctx.strokeStyle = CURVES[k % CURVES.length]!;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let pen = false, last = NaN;
+    for (let i = 0; i + 1 < cv.length; i += 2) {
+      const y = cv[i + 1]!;
+      // A gap where it is not a number, or where it jumps across the whole plot (an asymptote).
+      if (!Number.isFinite(y) || (pen && Math.abs(y - last) > (y1 - y0) * 1.5)) { pen = false; last = y; continue; }
+      if (pen) ctx.lineTo(X(cv[i]!), Y(y)); else ctx.moveTo(X(cv[i]!), Y(y));
+      pen = true;
+      last = y;
+    }
+    ctx.stroke();
+  });
+  ctx.restore();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  g.fns.forEach((f, k) => { ctx.fillStyle = CURVES[k % CURVES.length]!; ctx.fillText(`y = ${f}`, px + 6, py + 4 + k * 13); });
+}
+
+export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, units: Units = PX) {
   if (it.t === "stroke") paint(ctx, it, ink);
   else if (it.t === "shape") paintShape(ctx, it, ink);
   else if (it.t === "note") paintNote(ctx, it);
   else if (it.t === "text") paintText(ctx, it, ink);
+  else if (it.t === "dim") paintDim(ctx, it, ink, units);
+  else if (it.t === "ruler") paintRuler(ctx, it, ink, units);
+  else if (it.t === "angle") paintAngle(ctx, it, ink);
+  else if (it.t === "symbol") paintSymbol(ctx, it, ink);
+  else if (it.t === "graph") paintGraph(ctx, it, ink);
+  else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it);
 }

@@ -161,3 +161,107 @@ test("a board's words become lines for the chat, and Mermaid is told from other 
   assert.equal(lines, "- note at 10,20: Buy milk / and eggs\n- arrow from 0,0 to 50,5\n- 1 pen stroke");
   assert.ok(B.isFlowchart("flowchart TD\nA-->B") && B.isFlowchart("  graph LR;\nA-->B") && !B.isFlowchart("graph of the week"));
 });
+
+import { bindEnds, cloneItems, connectorPath, edgePoint, ensureId, hits, relink, moveItem } from "../src/lib/board.ts";
+
+const box = (id, x, y, k = "rect") => ({ t: "shape", k, id, c: "ink", w: 2, x1: x, y1: y, x2: x + 100, y2: y + 60 });
+
+test("a connector drawn between two items attaches to both and follows them", () => {
+  const items = [box("a", 0, 0), box("b", 300, 0, "diamond"), { t: "shape", k: "arrow", c: "ink", w: 2, x1: 98, y1: 30, x2: 303, y2: 30 }];
+  const bound = bindEnds(items, 2, 8);
+  assert.deepEqual([bound[2].a, bound[2].b], ["a", "b"]);
+  assert.equal(bound[2].x1, 100, "it leaves the box's edge");
+  assert.equal(bound[2].x2, 300, "and meets the diamond's left point");
+  // Move the diamond down: the connector's far end follows, its near end re-aims.
+  const moved = relink(bound.map((it, i) => (i === 1 ? moveItem(it, 0, 200) : it)));
+  assert.equal(moved[2].y2 > 100, true);
+  assert.ok(moved[2].x1 > 0 && moved[2].y1 > 30, "the near end slides along the box toward the diamond");
+  assert.equal(relink(moved), moved, "nothing moved: the same array, so nothing saves");
+  // A deleted end lets go and stays where it was.
+  const cut = relink(moved.filter((it) => it.id !== "b"));
+  assert.equal(cut[1].b, undefined);
+  assert.equal(cut[1].a, "a");
+});
+
+test("a diamond's outline is where a connector meets it; a click inside a closed shape is not on its outline", () => {
+  const d = box("d", 0, 0, "diamond");
+  const [x, y] = edgePoint(d, 500, 30);
+  assert.ok(Math.abs(x - 100) < 1e-6 && Math.abs(y - 30) < 1e-6);
+  const [dx, dy] = edgePoint(d, 150, -200);
+  assert.ok(Math.abs(Math.abs(dx - 50) / 50 + Math.abs(dy - 30) / 30 - 1) < 1e-6, "on the diamond");
+  assert.equal(hits(d, 50, 30, 2), false);
+  assert.equal(hits(d, 50, 0, 2), true, "its top corner");
+});
+
+test("an elbow routes with right angles and a pasted copy gets its own ids", () => {
+  const e = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 40, r: "elbow" };
+  assert.deepEqual(connectorPath(e), [0, 0, 50, 0, 50, 40, 100, 40]);
+  assert.equal(hits(e, 50, 20, 2), true);
+  const items = [box("a", 0, 0), box("b", 300, 0), { t: "shape", k: "arrow", c: "ink", w: 2, x1: 100, y1: 30, x2: 300, y2: 30, a: "a", b: "b" }];
+  const copy = cloneItems(items, items);
+  assert.ok(copy[0].id !== "a" && copy[1].id !== "b");
+  assert.deepEqual([copy[2].a, copy[2].b], [copy[0].id, copy[1].id]);
+  const half = cloneItems([items[0], items[2]], items);
+  assert.equal(half[1].b, undefined, "the end that was not copied is let go");
+  const [withId, id] = ensureId([{ t: "text", x: 0, y: 0, s: "x", c: "ink", size: 10 }], 0);
+  assert.equal(withId[0].id, id);
+});
+
+import { angleDeg, dimGeometry, fmtLen, itemsText, rulerGeometry, tickStep, unionBox } from "../src/lib/board.ts";
+
+test("a dimension reads its length in the board's unit; an angle in degrees", () => {
+  const mm = { unit: "mm", scale: 0.25 };
+  assert.equal(fmtLen(200, mm), "50.0 mm");
+  assert.equal(fmtLen(200, { unit: "px", scale: 1 }), "200 px");
+  assert.equal(fmtLen(96, { unit: "in", scale: 1 / 96 }), "1.000 in");
+  const dim = { t: "dim", c: "ink", w: 2, x1: 0, y1: 0, x2: 200, y2: 0, off: -28 };
+  assert.match(itemsText([dim], mm), /dimension 50\.0 mm from 0,0 to 200,0/);
+  assert.match(itemsText([{ ...dim, s: "Ø12" }], mm), /dimension Ø12/);
+  const g = dimGeometry(dim);
+  assert.deepEqual([g.len, g.p, g.q], [200, [0, -28], [200, -28]], "above a left-to-right line");
+  assert.ok(Math.abs(angleDeg([0, 0], [10, 0], [0, 10]) - 90) < 1e-9);
+  assert.ok(Math.abs(angleDeg([0, 0], [10, 0], [-10, 1e-9]) - 180) < 1e-6);
+  assert.equal(angleDeg([0, 0], [0, 0], [1, 1]), 0, "a zero-length arm is not NaN");
+  assert.match(itemsText([{ t: "angle", c: "ink", w: 2, x: 0, y: 0, x1: 10, y1: 0, x2: 0, y2: 10 }]), /angle 90\.0°/);
+});
+
+test("ruler ticks are 1, 2 or 5 of a power of ten and keep their gap; measuring items have a box and survive loading", () => {
+  assert.equal(tickStep({ unit: "mm", scale: 0.2646 }), 5, "8 board units is 2.1 mm: the next step up is 5");
+  assert.equal(tickStep({ unit: "px", scale: 1 }), 10);
+  assert.equal(tickStep({ unit: "cm", scale: 0.02646 }), 0.5);
+  const ruler = { t: "ruler", c: "ink", x1: 0, y1: 0, x2: 100, y2: 0 };
+  assert.deepEqual(unionBox([ruler]), [0, 0, 100, 36]);
+  const items = [ruler, { t: "dim", c: "ink", w: 2, x1: 0, y1: 0, x2: 5, y2: 5, off: 3 }, { t: "angle", c: "ink", w: 2, x: 0, y: 0, x1: 1, y1: 0, x2: 0, y2: 1 },
+    { t: "symbol", kind: "resistor", c: "ink", x: 0, y: 0, w: 80, h: 40 }, { t: "symbol", kind: "nope", c: "ink", x: 0, y: 0, w: 80, h: 40 }, { t: "dim", c: "ink", w: 2, x1: 0 }];
+  assert.equal(cleanItems(items).length, 4, "an unknown symbol and a half dimension are left out");
+});
+
+import { fitY, niceTicks, sampleGraph } from "../src/lib/graph.ts";
+import { bounds, mathKey, mathSizes } from "../src/lib/board.ts";
+
+test("a graph samples its functions over x and fits y to the curves, not the asymptotes", () => {
+  assert.deepEqual(niceTicks(-10, 10, 5), [-10, -5, 0, 5, 10]);
+  assert.deepEqual(niceTicks(0, 1, 5), [0, 0.2, 0.4, 0.6, 0.8, 1]);
+  assert.deepEqual(niceTicks(1, 1), []);
+  const g = { fns: ["x^2", "sqrt(x)"], x0: -2, x1: 2 };
+  const s = sampleGraph(g);
+  assert.equal(s.curves.length, 2);
+  assert.equal(s.curves[0].length, 2 * 401);
+  assert.equal(s.curves[0][1], 4, "x^2 at -2");
+  assert.ok(Number.isNaN(s.curves[1][1]), "sqrt is not a number below 0");
+  assert.deepEqual(sampleGraph({ ...g, y0: -1, y1: 9 }).y0, -1, "a set y range is kept");
+  const [lo, hi] = sampleGraph({ fns: ["tan(x)"], x0: -3, x1: 3 }).curves.length ? fitY(Array.from({ length: 200 }, (_, i) => Math.tan(-3 + i * 0.03))) : [0, 0];
+  assert.ok(hi < 1e4 && lo > -1e4 === true, "an asymptote does not set the range");
+  assert.deepEqual(sampleGraph({ fns: ["x"], x0: 0, x1: 1, y0: 5, y1: 2 }).y0 !== 5, true, "an upside-down range is ignored");
+});
+
+test("typeset maths has the size the page measured, else an estimate; graphs and maths load and are targets for connectors", () => {
+  const m = { t: "math", c: "ink", x: 10, y: 20, s: "x^2", size: 20 };
+  assert.deepEqual(bounds(m), [10, 20, 10 + 3 * 20 * 0.6, 20 + 25]);
+  mathSizes.set(mathKey(m), [48, 30]);
+  assert.deepEqual(bounds(m), [10, 20, 58, 50]);
+  const graph = { t: "graph", c: "ink", x: 0, y: 0, w: 300, h: 200, fns: ["sin(x)"], x0: -5, x1: 5 };
+  assert.equal(cleanItems([graph, m, { ...graph, fns: [] }, { ...graph, y0: "a" }, { ...m, s: 4 }]).length, 2);
+  const [bound] = [bindEnds([graph, { t: "shape", k: "arrow", c: "ink", w: 2, x1: 305, y1: 100, x2: 400, y2: 100 }], 1, 8)];
+  assert.ok(bound[0].id && bound[1].a === bound[0].id, "a graph is something a connector can attach to");
+});

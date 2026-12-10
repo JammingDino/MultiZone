@@ -114,6 +114,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   install_connector: { method: "POST", path: "/api/connectors/install" },
   install_local_stt: { method: "POST", path: "/api/voice/local-stt/install" },
   invoke_skill: { method: "POST", path: "/api/skills/invoke" },
+  layout_board_tree: { method: "POST", path: "/api/boards/:id/tree" },
   lifetime_token_usage: { method: "GET", path: "/api/usage" },
   list_boards: { method: "GET", path: "/api/boards" },
   list_chat_paths: { method: "GET", path: "/api/chats/:id/paths" },
