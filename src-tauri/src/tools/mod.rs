@@ -770,6 +770,7 @@ async fn dispatch_inner(
         "terminal_read" => terminal::read(args, db, chat_id).await,
         "terminal_list" => terminal::list(db, chat_id).await,
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
+        "board_read" if args["view"] == true => boards::view(args, db, sink.app(), zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true)).await,
         "board_read" => boards::read(args, db).await,
         "board_write" => boards::write(args, db, chat_id, sink.app()).await,
         "app_read" => app_control::read(args, ctx, sink).await,
@@ -916,7 +917,8 @@ mod tests {
         // optional argument, 750 bytes.
         // 0.18 also adds the `schedule` group: `schedule_run` carries a real
         // schema (when, how often, where), and list/cancel are one line each.
-        const BUDGET_BYTES: usize = 48_400;
+        // 0.24 adds the picture options to `board_read` (view, items, around, rect): ~600 bytes.
+        const BUDGET_BYTES: usize = 48_800;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),

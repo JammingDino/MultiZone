@@ -61,6 +61,8 @@ pub const FORWARDED: &[&str] = &[
     "boards-changed",
     // A board was put into, or taken out of, Present mode over the API (Workings phase 6).
     "board-present",
+    // A picture of a board is wanted; a browser tab or phone draws it as the window does and answers with a command.
+    "board-snapshot-request",
     // A usage-limit wait began or ended, or a stopped turn can be continued.
     "turn-state-changed",
     // A folder or file was handed to a chat, or taken back (0.19.3).

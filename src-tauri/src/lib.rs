@@ -62,6 +62,7 @@ mod reviewer;
 mod agent_gate;
 // Compete mode (0.23.3): candidates fix one issue in copies; tests pick.
 mod compete;
+mod board_snapshot;
 mod pdf_bridge;
 mod skillpacks;
 mod tools;
@@ -715,6 +716,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::workspace::write_workspace_file,
         commands::messages::respond_tool_approval,
         pdf_bridge::resolve_pdf_read,
+        board_snapshot::resolve_board_snapshot,
         #[cfg(desktop)]
         dropbridge::drop_paths,
         commands::messages::update_message,

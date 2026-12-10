@@ -339,6 +339,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is on that page: {mermaid, page?: 1-based, default the first}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
     r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is on the page ({page?} 1-based, default the first). Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
+    r("POST", "/api/boards/:id/snapshot", "A picture of a board as image/png, drawn as the board looks (maths typeset): {page?: 1-based, items?: [\"#3\", \"#7\"] (the numbers board_read prints), around?: text (frames the first item containing it), rect?: {x, y, w, h} in board units (kept to the drawing plus 200), maxPx?: 64-4096, default 1568 on the long edge}. Frame by one of items, around, rect; none frames the whole page. The window draws it, so 409 when none is open (or none answers in 30s); 400 for a frame that matches nothing or an empty page"),
+    r("POST", "/api/board-snapshots/:id", "A browser tab or phone answers a board picture the backend asked it to draw (the `board-snapshot-request` event): {image?: PNG data URL, error?: string}. Not for agents; they use POST /api/boards/:id/snapshot"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
     r("GET", "/api/reviews/:id", "One review, as listed by GET /api/chats/:id/reviews, with its findings and fixPrompt"),
     r("POST", "/api/reviews/:id/dismiss", "Dismiss a review: its card under the response is hidden everywhere; it stays listed with dismissed: true"),
@@ -727,6 +729,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("pdf_bridge::resolve_pdf_read", GuiOnly(
         "answers a request the backend made *of the window*: it hands back page text the webview rasterized, so there is nobody on the other end of it remotely",
     )),
+    ("board_snapshot::resolve_board_snapshot", Route("POST /api/board-snapshots/:id")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("window::clear_window_effects", GuiOnly("the window takes its own blur off when its theme turns it off; an agent sets windowBlur and windowTransparent with PATCH /api/theme")),
@@ -2858,6 +2861,20 @@ pub async fn board_pdf(State(st): State<ApiState>, Path(id): Path<String>, Json(
     let out = commands::boards::place_pdf(&st.app, &st.db, &id, path, &pages, page_arg(&body)?).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
+}
+
+pub async fn board_snapshot_answer(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let text = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);
+    crate::board_snapshot::resolve_board_snapshot(id, text("image"), text("error")).await.map_err(|e| ApiError(crate::error::AppError::Invalid(e)))?;
+    Ok(Json(json!({})).into_response())
+}
+
+pub async fn board_snapshot(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let view = crate::board_snapshot::parse(&body.map(|b| b.0).unwrap_or(Value::Null)).map_err(|e| ApiError(crate::error::AppError::Invalid(e)))?;
+    let (url, _) = crate::board_snapshot::snapshot(&st.app, &st.db, &id, &view).await?;
+    let png = STANDARD.decode(url.split_once(',').map_or("", |p| p.1)).map_err(|_| ApiError(crate::error::AppError::Invalid("the window sent a picture that is not a PNG".into())))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "image/png")], png).into_response())
 }
 
 /// The desk: the source as a tab and the board in a pane to its right, in one

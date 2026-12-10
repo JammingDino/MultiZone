@@ -439,11 +439,28 @@ fn board_clashes(remote: &[Change], local: &[Change]) -> Vec<String> {
     v
 }
 
+/// A copy's id from what it copies, this phone and the version it clashed with, so a sync that
+/// failed after making the copy and is retried finds the copy there instead of making a second.
+fn copy_id(original: &str, me: &str, version: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(format!("{original}|{me}|{version}"));
+    let hex: String = h.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+async fn exists(db: &SqlitePool, tbl: &str, id: &str) -> AppResult<bool> {
+    Ok(sqlx::query_scalar::<_, i64>(&format!("SELECT 1 FROM {tbl} WHERE id = ?1")).bind(id).fetch_optional(db).await?.is_some())
+}
+
 /// The phone's version of a clashing board becomes a copy (logged as ours, so it is pushed).
-async fn board_copy(db: &SqlitePool, id: &str) -> AppResult<()> {
+/// `version` is the computer's `updated_at` it clashed with.
+async fn board_copy(db: &SqlitePool, id: &str, me: &str, version: &str) -> AppResult<()> {
+    let new = copy_id(id, me, version);
+    if exists(db, "boards", &new).await? {
+        return Ok(()); // made by a pass that failed later
+    }
     let cols = columns(db, "boards").await?;
     let Some(mut row) = row_json(db, "boards", &cols, id).await? else { return Ok(()) };
-    let new = crate::commands::new_id();
     let title = row.get("title").and_then(Value::as_str).unwrap_or("Board").to_string();
     row.insert("id".into(), json!(new));
     row.insert("title".into(), json!(format!("{title} (this phone)")));
@@ -536,16 +553,17 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     let mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
     let clashes = board_clashes(&remote, &mine);
-    let (rest, forced): (Vec<Change>, Vec<Change>) = remote.into_iter().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
+    let (rest, forced): (Vec<Change>, Vec<Change>) = remote.iter().cloned().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
     let (mut take, both) = resolve(rest, &mine, skew);
     for id in &clashes {
-        board_copy(db, id).await?;
+        let version = remote.iter().find(|c| c.tbl == "boards" && &c.id == id).and_then(updated).unwrap_or(0);
+        board_copy(db, id, me, &version.to_string()).await?;
     }
     take.extend(forced);
     st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
     for chat in &both {
         let theirs = peer.pull(0, me, Some(chat)).await?.changes;
-        branch(db, chat, &theirs).await?;
+        branch(db, chat, &theirs, me).await?;
     }
     st.pulled = apply(db, &take, Some(COMPUTER)).await?;
     st.branched = both.len() + clashes.len();
@@ -565,11 +583,13 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
 
 /// A chat changed on both sides: copy this device's version into a branch
 /// (logged as ours, so it is pushed), then make the chat the computer's.
-async fn branch(db: &SqlitePool, chat: &str, theirs: &[Change]) -> AppResult<()> {
+async fn branch(db: &SqlitePool, chat: &str, theirs: &[Change], me: &str) -> AppResult<()> {
+    let version = theirs.iter().filter_map(updated).max().unwrap_or(0).to_string() + &theirs.len().to_string();
+    let new_chat = copy_id(chat, me, &version);
+    let made = exists(db, "chats", &new_chat).await?; // by a pass that failed later: do not copy again, still reset
     let ours = chat_rows(db, chat).await?;
     let their_ids: HashSet<&str> = theirs.iter().map(|c| c.id.as_str()).collect();
     let fork_at = ours.iter().rev().find(|c| c.tbl == "messages" && their_ids.contains(c.id.as_str())).map(|c| c.id.clone());
-    let new_chat = crate::commands::new_id();
     let now = crate::commands::now_ts();
     let copy: Vec<Change> = ours
         .iter()
@@ -584,13 +604,15 @@ async fn branch(db: &SqlitePool, chat: &str, theirs: &[Change]) -> AppResult<()>
                 new_chat.clone()
             } else {
                 row.insert("chat_id".into(), json!(new_chat));
-                crate::commands::new_id()
+                copy_id(&c.id, me, &new_chat)
             };
             row.insert("id".into(), json!(id));
             Some(Change { seq: c.seq, tbl: c.tbl.clone(), id, chat_id: Some(new_chat.clone()), deleted: false, row: Some(row) })
         })
         .collect();
-    apply(db, &copy, None).await?;
+    if !made {
+        apply(db, &copy, None).await?;
+    }
     let mut reset: Vec<Change> = ours
         .iter()
         .filter(|c| c.tbl == "messages" && !their_ids.contains(c.id.as_str()))
@@ -933,6 +955,26 @@ mod tests {
             assert_eq!(ids(db, "SELECT items FROM boards WHERE id = 'cb'").await, vec!["[5]"]);
         }
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_a_failed_sync_makes_no_second_copy() {
+        let p = pool().await;
+        // Boards: the same clash handled twice (the first pass failed after the copy).
+        board(&p, "b", "[\"phone\"]", 5).await;
+        board_copy(&p, "b", "phone1", "3").await.unwrap();
+        board_copy(&p, "b", "phone1", "3").await.unwrap();
+        assert_eq!(ids(&p, "SELECT id FROM boards WHERE id != 'b'").await.len(), 1);
+        // Chats: same again, and the second pass still resets the chat.
+        chat(&p, "k", 1).await;
+        msg(&p, "m0", "k", 1).await;
+        msg(&p, "from-phone", "k", 2).await;
+        let theirs = vec![Change { seq: 1, tbl: "messages".into(), id: "from-computer".into(), chat_id: Some("k".into()), deleted: true, row: None }];
+        branch(&p, "k", &theirs, "phone1").await.unwrap();
+        let after_first = ids(&p, "SELECT id FROM messages").await;
+        branch(&p, "k", &theirs, "phone1").await.unwrap();
+        assert_eq!(ids(&p, "SELECT id FROM messages").await, after_first);
+        assert_eq!(ids(&p, "SELECT id FROM chats WHERE parent_chat_id = 'k'").await.len(), 1);
     }
 
     #[tokio::test]
