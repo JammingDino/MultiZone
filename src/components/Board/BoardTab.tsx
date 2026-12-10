@@ -33,6 +33,9 @@ type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
 
 /** What "ink" is on this paper: the theme's text, or dark or light to suit a coloured sheet. */
 const boxes = new WeakMap<BoardItem, Box>();
+/** The locked items of a list, found once per list (a frame must not walk 20,000 strokes for a padlock). */
+const lockedLists = new WeakMap<BoardItem[], BoardItem[]>();
+const lockedOf = (items: BoardItem[]) => { let l = lockedLists.get(items); if (!l) lockedLists.set(items, (l = items.filter((i) => i.lk))); return l; };
 const itemBox = (it: BoardItem) => { let b = boxes.get(it); if (!b) boxes.set(it, (b = bounds(it))); return b; };
 const inkOf = (cv: HTMLElement, paperColor: string) => {
   const light = isLight(paperColor);
@@ -210,7 +213,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.strokeStyle = ctx.fillStyle = accent;
     ctx.lineWidth = 1.5 / v.z;
     ctx.setLineDash([5 / v.z, 4 / v.z]);
-    for (const it of shown) if (it.lk) { // a small padlock at the top right of what is locked
+    for (const it of lockedOf(shown)) { // a small padlock at the top right of what is locked
       const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
       ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
     }
