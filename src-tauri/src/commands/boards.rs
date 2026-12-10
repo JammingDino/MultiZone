@@ -279,7 +279,7 @@ pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str) -> AppResult<Va
     if g.nodes.is_empty() {
         return Err(AppError::Invalid("the flowchart has no nodes".into()));
     }
-    let (b, added) = crate::tools::boards::add_graph(db, id, &g).await?;
+    let (b, added) = crate::tools::boards::add_graph(db, id, &g, &[]).await?;
     Ok(json!({ "board": b, "added": added, "notCarriedOver": g.dropped }))
 }
 
@@ -370,7 +370,8 @@ pub async fn import_dpo(db: &SqlitePool, path: &str, project_id: Option<&str>) -
         let (x, y) = crate::tools::boards::extent(&r.items).map_or((40.0, 40.0), |e| (e[0], e[1] - 150.0));
         r.items.push(json!({ "t": "note", "x": x, "y": y, "w": 320, "h": 120, "s": format!("Imported from Workings. Left out: {list}."), "bg": "#fecaca" }));
     }
-    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper })).await?;
+    let (unit, scale) = r.units.clone().map_or((None, None), |(u, k)| (Some(u), Some(k)));
+    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper, "unit": unit, "scale": scale })).await?;
     Ok(json!({ "board": b, "imported": imported, "dropped": r.dropped }))
 }
 

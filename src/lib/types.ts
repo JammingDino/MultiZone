@@ -2930,7 +2930,15 @@ export interface BoardText { t: "text"; id?: string; x: number; y: number; s: st
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
 export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string }
-export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage;
+/** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
+export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
+/** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
+export interface BoardRuler { t: "ruler"; c: string; x1: number; y1: number; x2: number; y2: number }
+/** A protractor reading: the angle at the vertex (x, y) between the arms to (x1, y1) and (x2, y2). */
+export interface BoardAngle { t: "angle"; c: string; w: number; x: number; y: number; x1: number; y1: number; x2: number; y2: number }
+/** A drawing symbol (a resistor, a gate, a spring…) from the palette, stretched to the box; `s` is its label. */
+export interface BoardSymbol { t: "symbol"; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string }
+export type BoardItem = (BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol;
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

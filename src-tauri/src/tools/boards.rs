@@ -18,13 +18,51 @@ const NOTE_W: f64 = 170.0;
 const TEXT_SIZE: f64 = 16.0;
 const GAP: f64 = 60.0;
 
+/// The symbol kinds the canvas draws (`src/lib/symbols.ts`).
+pub const SYMBOL_KINDS: &[&str] = &["resistor", "capacitor", "inductor", "diode", "battery", "source", "switch", "ground", "and", "or", "not", "spring", "pin", "wall", "mass"];
+
+/// Items for a call's `marks`; an error names the first mark that is wrong.
+pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
+    let need = |m: &Value, keys: &[&str]| -> Result<(), String> {
+        match keys.iter().find(|k| !m[**k].is_number()) { Some(k) => Err(format!("a {} mark needs a number for {k}", s(m, "type"))), None => Ok(()) }
+    };
+    let mut out = vec![];
+    for m in marks {
+        out.push(match m["type"].as_str().unwrap_or("") {
+            "dimension" => {
+                need(m, &["x1", "y1", "x2", "y2"])?;
+                let mut d = json!({ "t": "dim", "c": "ink", "w": 2, "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2"), "off": m["offset"].as_f64().unwrap_or(-28.0) });
+                if !s(m, "label").is_empty() { d["s"] = json!(s(m, "label")); }
+                d
+            }
+            "ruler" => { need(m, &["x1", "y1", "x2", "y2"])?; json!({ "t": "ruler", "c": "ink", "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") }) }
+            "angle" => { need(m, &["x", "y", "x1", "y1", "x2", "y2"])?; json!({ "t": "angle", "c": "ink", "w": 2, "x": num(m, "x"), "y": num(m, "y"), "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") }) }
+            "symbol" => {
+                need(m, &["x", "y"])?;
+                let kind = s(m, "kind");
+                if !SYMBOL_KINDS.contains(&kind.as_str()) { return Err(format!("symbol kind {kind} is not one of {}", SYMBOL_KINDS.join(", "))); }
+                let mut o = json!({ "t": "symbol", "kind": kind, "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(80.0), "h": m["h"].as_f64().unwrap_or(40.0) });
+                if !s(m, "label").is_empty() { o["s"] = json!(s(m, "label")); }
+                o
+            }
+            other => return Err(format!("mark type {other} is not dimension, ruler, angle, symbol, graph or math")),
+        });
+    }
+    Ok(out)
+}
+
+fn fmt_len(len: f64, unit: &str, scale: f64) -> String {
+    let prec = match unit { "mm" => 1, "cm" => 2, "in" => 3, _ => 0 };
+    format!("{:.prec$} {unit}", len * scale)
+}
+
 pub fn definitions() -> Vec<Tool> {
     vec![
         Tool {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_read".into(),
-                description: "Read a drawing board as text: its notes, text, shapes and arrows with positions, and a summary of the pen strokes. Without board_id, list the boards.".into(),
+                description: "Read a drawing board as text: its notes, text, shapes, connectors, dimensions, symbols, graphs and maths with positions (dimensions in the board's unit), and a summary of the pen strokes. Without board_id, list the boards.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": { "board_id": { "type": "string" } }
@@ -35,7 +73,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a drawing board the user sees at once: sticky notes, boxes and arrows between them, or a Mermaid flowchart. Without x and y a node is laid out below what is already there. Give board_id, or title to make a new board.".into(),
+                description: "Add to a drawing board the user sees at once: sticky notes, boxes, diamonds (decisions) and arrows between them that stay attached when moved, a Mermaid flowchart, or engineering marks (dimension lines, rulers, angles, circuit and mechanics symbols, function graphs, typeset maths). Without x and y a node is laid out below what is already there. Give board_id, or title to make a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -64,6 +102,25 @@ pub fn definitions() -> Vec<Tool> {
                                 "required": ["from", "to"]
                             }
                         },
+                        "marks": {
+                            "type": "array",
+                            "description": "Engineering marks, placed by coordinates in board units.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math"] },
+                                    "x1": { "type": "number" }, "y1": { "type": "number" }, "x2": { "type": "number" }, "y2": { "type": "number" },
+                                    "offset": { "type": "number", "description": "dimension: how far its line sits to the side of what it measures (negative: above a left-to-right line). Default -28." },
+                                    "label": { "type": "string", "description": "dimension: text in place of the measured length; symbol: its name (R1)" },
+                                    "x": { "type": "number", "description": "angle: the vertex; symbol, graph, math: the top-left" }, "y": { "type": "number" },
+                                    "kind": { "type": "string", "description": "symbol: resistor, capacitor, inductor, diode, battery, source, switch, ground, and, or, not, spring, pin, wall or mass" },
+                                    "w": { "type": "number" }, "h": { "type": "number" }
+                                },
+                                "required": ["type"]
+                            }
+                        },
+                        "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"], "description": "What the board's dimension lines read in." },
+                        "scale": { "type": "number", "description": "How many of unit one board unit is." },
                         "direction": { "type": "string", "enum": ["down", "right"], "description": "How an auto layout flows. Default down." },
                         "mermaid": { "type": "string", "description": "A flowchart or graph, TD or LR, added as boxes and arrows." }
                     }
@@ -91,7 +148,7 @@ fn one_line(t: &str) -> String {
 
 fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -99,6 +156,11 @@ fn rect_of(it: &Value) -> Option<[f64; 4]> {
             Some([num(it, "x"), num(it, "y"), num(it, "x") + w, num(it, "y") + lines.len() as f64 * size * 1.25])
         }
         "shape" => Some([num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")), num(it, "x1").max(num(it, "x2")), num(it, "y1").max(num(it, "y2"))]),
+        "dim" | "ruler" | "angle" => {
+            let (mut x0, mut y0, mut x1, mut y1) = (num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")), num(it, "x1").max(num(it, "x2")), num(it, "y1").max(num(it, "y2")));
+            if it["t"] == "angle" { x0 = x0.min(num(it, "x")); y0 = y0.min(num(it, "y")); x1 = x1.max(num(it, "x")); y1 = y1.max(num(it, "y")); }
+            Some([x0, y0, x1, y1])
+        }
         "stroke" => {
             let p = it["p"].as_array()?;
             let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -129,6 +191,7 @@ fn r0(r: &[f64; 4]) -> String {
 pub fn read_text(b: &boards::Board) -> String {
     let items: Vec<Value> = b.items.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let mut out = format!("Board \"{}\" (id {}), paper {}, {} items", b.title, b.id, b.paper, items.len());
+    if b.unit != "px" { out += &format!(", measured in {} (1 board unit = {} {})", b.unit, b.scale, b.unit); }
     if let Some(e) = extent(&items) {
         out += &format!(", covering {}", r0(&e));
     }
@@ -150,6 +213,19 @@ pub fn read_text(b: &boards::Board) -> String {
             "note" => out += &format!("#{i} note [{}] {}: {}\n", s(it, "bg"), r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "text" => out += &format!("#{i} text {}: {}\n", r0(&rect_of(it).unwrap()), one_line(&s(it, "s"))),
             "image" => out += &format!("#{i} image {}\n", r0(&rect_of(it).unwrap())),
+            "dim" => {
+                let len = (num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1"));
+                let text = if s(it, "s").is_empty() { fmt_len(len, &b.unit, b.scale) } else { s(it, "s") };
+                out += &format!("#{i} dimension {text} from {:.0},{:.0} to {:.0},{:.0}\n", num(it, "x1"), num(it, "y1"), num(it, "x2"), num(it, "y2"));
+            }
+            "ruler" => out += &format!("#{i} ruler {} along {}\n", fmt_len((num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1")), &b.unit, b.scale), r0(&rect_of(it).unwrap())),
+            "angle" => {
+                let (ux, uy, wx, wy) = (num(it, "x1") - num(it, "x"), num(it, "y1") - num(it, "y"), num(it, "x2") - num(it, "x"), num(it, "y2") - num(it, "y"));
+                let d = ux.hypot(uy) * wx.hypot(wy);
+                let deg = if d > 0.0 { ((ux * wx + uy * wy) / d).clamp(-1.0, 1.0).acos().to_degrees() } else { 0.0 };
+                out += &format!("#{i} angle {deg:.1} degrees at {:.0},{:.0}\n", num(it, "x"), num(it, "y"));
+            }
+            "symbol" => out += &format!("#{i} symbol {} {}{}\n", s(it, "kind"), r0(&rect_of(it).unwrap()), if s(it, "s").is_empty() { String::new() } else { format!(": {}", one_line(&s(it, "s"))) }),
             "shape" => {
                 let k = s(it, "k");
                 let end = |id: &str, x: &str, y: &str| match it[id].as_str().and_then(by_id) {
@@ -549,10 +625,11 @@ pub fn graph_items(g: &Graph, existing: &[Value]) -> Vec<Value> {
 }
 
 /// Add a graph to a board's items and save; returns the board and what was added.
-pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph) -> AppResult<(boards::Board, usize)> {
+pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value]) -> AppResult<(boards::Board, usize)> {
     let b = boards::get(db, board_id).await?;
     let mut all: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let added = graph_items(g, &all);
+    let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &all) };
+    added.extend(marks.iter().cloned());
     let n = added.len();
     all.extend(added);
     Ok((boards::update(db, board_id, &json!({ "items": all })).await?, n))
@@ -582,7 +659,8 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         }
         g.edges.push(Edge { from, to, label: s(e, "label"), arrow: true, elbow: e["route"] == "elbow" });
     }
-    if g.nodes.is_empty() { return err("nothing to add: give nodes or mermaid"); }
+    let marks = match marks_items(args["marks"].as_array().map(Vec::as_slice).unwrap_or(&[])) { Ok(m) => m, Err(e) => return err(&e) };
+    if g.nodes.is_empty() && marks.is_empty() { return err("nothing to add: give nodes, mermaid or marks"); }
     if g.nodes.len() > MAX_NODES || g.edges.len() > MAX_EDGES { return err(&format!("at most {MAX_NODES} nodes and {MAX_EDGES} edges a call")); }
     let (id, created) = match args["board_id"].as_str().filter(|i| !i.is_empty()) {
         Some(id) => (id.to_string(), false),
@@ -593,7 +671,10 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
             (boards::create(db, &json!({ "title": title, "projectId": project.and_then(|p| p.0) })).await?.id, true)
         }
     };
-    let added = match add_graph(db, &id, &g).await {
+    if args.get("unit").is_some() || args.get("scale").is_some() {
+        if let Err(e) = boards::update(db, &id, &json!({ "unit": args["unit"], "scale": args["scale"] })).await { return err(&e.to_string()); }
+    }
+    let added = match add_graph(db, &id, &g, &marks).await {
         Ok((_, n)) => n,
         Err(e) => return err(&e.to_string()),
     };
@@ -602,7 +683,7 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         use tauri::Emitter;
         let _ = app.emit("show-tab", json!({ "tab": format!("board:{id}"), "fromChatId": chat_id, "show": "beside" }));
     }
-    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "nodes": g.nodes.len(), "edges": g.edges.len(), "not_carried_over": g.dropped }).to_string())
+    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "not_carried_over": g.dropped }).to_string())
 }
 
 #[cfg(test)]
@@ -673,12 +754,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dimensions_symbols_and_angles_are_written_and_read_in_the_boards_unit() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = boards::create(&pool, &json!({ "title": "Part", "unit": "mm", "scale": 0.5 })).await.unwrap();
+        let marks = marks_items(json!([
+            { "type": "dimension", "x1": 0, "y1": 0, "x2": 200, "y2": 0 },
+            { "type": "symbol", "kind": "resistor", "x": 10, "y": 60, "label": "R1" },
+            { "type": "angle", "x": 0, "y": 0, "x1": 10, "y1": 0, "x2": 0, "y2": 10 },
+            { "type": "ruler", "x1": 0, "y1": 100, "x2": 100, "y2": 100 }
+        ]).as_array().unwrap()).unwrap();
+        add_graph(&pool, &b.id, &Graph::default(), &marks).await.unwrap();
+        let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
+        assert!(text.contains("measured in mm"), "{text}");
+        assert!(text.contains("dimension 100.0 mm from 0,0 to 200,0"), "{text}");
+        assert!(text.contains("symbol resistor") && text.contains(": R1"), "{text}");
+        assert!(text.contains("angle 90.0 degrees") && text.contains("ruler 50.0 mm"), "{text}");
+        assert!(marks_items(json!([{ "type": "symbol", "kind": "flux-capacitor", "x": 0, "y": 0 }]).as_array().unwrap()).is_err());
+        assert!(marks_items(json!([{ "type": "dimension", "x1": 0 }]).as_array().unwrap()).is_err());
+    }
+
+    #[tokio::test]
     async fn a_board_reads_back_as_text_with_arrow_ends_named() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let b = boards::create(&pool, &json!({ "title": "Plan" })).await.unwrap();
         let g = parse_mermaid("flowchart TD\nA[Draft] -->|then| B[Ship]").unwrap();
-        add_graph(&pool, &b.id, &g).await.unwrap();
+        add_graph(&pool, &b.id, &g, &[]).await.unwrap();
         boards::update(&pool, &b.id, &json!({ "strokes": [{ "c": "#f00", "w": 2, "p": [0, 0, 0.5, 50, 50, 0.5], "e": true }] })).await.unwrap();
         let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
         assert!(text.contains("Draft") && text.contains("Ship"), "{text}");

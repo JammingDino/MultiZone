@@ -206,3 +206,32 @@ test("an elbow routes with right angles and a pasted copy gets its own ids", () 
   const [withId, id] = ensureId([{ t: "text", x: 0, y: 0, s: "x", c: "ink", size: 10 }], 0);
   assert.equal(withId[0].id, id);
 });
+
+import { angleDeg, dimGeometry, fmtLen, itemsText, rulerGeometry, tickStep, unionBox } from "../src/lib/board.ts";
+
+test("a dimension reads its length in the board's unit; an angle in degrees", () => {
+  const mm = { unit: "mm", scale: 0.25 };
+  assert.equal(fmtLen(200, mm), "50.0 mm");
+  assert.equal(fmtLen(200, { unit: "px", scale: 1 }), "200 px");
+  assert.equal(fmtLen(96, { unit: "in", scale: 1 / 96 }), "1.000 in");
+  const dim = { t: "dim", c: "ink", w: 2, x1: 0, y1: 0, x2: 200, y2: 0, off: -28 };
+  assert.match(itemsText([dim], mm), /dimension 50\.0 mm from 0,0 to 200,0/);
+  assert.match(itemsText([{ ...dim, s: "Ø12" }], mm), /dimension Ø12/);
+  const g = dimGeometry(dim);
+  assert.deepEqual([g.len, g.p, g.q], [200, [0, -28], [200, -28]], "above a left-to-right line");
+  assert.ok(Math.abs(angleDeg([0, 0], [10, 0], [0, 10]) - 90) < 1e-9);
+  assert.ok(Math.abs(angleDeg([0, 0], [10, 0], [-10, 1e-9]) - 180) < 1e-6);
+  assert.equal(angleDeg([0, 0], [0, 0], [1, 1]), 0, "a zero-length arm is not NaN");
+  assert.match(itemsText([{ t: "angle", c: "ink", w: 2, x: 0, y: 0, x1: 10, y1: 0, x2: 0, y2: 10 }]), /angle 90\.0°/);
+});
+
+test("ruler ticks are 1, 2 or 5 of a power of ten and keep their gap; measuring items have a box and survive loading", () => {
+  assert.equal(tickStep({ unit: "mm", scale: 0.2646 }), 5, "8 board units is 2.1 mm: the next step up is 5");
+  assert.equal(tickStep({ unit: "px", scale: 1 }), 10);
+  assert.equal(tickStep({ unit: "cm", scale: 0.02646 }), 0.5);
+  const ruler = { t: "ruler", c: "ink", x1: 0, y1: 0, x2: 100, y2: 0 };
+  assert.deepEqual(unionBox([ruler]), [0, 0, 100, 36]);
+  const items = [ruler, { t: "dim", c: "ink", w: 2, x1: 0, y1: 0, x2: 5, y2: 5, off: 3 }, { t: "angle", c: "ink", w: 2, x: 0, y: 0, x1: 1, y1: 0, x2: 0, y2: 1 },
+    { t: "symbol", kind: "resistor", c: "ink", x: 0, y: 0, w: 80, h: 40 }, { t: "symbol", kind: "nope", c: "ink", x: 0, y: 0, w: 80, h: 40 }, { t: "dim", c: "ink", w: 2, x1: 0 }];
+  assert.equal(cleanItems(items).length, 4, "an unknown symbol and a half dimension are left out");
+});

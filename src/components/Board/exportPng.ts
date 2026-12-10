@@ -1,4 +1,4 @@
-import { unionBox } from "@/lib/board";
+import { PX, unionBox, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { paintItem, paintPaper } from "./paint";
 
@@ -6,7 +6,7 @@ const MAX_SIDE = 1600;
 const MARGIN = 24;
 
 /** The items on their paper as a PNG, no larger than 1600 px a side; null when there is nothing to draw. */
-export function boardPng(items: BoardItem[], paper: BoardPaper, background: string, ink: string): Promise<Blob | null> {
+export function boardPng(items: BoardItem[], paper: BoardPaper, background: string, ink: string, units: Units = PX): Promise<Blob | null> {
   const b = unionBox(items);
   if (!b) return Promise.resolve(null);
   const [x0, y0] = [b[0] - MARGIN, b[1] - MARGIN];
@@ -22,7 +22,7 @@ export function boardPng(items: BoardItem[], paper: BoardPaper, background: stri
   ctx.setTransform(z, 0, 0, z, -x0 * z, -y0 * z);
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, { x: -x0 * z, y: -y0 * z, z }, cv.width, cv.height, ink);
-  for (const s of items) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink); // highlighter under the ink
-  for (const s of items) if (!(s.t === "stroke" && s.e)) paintItem(ctx, s, ink);
+  for (const s of items) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, units); // highlighter under the ink
+  for (const s of items) if (!(s.t === "stroke" && s.e)) paintItem(ctx, s, ink, units);
   return new Promise((res) => cv.toBlob(res, "image/png"));
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowUpRight, BoxSelect, Circle, CornerDownRight, Diamond, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, Network, Pen, Redo2, Shapes, Square, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { ArrowUpRight, BoxSelect, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -8,7 +8,8 @@ import { bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPo
 import { boardPng } from "./exportPng";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, wrap } from "./paint";
 import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
-import type { Board, BoardItem, BoardShape, BoardStroke } from "@/lib/types";
+import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
+import type { Board, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke" };
 
@@ -26,8 +27,10 @@ const SIZES = [2, 4, 8];
 const HIGHLIGHT = 5; // a highlighter is this many times the pen's width
 const ERASER_PX = 10;
 const SAVE_MS = 400;
-type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow";
-const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow"] as const;
+type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol";
+const SHAPE_TOOLS = ["rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol"] as const;
+/** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
+const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
 type Edit = { i: number; kind: "text" | "note" | "label"; x: number; y: number; w: number; h: number; s: string };
 const NOTE_BG = "#fde68a";
@@ -41,8 +44,8 @@ type Pt = { x: number; y: number };
 const round = (n: number, k: number) => Math.round(n * k) / k;
 const HOLD_MS = 550; // hold still this long at the end of a stroke to snap it to a shape
 const HOLD_SLOP = 7; // screen px of wobble a hold allows
-type Meta = Pick<Board, "paper" | "paperColor" | "touch" | "pressure">;
-const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "normal" };
+type Meta = Pick<Board, "paper" | "paperColor" | "touch" | "pressure" | "unit" | "scale">;
+const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "normal", unit: "px", scale: 1 };
 
 /**
  * A board as a tab (Workings phase 1, docs/WORKINGS.md): pen, highlighter,
@@ -62,7 +65,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const redo = useRef<BoardItem[][]>([]);
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
-  const shapeDraft = useRef<BoardShape | null>(null); // the box or connector being dragged out
+  const shapeDraft = useRef<BoardItem | null>(null); // the box, connector, dimension… being dragged out
+  const makeDraft = useRef<(to: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
+  const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
+  const [symbol, setSymbol] = useState("resistor");
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
@@ -106,8 +113,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
     const live = snap.current ?? draft.current ?? shapeDraft.current;
     const all = live ? [...strokes.current, live] : strokes.current;
-    for (const s of all) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink); // highlighter under the ink
-    all.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && i !== editIdx.current) paintItem(ctx, s, ink); });
+    for (const s of all) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, metaRef.current); // highlighter under the ink
+    all.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && i !== editIdx.current) paintItem(ctx, s, ink, metaRef.current); });
     const accent = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
     ctx.strokeStyle = ctx.fillStyle = accent;
     ctx.lineWidth = 1.5 / v.z;
@@ -176,7 +183,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (!live) return;
         titleRef.current = b.title;
         strokes.current = cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const })));
-        metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure };
+        metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
         setMeta(metaRef.current);
         undo.current = [];
         redo.current = [];
@@ -357,10 +364,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const sendToChat = async () => {
     const items = sel.current.length ? chosen() : strokes.current;
     const cv = canvasRef.current;
-    const png = cv && (await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor)));
+    const png = cv && (await boardPng(items, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current));
     if (!png) { setNote("There is nothing on the board to send."); return; }
     const file = new File([png], `${titleRef.current}.png`, { type: "image/png" });
-    const text = `Here is my board "${titleRef.current}"${sel.current.length ? " (the selected part)" : ""}. What it says:\n${itemsText(items)}`;
+    const text = `Here is my board "${titleRef.current}"${sel.current.length ? " (the selected part)" : ""}. What it says:\n${itemsText(items, metaRef.current)}`;
     const app = useApp.getState();
     if (app.activeChatId) app.setComposerDraft(text, "append", app.activeChatId, [file]);
     else {
@@ -476,9 +483,25 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if ((SHAPE_TOOLS as readonly string[]).includes(tool)) {
       sel.current = [];
       setSelN(0);
+      if (tool === "angle" && anglePend.current) {
+        // The second arm: where the pointer comes down closes the angle.
+        const a = anglePend.current;
+        anglePend.current = shapeDraft.current = null;
+        commit([...strokes.current, { t: "angle", c: colour, w: 2, x: a.x, y: a.y, x1: a.x1, y1: a.y1, x2: bx, y2: by }]);
+        redraw();
+        return;
+      }
       gesture.current = "shape";
-      const link = tool === "connector" || tool === "elbow";
-      shapeDraft.current = { t: "shape", k: link ? "arrow" : (tool as "rect"), c: colour, w: 2, x1: bx, y1: by, x2: bx, y2: by, ...(tool === "elbow" ? { r: "elbow" as const } : {}) };
+      drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
+      const link = tool === "connector" || tool === "elbow", [fx, fy] = [bx, by];
+      makeDraft.current = ([x, y]) => {
+        if (tool === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
+        if (tool === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
+        if (tool === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
+        if (tool === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
+        return { t: "shape", k: link ? "arrow" : (tool as "rect"), c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, ...(tool === "elbow" ? { r: "elbow" as const } : {}) };
+      };
+      shapeDraft.current = makeDraft.current([bx, by]);
       redraw();
     } else if (tool === "text" || tool === "note") {
       sel.current = [];
@@ -509,7 +532,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const last = pointers.current.get(e.pointerId);
-    if (!last) return;
+    if (!last) {
+      const a = anglePend.current;
+      if (a) { const [x, y] = board(at(e)); shapeDraft.current = { t: "angle", c: colour, w: 2, x: a.x, y: a.y, x1: a.x1, y1: a.y1, x2: x, y2: y }; redraw(); }
+      return;
+    }
     const p = at(e);
     if (gesture.current === "pinch") {
       if (pointers.current.size < 2) return;
@@ -538,7 +565,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
       redraw();
     } else if (gesture.current === "shape" && shapeDraft.current) {
-      [shapeDraft.current.x2, shapeDraft.current.y2] = board(p);
+      shapeDraft.current = makeDraft.current(board(p));
       redraw();
     } else if (gesture.current === "marquee" && marquee.current) {
       marquee.current.pts.push(board(p));
@@ -589,12 +616,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(keep.length);
       redraw();
     } else if (g === "shape") {
-      const s = shapeDraft.current;
+      const s = shapeDraft.current, from = drag.current.from, to = board(at(e));
       shapeDraft.current = null;
-      if (s && e.type !== "pointercancel" && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * view.current.z > 8) {
-        const all = [...strokes.current, s];
-        commit(s.k === "arrow" ? bindEnds(all, all.length - 1, 8 / view.current.z) : all);
-        if (s.k !== "arrow") { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
+      const far = Math.hypot(to[0] - from[0], to[1] - from[1]) * view.current.z > 8;
+      if (e.type !== "pointercancel") {
+        if (tool === "angle") {
+          if (far) { anglePend.current = { x: from[0], y: from[1], x1: to[0], y1: to[1] }; shapeDraft.current = { t: "angle", c: colour, w: 2, x: from[0], y: from[1], x1: to[0], y1: to[1], x2: to[0], y2: to[1] }; }
+        } else if (tool === "symbol") {
+          commit([...strokes.current, far && s ? s : { t: "symbol", kind: symbol, c: colour, x: from[0] - SYMBOL_W / 2, y: from[1] - SYMBOL_H / 2, w: SYMBOL_W, h: SYMBOL_H }]);
+        } else if (s && far) {
+          const all = [...strokes.current, s];
+          const link = s.t === "shape" && s.k === "arrow";
+          commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : all);
+          if (!link) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
+        }
       }
       redraw();
     } else if (g === "place") {
@@ -644,7 +679,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
-    if (e.key === "Escape") { sel.current = []; setSelN(0); redraw(); return; }
+    if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
     if (!(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
     if ((k === "c" || k === "x") && !edit && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
@@ -700,6 +735,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
             {toolButton("diamond", "Diamond (a decision)", Diamond)}
             {toolButton("connector", "Connector: drag from one item to another", ArrowUpRight)}
             {toolButton("elbow", "Elbow connector", CornerDownRight)}
+            {toolButton("dim", "Dimension: drag along what to measure", MoveHorizontal)}
+            {toolButton("ruler", "Ruler: drag a ticked strip", Ruler)}
+            {toolButton("angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass)}
+            <button type="button" aria-label="Symbols" title="Symbols: circuits, logic, mechanics" aria-pressed={symbolsOpen || tool === "symbol"} onClick={() => setSymbolsOpen((o) => !o)}
+              className={`rounded p-1.5 ${symbolsOpen || tool === "symbol" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Zap size={15} /></button>
             <button type="button" aria-label="Lay out as a tree" title="Lay out what hangs off the selected item as a tree" disabled={selN !== 1 || !bindableSel()} onClick={() => void layoutTree()}
               className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Network size={15} /></button>
           </span>
@@ -746,6 +786,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={15} /></button>
       </div>
+      {symbolsOpen && shapesOpen && (
+        <div role="group" aria-label="Symbols" className="pointer-events-auto grid w-72 max-w-full grid-cols-5 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-md">
+          {Object.entries(SYMBOLS).map(([k, d]) => (
+            <button key={k} type="button" aria-label={d.label} title={d.label} aria-pressed={tool === "symbol" && symbol === k} onClick={() => { setSymbol(k); setTool("symbol"); }}
+              className={`rounded border p-0.5 ${tool === "symbol" && symbol === k ? "border-[var(--color-accent)]" : "border-transparent hover:border-[var(--color-border)]"}`}>
+              <svg viewBox={`-2 -2 ${SYMBOL_W + 4} ${SYMBOL_H + 4}`} className="h-7 w-full" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
+                {d.parts.map((p, i) => <PartSvg key={i} part={p} />)}
+              </svg>
+            </button>
+          ))}
+        </div>
+      )}
       {pdf && (
         <div role="group" aria-label="Place PDF pages" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
           <div className="flex items-center gap-1.5">
@@ -793,6 +845,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
             ))}
           </div>
           <div className="flex items-center gap-1">
+            <span className="w-14 text-[var(--color-text-muted)]">Units</span>
+            {(["px", "mm", "cm", "in"] as const).map((u) => (
+              <button key={u} type="button" aria-pressed={meta.unit === u} onClick={() => setBoard({ unit: u, scale: +UNIT_PER_PX[u].toPrecision(6) })}
+                className={`rounded px-2 py-0.5 ${meta.unit === u ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}>{u}</button>
+            ))}
+            {meta.unit !== "px" && (
+              <label className="flex items-center gap-1 text-[var(--color-text-muted)]">1 unit =
+                <input aria-label="Scale: board units to the unit" type="number" min="0" step="any" defaultValue={meta.scale} key={`${meta.unit}-${meta.scale}`}
+                  onKeyDown={(e) => e.stopPropagation()} onBlur={(e) => { const v = Number(e.target.value); if (v > 0 && v !== meta.scale) setBoard({ scale: v }); }}
+                  className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
+                {meta.unit}
+              </label>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
             <span className="w-14 text-[var(--color-text-muted)]">One finger</span>
             {(["draw", "pan"] as const).map((t) => (
               <button key={t} type="button" aria-pressed={meta.touch === t} onClick={() => setBoard({ touch: t })}
@@ -832,4 +899,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
     </div>
   );
+}
+
+/** One drawing part of a symbol as SVG, in the symbol's own 80 × 40 box. */
+function PartSvg({ part: [k, ...v] }: { part: Part }) {
+  if (k === "l" || k === "p") return <path d={v.reduce((d, n, i) => d + (i % 2 === 0 ? `${i ? "L" : "M"}${n}` : `,${n} `), "") + (k === "p" ? "Z" : "")} />;
+  if (k === "c" || k === "d") return <circle cx={v[0]} cy={v[1]} r={v[2]} fill={k === "d" ? "currentColor" : "none"} />;
+  const [cx, cy, r, a, b] = v.map(Number), pt = (d: number) => `${cx! + r! * Math.cos((d * Math.PI) / 180)},${cy! + r! * Math.sin((d * Math.PI) / 180)}`;
+  return <path d={`M${pt(a!)} A${r},${r} 0 ${Math.abs(b! - a!) > 180 ? 1 : 0} 1 ${pt(b!)}`} />;
 }

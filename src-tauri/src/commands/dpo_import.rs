@@ -16,6 +16,8 @@ use std::path::Path;
 pub struct Imported {
     pub title: String,
     pub paper: Option<String>,
+    /// The board's measuring unit and how many of it one board unit is, from the drawing scale.
+    pub units: Option<(String, f64)>,
     pub items: Vec<Value>,
     /// Item type (and kind) → how many were left out.
     pub dropped: BTreeMap<String, usize>,
@@ -49,6 +51,12 @@ fn drop(out: &mut Imported, what: impl Into<String>) {
 /// `assets` finds a picture's mime type and bytes by its asset id.
 pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String, Vec<u8>)>) -> Imported {
     let mut out = Imported { title: title.to_string(), ..Default::default() };
+    if let Some(k) = doc["meta"]["scale"]["k"].as_f64().filter(|k| *k > 0.0) {
+        let mm = match doc["meta"]["scale"]["unit"].as_str().unwrap_or("mm") { "mm" => 1.0, "cm" => 10.0, "m" => 1000.0, "km" => 1e6, "in" => 25.4, "ft" => 304.8, _ => 0.0 };
+        if mm > 0.0 {
+            out.units = Some(match doc["meta"]["scale"]["unit"].as_str() { Some("cm") => ("cm".into(), k), Some("in") => ("in".into(), k), _ => ("mm".into(), k * mm) });
+        }
+    }
     let mut boxes: HashMap<String, (String, [f64; 4])> = HashMap::new(); // id -> (shape kind, box)
     let items = doc["items"].as_array().cloned().unwrap_or_default();
     // Nodes and shapes first, so an edge written before its ends still finds them.
@@ -102,9 +110,31 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
             }
             // A calculation or an ink result is its words.
             "calc" | "inkresult" => out.items.push(text_item(x, y, &s(it, "text"), n(it, "size").max(8.0), "ink")),
-            "symbol" if !s(it, "label").is_empty() => {
-                out.items.push(text_item(x, y, &s(it, "label"), n(it, "textSize").max(10.0), "ink"));
-                drop(&mut out, "symbol (its label kept as text)");
+            "symbol" => {
+                let kind = match s(it, "kind").as_str() { "fixed" => "wall".to_string(), k => k.to_string() };
+                if crate::tools::boards::SYMBOL_KINDS.contains(&kind.as_str()) {
+                    let mut sym = json!({ "t": "symbol", "kind": kind, "c": colour(it, "color"), "x": x, "y": y, "w": w.max(10.0), "h": h.max(10.0) });
+                    if !s(it, "label").is_empty() { sym["s"] = json!(s(it, "label")); }
+                    out.items.push(sym);
+                    if it["rot"].as_f64().is_some_and(|r| r.abs() > 0.01) { drop(&mut out, "symbol (rotation)"); }
+                } else {
+                    if !s(it, "label").is_empty() { out.items.push(text_item(x, y, &s(it, "label"), n(it, "textSize").max(10.0), "ink")); }
+                    drop(&mut out, format!("symbol: {kind} (its label kept as text)"));
+                }
+            }
+            "dim" => {
+                let pt = |i: usize| (it["p"][i]["x"].as_f64(), it["p"][i]["y"].as_f64());
+                match (it["kind"].as_str(), pt(0), pt(1), pt(2)) {
+                    (Some("linear"), (Some(ax), Some(ay)), (Some(bx), Some(by)), _) => {
+                        let mut d = json!({ "t": "dim", "c": colour(it, "color"), "w": n(it, "size").max(1.0) * 1.6, "x1": ax, "y1": ay, "x2": bx, "y2": by, "off": -n(it, "off") });
+                        if !s(it, "text").is_empty() { d["s"] = json!(s(it, "text")); }
+                        out.items.push(d);
+                    }
+                    (Some("angle"), (Some(vx), Some(vy)), (Some(ax), Some(ay)), (Some(bx), Some(by))) if it["reflex"] != true => {
+                        out.items.push(json!({ "t": "angle", "c": colour(it, "color"), "w": 2, "x": vx, "y": vy, "x1": ax, "y1": ay, "x2": bx, "y2": by }));
+                    }
+                    (k, ..) => drop(&mut out, format!("dimension: {}", k.unwrap_or("?"))),
+                }
             }
             "frame" => {
                 if out.paper.is_none() {
@@ -191,7 +221,11 @@ mod tests {
         let edge = r.items.iter().find(|i| i["t"] == "shape" && i["k"] == "arrow" && i["a"] == "d1").expect("the edge");
         assert_eq!((edge["b"].as_str(), edge["s"].as_str(), edge["r"].as_str()), (Some("d2"), Some("yes"), Some("elbow")));
         assert!(r.items.iter().any(|i| i["id"] == "d1" && i["k"] == "diamond" && i["s"] == "Load > 5 kN?"), "a decision is a diamond");
-        for gone in ["pdfpage", "graph", "dim", "shape: moment"] {
+        let dim = r.items.iter().find(|i| i["t"] == "dim").expect("a linear dimension maps");
+        assert_eq!((dim["x1"].as_f64(), dim["x2"].as_f64(), dim["off"].as_f64()), (Some(100.0), Some(260.0), Some(30.0)));
+        assert!(r.items.iter().any(|i| i["t"] == "symbol" && i["kind"] == "resistor" && i["s"] == "R1 = 4.7 k\u{3a9}"), "a resistor keeps its label");
+        assert_eq!(r.units.as_ref().map(|u| (u.0.as_str(), u.1)), Some(("mm", 2.0)), "the drawing scale becomes the board's unit");
+        for gone in ["pdfpage", "graph", "shape: moment"] {
             assert!(r.dropped.contains_key(gone), "{gone} should be reported: {:?}", r.dropped);
         }
         assert!(!r.dropped.contains_key("stroke") && !r.dropped.contains_key("note"));
