@@ -1,6 +1,6 @@
 # The phone on its own
 
-*Phase A, 10 Dec 2026. The user's decisions (10 Dec) are binding: one app, standalone by default, a big "Connect to my computer" switch; every provider except the CLI ones; chat only; remote dictation works; no tunnel (Tailscale reaches the computer); no sync in phase A, and never a third-party store.*
+*Phase A, 10 Dec 2026. The user's decisions (10 Dec) are binding: one app, standalone by default, a big "Connect to my computer" switch; every provider except the CLI ones; chat only; remote dictation works; no tunnel (Tailscale reaches the computer); no sync in phase A, and never a third-party store. Phase B (sync) was built the same day.*
 
 ## Plan
 
@@ -20,7 +20,30 @@
 
 **How the mode switch works.** `src/lib/remote/phone.ts`. The mode is `standalone` (default) or `computer`, kept in localStorage because the transport decides where every call goes before React mounts. Standalone: the transport ignores the saved computer and `invoke` goes to the phone's backend. Computer: the saved computer becomes the session (the pairing screen if there is none), exactly the remote of 0.17–0.23. Flipping it reloads the window; a saved computer stays saved, so switching back is one tap. The switch is the first section of Settings → Phone & remote, and the pairing screen has "Use this phone on its own". **API:** the phone's backend mirrors the mode in the setting `phone_mode` (`"standalone"` | `"computer"`); `PUT /api/settings/phone_mode` on the phone's own API changes it, and the app adopts it at its next start (`syncPhoneMode`, `main.tsx`).
 
-**How phase B (sync) would fit.** The phone already has the desktop's schema, so sync is row exchange between two copies of one database, not a new store. When the phone is in standalone mode and can reach a paired computer (LAN or Tailscale, the token it already holds), it would push chats and messages created on the phone and pull the computer's, over the existing authenticated API: new routes `GET /api/sync/changes?since=` and `POST /api/sync/apply`, keyed by row ids (already UUIDs) and `updated_at`. Chats are append-mostly, so last-writer-wins per chat with messages merged by id covers almost everything; a chat edited on both sides between syncs keeps both branches. Providers and keys stay per device unless the user asks to copy them. Knowledge indexes stay on the computer (the phone has no folders), so "knowledge (read)" on a phone becomes useful only with phase B or a remote search route. Nothing goes through a third-party store.
+**Phase B (sync) is built, 10 Dec** — see *Phase B: sync* below.
+
+## Phase B: sync
+
+*10 Dec 2026.* The phone syncs only while it is on its own (standalone) and can reach its paired computer (LAN or Tailscale), with the token it already holds, over the computer's authenticated API. Nothing goes through a third-party store.
+
+**What syncs:** chats, messages, chat tags (and the tags themselves), memories and plans. **What does not:** providers and keys, zones, projects, settings, attachments' files, knowledge indexes, and locked chats (their rows are sealed with the device's own keys). A chat's zone or project link is kept where that zone or project exists on the device and left empty where it does not.
+
+**How changes are found.** Ids are UUIDs (text) in every synced table. `messages` and `chat_tags` have no `updated_at`, and chats' `updated_at` is not bumped by every write, so change detection does not rely on it: migration 089 logs every insert, update and delete on the synced tables by trigger into `sync_log` (one row per synced row; a newer change takes a new, larger `seq`; a delete leaves a tombstone, with the chat it was in). Each log row records its origin: this device, or the peer whose rows were being applied, so nothing is sent back to where it came from. Existing rows are seeded into the log by the migration, so the first sync copies everything.
+
+**The rules** (`src-tauri/src/sync.rs`, unit-tested):
+
+- **A delete wins** over an edit on the other side, and a deleted chat never comes back (a message added on the other side to a deleted chat is dropped with it).
+- **A chat whose messages changed on both sides keeps both:** the computer's version stays the chat; the phone's version becomes a branch of it, "<title> (this phone)", on both devices, forked at the last message both had.
+- **Any other row changed on both sides** (a chat's title, a memory, a plan): the later `updated_at` wins, with the computer's clock corrected by the skew measured during the sync; a tie goes to the computer.
+- **Re-syncing is idempotent:** applying the same rows again changes nothing, and nothing echoes.
+
+**When it runs:** at the app's start, when the phone comes back online or back to the foreground, and after each of its own turns, in the background (the window never waits on it). **Settings → Phone & remote → Sync with my computer** shows "Last synced …" or why not (off, connected to the computer, no paired computer, or the error), with a Sync now button.
+
+**API:** `GET /api/sync/changes?since=&exclude=&limit=` (or `?chat=<id>` for a whole chat) and `POST /api/sync/apply {origin, changes}` on the computer; `POST /api/sync/now` and `GET /api/sync/status` on the phone. Off: `PATCH /api/settings/app_settings {"phoneSync": false}` (on by default). The paired computer is the setting `sync_peer` (`{baseUrl, token, id}`), which the phone's window writes from its saved connection at start.
+
+**Known limits:** a computer edit landing in the second between the phone's pull and its push can be overwritten by the phone's version of that row (the next sync is consistent again); a single row over ~1 MB (a huge tool output) fails the push with an error in the status; turns sent to the phone over its own HTTP API do not trigger a sync (start, reconnect and Sync now still do).
+
+**Checked:** unit tests (both sides see both, re-sync idempotent, delete vs edit both ways, both-sides edit keeps both branches, later edit wins with clock skew corrected), and live with two desktop instances (one as the computer, one with the phone's standalone mode as the phone, mock provider): a chat on each side, sync, both see both; delete on the phone, gone on both; a turn on each side in the same chat, both see the chat plus its "(this phone)" branch; sync again changes nothing; off reports "Sync is off." The Settings section was checked through Vite at 390 px with `?phone=1`.
 
 ## What was tested where
 
@@ -41,6 +64,11 @@
 9. Settings → Dictation: no "this computer" engine. Choose the same provider and a whisper model, dictate a sentence in a chat (allow the microphone): the text appears.
 10. Turn "Connect to my computer" on: the pairing screen (or the saved computer) appears; pair with the Mac mini and see its chats. Turn it off again ("Use this phone on its own" on the pairing screen, or the switch): back to the phone's own chats.
 11. Airplane mode with Wi-Fi off: the app still opens and shows its chats (a send fails with a network error, not a hang).
+12. Sync (phase B): with "Connect to my computer" off and the phone paired once, Settings → Phone & remote → Sync with my computer reads "Last synced …" shortly after start. Chat on the phone; on the Mac mini the chat appears (after the phone's turn finishes, or Sync now).
+13. Start a chat on the Mac mini, reopen the app on the phone (or Sync now): it is there.
+14. Delete a chat on the phone and Sync now: it is gone on the Mac mini too, and stays gone after another sync.
+15. Airplane mode, send in a chat the Mac mini also has; on the Mac mini send in the same chat; Wi-Fi back on: both devices show the chat with the Mac mini's turn and a "(this phone)" branch with the phone's.
+16. Turn Sync chats off: the status reads "Sync is off." and nothing more is copied.
 
 ## Phase A: what remains
 
