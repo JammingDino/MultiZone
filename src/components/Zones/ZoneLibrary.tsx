@@ -580,7 +580,7 @@ function LibraryView(props: {
                   {p.zones.map((z) => {
                     const Icon = getZoneIcon(z.icon);
                     return (
-                      <button key={z.id} onClick={() => p.onSaveZone(z.id)} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]">
+                      <button key={z.id} onClick={() => p.onSaveZone(z.id)} className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]">
                         <span className="flex h-4 w-4 items-center justify-center rounded" style={{ background: z.accentColor ?? "var(--color-accent)" }}>
                           <Icon size={10} color="white" />
                         </span>

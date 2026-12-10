@@ -55,7 +55,7 @@ export function MobileTiles({ renderTab, renderBar }: {
             onClick={() => openChats(true)}
             aria-label="Chats"
             title="Chats"
-            className={`mz-tap m-1 flex shrink-0 items-center justify-center rounded-md ${CHROME_QUIET}`}
+            className={`mz-tap mx-1 my-0.5 flex shrink-0 items-center justify-center rounded-md ${CHROME_QUIET}`}
           >
             <Menu size={18} />
           </button>

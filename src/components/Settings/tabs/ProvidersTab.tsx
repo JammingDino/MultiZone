@@ -68,7 +68,7 @@ export function ProvidersTab() {
         <h3 className="text-sm font-medium">Providers</h3>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
-          className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add provider
         </button>
@@ -83,7 +83,7 @@ export function ProvidersTab() {
             onClick={() => (confirmFollow ? void followTheChat() : setConfirmFollow(true))}
             disabled={following}
             title="Each zone then runs on the base zone's model unless a chat picks another. The base zone keeps its own."
-            className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
+            className="ml-auto rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >
             {confirmFollow ? `Unpin ${pinned.length} — sure?` : "Make them follow the chat"}
           </button>
@@ -125,7 +125,7 @@ export function ProvidersTab() {
             >
               <button
                 onClick={() => setOpenId(open ? null : p.id)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:text-[var(--color-accent)]"
+                className="flex w-full items-center gap-2 px-3 py-2 coarse:min-h-10 text-left text-sm hover:text-[var(--color-accent)]"
               >
                 <ChevronRight
                   size={12}
@@ -304,7 +304,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
                 type="button"
                 title={`${p.blurb} — ${p.baseUrl}`}
                 onClick={() => applyPreset(p)}
-                className={`rounded-full border px-2.5 py-1 text-xs ${
+                className={`rounded-full border px-2.5 py-1 coarse:min-h-10 text-xs ${
                   preset?.id === p.id
                     ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]"
                     : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
@@ -375,13 +375,13 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
           <ConfirmDelete name={name.trim() || "this provider"} detail="Zones that use it are left with no provider." onConfirm={() => { setAskDelete(false); void onDelete(); }} onCancel={() => setAskDelete(false)} />
         )}
         {/* Discarding a form that never became a provider has nothing to ask about. */}
-        <button onClick={() => (id ? setAskDelete(true) : void onDelete())} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
+        <button onClick={() => (id ? setAskDelete(true) : void onDelete())} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 coarse:min-h-10 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
           <Trash2 size={12} /> {id ? "Delete" : "Discard"}
         </button>
-        <button onClick={onTest} disabled={testing} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50">
+        <button onClick={onTest} disabled={testing} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50">
           <RefreshCw size={12} className={testing ? "animate-spin" : ""} /> Test
         </button>
-        <button onClick={onClose} className="rounded border border-[var(--color-border)] px-2 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+        <button onClick={onClose} className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
           Done
         </button>
       </div>

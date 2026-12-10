@@ -1343,6 +1343,8 @@ export interface AppSettings {
   boardEraser: "object" | "partial";
   /** Dragging a selection lines it up with the edges and middles of what is near, with pink guide lines. */
   boardGuides: boolean;
+  /** Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. */
+  boardSnapPoints: boolean;
   /** Dragging a selection puts its corner on the paper's grid or dots; plain and lined paper have none. */
   boardSnapGrid: boolean;
   /** Two fingers tapped together undo and three redo, on touch. */
@@ -1353,6 +1355,12 @@ export interface AppSettings {
   boardPaperColor: string;
   /** What one finger does on a new board. */
   boardTouch: "draw" | "pan";
+  /** Pen setups: saved pens to switch between (toolbar, right-click menu, Alt+1…8), at most eight. */
+  boardPens: BoardPen[];
+  /** Holding a finger still on a board opens the right-click menu there. */
+  boardHoldMenu: boolean;
+  /** The nib a board opens with: round, or a flat chisel that draws thick and thin like a calligraphy pen. */
+  boardNib: "round" | "chisel";
   /**
    * How streamed text arrives (0.18.3) — see lib/streamReveal.ts. Smoothing
    * trails the model by about this many ms to even out bursty tokens; 0 shows
@@ -1930,7 +1938,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   notifyWhenFinished: true,
   notifyPreview: true,
   notifyFlashTaskbar: true,
-  boardRightClick: "erase",
+  boardRightClick: "menu",
   boardTool: "pen",
   boardColour: "ink",
   boardSize: 1,
@@ -1942,10 +1950,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardEraser: "object",
   boardGuides: true,
   boardSnapGrid: false,
+  boardSnapPoints: true,
   boardTapUndo: true,
   boardPaper: "plain",
   boardPaperColor: "",
   boardTouch: "draw",
+  boardPens: [],
+  boardHoldMenu: true,
+  boardNib: "round",
   streamSmoothingMs: 250,
   streamUnit: "adaptive",
   streamAnimation: "fade",
@@ -2983,6 +2995,8 @@ export interface BoardStroke {
   p: number[];
   /** A highlighter: drawn translucent, under the ink. */
   e?: boolean;
+  /** A chisel nib: the line is as wide as the flat of the nib is across its way (45 degrees), thin along it. */
+  nib?: "chisel";
 }
 /** A shape snapped from a stroke: a line or arrow from (x1, y1) to (x2, y2), a rectangle or ellipse in that box. */
 export interface BoardShape {
@@ -2997,15 +3011,17 @@ export interface BoardShape {
   size?: number;
   /** A line or arrow's ends: the `id`s of the items it stays attached to, which it follows. */
   a?: string; b?: string;
+  /** A closed shape filled with diagonal hatching. */
+  hatch?: boolean;
   /** A connector's route: straight (the default) or with right angles. */
   r?: "elbow";
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
-export interface BoardText { t: "text"; id?: string; x: number; y: number; s: string; c: string; size: number }
+export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number }
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
-export interface BoardImage { t: "image"; id?: string; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
+export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
 export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
@@ -3021,7 +3037,9 @@ export interface BoardMath { t: "math"; c: string; x: number; y: number; s: stri
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
 export interface BoardFrame { t: "frame"; id?: string; x: number; y: number; w: number; h: number; s?: string }
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number };
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string };
+/** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
+export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thin, 1 medium, 2 thick */ size: 0 | 1 | 2; pressure?: boolean; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

@@ -1,0 +1,179 @@
+import { bounds, moveItem, scaleItem, unionBox, type Box } from "./board.ts";
+import type { BoardItem } from "./types.ts";
+
+// What the right-click menu does to a selection (the original's press menu, plus colour and size): pure functions over the item list.
+
+/** Pen widths: thin, medium, thick (what the original's 1.5, 3 and 5.5 draw with a mouse). */
+export const SIZES = [1.2, 2.2, 4.2];
+/** The highlighter's widths, by pen size. */
+export const HIGHLIGHT = [10, 22, 40];
+const W_MIN = 0.4, W_MAX = 120, TEXT_MIN = 6, TEXT_MAX = 400;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** The items in `ix` mapped by `f`; the rest as they are. */
+const some = (items: BoardItem[], ix: number[], f: (it: BoardItem) => BoardItem) => { const s = new Set(ix); return items.map((it, i) => (s.has(i) ? f(it) : it)); };
+
+/** Whether an item has an ink colour (`c`) the menu can change. */
+export const hasInk = (it: BoardItem) => it.t !== "image" && it.t !== "frame" && it.t !== "note";
+/** Whether an item has a width the menu can change: lines, strokes, dimensions, protractors. */
+export const hasWidth = (it: BoardItem) => it.t === "stroke" || it.t === "shape" || it.t === "dim" || it.t === "angle";
+/** Whether an item has letters whose size the menu can change. */
+export const hasText = (it: BoardItem) => it.t === "text" || it.t === "math";
+
+/** The items in `ix` drawn in colour `c` (a note's paper changes instead, when `paper`). */
+export function recolour(items: BoardItem[], ix: number[], c: string, paper = false): BoardItem[] {
+  return some(items, ix, (it) => (paper ? (it.t === "note" ? { ...it, bg: c } : it) : hasInk(it) ? ({ ...it, c } as BoardItem) : it));
+}
+
+/** The first item's colour among `ix`, or undefined when they differ or have none. */
+export function sharedInk(items: BoardItem[], ix: number[], paper = false): string | undefined {
+  const cs = new Set(ix.map((i) => items[i]).flatMap((it) => (paper ? (it?.t === "note" ? [it.bg] : []) : it && hasInk(it) ? [(it as { c: string }).c] : [])));
+  return cs.size === 1 ? [...cs][0] : undefined;
+}
+
+/** Widths and letter sizes of `ix` times `k`. */
+export function thicken(items: BoardItem[], ix: number[], k: number): BoardItem[] {
+  return some(items, ix, (it) => {
+    if (hasWidth(it)) return { ...it, w: clamp((it as { w: number }).w * k, W_MIN, W_MAX) } as BoardItem;
+    if (hasText(it)) return { ...it, size: clamp((it as { size: number }).size * k, TEXT_MIN, TEXT_MAX) } as BoardItem;
+    return it;
+  });
+}
+
+/** Strokes and lines of `ix` set to the pen size `i` (0 thin, 1 medium, 2 thick); a highlighter stroke to its own widths; text to 14, 18 or 28. */
+export function sizeTo(items: BoardItem[], ix: number[], i: number): BoardItem[] {
+  return some(items, ix, (it) => {
+    if (it.t === "stroke") return { ...it, w: it.e ? HIGHLIGHT[i] : SIZES[i] };
+    if (it.t === "shape" || it.t === "dim" || it.t === "angle") return { ...it, w: SIZES[i] + 0.8 };
+    if (hasText(it)) return { ...it, size: [14, 18, 28][i] } as BoardItem;
+    return it;
+  });
+}
+
+/** The items in `ix` scaled by `k` about the middle of their box. */
+export function scaleBy(items: BoardItem[], ix: number[], k: number): BoardItem[] {
+  const b = unionBox(ix.map((i) => items[i]).filter(Boolean));
+  if (!b) return items;
+  const [ox, oy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  return some(items, ix, (it) => scaleItem(it, k, k, ox, oy));
+}
+
+/** The items in `ix` locked in place, or let go. */
+export function lockItems(items: BoardItem[], ix: number[], on: boolean): BoardItem[] {
+  return some(items, ix, (it) => { if (on) return { ...it, lk: true }; const { lk: _l, ...rest } = it; return rest as BoardItem; });
+}
+
+export type Align = "left" | "hcentre" | "right" | "top" | "vcentre" | "bottom" | "hspace" | "vspace";
+
+/** What moves as one: each group, and each loose item. */
+export function unitsOf(items: BoardItem[], ix: number[]): { ix: number[]; box: Box }[] {
+  const by = new Map<string, number[]>(), out: number[][] = [];
+  for (const i of ix) { const g = items[i]?.g; if (g) { const l = by.get(g); if (l) l.push(i); else { const n = [i]; by.set(g, n); out.push(n); } } else out.push([i]); }
+  return out.map((u) => ({ ix: u, box: unionBox(u.map((i) => items[i]))! }));
+}
+
+/** The items in `ix` lined up on an edge or middle of their units' common box, or spread with equal gaps (three or more units). */
+export function alignItems(items: BoardItem[], ix: number[], how: Align): BoardItem[] {
+  const us = unitsOf(items, ix);
+  if (us.length < 2 || ((how === "hspace" || how === "vspace") && us.length < 3)) return items;
+  const X0 = Math.min(...us.map((u) => u.box[0])), X1 = Math.max(...us.map((u) => u.box[2])), Y0 = Math.min(...us.map((u) => u.box[1])), Y1 = Math.max(...us.map((u) => u.box[3]));
+  const moves = new Map<number, [number, number]>();
+  const put = (u: { ix: number[] }, dx: number, dy: number) => { if (dx || dy) for (const i of u.ix) moves.set(i, [dx, dy]); };
+  if (how === "hspace" || how === "vspace") {
+    const a = how === "hspace" ? 0 : 1, s = [...us].sort((p, q) => p.box[a] - q.box[a]);
+    const total = s.reduce((n, u) => n + (u.box[a + 2] - u.box[a]), 0), gap = ((a ? Y1 - Y0 : X1 - X0) - total) / (s.length - 1);
+    let at = a ? Y0 : X0;
+    for (const u of s) { const d = at - u.box[a]; put(u, a ? 0 : d, a ? d : 0); at += u.box[a + 2] - u.box[a] + gap; }
+  } else for (const u of us) {
+    const [x0, y0, x1, y1] = u.box;
+    if (how === "left") put(u, X0 - x0, 0);
+    else if (how === "right") put(u, X1 - x1, 0);
+    else if (how === "hcentre") put(u, (X0 + X1) / 2 - (x0 + x1) / 2, 0);
+    else if (how === "top") put(u, 0, Y0 - y0);
+    else if (how === "bottom") put(u, 0, Y1 - y1);
+    else put(u, 0, (Y0 + Y1) / 2 - (y0 + y1) / 2);
+  }
+  return items.map((it, i) => { const m = moves.get(i); return m ? moveItem(it, m[0], m[1]) : it; });
+}
+
+/** A look to copy from one item to others: colour, width, font size, a note's paper. */
+export interface Look { c?: string; w?: number; size?: number; bg?: string }
+export const lookOf = (it: BoardItem): Look => ({
+  ...(hasInk(it) ? { c: (it as { c: string }).c } : {}), ...(hasWidth(it) ? { w: (it as { w: number }).w } : {}),
+  ...(hasText(it) ? { size: (it as { size: number }).size } : {}), ...(it.t === "note" ? { bg: it.bg } : {}),
+});
+/** The items in `ix` given the parts of `look` that mean something to them. */
+export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardItem[] {
+  return some(items, ix, (it) => {
+    const n = { ...it } as Record<string, unknown>;
+    if (look.c !== undefined && hasInk(it)) n.c = look.c;
+    if (look.w !== undefined && hasWidth(it)) n.w = look.w;
+    if (look.size !== undefined && hasText(it)) n.size = look.size;
+    if (look.bg !== undefined && it.t === "note") n.bg = look.bg;
+    return n as unknown as BoardItem;
+  });
+}
+
+/** The items in `ix` turned a quarter turn clockwise about the middle of their box. Words, pictures, symbols and graphs keep upright and move round; notes and frames swap width and height. */
+export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {
+  const b = unionBox(ix.map((i) => items[i]).filter(Boolean));
+  if (!b) return items;
+  const [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], X = (x: number, y: number) => cx - (y - cy), Y = (x: number) => cy + (x - cx);
+  return some(items, ix, (it) => {
+    switch (it.t) {
+      case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1]) : n)) };
+      case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
+      case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x), x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
+      default: {
+        const [x0, y0, x1, y1] = it.t === "frame" ? [it.x, it.y, it.x + it.w, it.y + it.h] : bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], [nx, ny] = [X(mx, my), Y(mx)];
+        const turn = it.t === "note" || it.t === "frame", w = turn ? y1 - y0 : x1 - x0, h = turn ? x1 - x0 : y1 - y0;
+        return { ...it, x: nx - w / 2, y: ny - h / 2, ...(turn ? { w, h } : {}) } as BoardItem;
+      }
+    }
+  });
+}
+
+/** Copies of the items in `ix`, `n` more, each stepped by (dx, dy), or turned `deg` more about the middle when `deg` is given (a ring). New items go on the end. */
+export function repeatItems(items: BoardItem[], ix: number[], n: number, step: { dx: number; dy: number } | { ringOf: number }, clone: (src: BoardItem[], all: BoardItem[]) => BoardItem[]): BoardItem[] {
+  const src = ix.map((i) => items[i]).filter(Boolean), out = [...items];
+  if ("ringOf" in step) {
+    const b = unionBox(src)!, [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], r = Math.max(b[2] - b[0], b[3] - b[1]);
+    for (let k = 1; k < step.ringOf; k++) { // about a point one box-size above the middle, so a ring of the item
+      const a = (2 * Math.PI * k) / step.ringOf, [ox, oy] = [cx, cy - r];
+      out.push(...clone(src, out).map((it) => rotateAbout(it, ox, oy, a)));
+    }
+  } else for (let k = 1; k <= n; k++) out.push(...clone(src, out).map((it) => moveItem(it, step.dx * k, step.dy * k)));
+  return out;
+}
+
+/** An item turned by `a` radians about (ox, oy): its points turn, a box's middle goes round and it stays upright. */
+function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardItem {
+  const c = Math.cos(a), s = Math.sin(a), X = (x: number, y: number) => ox + (x - ox) * c - (y - oy) * s, Y = (x: number, y: number) => oy + (x - ox) * s + (y - oy) * c;
+  switch (it.t) {
+    case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1], n) : n)) };
+    case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
+    case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x, it.y), x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
+    default: { const [x0, y0, x1, y1] = bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]; return moveItem(it, X(mx, my) - mx, Y(mx, my) - my); }
+  }
+}
+
+/** The picture in `ix` trimmed `f` (of what is shown) off one side: 0 left, 1 top, 2 right, 3 bottom. The box shrinks with it, so what is left stays where it was. */
+export function cropImages(items: BoardItem[], ix: number[], side: 0 | 1 | 2 | 3, f: number): BoardItem[] {
+  return some(items, ix, (it) => {
+    if (it.t !== "image") return it;
+    const [l, t, r, b] = it.cr ?? [0, 0, 1, 1], vw = r - l, vh = b - t, n = { ...it };
+    if (side === 0) { n.cr = [l + f * vw, t, r, b]; n.x = it.x + f * it.w; n.w = it.w * (1 - f); }
+    else if (side === 2) { n.cr = [l, t, r - f * vw, b]; n.w = it.w * (1 - f); }
+    else if (side === 1) { n.cr = [l, t + f * vh, r, b]; n.y = it.y + f * it.h; n.h = it.h * (1 - f); }
+    else { n.cr = [l, t, r, b - f * vh]; n.h = it.h * (1 - f); }
+    return n;
+  });
+}
+/** The pictures in `ix` shown whole again. */
+export function uncrop(items: BoardItem[], ix: number[]): BoardItem[] {
+  return some(items, ix, (it) => {
+    if (it.t !== "image" || !it.cr) return it;
+    const [l, t, r, b] = it.cr, fw = it.w / (r - l), fh = it.h / (b - t), { cr: _c, ...rest } = it;
+    return { ...rest, x: it.x - l * fw, y: it.y - t * fh, w: fw, h: fh } as BoardItem;
+  });
+}

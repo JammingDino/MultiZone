@@ -97,13 +97,13 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
               )}
             </div>
             {editingId !== b.id && (
-              <span className="hidden shrink-0 gap-0.5 group-hover:flex group-focus-within:flex">
+              <span className="hidden shrink-0 gap-0.5 group-hover:flex group-focus-within:flex coarse:flex">
                 <button type="button" aria-label={`Rename ${b.title}`} title="Rename"
                   onClick={(e) => { e.stopPropagation(); setEditingId(b.id); }}
-                  className="rounded p-0.5 hover:text-[var(--color-text)]"><Pencil size={12} /></button>
+                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-text)]"><Pencil size={12} /></button>
                 <button type="button" aria-label={`Delete ${b.title}`} title="Delete"
                   onClick={(e) => { e.stopPropagation(); void remove(b.id, b.title); }}
-                  className="rounded p-0.5 hover:text-[var(--color-danger)]"><Trash2 size={12} /></button>
+                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-danger)]"><Trash2 size={12} /></button>
               </span>
             )}
           </div>

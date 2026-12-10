@@ -737,6 +737,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::attachments::upload_attachment,
         commands::attachments::save_pdf_attachment,
         commands::attachments::write_export_file,
+        commands::attachments::write_export_bytes,
         commands::attachments::get_attachment_images,
         commands::api::apply_api_settings,
         commands::api::generate_api_token,

@@ -143,7 +143,7 @@ export function AppContextMenu() {
               // Keep the field's focus and selection: the action works on them.
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void run(item)}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] focus:bg-[var(--color-panel-hover)] focus:outline-none"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] focus:bg-[var(--color-panel-hover)] focus:outline-none"
             >
               {icon}
               <span className="flex-1">{label}</span>

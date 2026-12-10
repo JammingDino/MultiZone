@@ -1,0 +1,91 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { LucideIcon } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+
+/** One thing the board's right-click menu can do. `sub` opens that sub-menu instead of running. */
+export interface MenuItem { label: string; Icon?: LucideIcon; run?: () => void; sub?: string; off?: boolean; danger?: boolean; on?: boolean; hint?: string }
+export type MenuSection =
+  | { k: "tiles"; items: MenuItem[] }
+  | { k: "rows"; items: MenuItem[] }
+  | { k: "title"; text: string }
+  | { k: "swatches"; label: string; colours: string[]; value?: string; pick: (c: string) => void }
+  | { k: "sizes"; label: string; value?: number; pick: (i: number) => void; thinner: () => void; thicker: () => void };
+export interface MenuModel { title: string; main: MenuSection[]; subs?: Record<string, MenuSection[]> }
+
+const itemCls = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40";
+
+/**
+ * The board's right-click menu (the original's press menu): a row of tiles, then what suits what is under the pointer.
+ * Opened by a right click, a pen's barrel button, or a long press on touch. It closes after one action.
+ */
+export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; model: MenuModel; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [sub, setSub] = useState<string | null>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  // Kept wholly inside the board: measured once it is drawn, and again when a sub-menu changes its size.
+  useLayoutEffect(() => {
+    const el = ref.current, parent = el?.offsetParent as HTMLElement | null;
+    if (!el || !parent) return;
+    const [w, h, W, H] = [el.offsetWidth, el.offsetHeight, parent.clientWidth, parent.clientHeight];
+    setAt({ left: Math.max(4, Math.min(x, W - w - 4)), top: Math.max(4, Math.min(y, H - h - 4)) });
+  }, [x, y, sub, model]);
+  const sections = sub ? (model.subs?.[sub] ?? []) : model.main;
+  const go = (it: MenuItem) => { if (it.sub) setSub(it.sub); else if (it.run) { onClose(); it.run(); } };
+  return (
+    <div ref={ref} role="menu" aria-label="Board menu" data-board-menu style={{ left: at.left, top: at.top, maxHeight: "calc(100% - 8px)" }}
+      onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (sub) setSub(null); else onClose(); } }}
+      className="pointer-events-auto absolute z-30 flex w-[15.5rem] max-w-[calc(100%-8px)] flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-lg">
+      {sub && <button type="button" onClick={() => setSub(null)} className={`${itemCls} font-medium`}>← {model.title}</button>}
+      {sections.map((s, n) => {
+        if (s.k === "title") return <p key={n} className="px-2 pt-1 text-[11px] uppercase tracking-wide text-[var(--color-text-muted)]">{s.text}</p>;
+        if (s.k === "tiles") return (
+          <div key={n} className="grid grid-cols-4 gap-1">
+            {s.items.map((it) => (
+              <button key={it.label} type="button" role="menuitem" disabled={it.off} title={it.hint} onClick={() => go(it)}
+                className={`flex flex-col items-center gap-0.5 rounded px-1 py-1.5 hover:bg-[var(--color-panel-hover)] disabled:opacity-40 ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : ""}`}>
+                {it.Icon && <it.Icon size={16} />}<span className="text-[11px] leading-tight">{it.label}</span>
+              </button>
+            ))}
+          </div>
+        );
+        if (s.k === "rows") return (
+          <div key={n} className="flex flex-col">
+            {s.items.map((it) => (
+              <button key={it.label} type="button" role="menuitem" disabled={it.off} onClick={() => go(it)}
+                className={`${itemCls} ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "text-[var(--color-accent)]" : ""}`}>
+                {it.Icon ? <it.Icon size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
+                <span className="min-w-0 flex-1 truncate">{it.label}</span>
+                {it.hint && <span className="text-[11px] text-[var(--color-text-muted)]">{it.hint}</span>}
+                {it.sub && <ChevronRight size={13} className="text-[var(--color-text-muted)]" />}
+              </button>
+            ))}
+          </div>
+        );
+        if (s.k === "swatches") return (
+          <div key={n} role="group" aria-label={s.label} className="flex items-center gap-1 px-2 py-1">
+            <span className="w-12 shrink-0 text-[var(--color-text-muted)]">{s.label}</span>
+            {s.colours.map((c) => (
+              <button key={c} type="button" aria-label={`${s.label} ${c === "ink" ? "ink" : c}`} aria-pressed={s.value === c} onClick={() => { onClose(); s.pick(c); }}
+                className={`h-5 w-5 rounded-full border-2 ${s.value === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
+                style={{ background: c === "ink" ? "var(--color-text)" : c }} />
+            ))}
+          </div>
+        );
+        return (
+          <div key={n} role="group" aria-label={s.label} className="flex items-center gap-1 px-2 py-1">
+            <span className="w-12 shrink-0 text-[var(--color-text-muted)]">{s.label}</span>
+            <button type="button" aria-label="Thinner" title="Thinner" onClick={() => { onClose(); s.thinner(); }} className="rounded px-1.5 py-0.5 hover:bg-[var(--color-panel-hover)]">−</button>
+            {[0, 1, 2].map((i) => (
+              <button key={i} type="button" aria-label={["Thin", "Medium", "Thick"][i]} aria-pressed={s.value === i} onClick={() => { onClose(); s.pick(i); }}
+                className={`flex h-6 w-6 items-center justify-center rounded ${s.value === i ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
+                <span className="rounded-full bg-[var(--color-text)]" style={{ width: 3 + i * 2.5, height: 3 + i * 2.5 }} />
+              </button>
+            ))}
+            <button type="button" aria-label="Thicker" title="Thicker" onClick={() => { onClose(); s.thicker(); }} className="rounded px-1.5 py-0.5 hover:bg-[var(--color-panel-hover)]">+</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

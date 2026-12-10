@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus } from "lucide-react";
+import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -31,7 +31,7 @@ interface Props {
  * "show more" line are all this height and size, so the list reads as one
  * list rather than a stack of differently-sized ones.
  */
-export const SIDEBAR_ROW = "group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm transition-colors";
+export const SIDEBAR_ROW = "group flex h-8 coarse:h-10 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm transition-colors";
 
 /** The sidebar's one disclosure glyph: points right when closed, down when open. */
 export function Disclosure({ open }: { open: boolean }) {
@@ -289,10 +289,21 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
           <button
             onClick={(e) => { e.stopPropagation(); toggleBranches(chat.id); }}
             title={branchesOpen ? "Hide branches and sub-agents" : "Show branches and sub-agents"}
-            className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:h-10 coarse:px-2"
           >
             {kids.length}
             <Disclosure open={branchesOpen} />
+          </button>
+        )}
+        {/* A touchscreen has no right-click, and a long-press is not something anyone finds: rename, move and delete get a visible button. */}
+        {!editing && (
+          <button
+            type="button"
+            aria-label={`More for ${chat.title}`}
+            onClick={(e) => { e.stopPropagation(); openMenu(e, chat.id); }}
+            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] coarse:flex"
+          >
+            <MoreHorizontal size={16} />
           </button>
         )}
       </div>
@@ -506,7 +517,7 @@ function ContextMenu({
           <div key={i}>
             <button
               onClick={item.onClick}
-              className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
+              className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
                 item.danger ? "text-[var(--color-danger)]" : ""
               }`}
             >

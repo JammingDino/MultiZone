@@ -859,7 +859,7 @@ export function HomeScreen() {
                         onClick={() => { setMode({ type: "quick" }); setMenuOpen(false); }}
                         role="menuitemradio"
                         aria-checked={mode.type === "quick"}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                        className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                         title="Uses the base zone (Settings → Chat) for every message — fast and consistent"
                       >
                         <Zap size={13} className="text-[var(--color-accent)]" />
@@ -879,7 +879,7 @@ export function HomeScreen() {
                         onClick={() => { setMode({ type: "smart" }); setMenuOpen(false); }}
                         role="menuitemradio"
                         aria-checked={mode.type === "smart"}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                        className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                         title="A router model picks the best zone for each individual message"
                       >
                         <Brain size={13} className="text-[var(--color-accent)]" />
@@ -895,7 +895,7 @@ export function HomeScreen() {
                         onClick={() => { setMode({ type: "multizone" }); setMenuOpen(false); }}
                         role="menuitemradio"
                         aria-checked={mode.type === "multizone"}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                         disabled={!multizoneAvailable}
                         title={
                           multizoneAvailable
@@ -925,7 +925,7 @@ export function HomeScreen() {
                             onClick={() => { setMode({ type: "zone", id: z.id }); setMenuOpen(false); }}
                             role="menuitemradio"
                             aria-checked={active}
-                            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                             title={`Use the "${z.name}" zone for every message in this chat`}
                           >
                             <span
@@ -946,7 +946,7 @@ export function HomeScreen() {
                       <div className="my-1 border-t border-[var(--color-border)]" />
                       <button
                         onClick={() => { setMenuOpen(false); openZoneEditor(null); }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+                        className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                       >
                         <Layers size={12} /> New zone…
                       </button>
@@ -1073,7 +1073,7 @@ export function HomeScreen() {
                   <div>
                       <button
                         onClick={() => { setSelectedProjectId(null); setNewProjectKind(null); setProjectMenuOpen(false); }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                        className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                       >
                         <span className="text-[var(--color-text-muted)]">No project</span>
                         {!selectedProjectId && !newProjectKind && <Check size={12} className="ml-auto text-[var(--color-accent)]" />}
@@ -1083,7 +1083,7 @@ export function HomeScreen() {
                           key={kind}
                           onClick={() => { setNewProjectKind(kind); setSelectedProjectId(null); setProjectMenuOpen(false); }}
                           title={hint}
-                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                          className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                         >
                           <Icon size={13} className="text-[var(--color-text-muted)]" />
                           {label}
@@ -1115,7 +1115,7 @@ export function HomeScreen() {
                           <button
                             key={p.id}
                             onClick={() => { setSelectedProjectId(p.id); setNewProjectKind(null); setProjectMenuOpen(false); }}
-                            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                           >
                             <span
                               className="flex h-4 w-4 shrink-0 items-center justify-center rounded"
@@ -1179,7 +1179,7 @@ export function HomeScreen() {
                           <button
                             key={t.id}
                             onClick={() => { setSelectedTagIds((s) => { const n = new Set(s); if (active) n.delete(t.id); else n.add(t.id); return n; }); }}
-                            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                            className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                           >
                             <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: t.color ?? "var(--color-accent)" }} />
                             {t.name}
@@ -1337,7 +1337,7 @@ function PerspectivePicker({
                 <button
                   key={z.id}
                   onClick={() => onToggle(z.id)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                 >
                   <span
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded"
@@ -1414,7 +1414,7 @@ function LeaderPicker({
                 <button
                   key={z.id}
                   onClick={() => onSelect(z.id)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                 >
                   <span
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded"
@@ -1504,7 +1504,7 @@ function SubagentPicker({
                 <button
                   key={z.id}
                   onClick={() => onToggle(z.id)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
                 >
                   <span
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded"

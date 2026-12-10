@@ -32,6 +32,23 @@ export async function saveTextFile(
   return true;
 }
 
+/** Save bytes (a PNG or PDF) to a user-chosen location; false when cancelled. */
+export async function saveBytesFile(defaultName: string, bytes: Uint8Array, filters?: { name: string; extensions: string[] }[]): Promise<boolean> {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const b64 = btoa(bin);
+  let path: string | null;
+  try { path = await save({ defaultPath: defaultName, filters }); } catch {
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
+    const a = document.createElement("a"); a.href = url; a.download = defaultName; document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return true;
+  }
+  if (!path) return false;
+  await invoke("write_export_bytes", { path, b64 });
+  return true;
+}
+
 function downloadFallback(name: string, contents: string) {
   const blob = new Blob([contents], { type: "text/plain" });
   const url = URL.createObjectURL(blob);

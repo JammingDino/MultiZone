@@ -442,6 +442,10 @@ pub async fn invoke(
             let project: Option<String> = arg(a, "project")?;
             json!(crate::preview::preview_link(&arg::<String>(a, "path")?, project.as_deref()))
         }
+        "write_export_bytes" => {
+            attachments::write_export_bytes(arg(a, "path")?, arg(a, "b64")?).await?;
+            Value::Null
+        }
         "write_export_file" => {
             attachments::write_export_file(arg(a, "path")?, arg(a, "contents")?).await?;
             Value::Null

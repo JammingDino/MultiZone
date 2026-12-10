@@ -97,6 +97,7 @@ const LOCAL_OK = new Set([
   "upload_attachment",
   "get_attachment_images",
   "write_export_file",
+  "write_export_bytes",
   "add_project_sources",
   "scan_claude_code",
 ]);

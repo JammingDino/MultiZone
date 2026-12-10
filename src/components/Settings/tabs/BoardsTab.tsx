@@ -2,6 +2,7 @@ import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
 import { OptionCards, SliderRow } from "../controls";
 import { PEN_COLOURS } from "@/lib/ink";
+import { cleanPens } from "@/lib/boardPens";
 
 /**
  * Boards (Settings → Boards): what a right click does, how a pen feels, and how a new board starts.
@@ -21,14 +22,18 @@ export function BoardsTab() {
           value={s.boardRightClick}
           onChange={(boardRightClick) => set({ boardRightClick })}
           options={[
+            ["menu", "Open a menu", "As in the original: click for a menu that suits what is under it (group, delete, colour, size, pen setups), drag to draw a selection."],
             ["erase", "Erase", "Drag over drawing to rub it out, whatever tool is out."],
             ["pan", "Pan", "Drag to move the board."],
             ["select", "Select", "Drag a box around items."],
-            ["menu", "Open a menu", "Undo, paste, select all, fit to content."],
             ["none", "Nothing"],
           ]}
         />
+        <div className="mt-3">
+          <ToggleRow label="Hold for the menu" description="On touch, holding a finger still on the board opens the same menu there, since a phone has no right button." checked={s.boardHoldMenu} onChange={(boardHoldMenu) => set({ boardHoldMenu })} />
+        </div>
       </section>
+      <PenSetups />
       <section>
         <h3 className="mb-1 text-sm font-medium">Pen</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">How a board opens, and how a line is drawn.</p>
@@ -57,6 +62,7 @@ export function BoardsTab() {
             onChange={(boardSize) => set({ boardSize })}
             options={[[0, "Thin"], [1, "Medium"], [2, "Thick"]]}
           />
+          <OptionCards value={s.boardNib} onChange={(boardNib) => set({ boardNib })} options={[["round", "Round nib"], ["chisel", "Chisel nib", "Thick across the nib, thin along it, like a calligraphy pen."]]} />
           <ToggleRow label="Pen pressure" description="A harder press draws a wider line. Off draws one width." checked={s.boardPressure} onChange={(boardPressure) => set({ boardPressure })} />
           <SliderRow
             label="Smoothing"
@@ -88,6 +94,7 @@ export function BoardsTab() {
         <div className="flex flex-col gap-3">
           <ToggleRow label="Smart guides" description="Dragging lines up with the edges and middles of what is near, and draws a line to show it." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
           <ToggleRow label="Snap to grid" description="Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid." checked={s.boardSnapGrid} onChange={(boardSnapGrid) => set({ boardSnapGrid })} />
+          <ToggleRow label="Snap measuring tools to points" description="Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near." checked={s.boardSnapPoints} onChange={(boardSnapPoints) => set({ boardSnapPoints })} />
           <ToggleRow label="Tap to undo" description="On touch, two fingers tapped together undo and three redo." checked={s.boardTapUndo} onChange={(boardTapUndo) => set({ boardTapUndo })} />
         </div>
       </section>
@@ -117,5 +124,34 @@ export function BoardsTab() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Pen setups: saved pens, picked from a board's toolbar or right-click menu, or with Alt+1 to Alt+8. */
+function PenSetups() {
+  const raw = useApp((x) => x.appSettings.boardPens);
+  const set = useApp((x) => x.setAppSettings);
+  const pens = cleanPens(raw);
+  const put = (id: string, patch: Partial<(typeof pens)[number]>) => set({ boardPens: pens.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+  return (
+    <section>
+      <h3 className="mb-1 text-sm font-medium">Pen setups</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+        Pens kept to come back to (up to eight): the tool, colour and width, and how the line is steadied. Keep the pen in hand from a board&apos;s right-click menu or its pen setups button, then switch between them there or with Alt+1 to Alt+8.
+      </p>
+      {pens.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">None yet.</p>}
+      <ul className="flex flex-col gap-2">
+        {pens.map((p, n) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--color-border)] px-2 py-1.5 text-xs">
+            <span className="w-8 text-[var(--color-text-muted)]">Alt+{n + 1}</span>
+            <span className="h-4 w-4 rounded-full border border-[var(--color-border)]" style={{ background: p.colour === "ink" ? "var(--color-text)" : p.colour }} />
+            <input aria-label={`Name of pen ${n + 1}`} value={p.name} maxLength={40} onChange={(e) => put(p.id, { name: e.target.value })}
+              className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+            <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["thin", "medium", "thick"][p.size]}{p.nib === "chisel" ? ", chisel" : ""}{p.pressure === false ? ", no pressure" : ""}</span>
+            <button type="button" aria-label={`Forget ${p.name}`} onClick={() => set({ boardPens: pens.filter((q) => q.id !== p.id) })} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Forget</button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

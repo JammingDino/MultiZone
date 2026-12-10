@@ -377,7 +377,7 @@ function MenuItem({ onClick, active, children }: { onClick: () => void; active?:
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
+      className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
         active ? "text-[var(--color-accent)]" : ""
       }`}
     >
