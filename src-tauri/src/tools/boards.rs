@@ -108,7 +108,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths, calc). Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -139,7 +139,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: unit sums one a line, answered}",
+                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
