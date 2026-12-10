@@ -1082,9 +1082,25 @@ struct SendBody {
 
 /// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
 /// forgets, which only matters if a phone retries across one. shortcut: no row column, add if that bites.
-fn first_send(chat_id: &str, client_id: &str) -> bool {
+fn first_send_seen() -> &'static std::sync::Mutex<Vec<(String, std::time::Instant)>> {
     static SEEN: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    &SEEN
+}
+
+/// Forgets a client id on drop unless disarmed: a send refused before anything was stored (unknown board,
+/// bad body, unknown zone) must not make the sender's retry look like a repeat.
+struct SendGuard(Option<(String, String)>);
+impl Drop for SendGuard {
+    fn drop(&mut self) {
+        if let Some((chat, id)) = self.0.take() {
+            let key = format!("{chat}\n{id}");
+            first_send_seen().lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| *k != key);
+        }
+    }
+}
+
+fn first_send(chat_id: &str, client_id: &str) -> bool {
+    let mut seen = first_send_seen().lock().unwrap_or_else(|e| e.into_inner());
     let now = std::time::Instant::now();
     seen.retain(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(600));
     let key = format!("{chat_id}\n{client_id}");
@@ -1185,13 +1201,18 @@ async fn send_message(
     Query(q): Query<SendQuery>,
     Json(body): Json<SendBody>,
 ) -> ApiResult<Response> {
+    let mut guard = SendGuard(None);
     if let Some(id) = body.client_id.as_deref().filter(|i| !i.is_empty()) {
         if !first_send(&chat_id, id) {
+            if q.wait {
+                return Ok(Json(json!({"duplicate": true})).into_response());
+            }
             // Already stored: answer with nothing new to stream.
             let none = UnboundedReceiverStream::new(tokio::sync::mpsc::unbounded_channel::<String>().1)
                 .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
             return Ok(Sse::new(none).into_response());
         }
+        guard.0 = Some((chat_id.clone(), id.to_string()));
     }
     let sender_zone_id = body.sender_zone_id.clone();
     let turn = TurnOverride {
@@ -1233,6 +1254,7 @@ async fn send_message(
         .map_err(AppError::from)?;
     }
 
+    guard.0 = None; // accepted: from here a repeat of this id is a repeat
     if q.wait {
         // Blocking: run to completion, then return the turn's new primary messages.
         let start = now_ts();
@@ -1472,6 +1494,10 @@ mod tests {
         assert!(first_send("dup-chat", "id-1"));
         assert!(!first_send("dup-chat", "id-1"), "a repeat is not run again");
         assert!(first_send("dup-chat", "id-2") && first_send("other-chat", "id-1"));
+        // a send refused before it was stored gives its id back
+        assert!(first_send("g-chat", "g1"));
+        drop(super::SendGuard(Some(("g-chat".into(), "g1".into()))));
+        assert!(first_send("g-chat", "g1"), "the retry of a refused send runs");
     }
     #[test]
     fn a_board_note_points_at_the_tools_or_carries_the_text() {

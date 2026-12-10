@@ -38,7 +38,8 @@ class KeepAlivePlugin(private val activity: Activity) : Plugin(activity) {
       activity.runOnUiThread { activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 71) }
     }
     i.putExtra(KeepAliveService.EXTRA_COUNT, n)
-    activity.startForegroundService(i)
+    // Android 12+ refuses this from the background: say so (the backend retries on its next change) rather than throw.
+    try { activity.startForegroundService(i) } catch (e: Exception) { invoke.reject(e.message ?: "could not start the service"); return }
     invoke.resolve()
   }
 }
