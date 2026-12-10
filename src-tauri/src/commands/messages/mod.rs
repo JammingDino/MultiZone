@@ -2309,6 +2309,89 @@ async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[T
     Some(why)
 }
 
+/// One `consult_lead` call: refused past the zone's cap, else the lead's answer.
+#[allow(clippy::too_many_arguments)]
+async fn lead_call(
+    ctx: &EngineCtx,
+    chat_id: &str,
+    zone: &Zone,
+    project_dir: Option<&str>,
+    api_messages: &[ChatMessage],
+    arguments: &str,
+    note: Option<&str>,
+    count: &mut u32,
+) -> String {
+    let Some(s) = crate::tools::lead::setting(&zone.tool_config) else {
+        return serde_json::json!({ "error": "This zone has no lead." }).to_string();
+    };
+    if *count >= s.max() {
+        return serde_json::json!({ "error": format!("You have consulted your lead {} times this turn, the most allowed. Carry on yourself.", s.max()) }).to_string();
+    }
+    *count += 1;
+    let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    crate::tools::lead::consult(&ctx.db, &ctx.http, chat_id, zone, project_dir, api_messages, &args, note).await
+}
+
+/// A tool call the turn makes on the model's behalf (the loop guard's consult of
+/// the lead): saved and streamed as an assistant step and its result, as if the
+/// model had made it, so the chat and the transcript show it like any call.
+#[allow(clippy::too_many_arguments)]
+async fn save_injected_call(
+    ctx: &EngineCtx,
+    sink: &StreamSink,
+    chat_id: &str,
+    persp: Option<&str>,
+    store_zone: Option<&str>,
+    consult_id: Option<&str>,
+    zone_id: &str,
+    call: crate::llm::types::ToolCall,
+    result: String,
+    api_messages: &mut Vec<ChatMessage>,
+) -> AppResult<()> {
+    let (asst_id, tool_id, now) = (new_id(), new_id(), now_ts());
+    let active_zone: Option<&str> = if persp.is_some() { None } else { Some(zone_id) };
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
+         VALUES (?1, ?2, 'assistant', '[]', ?3, NULL, NULL, ?4, ?5, ?6, ?7)",
+    )
+    .bind(&asst_id)
+    .bind(chat_id)
+    .bind(serde_json::to_string(&vec![&call])?)
+    .bind(store_zone)
+    .bind(active_zone)
+    .bind(now)
+    .bind(consult_id)
+    .execute(&ctx.db)
+    .await?;
+    let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"))
+        .bind(&asst_id)
+        .fetch_one(&ctx.db)
+        .await?;
+    sink.emit_for(chat_id, persp, StreamPayload::AssistantSaved { message: &saved });
+    let (parts, api_content) = parse_tool_result_content(&result);
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, created_at, consult_id)
+         VALUES (?1, ?2, 'tool', ?3, NULL, ?4, NULL, ?5, ?6, ?7)",
+    )
+    .bind(&tool_id)
+    .bind(chat_id)
+    .bind(serde_json::to_string(&parts)?)
+    .bind(&call.id)
+    .bind(store_zone)
+    .bind(now + 1)
+    .bind(consult_id)
+    .execute(&ctx.db)
+    .await?;
+    let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"))
+        .bind(&tool_id)
+        .fetch_one(&ctx.db)
+        .await?;
+    sink.emit_for(chat_id, persp, StreamPayload::ToolMessageSaved { message: &saved });
+    api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None });
+    api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None });
+    Ok(())
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -2835,6 +2918,8 @@ async fn run_participant_turn_inner(
     // Loop detection (0.14.1), per turn — a call repeated across two turns is
     // the user asking twice, not an agent stuck.
     let mut loop_guard = crate::llm::runaway::LoopGuard::new();
+    // Consults of the zone's lead this turn (leader and worker, option A).
+    let mut lead_consults: u32 = 0;
     // The loop manager (0.22.0): malformed calls repaired against their
     // schema, and one corrective note per distinct failure. Both on by default.
     let repair_calls = app_flag(&ctx.db, "repairToolCalls", true).await;
@@ -3981,6 +4066,9 @@ async fn run_participant_turn_inner(
                 if let Some((out, run)) = served {
                     sink.emit_for(chat_id, persp, StreamPayload::Research { run: &run });
                     out
+                } else if tc.function.name == crate::tools::lead::NAME {
+                    // Served here: it reads the turn's messages and counts against the turn's cap.
+                    lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults).await
                 } else {
                 // A panicking tool fails as that call, not the turn: unwinding past
                 // here would skip the turn's ending and leave the chat "running" for good.
@@ -4272,7 +4360,18 @@ async fn run_participant_turn_inner(
                 Some(serde_json::json!({ "kind": "loop_warning", "note": note })),
             )
             .await;
-            push_system_note(&mut api_messages, note);
+            push_system_note(&mut api_messages, note.clone());
+            // A worker with a lead asks it here itself rather than hoping the model does.
+            if crate::tools::lead::setting(&zone.tool_config).is_some() {
+                let args = serde_json::json!({ "point": "stuck", "question": "The loop guard says I am repeating myself. What should I do instead?" }).to_string();
+                let result = lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &args, Some(&note), &mut lead_consults).await;
+                let call = crate::llm::types::ToolCall {
+                    id: format!("lead_{}", new_id()),
+                    call_type: "function".into(),
+                    function: crate::llm::types::FunctionCall { name: crate::tools::lead::NAME.into(), arguments: args },
+                };
+                save_injected_call(ctx, sink, chat_id, persp, store_zone, consult_id, &zone.id, call, result, &mut api_messages).await?;
+            }
         }
         if runaway.is_some() {
             tracing::info!("runaway stopped at step {step}/{max_steps}: {}", runaway.label());

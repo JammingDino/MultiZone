@@ -737,6 +737,7 @@ pub(super) async fn turn_toolset(
         tools.push(crate::tools::knowledge::definition());
     }
     tools.extend(extras.ask_zone.clone());
+    tools.extend(crate::tools::lead::offer(&zone.tool_config));
     if extras.rolling {
         tools.extend(crate::tools::rolling::definitions());
     }

@@ -62,6 +62,7 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     let now = now_ts();
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());
+    crate::tools::lead::check(db, &tool_config).await.map_err(crate::error::AppError::Invalid)?;
     // Thinking is on unless a zone says otherwise (0.18.1): the profile turns
     // it into nothing for a model with no reasoning mode, so on costs nothing
     // there, and off hid the feature from every model that has one.

@@ -84,6 +84,7 @@ const TOOL_LABELS: Record<string, string> = {
   smart_fetch: "Fetching page",
   smart_search: "Searching the web",
   spawn_subagent: "Spawning sub-agent",
+  consult_lead: "Asking the lead",
   tag_chat: "Tagging chat",
   team_status: "Checking the team board",
   terminal_list: "Listing terminals",
@@ -100,6 +101,7 @@ const TOOL_LABELS: Record<string, string> = {
 
 /** Argument keys checked, in order, for a short "what it acted on" suffix. */
 const TARGET_KEYS = [
+  "question",
   "path",
   "file_path",
   "filename",

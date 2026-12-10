@@ -16,6 +16,7 @@ pub mod skills;
 pub mod knowledge;
 pub mod subchat;
 pub mod ask_zone;
+pub mod lead;
 pub mod teamwork;
 pub mod plan;
 pub mod plan_mode;
@@ -427,6 +428,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         | "load_skill" | "read_subchat" | "list_subchats" | "collect_subagents" | "compete_wait"
         // Asking a zone the user put in this chat; `zoneAsk: off` withholds it.
         | "ask_zone"
+        // A few lines of advice from the zone's lead; changes nothing.
+        | "consult_lead"
         // `claim_files`/`release_files` answer "not needed" until 0.24 (teamwork::retired_claim).
         | "team_status" | "claim_files" | "release_files" | "post_note"
         // Watching a terminal someone already approved starting is a read.

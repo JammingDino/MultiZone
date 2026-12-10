@@ -23,6 +23,21 @@ export function AgentVisual({
   args: any;
   result: Record<string, unknown>;
 }) {
+  // Leader and worker (option A): who answered, and the few lines it said.
+  if (name === "consult_lead") {
+    const usage = (result.usage ?? {}) as Record<string, unknown>;
+    const tokens = Number(usage.promptTokens ?? 0) + Number(usage.completionTokens ?? 0);
+    return (
+      <div className="space-y-1 text-xs" data-testid="lead-consult">
+        <div className="text-[var(--color-text-muted)]">
+          {str(result.lead)} · {str(result.point)}{tokens ? ` · ${tokens} tokens` : ""}
+          {typeof usage.costUsd === "number" ? ` · $${usage.costUsd.toFixed(4)}` : ""}
+        </div>
+        <div className="whitespace-pre-wrap">{str(result.answer)}</div>
+      </div>
+    );
+  }
+
   if (name === "list_subchats") {
     const subchats = Array.isArray(result.subchats) ? (result.subchats as any[]) : [];
     if (subchats.length === 0) {
