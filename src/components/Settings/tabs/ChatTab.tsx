@@ -663,6 +663,14 @@ export function AgentsTab() {
             ["on_request", "Only when I ask", "Only on a message that asks: /agents, the switch in Options for this message, or words like \"use sub-agents\". Every other request is shorter."],
           ]}
         />
+        <div className="mt-3">
+          <ToggleRow
+            label="Compete runs fully automatic"
+            description="The lead picks the winner and its change is applied without asking you. The run's card still shows what happened, with Use this one instead and Restore. A project can set its own; a Never edit list still asks."
+            checked={appSettings.competeAutoPick}
+            onChange={(v) => setAppSettings({ competeAutoPick: v })}
+          />
+        </div>
       </section>
       <section>
         <h3 className="mb-2 text-sm font-medium">Reviewer</h3>

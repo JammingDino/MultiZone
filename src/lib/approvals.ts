@@ -30,6 +30,7 @@ export function normalizeApprovals(v: Partial<ApprovalPolicy> | null | undefined
     editDeny: v?.editDeny ?? [],
     // Only when set, so a global or zone policy never grows the key.
     ...(v?.planEntry ? { planEntry: v.planEntry } : {}),
+    ...(typeof v?.competeAutoPick === "boolean" ? { competeAutoPick: v.competeAutoPick } : {}),
   };
 }
 
@@ -52,6 +53,7 @@ export function serializeApprovals(p: ApprovalPolicy): string | null {
     p.shellDeny.length === 0 &&
     p.editAllow.length === 0 &&
     p.editDeny.length === 0 &&
-    !p.planEntry;
+    !p.planEntry &&
+    p.competeAutoPick === undefined;
   return empty ? null : JSON.stringify(p);
 }

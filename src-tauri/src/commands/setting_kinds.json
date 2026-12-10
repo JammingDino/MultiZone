@@ -36,6 +36,7 @@
  "checkpointRetentionDays": "number",
  "closeToTray": "boolean",
  "compactSteps": "boolean",
+ "competeAutoPick": "boolean",
  "correctiveNudge": "boolean",
  "defaultDirectory": "string",
  "disabledSkillPacks": "array",
