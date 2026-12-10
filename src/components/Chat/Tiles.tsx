@@ -438,7 +438,7 @@ function windowEntries(panelId: string, tab: string): MenuEntry[] {
 }
 
 const MENUS: Partial<Record<string, MenuEntry[] | ((view: { id: string }) => MenuEntry[])>> = {
-  sidebar: SIDEBAR_MENU,
+  sidebar: () => [...boardEntries(), ...SIDEBAR_MENU],
   chat: chatMenu,
   file: fileMenu,
   section: sectionMenu,

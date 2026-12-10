@@ -254,7 +254,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
-          className="flex h-8 w-full items-center gap-2 rounded-md border border-[var(--color-border)] px-2.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
         >
           <Plus size={15} />
@@ -262,7 +262,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
-          className="flex h-8 w-full items-center gap-2 rounded-md border border-[var(--color-border)] px-2.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex h-8 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="New board: draw, sketch, mark up PDFs"
         >
           <PenLine size={15} />
