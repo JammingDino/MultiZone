@@ -1391,7 +1391,8 @@ export interface AppSettings {
   /**
    * `read` prefixes each line of text with its line number, like `cat -n`; the
    * read tool's description then tells the model to leave the numbers out of
-   * `edit`. A zone's tool_config `file_system.line_numbers` overrides it. Off.
+   * `edit`. A zone's tool_config `file_system.line_numbers` overrides it. On
+   * (10 Dec 2026 benchmark on the local model: 14/20 solved with it, 10/20 without).
    */
   readLineNumbers: boolean;
   /**
@@ -1942,7 +1943,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatLockIdleMinutes: 15,
   maxToolSteps: 200,
   bashMaxTimeoutSecs: 3600,
-  readLineNumbers: false,
+  readLineNumbers: true,
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
