@@ -833,7 +833,7 @@ interface AppStore {
    * staged twice (0.15.4). Staged rather than sent: a saved run is kept because
    * it worked once, and seeing the filled-in prompt is how you tell it still does.
    */
-  composerDraft: { text: string; nonce: number; mode: "replace" | "append"; chatId?: string; /** Attachments staged with it, e.g. a board's picture. */ attachments?: PendingAttachment[] };
+  composerDraft: { text: string; nonce: number; mode: "replace" | "append"; chatId?: string; /** A composer has taken it: one that mounts later (a phone shows only the chat in front) skips it. */ taken?: boolean; /** Attachments staged with it, e.g. a board's picture. */ attachments?: PendingAttachment[] };
   /**
    * `append` adds to whatever is already typed instead of replacing it —
    * referencing a chart or a table (0.16.1) is something you do *while*
