@@ -23,6 +23,11 @@
  "autoTitle": "boolean",
  "baseZoneId": "string",
  "bashMaxTimeoutSecs": "number",
+ "boardActionBar": [
+  "touch",
+  "always",
+  "off"
+ ],
  "boardColour": "string",
  "boardEraser": [
   "object",
@@ -71,6 +76,11 @@
  "boardWheel": [
   "pan",
   "zoom"
+ ],
+ "boardZoomPad": [
+  "touch",
+  "always",
+  "off"
  ],
  "changedFilesShow": [
   "dropdown",

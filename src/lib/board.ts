@@ -284,7 +284,7 @@ export function cleanItems(v: unknown): BoardItem[] {
     if (!i || typeof i !== "object") return false;
     switch (i.t) {
       case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
-      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num);
+      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num);
       case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
       case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
       case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);

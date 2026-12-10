@@ -162,6 +162,7 @@ export function cropImages(items: BoardItem[], ix: number[], side: 0 | 1 | 2 | 3
   return some(items, ix, (it) => {
     if (it.t !== "image") return it;
     const [l, t, r, b] = it.cr ?? [0, 0, 1, 1], vw = r - l, vh = b - t, n = { ...it };
+    f = Math.min(0.95, Math.max(f, -(side === 0 ? l / vw : side === 1 ? t / vh : side === 2 ? (1 - r) / vw : (1 - b) / vh))); // trimmed off may be given back, never past the whole picture
     if (side === 0) { n.cr = [l + f * vw, t, r, b]; n.x = it.x + f * it.w; n.w = it.w * (1 - f); }
     else if (side === 2) { n.cr = [l, t, r - f * vw, b]; n.w = it.w * (1 - f); }
     else if (side === 1) { n.cr = [l, t + f * vh, r, b]; n.y = it.y + f * it.h; n.h = it.h * (1 - f); }
