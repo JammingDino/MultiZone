@@ -4,6 +4,7 @@ import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { classifyUnreachable } from "@/lib/unreachable";
 import { reportError } from "@/lib/reportError";
 import { useTts } from "@/store/tts";
 import { ModelCombobox } from "@/components/common/ModelCombobox";
@@ -448,6 +449,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     setSending(true);
     const savedText = researched ? sourceText : planned ? withoutCommand(text, "plan") : text;
     const savedPending = pending;
+    let sentParts: InputPart[] = [];
+    let sentOpts: { zoneId?: string | null; model?: string | null } | undefined;
 
     try {
       const parts: InputPart[] = [];
@@ -483,7 +486,9 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       setSending(false);
       clearOverride();
 
-      await api.sendMessage(chatId, parts, { zoneId: overrideZoneId, model: overrideModel });
+      sentParts = parts;
+      sentOpts = { zoneId: overrideZoneId, model: overrideModel };
+      await api.sendMessage(chatId, parts, sentOpts);
       refreshChats();
     } catch (e) {
       // The reason is already on screen: a failed turn lands in the chat's
@@ -491,9 +496,19 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // message back for a retry — but only into an empty composer. The turn
       // may have run for minutes, and anything typed since is newer than this.
       console.error("send failed:", e);
+      setSending(false);
+      const down = classifyUnreachable(e);
+      // The phone could not reach its computer: the message never left. Hold it,
+      // visibly ("Will send when connected"), and it goes once, when the network is back.
+      if (down?.kind === "computer" && sentParts.length > 0) {
+        useApp.getState().holdUnsent(chatId, { parts: sentParts, opts: sentOpts, text: savedText.trim() || "(attachment)", at: Date.now() });
+        return;
+      }
+      // The model could not be reached: the message is already in the chat, and
+      // putting it back in the box would send it twice. Retry on the card resumes.
+      if (down?.kind === "model") return;
       setText((cur) => (cur.trim() ? cur : savedText));
       tray.setPending((cur) => (cur.length ? cur : savedPending));
-      setSending(false);
     }
   }
 

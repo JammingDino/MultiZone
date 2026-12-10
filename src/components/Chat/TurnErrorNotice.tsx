@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { CHROME_QUIET } from "@/lib/chrome";
@@ -6,6 +6,105 @@ import { friendlyError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 import type { InterruptedRun } from "@/lib/types";
+import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
+import { activeConnection } from "@/lib/remote/connections";
+import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
+import { onConnectionChange } from "@/lib/remote/transport";
+
+const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 coarse:min-h-10 coarse:px-3 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+
+/** Run `fn` when the network comes back or the app returns to the front. */
+function useWhenBackOnline(fn: () => void) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    const go = () => { if (document.visibilityState !== "hidden" && navigator.onLine !== false) ref.current(); };
+    window.addEventListener("online", go);
+    document.addEventListener("visibilitychange", go);
+    const off = onConnectionChange((s) => { if (s === "live") ref.current(); });
+    return () => { window.removeEventListener("online", go); document.removeEventListener("visibilitychange", go); off(); };
+  }, []);
+}
+
+/**
+ * The model could not be reached (a phone out of Tailscale range, a Mac that
+ * slept). The user's message is already in the chat, so Retry resumes the run
+ * rather than sending it again, and so does the automatic retry.
+ */
+function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message: string; onDismiss: () => void }) {
+  const resume = useApp((s) => s.resumeRun);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const u = classifyUnreachable(message)!;
+  const { headline, hint } = unreachableText(u);
+  const retry = () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    void resume(chatId).finally(() => { busyRef.current = false; setBusy(false); });
+  };
+  useWhenBackOnline(retry);
+  return (
+    <div className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3" data-testid="model-unreachable">
+      <div className="flex items-start gap-2.5">
+        <AlertCircle size={16} className="mt-px shrink-0 text-[var(--color-danger)]" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-[var(--color-danger)]">{headline}</div>
+          <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-2">
+            <button disabled={busy} onClick={retry} className={CARD_BUTTON}><RotateCw size={12} />{busy ? "Retrying…" : "Retry"}</button>
+          </div>
+        </div>
+        <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 ${CHROME_QUIET}`}><X size={13} /></button>
+      </div>
+    </div>
+  );
+}
+
+/** A message the phone could not hand to its computer, waiting for the connection. */
+function UnsentCard({ chatId }: { chatId: string }) {
+  const unsent = useApp((s) => s.unsentByChat[chatId]);
+  const flush = useApp((s) => s.flushUnsent);
+  const drop = useApp((s) => s.dropUnsent);
+  const setDraft = useApp((s) => s.setComposerDraft);
+  const [woke, setWoke] = useState<"idle" | "sent" | "failed">("idle");
+  const [failed, setFailed] = useState(false);
+  const send = () => { setFailed(false); flush(chatId).catch(() => setFailed(true)); };
+  useWhenBackOnline(send);
+  if (!unsent) return null;
+  const mac = isPhoneApp() ? activeConnection()?.mac : undefined;
+  const { headline, hint } = unreachableText({ kind: "computer", host: null, tailscale: false });
+  return (
+    <div className="rounded-lg border border-amber-400/40 bg-amber-400/5 p-3" data-testid="unsent-message">
+      <div className="flex items-start gap-2.5">
+        <Hourglass size={16} className="mt-px shrink-0 text-amber-400" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-amber-400">Will send when connected</div>
+          <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1 text-xs">{unsent.text}</div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">{failed ? `${headline}. ${hint}` : hint}</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button onClick={send} className={CARD_BUTTON}><RotateCw size={12} />Send now</button>
+            {mac && (
+              <button
+                onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
+                className={CARD_BUTTON}
+                title="Same network only; the computer needs Wake-on-LAN turned on"
+              >
+                {woke === "sent" ? "Wake sent" : woke === "failed" ? "Wake failed" : "Wake computer"}
+              </button>
+            )}
+            <button
+              onClick={() => { drop(chatId); if (unsent.text !== "(attachment)") setDraft(unsent.text, "replace", chatId); }}
+              className={CARD_BUTTON}
+            >
+              <X size={12} />Edit instead
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** A provider error nothing recognised: say what failed rather than "something". */
 const TURN_FAILED = {
@@ -35,13 +134,18 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const openSettings = useApp((s) => s.openSettings);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
+  const unsent = useApp((s) => s.unsentByChat[chatId]);
 
-  if ((!errors || errors.length === 0) && !interrupted && !limit) return null;
+  if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent) return null;
+  const modelDown = (errors ?? []).some((e) => e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model");
 
   return (
     <div className="flex flex-col gap-2">
+      {unsent && <UnsentCard chatId={chatId} />}
       {(errors ?? []).map((e, i) =>
-        e.kind === "runaway" ? (
+        e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model" ? (
+          <ModelDownCard key={i} chatId={chatId} message={e.message} onDismiss={() => dismiss(chatId)} />
+        ) : e.kind === "runaway" ? (
           <RunawayCard
             key={i}
             message={e.message}
@@ -58,7 +162,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           />
         ),
       )}
-      {interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} error={interrupted.error} />}
+      {interrupted && !(modelDown && interrupted.reason === "outage") && <InterruptedCard chatId={chatId} reason={interrupted.reason} error={interrupted.error} />}
       {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} />}
     </div>
   );

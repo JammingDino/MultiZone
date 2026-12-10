@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { classifyUnreachable, isTailscaleHost, unreachableText } from "../src/lib/unreachable.ts";
+
+test("Tailscale range is 100.64.0.0/10", () => {
+  for (const h of ["100.64.0.1", "100.67.198.76", "100.127.255.254", "mac.tail1234.ts.net"]) assert.ok(isTailscaleHost(h), h);
+  for (const h of ["100.63.0.1", "100.128.0.1", "10.0.0.5", "192.168.1.3", "101.67.1.1", "localhost"]) assert.ok(!isTailscaleHost(h), h);
+});
+
+test("a refused model names the host and Tailscale", () => {
+  const u = classifyUnreachable("http error: couldn't connect to http://100.67.198.76:8000/v1/chat/completions: tcp connect error: Connection refused (os error 61)");
+  assert.deepEqual(u, { kind: "model", host: "100.67.198.76", tailscale: true });
+  assert.equal(unreachableText(u).headline, "Can't reach your model at 100.67.198.76. Is Tailscale on?");
+});
+
+test("other hosts do not mention Tailscale", () => {
+  const u = classifyUnreachable("http error: timed out waiting for http://192.168.1.9:8000/v1/chat/completions");
+  assert.equal(u.host, "192.168.1.9");
+  assert.equal(unreachableText(u).headline, "Can't reach your model at 192.168.1.9.");
+  assert.equal(classifyUnreachable("error sending request for url (http://localhost:8801/v1)").host, "localhost");
+});
+
+test("a phone's failed fetch is the computer, not the model", () => {
+  for (const m of ["Failed to fetch", "Load failed", new TypeError("NetworkError when attempting to fetch resource.")])
+    assert.equal(classifyUnreachable(m)?.kind, "computer");
+});
+
+test("ordinary errors are not unreachability", () => {
+  assert.equal(classifyUnreachable("provider error: 401 invalid_api_key"), null);
+  assert.equal(classifyUnreachable("not found: chat abc"), null);
+});
+
+import { createOutbox } from "../src/lib/outbox.ts";
+
+test("retry sends a held message once, even when triggered twice", async () => {
+  const sent = [];
+  let up = false;
+  const box = createOutbox(async (id, m) => { await Promise.resolve(); if (!up) throw new Error("Failed to fetch"); sent.push([id, m]); }, () => {});
+  box.hold("c1", "hello");
+  await assert.rejects(box.flush("c1"));
+  up = true;
+  const [a, b] = await Promise.all([box.flush("c1"), box.flush("c1")]);
+  assert.deepEqual([a, b], [true, false]);
+  assert.equal(await box.flush("c1"), false);
+  assert.deepEqual(sent, [["c1", "hello"]]);
+});
