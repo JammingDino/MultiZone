@@ -1,9 +1,11 @@
 import "@danfessler/trellis/style.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsRight, ClipboardList, GraduationCap, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
-import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type WorkspaceHandle } from "@danfessler/trellis-react";
+import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
+import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
+import { reportError } from "@/lib/reportError";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -338,6 +340,7 @@ function chatMenu(view: { id: string }): MenuEntry[] {
   if (!id) return [];
   const s = useApp.getState();
   return [
+    ...boardEntries(),
     { label: "Rename…", run: () => renameChat(id) },
     { label: "View replay session", run: () => s.openReplay(id) },
     { label: "Workspace", checked: s.workspaceOpen, run: () => s.setWorkspaceOpen(!s.workspaceOpen) },
@@ -379,6 +382,22 @@ function fileMenu(view: { id: string }): MenuEntry[] {
 
 // A closed workspace tab comes back from here, ticked ones close: without it,
 // the only way back to one was closing the whole group and reopening it.
+/** New board and Open board ▸ (the five latest, then all of them), at the top of a pane's menu. */
+function boardEntries(): MenuEntry[] {
+  const boards = useApp.getState().boards;
+  const open = (b: { id: string; title: string }): MenuEntry => ({ label: b.title || "Untitled board", run: () => openBoard(b.id) });
+  return [
+    { label: "New board", shortcut: "⌘⇧B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
+    boards.length === 0
+      ? { label: "Open board", disabled: true }
+      : { label: "Open board", items: [
+          ...boards.slice(0, 10).map(open) as MenuItem[],
+          ...(boards.length > 10 ? [{ label: "All boards…", run: () => useApp.getState().openCommandPalette() }] : []),
+        ] },
+    "separator",
+  ];
+}
+
 function sectionMenu(): MenuEntry[] {
   const s = useApp.getState();
   const open = new Set(allGroups(s.tabLayout).flatMap((g) => g.tabs));
@@ -388,6 +407,7 @@ function sectionMenu(): MenuEntry[] {
   const review = open.has(sectionTab("review")) || s.appSettings.reviewQueue;
   const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), ...(review ? ["review" as const] : []), "research" as const];
   return [
+    ...boardEntries(),
     ...shown.map((section): MenuEntry => {
       const tab = sectionTab(section);
       return open.has(tab)
@@ -418,10 +438,12 @@ function windowEntries(panelId: string, tab: string): MenuEntry[] {
 }
 
 const MENUS: Partial<Record<string, MenuEntry[] | ((view: { id: string }) => MenuEntry[])>> = {
-  sidebar: SIDEBAR_MENU,
+  sidebar: () => [...boardEntries(), ...SIDEBAR_MENU],
   chat: chatMenu,
   file: fileMenu,
   section: sectionMenu,
+  board: boardEntries,
+  home: boardEntries,
 };
 
 const DIRS: Record<string, "left" | "right" | "top" | "bottom"> = {

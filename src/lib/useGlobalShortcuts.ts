@@ -3,6 +3,8 @@ import { useApp } from "@/store/app";
 import { GLOBAL_SHORTCUTS, type GlobalShortcut, type ShortcutAction } from "@/lib/shortcuts";
 import { shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
+import { newBoard } from "@/components/Sidebar/BoardList";
+import { reportError } from "@/lib/reportError";
 import { chatOf, focusedGroup } from "@/lib/tabLayout";
 
 /** True when focus is in a text-entry surface, where plain keys are content. */
@@ -36,6 +38,9 @@ export function useGlobalShortcuts() {
         case "newChat":
           s.triggerNewChat(null);
           void s.setActiveChat(null);
+          break;
+        case "newBoard":
+          void newBoard().catch(reportError("Couldn't make the board"));
           break;
         case "openSettings":
           s.settingsOpen ? s.closeSettings() : s.openSettings();

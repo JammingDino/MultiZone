@@ -19,6 +19,7 @@ export const MOD = IS_MAC ? "⌘" : "Ctrl";
 /** Actions the global handler can dispatch. */
 export type ShortcutAction =
   | "newChat"
+  | "newBoard"
   | "openSettings"
   | "toggleSidebar"
   | "openZoneLibrary"
@@ -44,6 +45,7 @@ export type GlobalShortcut = {
 
 export const GLOBAL_SHORTCUTS: GlobalShortcut[] = [
   { action: "newChat", mod: true, key: "n", display: [MOD, "N"], description: "New chat" },
+  { action: "newBoard", mod: true, shift: true, key: "b", display: [MOD, "Shift", "B"], description: "New board" },
   { action: "openSettings", mod: true, key: ",", display: [MOD, ","], description: "Open settings" },
   { action: "toggleSidebar", mod: true, key: "b", display: [MOD, "B"], description: "Show / hide the sidebar" },
   { action: "openZoneLibrary", mod: true, key: "l", display: [MOD, "L"], description: "Configure zones (zone library)" },

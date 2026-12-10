@@ -30,8 +30,11 @@ export async function importWorkings(projectId?: string): Promise<void> {
 }
 
 /** The sidebar's boards (Workings phase 1): open, rename (F2 or the pencil) and delete. */
-export function BoardList({ editingId, setEditingId }: { editingId: string | null; setEditingId: (id: string | null) => void }) {
-  const boards = useApp((s) => s.boards);
+export function BoardList({ editingId, setEditingId, limit }: { editingId: string | null; setEditingId: (id: string | null) => void; limit?: number }) {
+  const all = useApp((s) => s.boards);
+  const [more, setMore] = useState(false);
+  // The renamed board stays listed even past the cap.
+  const boards = limit && !more && all.length > limit + 1 ? all.slice(0, limit) : all;
   const active = useApp((s) => focusedGroup(s.tabLayout).active);
   const [value, setValue] = useState("");
   const [ask, dialog] = useConfirmDelete();
@@ -60,6 +63,12 @@ export function BoardList({ editingId, setEditingId }: { editingId: string | nul
 
   return (
     <>
+      {all.length === 0 && (
+        <button type="button" onClick={() => void newBoard().then(() => undefined, () => undefined)}
+          className="w-full px-2 py-1 text-left text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+          Draw, sketch flowcharts, mark up PDFs. <span className="text-[var(--color-accent)]">New board</span>
+        </button>
+      )}
       {boards.map((b) => {
         const on = active === boardTab(b.id);
         return (
@@ -100,6 +109,11 @@ export function BoardList({ editingId, setEditingId }: { editingId: string | nul
           </div>
         );
       })}
+      {boards.length < all.length && (
+        <button type="button" onClick={() => setMore(true)} className="px-2 py-0.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+          Show {all.length - boards.length} more
+        </button>
+      )}
       {error && <p role="alert" className="px-2 text-[11px] text-[var(--color-danger)]">{error}</p>}
       {dialog}
     </>
