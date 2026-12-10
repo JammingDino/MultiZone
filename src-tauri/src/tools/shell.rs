@@ -40,6 +40,11 @@ pub fn definition() -> Tool {
                  scripts. Do NOT use it to read, write or edit files; the `read`, `write` and \
                  `edit` tools do that and show the user what happened. Search with `grep` and \
                  `glob`; use a shell search only for what they cannot do.\n\n\
+                 A command is stopped after {DEFAULT_TIMEOUT_SECS} seconds unless the call passes \
+                 `timeout` (at most {MAX_TIMEOUT_SECS} seconds). Set `timeout` to about what the \
+                 command should take. For something that never ends by itself — a dev server, a \
+                 watcher — start it in the background with its output redirected to a file, and \
+                 `read` that file instead of waiting.\n\n\
                  Git: only commit, push or open a PR when asked. Before committing, look at \
                  `git status` and `git diff`, stage only what you changed, never commit secrets, \
                  never skip hooks or force-push unless told to."
@@ -423,6 +428,14 @@ mod tests {
     fn the_timeout_is_described_as_a_ceiling_a_hang_uses_up() {
         let d = definition().function.parameters["properties"]["timeout"]["description"].to_string();
         assert!(d.contains("hangs") && d.contains("before a whole suite"), "{d}");
+    }
+
+    /// The main description carries the default, not only the parameter's.
+    #[test]
+    fn the_main_description_mentions_the_default_timeout() {
+        let d = definition().function.description;
+        assert!(d.contains("timeout"), "{d}");
+        assert!(d.contains(&DEFAULT_TIMEOUT_SECS.to_string()), "{d}");
     }
 
     #[test]
