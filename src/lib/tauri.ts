@@ -686,7 +686,7 @@ export const fixDiagram = (args: {
 export const sendMessage = (
   chatId: string,
   parts: InputPart[],
-  override?: { zoneId?: string | null; model?: string | null },
+  override?: { zoneId?: string | null; model?: string | null; clientId?: string },
 ) => {
   noteLocalSend(chatId);
   return invoke<void>("send_message", {
@@ -694,6 +694,7 @@ export const sendMessage = (
     parts,
     overrideZoneId: override?.zoneId ?? null,
     overrideModel: override?.model ?? null,
+    clientId: override?.clientId,
   });
 };
 export const regenerateResponse = (chatId: string) =>

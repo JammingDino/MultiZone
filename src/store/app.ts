@@ -1444,7 +1444,7 @@ function retryLoad(key: string, again: () => void) {
 
 const resuming = new Set<string>();
 
-export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null }; text: string; at: number }
+export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; at: number }
 
 const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
   (chatId, u) => api.sendMessage(chatId, u.parts, u.opts),

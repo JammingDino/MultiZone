@@ -1074,6 +1074,25 @@ struct SendBody {
     /// chat shows a board card, no technical text.
     #[serde(default)]
     board: Option<BoardSend>,
+    /// The sender's id for this send. A phone whose send was cut off after the computer already
+    /// had it sends the same id again; a repeat within ten minutes is answered, not run twice.
+    #[serde(default)]
+    client_id: Option<String>,
+}
+
+/// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
+/// forgets, which only matters if a phone retries across one. shortcut: no row column, add if that bites.
+fn first_send(chat_id: &str, client_id: &str) -> bool {
+    static SEEN: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    seen.retain(|(_, t)| now.duration_since(*t) < std::time::Duration::from_secs(600));
+    let key = format!("{chat_id}\n{client_id}");
+    if seen.iter().any(|(k, _)| *k == key) {
+        return false;
+    }
+    seen.push((key, now));
+    true
 }
 
 /// `{id, page?, items?}`: which board, which 1-based page, and the ids of the
@@ -1166,6 +1185,14 @@ async fn send_message(
     Query(q): Query<SendQuery>,
     Json(body): Json<SendBody>,
 ) -> ApiResult<Response> {
+    if let Some(id) = body.client_id.as_deref().filter(|i| !i.is_empty()) {
+        if !first_send(&chat_id, id) {
+            // Already stored: answer with nothing new to stream.
+            let none = UnboundedReceiverStream::new(tokio::sync::mpsc::unbounded_channel::<String>().1)
+                .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
+            return Ok(Sse::new(none).into_response());
+        }
+    }
     let sender_zone_id = body.sender_zone_id.clone();
     let turn = TurnOverride {
         zone_id: body.override_zone_id.clone(),
@@ -1439,6 +1466,13 @@ async fn resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_same_client_id_twice_stores_one_message() {
+        use super::first_send;
+        assert!(first_send("dup-chat", "id-1"));
+        assert!(!first_send("dup-chat", "id-1"), "a repeat is not run again");
+        assert!(first_send("dup-chat", "id-2") && first_send("other-chat", "id-1"));
+    }
     #[test]
     fn a_board_note_points_at_the_tools_or_carries_the_text() {
         use super::board_marker;
