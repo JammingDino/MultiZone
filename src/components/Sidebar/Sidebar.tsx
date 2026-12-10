@@ -117,6 +117,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     await refreshChats();
   }
 
+  const chatLimit = useApp((s) => s.appSettings.sidebarChatLimit);
   const ungroupedChats = chats.filter((c) => !c.projectId && matchesTagFilter(c.id));
   const filtering = tagFilter.size > 0;
 
@@ -329,6 +330,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               activeId={activeChatId}
               onSelect={(id) => setActiveChat(id)}
               projectId={null}
+              limit={filtering || !chatLimit ? undefined : chatLimit}
+              step={500}
             />
           </>
         )}

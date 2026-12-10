@@ -5,6 +5,8 @@ import { useUpdater } from "@/lib/useUpdater";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
+import { WhatsNewDialog } from "@/components/WhatsNew";
+import { hasReleaseNotes } from "@/lib/whatsNewNotes";
 
 /**
  * Update control for Settings → Data.
@@ -17,6 +19,8 @@ import { useApp } from "@/store/app";
 export function UpdateSection() {
   const u = useUpdater();
   const [currentVersion, setCurrentVersion] = useState("");
+  const [notesOpen, setNotesOpen] = useState(false);
+  const whatsNew = useApp((s) => s.appSettings.whatsNew);
   const settingsLoaded = useApp((s) => s.appSettingsLoaded);
   const checkOnLaunch = useApp((s) => s.appSettings.updateCheckOnLaunch);
   const setAppSettings = useApp((s) => s.setAppSettings);
@@ -138,6 +142,18 @@ export function UpdateSection() {
           checked={checkOnLaunch}
           onChange={(updateCheckOnLaunch) => void setAppSettings({ updateCheckOnLaunch })}
         />
+        <ToggleRow
+          label="Show what's new after an update"
+          description="Shows the release notes once, the first time MultiZone starts on a new version."
+          checked={whatsNew}
+          onChange={(v) => void setAppSettings({ whatsNew: v })}
+        />
+        {currentVersion && hasReleaseNotes(currentVersion) && (
+          <button onClick={() => setNotesOpen(true)} className="self-start text-xs text-[var(--color-accent)] hover:underline">
+            What's new in {currentVersion}
+          </button>
+        )}
+        {notesOpen && <WhatsNewDialog version={currentVersion} onClose={() => setNotesOpen(false)} />}
       </div>
     </section>
   );

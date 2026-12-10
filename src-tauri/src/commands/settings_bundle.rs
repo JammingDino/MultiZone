@@ -33,7 +33,7 @@ pub const BUNDLE_KIND: &str = "multizone.settings";
 pub const BUNDLE_VERSION: i64 = 2;
 
 /// App-settings keys an export never writes and an import never takes.
-pub const LOCAL_ONLY_SETTINGS: [&str; 21] = [
+pub const LOCAL_ONLY_SETTINGS: [&str; 22] = [
     // How this machine is reached and opened (5 Dec): an import must not turn
     // its API off, change its token or move it to another port or address.
     "apiEnabled",
@@ -58,6 +58,7 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 21] = [
     "onboardingSkipped",
     "onboardingStarted",
     "updateCheckOnLaunch",
+    "whatsNewSeenVersion",
 ];
 
 /// What to put in the file. Ids select rows; `None` means all of that kind.

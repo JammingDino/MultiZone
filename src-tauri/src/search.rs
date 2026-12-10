@@ -91,13 +91,23 @@ pub async fn search_messages(db: &SqlitePool, query: &str) -> Result<Vec<SearchH
                m.role           AS role,
                snippet(messages_fts, 0, char(2), char(3), '…', 12) AS snippet,
                m.created_at     AS created_at
-          FROM messages_fts
-          JOIN messages m ON m.rowid = messages_fts.rowid
+          FROM (
+                -- Rank and cut first; snippet() below then runs for LIMIT rows, not every
+                -- match (a common word in 5,000 long messages took 2 s to snippet).
+                SELECT m.rowid AS rid
+                  FROM messages_fts
+                  JOIN messages m ON m.rowid = messages_fts.rowid
+                  JOIN chats    c ON c.id    = m.chat_id
+                 WHERE messages_fts MATCH ?1
+                   AND m.chat_id NOT IN (SELECT id FROM locked)
+                 ORDER BY bm25(messages_fts), m.created_at DESC
+                 LIMIT ?2
+               ) top
+          JOIN messages_fts ON messages_fts.rowid = top.rid
+          JOIN messages m ON m.rowid = top.rid
           JOIN chats    c ON c.id    = m.chat_id
          WHERE messages_fts MATCH ?1
-           AND m.chat_id NOT IN (SELECT id FROM locked)
          ORDER BY bm25(messages_fts), m.created_at DESC
-         LIMIT ?2
         "#,
         crate::chat_lock::LOCKED_CTE
     ))
