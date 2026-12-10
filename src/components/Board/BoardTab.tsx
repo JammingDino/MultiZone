@@ -5,7 +5,7 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { boardPng } from "./exportPng";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
@@ -20,6 +20,8 @@ import type { Board, BoardGraph, BoardItem, BoardShape, BoardStroke, BoardUnit }
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
 
 /** What "ink" is on this paper: the theme's text, or dark or light to suit a coloured sheet. */
+const boxes = new WeakMap<BoardItem, Box>();
+const itemBox = (it: BoardItem) => { let b = boxes.get(it); if (!b) boxes.set(it, (b = bounds(it))); return b; };
 const inkOf = (cv: HTMLElement, paperColor: string) => {
   const light = isLight(paperColor);
   return light === null ? getComputedStyle(cv).getPropertyValue("--color-text").trim() || "#000" : light ? "#111827" : "#e5e7eb";
@@ -144,12 +146,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
     ctx.lineCap = ctx.lineJoin = "round";
     const ink = inkOf(cv, metaRef.current.paperColor);
+    const t0 = performance.now();
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
     const live = snap.current ?? draft.current ?? shapeDraft.current;
     const shown = replay.current === null ? strokes.current : replayAt(strokes.current, replay.current);
-    const all = live ? [...shown, live] : shown;
-    for (const s of all) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, metaRef.current); // highlighter under the ink
-    all.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && i !== editIdx.current) paintItem(ctx, s, ink, metaRef.current); }); // maths is typeset in the layer over the canvas
+    paintSettled(ctx, cv, shown, v, dpr, ink);
+    if (live) paintItem(ctx, live, ink, metaRef.current);
     const accent = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
     ctx.strokeStyle = ctx.fillStyle = accent;
     ctx.lineWidth = 1.5 / v.z;
@@ -171,7 +173,53 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setLineDash([]);
     if (presenting.current) paintPointer(ctx, dpr);
     syncMath(ink, shown);
+    const w = window as unknown as { __boardDrawMs?: number[] };
+    (w.__boardDrawMs ??= []).push(performance.now() - t0);
+    if (w.__boardDrawMs.length > 600) w.__boardDrawMs.shift();
   }, []);
+  /**
+   * Settled items are painted into an offscreen bitmap (per page, thrown away when the items, the theme, the paper,
+   * the units or the canvas size change) and the bitmap is what each frame draws. On a big board a pan or zoom
+   * shows the stale bitmap moved and scaled until the view has been still for a moment, then repaints it once;
+   * a board that repaints in under a frame never uses the stale bitmap.
+   */
+  const cache = useRef<{ bmp: HTMLCanvasElement; items: BoardItem[]; ink: string; k: string; img: number; edit: number; v: View; ms: number } | null>(null);
+  const imgVer = useRef(0);
+  const settle = useRef(0);
+  function paintSettled(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, items: BoardItem[], v: View, dpr: number, ink: string) {
+    const m = metaRef.current;
+    const k = `${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${cv.width}x${cv.height}`;
+    let c = cache.current;
+    const same = !!c && c.items === items && c.ink === ink && c.k === k && c.img === imgVer.current && c.edit === editIdx.current;
+    const sameView = !!c && c.v.x === v.x && c.v.y === v.y && c.v.z === v.z;
+    if (same && !sameView && c && c.ms > 6) {
+      // Big board, view moved: show the old bitmap carried to the new view; repaint when still.
+      const r = v.z / c.v.z;
+      ctx.setTransform(r, 0, 0, r, dpr * (v.x - r * c.v.x), dpr * (v.y - r * c.v.y));
+      ctx.drawImage(c.bmp, 0, 0);
+      window.clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => { if (cache.current) cache.current.items = []; redraw(); }, 140);
+      ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
+      return;
+    }
+    if (!same || !sameView || !c) {
+      const bmp = c?.bmp ?? document.createElement("canvas");
+      bmp.width = cv.width;
+      bmp.height = cv.height;
+      const bc = bmp.getContext("2d")!;
+      const t = performance.now();
+      bc.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
+      bc.lineCap = bc.lineJoin = "round";
+      const x0 = -v.x / v.z - 40, y0 = -v.y / v.z - 40, x1 = (cv.width / dpr - v.x) / v.z + 40, y1 = (cv.height / dpr - v.y) / v.z + 40;
+      const seen = (it: BoardItem) => { const b = itemBox(it); return b[2] >= x0 && b[0] <= x1 && b[3] >= y0 && b[1] <= y1; };
+      for (const s of items) if (s.t === "stroke" && s.e && seen(s)) paintItem(bc, s, ink, m); // highlighter under the ink
+      items.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && i !== editIdx.current && seen(s)) paintItem(bc, s, ink, m); }); // maths is typeset in the layer over the canvas
+      c = cache.current = { bmp, items, ink, k, img: imgVer.current, edit: editIdx.current, v: { ...v }, ms: performance.now() - t };
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(c.bmp, 0, 0);
+    ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
+  }
   /** The laser dot and the ink that fades, in screen pixels over the page. */
   function paintPointer(ctx: CanvasRenderingContext2D, dpr: number) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -284,7 +332,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   }, [save, redraw]);
 
-  useEffect(() => { setImageLoaded(redraw); }, [redraw]);
+  useEffect(() => { setImageLoaded(() => { imgVer.current++; redraw(); }); }, [redraw]);
 
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
   useEffect(() => {
