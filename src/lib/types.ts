@@ -1660,6 +1660,13 @@ export interface AppSettings {
    */
   competeAutoPick: boolean;
   /**
+   * Compete stragglers (BZ 6): once one candidate has passed its tests, the
+   * lead hears every this many seconds where each candidate still working
+   * spends its time, and may message or stop it (`compete_wait`). 0 waits
+   * for every candidate silently.
+   */
+  competeStragglerReportSecs: number;
+  /**
    * A short reply such as "looks good, go ahead" to a waiting plan approves
    * it (0.22.1). Anything longer, or with words beyond the approval, goes to
    * the model as feedback.
@@ -1928,6 +1935,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   projectInstructions: true,
   planOfferFull: true,
   competeAutoPick: false,
+  competeStragglerReportSecs: 120,
   promptSections: {},
   planEntry: "ask",
   planApproveByMessage: true,
@@ -2122,6 +2130,16 @@ export interface CompeteCandidate {
   diffStat: { files: string[]; added: number; removed: number };
   summary: string;
   error: string | null;
+  /** Where its time goes (BZ 6): its turn's start and end (ms), tool calls so far, the latest
+   * while it works, and the most repeated call with its count once one repeats (more than twice). */
+  startedAt?: number;
+  endedAt?: number | null;
+  steps?: number;
+  activity?: string;
+  repeated?: [string, number] | null;
+  /** Its own test run passed as its turn ended. */
+  passed?: boolean | null;
+  stoppedByLead?: boolean;
 }
 
 /** A compete run (0.23.3): candidates fixing one issue in copies, ranked by tests, one picked. */

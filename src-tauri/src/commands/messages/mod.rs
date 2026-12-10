@@ -2449,6 +2449,10 @@ async fn run_participant_turn(
         sink.emit_for(chat_id, None, StreamPayload::Research { run: &run });
     }
     for run in crate::compete::run::end_turn(&ctx.db, &turn_id).await {
+        // Candidates go on past the `compete` call now (BZ 6): a turn ending mid-run stops them.
+        for c in run.candidates.iter().filter(|c| matches!(c.status.as_str(), "working" | "testing")) {
+            cancel_chat(sink.app(), &ctx.active_streams, &ctx.tool_approvals, &c.subchat_id).await;
+        }
         crate::compete::run::announce(sink.app(), &run);
     }
     let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
@@ -4041,7 +4045,7 @@ async fn run_participant_turn_inner(
             };
             let failed = crate::commands::tool_usage::result_is_error(&result);
             // A skill that relies on sub-agents asks for them, as `/skill` does.
-            tools_changed |= approved && matches!(tc.function.name.as_str(), "compete" | "compete_pick");
+            tools_changed |= approved && matches!(tc.function.name.as_str(), "compete" | "compete_wait" | "compete_pick");
             if approved && !failed && tc.function.name == "load_skill" && skill_ask.is_none() {
                 skill_ask = crate::agent_gate::ask_for_loaded_skill(chat_id, &result);
                 tools_changed |= skill_ask.is_some();

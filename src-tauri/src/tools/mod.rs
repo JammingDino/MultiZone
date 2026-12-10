@@ -407,7 +407,7 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         // Reading a subchat, listing the ones a chat already has, and waiting on
         // background subagents are all reads of work the user already approved
         // when the spawn went through.
-        | "load_skill" | "read_subchat" | "list_subchats" | "collect_subagents"
+        | "load_skill" | "read_subchat" | "list_subchats" | "collect_subagents" | "compete_wait"
         // Asking a zone the user put in this chat; `zoneAsk: off` withholds it.
         | "ask_zone"
         // `claim_files`/`release_files` answer "not needed" until 0.24 (teamwork::retired_claim).
@@ -724,6 +724,7 @@ async fn dispatch_inner(
         }
         "study_progress" => study::progress(db, chat_id).await,
         "compete" => crate::compete::run::run_tool(args, ctx, sink, caller_zone_id, chat_id).await,
+        "compete_wait" => crate::compete::run::wait_tool(args, ctx, sink, chat_id).await,
         "spawn_subagent" => subchat::spawn(args, ctx, sink, caller_zone_id, chat_id).await,
         "send_subchat_message" => subchat::send(args, ctx, sink, chat_id).await,
         "collect_subagents" => subchat::collect(args, db, chat_id).await,
