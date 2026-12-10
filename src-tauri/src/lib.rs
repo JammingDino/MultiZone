@@ -306,10 +306,8 @@ pub fn run() {
                 // The window is created hidden (tauri.conf.json) so that browser
                 // mode (0.21) never flashes it. Without a tray icon there would be
                 // no way back to the window, so then it shows regardless.
-                // The extra windows open at the last quit, where they were (desktop; not in browser mode).
-                if !browser {
-                    commands::layout::windows::restore(&handle);
-                }
+                // The extra windows open at the last quit, where they were (desktop).
+                commands::layout::windows::restore(&handle);
                 if browser && tray_ok {
                     remote::local::open_in_browser(&handle);
                 } else {

@@ -1135,6 +1135,10 @@ export function getLayout(window: string = WINDOW): Promise<{ layout: unknown }>
 export function openWindow(tabs: string[]): Promise<string> {
   return invoke("open_window", { tabs });
 }
+/** Close an extra window; its tabs go back to the main window. */
+export function closeWindow(window: string): Promise<void> {
+  return invoke("close_window", { window });
+}
 /** Move a tab to `main`, another window's label, or `new`. */
 export function moveTab(tab: string, window: string): Promise<string> {
   return invoke("move_tab", { tab, window });

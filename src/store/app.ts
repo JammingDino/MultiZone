@@ -48,7 +48,7 @@ function panelFlags(l: TabLayout) {
 }
 function readTabLayout(): TabLayout {
   // An extra window's layout is the backend's (ChatPanel loads it): it starts empty.
-  if (api.WINDOW !== "main") return ensureHome(initialLayout());
+  if (api.WINDOW !== "main") return navigate(initialLayout(), HOME_TAB, "tab");
   const stored = readStoredLayout();
   // Nothing usable stored (a new profile, cleared site data, a layout that no
   // longer parses): start with both panels docked. The migration above runs
@@ -2799,7 +2799,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const fresh = fn(cur);
     // A click that changes nothing (focusing the focused pane) writes nothing.
     if (fresh === cur) return;
-    const next = ensureHome(fresh);
+    // An extra window left with nothing in it closes, like a browser window
+    // whose last tab is dragged away (and Trellis loops on a bare empty group).
+    const real = (l: TabLayout) => allGroups(l).some((g) => g.tabs.some((t) => t !== HOME_TAB));
+    const empty = api.WINDOW !== "main" && real(cur) && !real(fresh);
+    if (empty) void api.closeWindow(api.WINDOW).catch(() => {});
+    const next = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
     writeTabLayout(next);
     // A file or study set in front keeps the chat it was opened from as the
     // active one.

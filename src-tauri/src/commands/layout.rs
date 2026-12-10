@@ -330,7 +330,7 @@ pub mod windows {
         }
         let Some((layout, _)) = LAYOUTS.lock().unwrap().remove(label) else { return };
         save(app);
-        for t in tabs_of(&layout) {
+        for t in tabs_of(&layout).into_iter().filter(|t| t != "@home") {
             emit_show(app, &t, "tab", MAIN);
         }
     }

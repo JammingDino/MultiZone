@@ -15,7 +15,7 @@ Plan item "Floating windows" (CD). Desktop only; the phone keeps its one window.
   it); the backend holds its layout. `commands/layout.rs` keeps every window's last
   report (`report_layout` now names its window) and writes the extra windows,
   with their bounds in logical pixels, to `<data dir>/windows.json`, on each
-  report and each move or resize. At launch (not in browser mode) each saved window
+  report and each move or resize. At launch each saved window
   is opened again where it was. A new extra window starts from `GET /api/layout?window=`,
   and it reports nothing until that has loaded, so its empty start cannot overwrite
   the saved layout.
