@@ -254,6 +254,9 @@ pub(crate) async fn call_in_process(
 #[derive(Clone, Copy)]
 pub(crate) struct FromAgent;
 
+/// 24 MB of recording as a data URL, with its JSON around it.
+const BOARD_BODY_MAX: usize = 26 << 20;
+
 fn build_router(state: ApiState) -> Router {
     use tower_http::cors::CorsLayer;
     use routes as h;
@@ -303,8 +306,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/compete/:id/pick", post(h::pick_compete))
         .route("/api/chats/:id/reviews", get(h::list_reviews))
         .route("/api/reviews/:id", get(h::get_review))
-        .route("/api/boards", get(h::list_boards).post(h::create_board))
-        .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board))
+        // The default 2 MB body limit would refuse boards with pictures and recordings long before their own 8 MB / 24 MB caps.
+        .route("/api/boards", get(h::list_boards).post(h::create_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY_MAX)))
+        .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY_MAX)))
         .route("/api/boards/:id/desk", post(h::board_desk))
         .route("/api/boards/:id/flowchart", post(h::board_flowchart))
         .route("/api/boards/:id/pdf", post(h::board_pdf))
@@ -312,7 +316,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/present", post(h::board_present))
         .route("/api/boards/:id/versions", get(h::board_versions).post(h::board_save_version))
         .route("/api/boards/:id/versions/:versionId/restore", post(h::board_restore_version))
-        .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio))
+        .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY_MAX)))
         .route("/api/boards/import-dpo", post(h::board_import_dpo))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
         .route("/api/chats/:id/messages/:messageId", axum::routing::patch(h::update_message))
