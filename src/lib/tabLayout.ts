@@ -29,6 +29,10 @@ export const isStudyTab = (tab: string) => tab.startsWith("study:");
 export const planTab = (chatId: string) => `plan:${chatId}`;
 export const planOf = (tab: string | undefined): string | null =>
   tab?.startsWith("plan:") && tab.length > 5 ? tab.slice(5) : null;
+/** A drawing board as a tab (Workings phase 1): `board:<board id>`. */
+export const boardTab = (id: string) => `board:${id}`;
+export const boardOf = (tab: string | undefined): string | null =>
+  tab?.startsWith("board:") && tab.length > 6 ? tab.slice(6) : null;
 /** What a study tab shows, or null for any other tab. */
 export function studyOf(tab: string): { kind: "set" | "review"; id: string } | null {
   const m = /^study:(set|review):(.+)$/.exec(tab);
@@ -55,7 +59,7 @@ export const isPanelTab = (tab: string) => tab === SIDEBAR_TAB || tab.startsWith
  */
 export const SETTINGS_TAB = "@settings";
 export const isFileTab = (tab: string) =>
-  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !isPanelTab(tab);
+  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !isPanelTab(tab);
 /**
  * A tab that is not a chat but belongs to one — a file, a study set. Bringing
  * it forward keeps the chat it was opened from as the active one, so the
@@ -279,7 +283,7 @@ export function isTabId(t: string): boolean {
   // Only these `@` ids are tabs: `@replay:…`, `@projects` and `@settings:<page>` are overlays, and a window
   // built before it knew them stored them as tabs, which then drew as files that do not exist.
   if (t.startsWith("@")) return AT_TABS.includes(t) || WS_SECTIONS.some((s) => t === sectionTab(s));
-  return /^(chat:|study:|plan:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
+  return /^(chat:|study:|plan:|board:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
 /**
@@ -342,6 +346,19 @@ export function openBeside(layout: TabLayout, tab: string): TabLayout {
     return withGroups(layout, (g) => (g.id === study.id ? { ...g, tabs: [...g.tabs, tab], active: tab } : g), study.id);
   }
   return navigate(layout, tab, "right");
+}
+
+/**
+ * The study desk (Workings phase 1): the source in front, and its board in a
+ * pane to the source's right, split out of the source's pane if it was there.
+ */
+export function deskLayout(layout: TabLayout, source: string, board: string): TabLayout {
+  const l = openTab(layout, source);
+  const home = groupOf(l, source)!;
+  const at = groupOf(l, board);
+  if (!at) return navigate(l, board, "right");
+  if (at.id !== home.id) return activate(l, at.id, board);
+  return moveTab(l, board, home.id, "right");
 }
 
 /**

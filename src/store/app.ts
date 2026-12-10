@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DEFAULT_APP_SETTINGS, type AppSettings, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
+import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { keepUnchangedMaps, pruneChatMaps } from "@/lib/chatMaps";
@@ -809,6 +809,10 @@ interface AppStore {
   openStudyTab: (tab: string, title?: string) => void;
   /** Tab names for study tabs, by tab id. */
   studyTabTitles: Record<string, string>;
+  /** Every board, without strokes (Workings phase 1): names the tabs and the sidebar list. */
+  boards: Board[];
+  /** False when the list could not be read (an older server), so nothing is pruned on it. */
+  loadBoards: () => Promise<boolean>;
   setStudyTabTitle: (tab: string, title: string) => void;
   /** Close one tab, or the focused group's active one. */
   closeWorkspaceFile: (path?: string) => void;
@@ -2754,6 +2758,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     get().updateTabLayout((l) => openBeside(l, tab));
   },
   studyTabTitles: readStudyTitles(),
+  boards: [],
+  loadBoards: async () => {
+    try {
+      set({ boards: await api.listBoards() });
+      return true;
+    } catch {
+      return false; // an older server without boards
+    }
+  },
   setStudyTabTitle: (tab, title) => {
     if (get().studyTabTitles[tab] === title) return;
     // Only the tabs still open are worth remembering.

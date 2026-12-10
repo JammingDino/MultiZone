@@ -2858,3 +2858,21 @@ export type PlanUsage = Record<string, {
   unifiedWindows?: { five_hour?: PlanWindow; seven_day?: PlanWindow };
   seenAt: number;
 }>;
+
+/** One pen or highlighter stroke on a board: `p` is x, y, pressure (0–1) triples in board units. */
+export interface BoardStroke {
+  c: string;
+  w: number;
+  p: number[];
+  /** A highlighter: drawn translucent, under the ink. */
+  e?: boolean;
+}
+/** A drawing board (Workings phase 1). Lists leave `strokes` out. */
+export interface Board {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  strokes?: BoardStroke[];
+}

@@ -1,6 +1,6 @@
 import "@danfessler/trellis/style.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronsRight, ClipboardList, GraduationCap, MessageSquare, PanelLeft, Plus, Repeat, Settings } from "lucide-react";
+import { ChevronsRight, ClipboardList, GraduationCap, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
@@ -15,7 +15,7 @@ import * as api from "@/lib/tauri";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
-  isPanelTab, moveTab, sectionOf, studyOf, planOf, type DropZone, type Section, type TabLayout,
+  isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
 import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
@@ -85,6 +85,8 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
   if (study) return s.studyTabTitles[tab] || (study.kind === "review" ? "Review" : "Study");
   const planChat = planOf(tab);
   if (planChat) return `Plan: ${s.chats.find((c) => c.id === planChat)?.title || "Untitled chat"}`;
+  const board = boardOf(tab);
+  if (board) return s.boards.find((b) => b.id === board)?.title || "Board";
   return tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1);
 }
 
@@ -209,7 +211,7 @@ export function Tiles({ renderTab, renderBar }: {
     return () => { tilesDrag = null; };
   }, [change]);
 
-  const kinds = ["chat", "home", "study", "plan", "file", "sidebar", "section", "settings"] as const;
+  const kinds = ["chat", "home", "study", "plan", "board", "file", "sidebar", "section", "settings"] as const;
   return (
     <div ref={host} className="relative min-h-0 flex-1 overflow-hidden">
       <Workspace
@@ -653,6 +655,8 @@ function TabIcon() {
         ? { Icon: study.kind === "review" ? Repeat : GraduationCap, color: "var(--color-accent)" }
         : planOf(tab)
           ? { Icon: ClipboardList, color: "var(--color-accent)" }
+        : boardOf(tab)
+          ? { Icon: PenLine, color: "var(--color-accent)" }
         : iconFor(tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1));
   return <Icon size={12} style={color ? { color } : undefined} />;
 }

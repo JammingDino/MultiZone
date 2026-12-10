@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
+import { BoardList, newBoard } from "./BoardList";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { setUi, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
@@ -58,6 +59,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   const focusChatSearch = useApp((s) => s.focusChatSearch);
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
+  const [editingBoard, setEditingBoard] = useState<string | null>(null);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
   const quickAvailable = !!resolveBaseModel(providers, zones, baseZoneId);
   // A new chat is possible if there's a zone to bind, or a usable Quick chat.
@@ -327,6 +329,20 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               onSelect={(id) => setActiveChat(id)}
               projectId={null}
             />
+          </>
+        )}
+
+        {!filtering && (
+          <>
+            <SectionLabel
+              label="Boards"
+              action={
+                <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+                  <Plus size={13} />
+                </button>
+              }
+            />
+            <BoardList editingId={editingBoard} setEditingId={setEditingBoard} />
           </>
         )}
 

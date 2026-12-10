@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import { PenLine, Pencil, Trash2 } from "lucide-react";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { plainError } from "@/lib/errors";
+import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
+import { phoneNow } from "@/lib/mobileLayout";
+import { SIDEBAR_ROW } from "./ChatList";
+
+/** Open a board's tab in the focused pane. */
+export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
+
+/** Make a board and open it, named for renaming at once. */
+export async function newBoard(title = "Untitled board", projectId?: string): Promise<string> {
+  const b = await api.createBoard(title, projectId);
+  await useApp.getState().loadBoards();
+  openBoard(b.id);
+  return b.id;
+}
+
+/** The sidebar's boards (Workings phase 1): open, rename (F2 or the pencil) and delete. */
+export function BoardList({ editingId, setEditingId }: { editingId: string | null; setEditingId: (id: string | null) => void }) {
+  const boards = useApp((s) => s.boards);
+  const active = useApp((s) => focusedGroup(s.tabLayout).active);
+  const [value, setValue] = useState("");
+  const [ask, dialog] = useConfirmDelete();
+  const [error, setError] = useState<string | null>(null);
+  // Only when a rename starts: a list reload while typing must not reset the input.
+  useEffect(() => setValue(boards.find((b) => b.id === editingId)?.title ?? ""), [editingId]);
+
+  const done = async (id: string, save: boolean) => {
+    const title = value.trim();
+    setEditingId(null);
+    if (!save || !title || title === boards.find((b) => b.id === id)?.title) return;
+    try {
+      await api.updateBoard(id, { title });
+    } catch (e) {
+      setError(plainError(e));
+    }
+  };
+  const remove = async (id: string, title: string) => {
+    if (!(await ask({ name: title, detail: "The drawing is deleted with it." }))) return;
+    try {
+      await api.deleteBoard(id);
+    } catch (e) {
+      setError(plainError(e));
+    }
+  };
+
+  return (
+    <>
+      {boards.map((b) => {
+        const on = active === boardTab(b.id);
+        return (
+          <div key={b.id} data-row-box=""
+            className={`${SIDEBAR_ROW} select-none ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}
+            onClick={() => {
+              if (editingId === b.id) return;
+              openBoard(b.id);
+              if (phoneNow()) useApp.getState().setSidebarOpen(false);
+            }}>
+            <div role={editingId === b.id ? undefined : "button"} tabIndex={-1} data-row="" aria-current={on || undefined}
+              onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); setEditingId(b.id); } }}
+              className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
+              <PenLine size={13} className="shrink-0 text-[var(--color-accent)]" />
+              {editingId === b.id ? (
+                <input autoFocus aria-label="Board name" value={value} onChange={(e) => setValue(e.target.value)}
+                  onBlur={() => void done(b.id, true)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void done(b.id, true);
+                    if (e.key === "Escape") { e.stopPropagation(); void done(b.id, false); }
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm" />
+              ) : (
+                <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>
+              )}
+            </div>
+            {editingId !== b.id && (
+              <span className="hidden shrink-0 gap-0.5 group-hover:flex group-focus-within:flex">
+                <button type="button" aria-label={`Rename ${b.title}`} title="Rename"
+                  onClick={(e) => { e.stopPropagation(); setEditingId(b.id); }}
+                  className="rounded p-0.5 hover:text-[var(--color-text)]"><Pencil size={12} /></button>
+                <button type="button" aria-label={`Delete ${b.title}`} title="Delete"
+                  onClick={(e) => { e.stopPropagation(); void remove(b.id, b.title); }}
+                  className="rounded p-0.5 hover:text-[var(--color-danger)]"><Trash2 size={12} /></button>
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {error && <p role="alert" className="px-2 text-[11px] text-[var(--color-danger)]">{error}</p>}
+      {dialog}
+    </>
+  );
+}
