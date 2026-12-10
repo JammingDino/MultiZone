@@ -12,7 +12,7 @@ import {
 import { HexColorField } from "@/components/common/ColorPicker";
 import { ToggleRow } from "@/components/common/Toggle";
 import { formatCount } from "@/lib/format";
-import { OptionCards, SettingSelect, SliderRow } from "../controls";
+import { NumberField, OptionCards, SettingSelect, SliderRow } from "../controls";
 import { StreamingMarkdown } from "@/components/Renderers/StreamingMarkdown";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
@@ -366,6 +366,14 @@ export function AppearanceTab() {
           checked={!!theme.shadowsEnabled}
           onChange={(v) => setTheme({ shadowsEnabled: v })}
         />
+
+        <label className="flex flex-col gap-1">
+          <span className="text-sm font-medium">Chats listed in the sidebar</span>
+          <span className="text-xs text-[var(--color-text-muted)]">
+            The sidebar draws this many chats, then "Show more" (500 at a time); 0 lists them all. A very long history is slow to draw.
+          </span>
+          <NumberField value={appSettings.sidebarChatLimit} min={0} max={1_000_000} onCommit={(v) => setAppSettings({ sidebarChatLimit: v })} />
+        </label>
 
         <PaletteSection />
 

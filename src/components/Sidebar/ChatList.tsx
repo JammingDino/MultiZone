@@ -22,6 +22,8 @@ interface Props {
   projectId: string | null;
   /** Show this many top-level chats, then a "Show N more" row. */
   limit?: number;
+  /** With a limit: each "Show more" adds this many rows instead of all of them. */
+  step?: number;
 }
 
 /**
@@ -47,9 +49,9 @@ interface MenuState {
   y: number;
 }
 
-export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props) {
+export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [showAll, setShowAll] = useState(false);
+  const [extra, setExtra] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const { projects, refreshChats, setChatTitle, regenerateTitle, setChatProject } = useApp(
@@ -323,17 +325,18 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit }: Props)
   const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
   const menuZone = menuChat ? zones.find((z) => z.id === (menuChat.zoneId ?? menuChat.initiatedByZoneId)) : undefined;
 
-  const shown = limit && !showAll && roots.length > limit + 1 ? roots.slice(0, limit) : roots;
+  const cap = (limit ?? 0) + extra;
+  const shown = limit && roots.length > cap + 1 ? roots.slice(0, cap) : roots;
   const hidden = roots.length - shown.length;
 
   return (
     <div className="flex flex-col gap-px">
       {shown.map((chat) => renderChat(chat, 0))}
-      {(hidden > 0 || (showAll && limit && roots.length > limit + 1)) && (
+      {(hidden > 0 || (extra > 0 && limit && roots.length > limit + 1)) && (
         <button
           data-row=""
           tabIndex={-1}
-          onClick={() => setShowAll((v) => !v)}
+          onClick={() => setExtra(hidden > 0 ? (step ? extra + step : Infinity) : 0)}
           className={`${SIDEBAR_ROW} text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}
         >
           {hidden > 0 ? `Show ${hidden} more` : "Show less"}

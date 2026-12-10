@@ -1398,6 +1398,8 @@ export interface AppSettings {
    * (0.23.3), with a one-click night run. Never a notification.
    */
   usageNudge: boolean;
+  /** Chats the sidebar's Chats list draws before "Show more" (a very long history is slow to draw); 0 = all. */
+  sidebarChatLimit: number;
   /** The share of the weekly plan, in percent, projected unused before the nudge shows (0.23.3). */
   usageNudgeUnusedPct: number;
   /**
@@ -1847,6 +1849,10 @@ export interface AppSettings {
    * machine, not a preference worth carrying to another one.
    */
   updateCheckOnLaunch: boolean;
+  /** Show a version's release notes once, the first time the app starts on it. */
+  whatsNew: boolean;
+  /** Version whose notes were last shown (machine-local; "" = never recorded). */
+  whatsNewSeenVersion: string;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -1907,6 +1913,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   usageHistory: true,
   usageRetentionDays: 90,
   usageNudge: true,
+  sidebarChatLimit: 0,
   usageNudgeUnusedPct: 30,
   modelPrices: {},
   zoneSnapshots: "live",
@@ -1961,6 +1968,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingSkipped: false,
   onboardingStarted: false,
   updateCheckOnLaunch: true,
+  whatsNew: true,
+  whatsNewSeenVersion: "",
   sttProviderId: null,
   sttModel: "",
   sttLanguage: "",

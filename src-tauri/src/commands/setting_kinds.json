@@ -136,6 +136,7 @@
   "dialog",
   "tab"
  ],
+ "sidebarChatLimit": "number",
  "skillPackDirs": "array",
  "smartCompact": "object",
  "streamAnimation": [
@@ -199,6 +200,8 @@
  "videoOverrides": "object",
  "visionOverrides": "object",
  "voiceConversationEnabled": "boolean",
+ "whatsNew": "boolean",
+ "whatsNewSeenVersion": "string",
  "zoneAsk": [
   "concurrent",
   "wait",
