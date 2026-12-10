@@ -12,7 +12,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
-import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, smoothStep, xyOf } from "@/lib/ink";
+import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
 import type { Board, BoardGraph, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -203,7 +203,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
    */
   const cache = useRef<{ bmp: HTMLCanvasElement; items: BoardItem[]; ink: string; k: string; img: number; edit: number; v: View; ms: number } | null>(null);
   const imgVer = useRef(0);
-  const settle = useRef(0);
+  const settleTimer = useRef(0);
   function paintSettled(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, items: BoardItem[], v: View, dpr: number, ink: string) {
     const m = metaRef.current;
     const k = `${m.paper}|${m.paperColor}|${m.unit}|${m.scale}|${cv.width}x${cv.height}`;
@@ -215,8 +215,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const r = v.z / c.v.z;
       ctx.setTransform(r, 0, 0, r, dpr * (v.x - r * c.v.x), dpr * (v.y - r * c.v.y));
       ctx.drawImage(c.bmp, 0, 0);
-      window.clearTimeout(settle.current);
-      settle.current = window.setTimeout(() => { if (cache.current) cache.current.items = []; redraw(); }, 140);
+      window.clearTimeout(settleTimer.current);
+      settleTimer.current = window.setTimeout(() => { if (cache.current) cache.current.items = []; redraw(); }, 100);
       ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
       return;
     }
@@ -497,14 +497,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
   useEffect(() => {
     const wrap = wrapRef.current, cv = canvasRef.current;
     if (!wrap || !cv) return;
-    const ro = new ResizeObserver(() => {
+    const fit = () => {
       setNarrow(wrap.clientWidth < 560);
       const dpr = window.devicePixelRatio || 1;
       cv.width = Math.round(wrap.clientWidth * dpr);
       cv.height = Math.round(wrap.clientHeight * dpr);
       draw();
-    });
+    };
+    const ro = new ResizeObserver(fit);
     ro.observe(wrap);
+    // Moving the window to another screen, or the browser's own zoom, changes the pixel ratio without resizing the pane.
+    let mq: MediaQueryList | null = null;
+    const watchDpr = () => { mq?.removeEventListener("change", onDpr); mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`); mq.addEventListener("change", onDpr); };
+    const onDpr = () => { fit(); watchDpr(); };
+    watchDpr();
     const at = (e: { clientX: number; clientY: number }): Pt => {
       const r = cv.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -535,6 +541,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     cv.addEventListener("gesturechange", onGesture);
     return () => {
       ro.disconnect();
+      mq?.removeEventListener("change", onDpr);
       mo.disconnect();
       cv.removeEventListener("wheel", onWheel);
       cv.removeEventListener("gesturestart", onGesture);
@@ -556,10 +563,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const p = at(e);
     const [x, y] = toBoard(view.current, p.x, p.y);
     // A pen's line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters); a highlighter is not.
-    if (s.e) { s.p.push(round(x, 10), round(y, 10), 0.5); return; }
+    if (s.e) { s.p.push(round(x, 100), round(y, 100), 0.5); return; }
     raw.current.push(x, y, pen ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5);
     smoothStep(raw.current, s.p);
-    for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], i % 3 === 2 ? 100 : 10);
+    for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], 100); // 0.01 of a board unit: a tenth shows as steps at 800%
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
@@ -945,6 +952,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (g === "draw" && draft.current) {
       const s = draft.current, shape = snap.current;
       draft.current = snap.current = null;
+      if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), (e.pointerType === "mouse" ? 1.2 : 0.4) / view.current.z); // iron out whole-pixel steps, close the low-pass's lag
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
       if (e.type === "pointercancel") redraw();
       else if (shape) { const all = [...strokes.current, shape]; commit(bindEnds(all, all.length - 1, 8 / view.current.z)); }

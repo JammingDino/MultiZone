@@ -21,6 +21,30 @@ export function smoothStep(raw: number[], sm: number[]): void {
   );
 }
 
+/**
+ * A finished stroke, cleaned: the pointer's own last position is added (the live low-pass lags it, leaving a gap at the end),
+ * then every point is averaged with its neighbours within 2.5 `sigma` along the line, ends kept. `sigma` is about one input
+ * pixel in board units, so a mouse's whole-pixel steps (which show as wobble when zoomed in) are ironed out and a pen's fine
+ * detail is not.
+ */
+export function settle(p: number[], rawEnd: number[] | undefined, sigma: number): number[] {
+  const q = p.slice();
+  if (rawEnd && q.length >= 3 && Math.hypot(rawEnd[0] - q[q.length - 3], rawEnd[1] - q[q.length - 2]) > 0.05) q.push(rawEnd[0], rawEnd[1], rawEnd[2]);
+  const n = q.length / 3;
+  if (n < 3 || !(sigma > 0)) return q;
+  const at = [0];
+  for (let i = 1; i < n; i++) at.push(at[i - 1] + Math.hypot(q[i * 3] - q[i * 3 - 3], q[i * 3 + 1] - q[i * 3 - 2]));
+  const out = q.slice(), reach = 2.5 * sigma;
+  for (let i = 1; i < n - 1; i++) {
+    let w = 0, x = 0, y = 0;
+    for (let j = i; j >= 0 && at[i] - at[j] <= reach; j--) { const k = Math.exp(-((at[i] - at[j]) ** 2) / (2 * sigma * sigma)); w += k; x += k * q[j * 3]; y += k * q[j * 3 + 1]; }
+    for (let j = i + 1; j < n && at[j] - at[i] <= reach; j++) { const k = Math.exp(-((at[j] - at[i]) ** 2) / (2 * sigma * sigma)); w += k; x += k * q[j * 3]; y += k * q[j * 3 + 1]; }
+    out[i * 3] = Math.round((x / w) * 100) / 100;
+    out[i * 3 + 1] = Math.round((y / w) * 100) / 100;
+  }
+  return out;
+}
+
 export type Pressure = "light" | "normal" | "firm";
 export const PRESSURES: Pressure[] = ["light", "normal", "firm"];
 /** A pen's raw pressure (0–1) shaped by the hand: a light hand is boosted, a heavy one needs more push to widen. */
