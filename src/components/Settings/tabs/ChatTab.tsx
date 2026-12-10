@@ -435,6 +435,15 @@ export function AgentsTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Reading files</h3>
+        <ToggleRow
+          label="Number the lines the read tool returns"
+          description="Each line comes back with its line number, like cat -n. It can help smaller models point at the right place when editing. A zone can override it with file_system.line_numbers in its tool config."
+          checked={appSettings.readLineNumbers}
+          onChange={(v) => setAppSettings({ readLineNumbers: v })}
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>
         <ToggleRow
           label="Repair malformed tool calls"

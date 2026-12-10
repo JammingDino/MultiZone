@@ -823,7 +823,11 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // extracting a PDF's own text beats OCR'ing a picture of the page.
     let vision_capable = model_vision_capable(db, model).await;
     let bash_cap = app_settings_u64(db, "bashMaxTimeoutSecs").await;
+    let line_numbers = crate::tools::filesystem::line_numbers_on(&zone_config.to_string(), app_flag(db, "readLineNumbers", false).await);
     let Some(obj) = zone_config.as_object_mut() else { return };
+    // Resolved here (zone override, else the app setting) so `read` consults one place.
+    obj.entry("file_system".to_string()).or_insert_with(|| Value::Object(Default::default()))
+        .as_object_mut().map(|fs| fs.insert("line_numbers".to_string(), Value::Bool(line_numbers)));
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {

@@ -394,6 +394,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Reading files",
+    "description": "",
+    "keywords": [
+      "Number the lines the read tool returns",
+      "Each line comes back with its line number, like cat -n. It can help smaller models point at the right place when editing. A zone can override it with file_system.line_numbers in its tool config."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "When a step goes wrong",
     "description": "",
     "keywords": [

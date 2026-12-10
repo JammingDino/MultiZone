@@ -102,6 +102,7 @@
  "protectGit": "boolean",
  "quickAssistant": "boolean",
  "quickShortcut": "string",
+ "readLineNumbers": "boolean",
  "repairToolCalls": "boolean",
  "replyGuard": "boolean",
  "repoMapTokens": "number",

@@ -1826,6 +1826,9 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, zone: &Zone, ctx: &Too
     if crate::tools::filesystem::edit_is_flat(&zone.tool_config, &zone.model) {
         tools.iter_mut().filter(|t| t.function.name == "edit").for_each(crate::tools::filesystem::flatten_edit);
     }
+    if crate::tools::filesystem::line_numbers_on(&zone.tool_config, super::app_flag(db, "readLineNumbers", false).await) {
+        tools.iter_mut().filter(|t| t.function.name == "read").for_each(|t| t.function.description.push_str(crate::tools::filesystem::LINE_NUMBERS_NOTE));
+    }
     // Short descriptions (0.21.0) before the overrides, so wording the user
     // wrote for this zone is sent whole.
     if sections_off(db, &zone.tool_config).await.contains(TOOL_DESCRIPTIONS) {
