@@ -12,8 +12,8 @@
 //! it into the answer, which gets the merged source list as any run does.
 //!
 //! The budget is split, not multiplied: the parts' shares come out of the
-//! lead's budget and, spent or not, go back into it at the merge, so a team
-//! costs what one agent would.
+//! lead's budget; at the merge only what a part spent is added back, so the
+//! lead is held to its own share and a team costs at most what one agent would.
 
 use crate::commands::messages::{EngineCtx, InputPart, StreamPayload, StreamSink};
 use crate::commands::{new_id, now_ts};
@@ -80,7 +80,7 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, args: &Valu
     else {
         return refuse(&format!("Too little budget is left ({}) to split into {k} parts. Research it yourself.", lead.budget().line()));
     };
-    // The lead keeps its own share now; the parts' come back at the merge.
+    // The lead keeps its own share now; at the merge only what the parts spent is added.
     sqlx::query("UPDATE research_runs SET max_searches = max_searches - ?2, max_fetches = max_fetches - ?3, updated_at = ?4 WHERE id = ?1")
         .bind(&lead.id)
         .bind(ss * k as i64)
@@ -192,8 +192,9 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, args: &Valu
         }
         spent_s += part.searches;
         spent_f += part.fetches;
-        back_s += part.max_searches;
-        back_f += part.max_fetches;
+        // Only what a part spent is added; its unspent share is not given back (the lead is held to its own).
+        back_s += part.searches;
+        back_f += part.fetches;
     }
     sqlx::query(
         "UPDATE research_runs SET sources = ?2, notes = ?3, searches = searches + ?4, fetches = fetches + ?5,

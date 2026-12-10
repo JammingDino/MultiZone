@@ -855,7 +855,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Reference sample",
       "Choose audio…",
       "3–10 seconds of clean, single-speaker speech works best.",
-      "Sample transcript (optional)",
+      "Sample transcript (optional; filled in from the clip if empty)",
       "Transcribe the sample using your dictation provider",
       "Auto-transcribe",
       "Exact words spoken in the sample. Leave empty to let the server transcribe it.",

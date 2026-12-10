@@ -552,7 +552,7 @@ pub async fn create_cloned_voice(
     name: String,
     audio_path: String,
     ref_text: String,
-) -> AppResult<String> {
+) -> AppResult<ClonedSaved> {
     if name.trim().is_empty() {
         return Err(AppError::Invalid("voice name is required".to_string()));
     }
@@ -569,7 +569,7 @@ pub async fn create_cloned_voice_upload(
     file_name: String,
     audio_b64: String,
     ref_text: String,
-) -> AppResult<String> {
+) -> AppResult<ClonedSaved> {
     if name.trim().is_empty() {
         return Err(AppError::Invalid("voice name is required".to_string()));
     }
@@ -592,10 +592,48 @@ fn clip_ext(file_name: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// A saved cloned voice; `note` says what the app did or could not do about its
+/// reference text (transcribed it, or why it left it for the user).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ClonedSaved {
+    pub name: String,
+    pub note: Option<String>,
+}
+
+fn plain(e: &AppError) -> String {
+    let s = e.to_string();
+    s.strip_prefix("invalid input: ").unwrap_or(&s).to_string()
+}
+
+/// The reference text for a clip the user gave none for: the clip run through
+/// the speech-to-text provider. `Err` is the plain reason it was left blank.
+async fn transcribe_reference(state: &AppState, bytes: &[u8], file_name: &str) -> Result<String, String> {
+    let (base_url, api_key, model, lang) = stt_config(state).await.map_err(|e| plain(&e))?;
+    let prepared = crate::transcode::prepare_for_transcription(bytes.to_vec(), file_name).await;
+    let t = crate::stt_api::transcribe_via_provider(&state.http, &base_url, api_key.as_deref(), &model, prepared.bytes, &prepared.file_name, lang.as_deref(), false)
+        .await
+        .map_err(|e| plain(&e))?;
+    let text = t.text.trim().to_string();
+    if text.is_empty() { Err("the clip had no speech to transcribe".into()) } else { Ok(text) }
+}
+
 /// Keep the clip under a fresh name (its extension from `file_name`) and record
-/// the voice, replacing one of the same name.
-async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_name: &str, ref_text: String) -> AppResult<String> {
+/// the voice, replacing one of the same name. With no reference text given, the
+/// clip is transcribed with the speech-to-text provider; without one set, the
+/// text stays blank and `note` says so.
+async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_name: &str, ref_text: String) -> AppResult<ClonedSaved> {
     let name = name.trim().to_string();
+    let mut note = None;
+    let mut ref_text = ref_text;
+    if ref_text.trim().is_empty() {
+        match transcribe_reference(state, bytes, file_name).await {
+            Ok(t) => {
+                ref_text = t;
+                note = Some("The sample's text was transcribed; edit it if it is wrong.".to_string());
+            }
+            Err(why) => note = Some(format!("The sample's text was not filled in: {why}. Add it yourself.")),
+        }
+    }
     let ext = clip_ext(file_name);
 
     let dir = cloned_voices_dir(&state);
@@ -613,7 +651,17 @@ async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_n
     }
     voices.push(ClonedVoice { name: name.clone(), ref_text: ref_text.trim().to_string(), file });
     write_cloned_voices(&state, &voices).await?;
-    Ok(name)
+    Ok(ClonedSaved { name, note })
+}
+
+/// Edits a cloned voice's reference text (what the clip says).
+#[tauri::command]
+pub async fn set_cloned_voice_text(state: State<'_, AppState>, name: String, ref_text: String) -> AppResult<()> {
+    let _one_at_a_time = CLONED_VOICES.lock().await;
+    let mut voices = read_cloned_voices(&state).await;
+    let v = voices.iter_mut().find(|v| v.name == name).ok_or_else(|| AppError::NotFound(format!("cloned voice {name}")))?;
+    v.ref_text = ref_text.trim().to_string();
+    write_cloned_voices(&state, &voices).await
 }
 
 /// Deletes a cloned voice and its stored reference clip.
