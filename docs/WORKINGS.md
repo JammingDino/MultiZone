@@ -332,12 +332,22 @@ click (erase) and smoothing (0.5, the original's default; it was none).
 Fixed: finished-line steadying (`relax`) and the end gap; zoom range; one-letter tool keys; right click now configurable
 (the original makes it an instant long-press: a selection box or a menu).
 
-Not the same yet:
-- **Stroke shape:** the original fills one outline per stroke with pressure "thinning" 0.6 on a smoothstep curve and tapered ends
-  (2.5x the size), and drops samples closer than the nib can resolve. Ours strokes each segment at width x (0.5 + pressure), round caps, no taper.
-- **Live smoothing** there depends on pen speed (a slow hand is smoothed most); ours is one fixed pull (0.42).
-- **Pen size** defaults 3 there (ours thin/medium/thick = 2/4/8); the highlighter is 22 wide at 40% alpha (ours 5x the pen at 35%); nibs (round, chisel with an angle) are not here.
-- **Eraser:** object mode at 26 px; ours takes whole strokes within 10 px and has no pixel mode; the pen's eraser end works in both.
+Matched on 10 Dec (round three, w3): the stroke's pressure curve (the original's smoothstep, thinning 0.6, scaled so a mouse draws the set width) and
+tapered ends (0.6 of the width at the tip, full by 2.5 widths in); live smoothing that depends on pen speed (a slow hand is pulled most, from the
+Smoothing setting) and samples closer than half a screen pixel dropped; pen sizes 1.2 / 2.2 / 4.2 (what the original's 1.5 / 3 / 5.5 draw with a
+mouse) and highlighter 10 / 22 / 40 at 40% (highlighter lines are now smoothed too); the eraser at 26 px across at any zoom, along the whole path of a
+fast rub, with a second mode that rubs out only the part it touches (Settings -> Boards -> Eraser, `boardEraser`: `object`|`partial`); Space-drag
+pans; the wheel zooms by 0.0035 per unit. PDF pages re-render at zoom x pixel ratio (up to 8192 px a side, only the pages in view, the last four
+kept) once the view is still; a picture is kept at up to 2400 px. Strokes saved before the finish-steadying (all points on a 0.01 grid) are
+steadied as they are drawn, behind the Smoothing setting, never in the stored points (radius: the setting's, at most 4 pen widths).
+Kept as ours: one finger draws by default (the setting says otherwise), 1.2 / 2.2 / 4.2 as three sizes, the eraser measured in screen pixels
+(the original's is in board units, so it shrinks as you zoom), no taper setting.
+
+Still not the same:
+- **Stroke shape:** we stroke each piece with a round cap at its own width, which looks the same as the original's one filled outline; a very
+  fast pressure jump can show a step the outline would smooth. Nibs (chisel with an angle) are not here.
+- **Large zoom:** a PDF page is one texture up to 8192 px, not tiles, so past about 1000% it softens again; a window opened remotely
+  (phone, browser) has no file scheme and keeps the 1568 px page.
 - **Selection:** smart guides, snap to grid, flip (Shift+H/V), nudge keys and favourites exist there only.
-- **Pan and zoom:** Space-drag pans there; two-finger tap is undo, three redo; the wheel zooms by 0.0035 per unit (ours 0.01, so a mouse-wheel pinch is steeper).
+- **Pan and zoom:** two-finger tap is undo, three redo there.
 - **Not here at all:** laser tool as a tool (we have it in present mode), frames, press menu (hold), repeat, stencils, search, links, zoom pad.
