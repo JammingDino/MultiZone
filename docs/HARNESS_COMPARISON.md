@@ -1380,3 +1380,25 @@ A first, brief test of the user's idea (one rep, six tasks Sonnet found hard). `
 - It was worse and much slower than either side alone: the lead waits on slow local workers, re-briefs them, and five of six cells ran into the 45-minute cap.
 - The one clear win: django-13449, which the local model failed alone, the lead got in 6 minutes for $0.09.
 - These tasks weren't hard for the local model (5/6), so the test can't show the lead adding much. A fair test needs tasks the local model fails alone, and a lead that checks and steers rather than re-briefing everything.
+
+## Sonnet speed: mz against the CLI on 3-8 minute tasks (2026-12-11, w1)
+
+Question: is a Claude Code zone slower than the plain CLI on Sonnet at the same score, on the longer multi-step tasks? Round 1211w1a: 6 tasks, 3 reps each, mz and cli side by side per pair (`pair.sh`, order alternating), Sonnet, release build of feat/0.21 at fa6e0b5 (profile ww1, CLI shim first on `PATH`). Tasks: django-13344, sympy-13878 (the two 5-9 minute ones), django-14631, django-12325 and django-10554 (the ones where an earlier debug-build round had mz 3-6x slower), and sympy-17630 (a miss on both sides, kept out of the timings). 36 cells; spend $3.05 (mz) and $3.18 (cli) at list price for 18 cells each. Other workers' cells shared the machine, so absolute times are noisy; each pair shares its hour.
+
+| Task | mz solved · wall s (3 reps) · median | cli solved · wall s · median |
+|---|---|---|
+| django-13344 | 3/3 · 108 / 301 / 282 · 282 | 3/3 · 288 / 281 / 277 · 281 |
+| sympy-13878 | 2/3 · 532 / 347 / 547 · 532 | 3/3 · 554 / 287 / 644 · 554 |
+| django-14631 | 3/3 · 131 / 94 / 97 · 97 | 3/3 · 118 / 103 / 96 · 103 |
+| django-12325 | 3/3 · 88 / 70 / 372 · 88 | 3/3 · 121 / 71 / 79 · 79 |
+| django-10554 | 3/3 · 40 / 43 / 50 · 43 | 3/3 · 46 / 61 / 47 · 47 |
+| sympy-17630 | 1/3 (same hidden test) | 1/3 (same) |
+
+Over the 12 cells a side on the four tasks both sides solved every time: median wall mz 97 s, cli 103 s; mean 140 against 132 s; steps 11 against 12; tool calls 14 against 11; $0.14 a cell on both. Over all 18 cells the tool mix is the one difference (mz: 152 `bash`, 37 `edit`, 32 `read`, 9 `grep`; cli: 212 `Bash`), with the same steps (12.7 against 13.0), the same cache read per cell (328k against 336k) and the same output tokens (5.7k against 5.8k).
+
+**Finding: no speed gap on the release build.** Per pair the sign flips (mz faster in 9 of 15 pairs where both solved). The two cells that look slow are the model's choices, not the harness: django-12325 mz rep 3 (372 s, $0.30) ran the whole django suite serially, 247 s of one `bash` call, the cli did not in that pair; sympy-13878 mz rep 2 failed after 346 s with only 7 tool calls (a wrong fix, not a stall; the same task cost the cli 287-644 s). The one mz miss against a cli solve is that cell: 17 of 18 pairs solved the same on both sides, so 1 of 18 is within the noise of a 3-rep round and not a time effect.
+
+**No app change was made.** The timings point at none: before the first step is about 2 s on both sides, time per step is the same, and the extra tool calls (mz batches reads and greps the CLI chains into one `Bash`) cost steps neither side. A prompt or wording change would have to beat a spread of 100-300 s per cell on these tasks, so detecting less than that would need 10+ reps a cell. The older 3-6x gaps (django-10554 337 s, django-12325 412 s in 1204r) did not reproduce in 3 reps each: they were one-off long commands, as the *Time* section found.
+
+Not checked: Haiku or Opus; the local model (not used this round); the debug build; sympy-16597 (the hung-test task, the known 3600 s bash ceiling); a line-number or lean-prompt variant on Sonnet. The runner log is `bench-cc/swe/tmp/round-1211w1a.log`, `ROUND=1211w1a` in `swe/results.jsonl`.
+
