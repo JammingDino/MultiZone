@@ -47,7 +47,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const undo = useRef<BoardItem[][]>([]);
   const redo = useRef<BoardItem[][]>([]);
   const pointers = useRef(new Map<number, Pt>());
-  const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | null>(null);
+  const gesture = useRef<"draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | null>(null);
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
@@ -239,7 +239,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     stopHold();
     holdTimer.current = window.setTimeout(() => {
       const s = draft.current;
-      const r = s && !s.e && recognise(s.p);
+      const r = s && !s.e && recognise(raw.current); // the pen as it moved, not the steadied line, which rounds a barb away
       if (s && r) { snap.current = { t: "shape", c: s.c, w: s.w, ...r }; redraw(); }
     }, HOLD_MS);
   };
@@ -344,9 +344,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (tool === "text" || tool === "note") {
       sel.current = [];
       setSelN(0);
-      const ed: Edit = { i: -1, kind: tool, x: bx, y: by, w: 160, h: 120, s: "" };
-      editIdx.current = -1;
-      setEdit(ed);
+      // The box opens when the pointer lifts: opening it now, the click's own focus change would close it at once.
+      gesture.current = "place";
+      drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
     } else if (tool === "eraser" || (e.buttons & 32) !== 0) {
       sel.current = [];
       setSelN(0);
@@ -446,6 +446,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
+    } else if (g === "place") {
+      if (e.type !== "pointercancel") { editIdx.current = -1; setEdit({ i: -1, kind: tool === "note" ? "note" : "text", x: drag.current.from[0], y: drag.current.from[1], w: 160, h: 120, s: "" }); }
     } else if (g === "marquee" && marquee.current) {
       const m = marquee.current, items = strokes.current;
       marquee.current = null;
@@ -520,8 +522,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onContextMenu={(e) => e.preventDefault()}
         onDoubleClick={onDoubleClick}
       />
+      <div className="pointer-events-none absolute left-1/2 top-2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-1">
       <div role="toolbar" aria-label="Board tools"
-        className="absolute left-1/2 top-2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
+        className="pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
         {toolButton("pen", "Pen", Pen)}
         {toolButton("highlighter", "Highlighter", Highlighter)}
         {toolButton("eraser", "Eraser", Eraser)}
@@ -558,7 +561,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       </div>
       {paperMenu && (
         <div role="group" aria-label="Paper and pen"
-          className="absolute left-1/2 top-12 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+          className="pointer-events-auto flex w-max max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
           <div className="flex items-center gap-1">
             <span className="w-14 text-[var(--color-text-muted)]">Paper</span>
             {PAPERS.map((p) => (
@@ -589,6 +592,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           </div>
         </div>
       )}
+      </div>
       {edit && (
         <textarea
           autoFocus

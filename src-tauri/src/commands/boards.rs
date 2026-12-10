@@ -304,10 +304,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migration_089_turns_old_strokes_into_stroke_items() {
+    async fn migration_090_turns_old_strokes_into_stroke_items() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         let m = sqlx::migrate!("./migrations");
-        let before = sqlx::migrate::Migrator { migrations: m.migrations.iter().filter(|x| x.version < 89).cloned().collect::<Vec<_>>().into(), ..sqlx::migrate::Migrator::DEFAULT };
+        let before = sqlx::migrate::Migrator { migrations: m.migrations.iter().filter(|x| x.version < 90).cloned().collect::<Vec<_>>().into(), ..sqlx::migrate::Migrator::DEFAULT };
         before.run(&pool).await.unwrap();
         sqlx::query("INSERT INTO boards (id, title, strokes, created_at, updated_at) VALUES ('a','A','[{\"c\":\"ink\",\"w\":2,\"p\":[0,0,0.5]}]',1,1), ('b','B','not json',1,1)")
             .execute(&pool).await.unwrap();
