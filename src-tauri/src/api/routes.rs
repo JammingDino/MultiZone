@@ -141,11 +141,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
     r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, read as \"Paused at n/m\"; stopped by Stop, read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
     r("GET", "/api/chats/:id/plans/pending", "The plan waiting on the user, if any"),
-    r("GET", "/api/plans/:id", "One plan by id (what POST /api/plans/:id/approve and the others return): status, steps (a JSON string), skip marks, stopRequested"),
-    r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?}). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
+    r("GET", "/api/plans/:id", "One plan by id (what POST /api/plans/:id/approve and the others return): status, steps (a JSON string) and stepList (the same steps as an array, on every plan response), skip marks, stopRequested"),
+    r("POST", "/api/plans/:id/approve", "Approve a plan, optionally with edited steps ({steps?, edited?, run?}; run: true also sends the hidden turn that starts the run, default false). A short reply such as \"looks good, go ahead\" sent to the chat while the plan waits approves it too (setting planApproveByMessage). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Approved — carry out the plan.\"}]}"),
     r("POST", "/api/plans/:id/reject", "Turn the waiting plan down; the chat stays in plan mode. Twice is once; a plan that is approved, running, discarded or replaced answers 400 and keeps its status"),
     r("POST", "/api/plans/:id/discard", "Discard a waiting plan (\"never mind\"): it is marked discarded, the chat leaves plan mode, and the next plan is not marked as a revision of it"),
-    r("POST", "/api/plans/:id/continue", "Continue a plan a turn left unfinished (status stopped: the user's Stop ended its turn, and it waits for this; paused: the turn ended by itself or failed, and the next message carries on with it anyway): it becomes the next turn's task list again. Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Continue the plan from where it stopped.\"}]}. 400 for a plan that is done, discarded, turned down or replaced"),
+    r("POST", "/api/plans/:id/continue", "Continue a plan a turn left unfinished (status stopped: the user's Stop ended its turn, and it waits for this; paused: the turn ended by itself or failed, and the next message carries on with it anyway): it becomes the next turn's task list again ({run?: true} also sends the hidden turn). Nothing runs until a message follows: the app sends POST /api/chats/:id/messages {parts:[{type:\"hidden_text\",text:\"[MultiZone] Continue the plan from where it stopped.\"}]}. 400 for a plan that is done, discarded, turned down or replaced"),
     r("POST", "/api/plans/:id/steps", "Rewrite a plan's steps ({steps}): a plan waiting, approved, running or stopped; 400 for one that was turned down, discarded, replaced or finished, or for no steps at all (discard the plan instead)"),
     r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
@@ -1409,11 +1409,11 @@ pub async fn list_plans(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     let plans = commands::plans::list_plans(app_state(&st), id).await?;
-    Ok(Json(plans).into_response())
+    Ok(Json(plans.iter().map(|p| p.to_api()).collect::<Vec<_>>()).into_response())
 }
 
 pub async fn get_plan(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(commands::plans::get_plan(app_state(&st), id).await?).into_response())
+    Ok(Json(commands::plans::get_plan(app_state(&st), id).await?.to_api()).into_response())
 }
 
 pub async fn pending_plan(
@@ -1421,7 +1421,7 @@ pub async fn pending_plan(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     let plan = commands::plans::pending_plan(app_state(&st), id).await?;
-    Ok(Json(plan).into_response())
+    Ok(Json(plan.map(|p| p.to_api())).into_response())
 }
 
 pub async fn approve_plan(
@@ -1435,7 +1435,10 @@ pub async fn approve_plan(
         .cloned();
     let edited = b(&body, "edited").unwrap_or(false);
     let plan = commands::plans::approve_plan(app_state(&st), id, steps, edited).await?;
-    Ok(Json(plan).into_response())
+    if b(&body, "run").unwrap_or(false) {
+        start_plan_turn(&st, &plan, crate::plans::TURN_APPROVED);
+    }
+    Ok(Json(plan.to_api()).into_response())
 }
 
 pub async fn reject_plan(
@@ -1450,14 +1453,30 @@ pub async fn discard_plan(
     State(st): State<ApiState>,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::plans::discard_plan(app_state(&st), id).await?).into_response())
+    Ok(Json(commands::plans::discard_plan(app_state(&st), id).await?.to_api()).into_response())
+}
+
+/// `run: true` sends the hidden turn the window sends, so one call does both.
+fn start_plan_turn(st: &ApiState, plan: &crate::plans::Plan, text: &str) {
+    let ctx = st.engine();
+    let sink = crate::commands::messages::StreamSink::tauri(st.app.clone());
+    let parts = vec![crate::commands::messages::InputPart::HiddenText { text: format!("[MultiZone] {text}") }];
+    let chat_id = plan.chat_id.clone();
+    tokio::spawn(crate::chat_lock::carry(async move {
+        let _ = crate::commands::messages::run_send_entry(&ctx, &sink, &chat_id, parts, Default::default()).await;
+    }));
 }
 
 pub async fn continue_plan(
     State(st): State<ApiState>,
     Path(id): Path<String>,
+    body: Option<Json<Value>>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::plans::continue_plan(app_state(&st), id).await?).into_response())
+    let plan = commands::plans::continue_plan(app_state(&st), id).await?;
+    if body.and_then(|Json(b)| b.get("run").and_then(Value::as_bool)).unwrap_or(false) {
+        start_plan_turn(&st, &plan, crate::plans::TURN_CONTINUE);
+    }
+    Ok(Json(plan.to_api()).into_response())
 }
 
 pub async fn skip_plan_step(
@@ -1470,7 +1489,7 @@ pub async fn skip_plan_step(
         None => true,
         Some(v) => v.as_bool().ok_or_else(|| ApiError(crate::error::AppError::Invalid("skip must be true or false".into())))?,
     };
-    Ok(Json(commands::plans::skip_plan_step(app_state(&st), id, step_id, skip).await?).into_response())
+    Ok(Json(commands::plans::skip_plan_step(app_state(&st), id, step_id, skip).await?.to_api()).into_response())
 }
 
 pub async fn update_plan_steps(
@@ -1484,7 +1503,7 @@ pub async fn update_plan_steps(
         .cloned()
         .unwrap_or_default();
     let plan = commands::plans::update_plan_steps(app_state(&st), id, steps).await?;
-    Ok(Json(plan).into_response())
+    Ok(Json(plan.to_api()).into_response())
 }
 
 pub async fn request_plan_stop(
@@ -1500,7 +1519,7 @@ pub async fn plan_tree(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     let plans = commands::plans::plan_tree(app_state(&st), id).await?;
-    Ok(Json(plans).into_response())
+    Ok(Json(plans.iter().map(|p| p.to_api()).collect::<Vec<_>>()).into_response())
 }
 
 pub async fn chat_turn_state(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {

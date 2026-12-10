@@ -33,6 +33,10 @@ use std::sync::OnceLock;
 /// How many steps a plan may carry. Same ceiling as `update_plan`'s checklist —
 /// past this a "plan" is a transcript of the work rather than a description of
 /// it, and it stops being something a person can read and edit.
+/// The hidden turns the window sends after Approve and Continue (src/lib/systemTurn.ts).
+pub const TURN_APPROVED: &str = "Approved — carry out the plan.";
+pub const TURN_CONTINUE: &str = "Continue the plan from where it stopped.";
+
 pub const MAX_STEPS: usize = 30;
 
 /// Per-step `detail` ceiling. Generous — the whole point of 0.14.6 is that a
@@ -241,6 +245,16 @@ pub const PLAN_COLS: &str = "id, chat_id, zone_id, parent_plan_id, title, goal, 
 impl Plan {
     pub fn parsed_steps(&self) -> Vec<PlanStep> {
         serde_json::from_str(&self.steps).unwrap_or_default()
+    }
+
+    /// The plan as the HTTP API returns it: the stored fields plus `stepList`,
+    /// `steps` already parsed (`steps` stays the JSON string it always was).
+    pub fn to_api(&self) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        if let Value::Object(m) = &mut v {
+            m.insert("stepList".into(), json!(self.parsed_steps()));
+        }
+        v
     }
 
     /// The plan as the model should see it in a tool result or a task list.
@@ -1615,6 +1629,27 @@ pub fn plan_request_nudge() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn api_plan_carries_step_list_beside_the_json_string() {
+        let plan = Plan {
+            id: "p".into(), chat_id: "c".into(), zone_id: None, parent_plan_id: None,
+            title: "t".into(), goal: None, context: None, doc_path: None,
+            steps: r#"[{"id":"s1","step":"One","status":"done"},{"id":"s2","step":"Two"}]"#.into(),
+            status: "draft".into(), edited_by_user: false, stop_requested: false,
+            created_at: 0, updated_at: 0, approved_at: None, approved_via: None,
+        };
+        let v = plan.to_api();
+        assert!(v["steps"].is_string(), "steps stays the JSON string");
+        assert_eq!(v["stepList"].as_array().map(Vec::len), Some(2));
+        assert_eq!(v["stepList"][0]["step"], "One");
+    }
+
+    #[test]
+    fn run_turns_match_the_window() {
+        let ts = include_str!("../../src/lib/systemTurn.ts");
+        assert!(ts.contains(&format!("\"{TURN_APPROVED}\"")) && ts.contains(&format!("\"{TURN_CONTINUE}\"")));
+    }
+
     use super::*;
 
     /// The mode's whole promise is that nothing changes while it is on, so the
