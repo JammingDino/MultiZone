@@ -724,6 +724,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::voice::list_cloned_voices,
         commands::voice::create_cloned_voice,
         commands::voice::delete_cloned_voice,
+        commands::voice::set_cloned_voice_text,
         commands::voice::transcribe_audio_file,
         commands::voice::transcribe_audio_upload,
         commands::voice::local_stt_status,

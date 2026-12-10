@@ -479,7 +479,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/transcribe", post(h::transcribe_upload))
         .route("/api/voice/voices", get(h::list_tts_voices))
         .route("/api/voice/cloned", get(h::list_cloned_voices).post(h::create_cloned_voice))
-        .route("/api/voice/cloned/:name", axum::routing::delete(h::delete_cloned_voice))
+        .route("/api/voice/cloned/:name", axum::routing::delete(h::delete_cloned_voice).put(h::set_cloned_voice_text))
         .route("/api/voice/speech", post(h::synthesize_speech))
         .route("/api/voice/speech/summary", post(h::summarize_for_speech))
         .route("/api/voice/local-stt", get(h::local_stt_status))

@@ -280,7 +280,8 @@ pub const ROUTES: &[RouteDef] = &[
     // Tools, usage, settings, storage
     r("GET", "/api/voice/voices", "The speech provider's voices, as Settings → Speech lists them (names); 400 with no speech provider set"),
     r("GET", "/api/voice/cloned", "Cloned voices: [{name, refText, file (the stored clip)}]"),
-    r("POST", "/api/voice/cloned", "Add a cloned voice, as Settings → Speech does with a chosen file ({name, audioB64: the reference clip, fileName? (its extension is kept, else .wav), refText?: what the clip says}) → {name}; a voice of the same name is replaced"),
+    r("POST", "/api/voice/cloned", "Add a cloned voice, as Settings → Speech does with a chosen file ({name, audioB64: the reference clip, fileName? (its extension is kept, else .wav), refText?: what the clip says; left out, the clip is transcribed with the speech-to-text provider} → {name, note?: what was done about the text, or why it was left blank}; a voice of the same name is replaced"),
+    r("PUT", "/api/voice/cloned/:name", "Edit a cloned voice's reference text ({refText}) → 204"),
     r("DELETE", "/api/voice/cloned/:name", "Delete a cloned voice and its reference clip"),
     r("POST", "/api/voice/speech", "Read text aloud with the Speech settings' provider and voice ({text, voice?}) → {audio (base64), mime}; empty text gives empty audio. Long text is spoken in parts (each sentence; past 240 characters, at the next space; 480 with none) and adds parts: [{audio, mime}] in order; audio holds them joined when MP3, else it is empty"),
     r("POST", "/api/voice/speech/summary", "What Read aloud says for a long answer: the text condensed for listening by the chat's zone ({chatId, text}) → {text}"),
@@ -709,6 +710,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("voice::list_cloned_voices", Route("GET /api/voice/cloned")),
     ("voice::create_cloned_voice", GuiOnly("reads a sample from a path the native file dialog picked; POST /api/voice/cloned takes the clip itself")),
     ("voice::delete_cloned_voice", Route("DELETE /api/voice/cloned/:name")),
+    ("voice::set_cloned_voice_text", Route("PUT /api/voice/cloned/:name")),
     ("voice::transcribe_audio_file", GuiOnly("transcribes a file chosen in a native file dialog")),
     ("voice::local_stt_status", Route("GET /api/voice/local-stt")),
     ("voice::install_local_stt", Route("POST /api/voice/local-stt/install")),
@@ -3494,7 +3496,7 @@ pub async fn list_cloned_voices(State(st): State<ApiState>) -> ApiResult<Respons
 }
 
 pub async fn create_cloned_voice(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
-    let name = commands::voice::create_cloned_voice_upload(
+    let saved = commands::voice::create_cloned_voice_upload(
         app_state(&st),
         required(&body, "name")?,
         s(&body, "fileName").unwrap_or_else(|| "clip.wav".into()),
@@ -3502,7 +3504,12 @@ pub async fn create_cloned_voice(State(st): State<ApiState>, Json(body): Json<Va
         s(&body, "refText").unwrap_or_default(),
     )
     .await?;
-    Ok(Json(json!({ "name": name })).into_response())
+    Ok(Json(json!({ "name": saved.name, "note": saved.note })).into_response())
+}
+
+pub async fn set_cloned_voice_text(State(st): State<ApiState>, Path(name): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    commands::voice::set_cloned_voice_text(app_state(&st), name, s(&body, "refText").unwrap_or_default()).await?;
+    Ok(NO_CONTENT)
 }
 
 pub async fn delete_cloned_voice(State(st): State<ApiState>, Path(name): Path<String>) -> ApiResult<StatusCode> {
@@ -3829,7 +3836,7 @@ mod tests {
     #[test]
     fn speech_and_dictation_settings_are_routed() {
         for cmd in [
-            "voice::list_tts_voices", "voice::list_cloned_voices", "voice::delete_cloned_voice",
+            "voice::list_tts_voices", "voice::list_cloned_voices", "voice::delete_cloned_voice", "voice::set_cloned_voice_text",
             "voice::synthesize_speech", "voice::summarize_for_speech", "voice::local_stt_status",
             "voice::install_local_stt", "voice::cancel_local_stt_install", "voice::remove_local_stt_model",
             "voice::remove_local_stt_gpu_engine",

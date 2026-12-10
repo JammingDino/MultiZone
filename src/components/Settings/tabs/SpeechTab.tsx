@@ -235,7 +235,7 @@ function VoiceCloningSettings() {
     setBusy("creating"); setMsg(null);
     try {
       const saved = await api.createClonedVoice(name.trim(), audioPath, refText.trim());
-      setMsg({ kind: "ok", text: `Created voice "${saved}". Set it as your voice above or per-zone.` });
+      setMsg({ kind: "ok", text: `Created voice "${saved.name}". ${saved.note ? saved.note + " " : ""}Set it as your voice above or per-zone.` });
       setName(""); setAudioPath(null); setRefText("");
       refreshVoices();
     } catch (e) {
@@ -296,7 +296,7 @@ function VoiceCloningSettings() {
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <p className="text-xs text-[var(--color-text-muted)]">Sample transcript (optional)</p>
+              <p className="text-xs text-[var(--color-text-muted)]">Sample transcript (optional; filled in from the clip if empty)</p>
               <button
                 onClick={autoTranscribe}
                 disabled={!audioPath || busy !== null}
@@ -345,11 +345,17 @@ function VoiceCloningSettings() {
                     >
                       {v.name}{appSettings.ttsVoice === v.name ? " ✓" : ""}
                     </button>
-                    {v.refText && (
-                      <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--color-text-muted)]" title={v.refText}>
-                        {v.refText}
-                      </span>
-                    )}
+                    <input
+                      defaultValue={v.refText}
+                      key={v.name + v.refText}
+                      placeholder="What the sample says"
+                      spellCheck={false}
+                      onBlur={async (e) => {
+                        if (e.target.value.trim() !== v.refText) { await api.setClonedVoiceText(v.name, e.target.value); refreshVoices(); }
+                      }}
+                      className="input min-w-0 flex-1 !py-0.5 text-[11px]"
+                      title="The sample's text; edit it if it is wrong"
+                    />
                     <button
                       onClick={async () => { await api.deleteClonedVoice(v.name); refreshVoices(); }}
                       className="text-[var(--color-text-muted)] hover:text-red-500"

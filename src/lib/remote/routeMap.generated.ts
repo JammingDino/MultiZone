@@ -225,6 +225,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   set_chat_subagents: { method: "POST", path: "/api/chats/:id/subagents" },
   set_chat_tag_context: { method: "POST", path: "/api/chats/:id/tags/:tagId/context" },
   set_chat_zone: { method: "POST", path: "/api/chats/:id/zone" },
+  set_cloned_voice_text: { method: "PUT", path: "/api/voice/cloned/:name" },
   set_global_kb_config: { method: "POST", path: "/api/knowledge/config" },
   set_layout: { method: "PUT", path: "/api/layout" },
   set_mcp_tool_danger: { method: "POST", path: "/api/mcp/tools/:toolId/danger" },

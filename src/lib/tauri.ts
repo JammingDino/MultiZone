@@ -1168,7 +1168,10 @@ export interface ClonedVoice { name: string; refText: string }
 export const listClonedVoices = () => invoke<ClonedVoice[]>("list_cloned_voices");
 /** Register a cloned voice from a reference audio file + optional transcript (stored in-app). */
 export const createClonedVoice = (name: string, audioPath: string, refText: string) =>
-  invoke<string>("create_cloned_voice", { name, audioPath, refText });
+  invoke<{ name: string; note: string | null }>("create_cloned_voice", { name, audioPath, refText });
+/** Edit a cloned voice's reference text. */
+export const setClonedVoiceText = (name: string, refText: string) =>
+  invoke<void>("set_cloned_voice_text", { name, refText });
 /** Delete a cloned voice and its stored reference clip. */
 export const deleteClonedVoice = (name: string) =>
   goneIsDone(invoke<void>("delete_cloned_voice", { name }));
