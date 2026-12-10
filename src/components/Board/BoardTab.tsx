@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
+import { BoxSelect, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MessageSquarePlus, Pen, Redo2, StickyNote, Trash2, Type, Undo2, Workflow } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -30,6 +30,10 @@ type Tool = "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "tex
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
 type Edit = { i: number; kind: "text" | "note"; x: number; y: number; w: number; h: number; s: string };
 const NOTE_BG = "#fde68a";
+/** A sticky note's pastels: yellow, green, blue, pink, orange, purple. */
+const NOTE_COLOURS = [NOTE_BG, "#bbf7d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#e9d5ff"];
+/** What Copy took, kept for the page so a paste can land on another board. */
+const clip = { items: [] as BoardItem[], n: 0 };
 const IMAGE_MAX = 1200; // longest side kept of a pasted picture, in pixels
 const IMAGE_SHOWN = 400; // longest side a pasted picture opens at, in board units
 type Pt = { x: number; y: number };
@@ -78,6 +82,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [paperMenu, setPaperMenu] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
+  const [noteColour, setNoteColour] = useState(NOTE_BG);
+  const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
   const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
@@ -272,7 +278,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       else {
         if (ctx) ctx.font = `${NOTE_FONT}px sans-serif`;
         const lines = ctx ? wrap(ctx, ed.s, ed.w - 2 * NOTE_PAD).length : 1;
-        item = { t: "note", x: ed.x, y: ed.y, w: ed.w, h: Math.max(ed.h, lines * NOTE_LINE + 2 * NOTE_PAD), s: ed.s, bg: old?.t === "note" ? old.bg : NOTE_BG };
+        item = { t: "note", x: ed.x, y: ed.y, w: ed.w, h: Math.max(ed.h, lines * NOTE_LINE + 2 * NOTE_PAD), s: ed.s, bg: old?.t === "note" ? old.bg : noteBg.current };
       }
     }
     const next = [...strokes.current];
@@ -354,13 +360,49 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const words = e.clipboardData.getData("text/plain");
     if (isFlowchart(words) && !edit) { e.preventDefault(); void addFlowchart(words); return; }
     const f = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"))?.getAsFile();
-    if (!f) return;
+    if (!f) { if (!edit && !words && pasteClip()) e.preventDefault(); return; }
     e.preventDefault();
     const r = new FileReader();
     r.onload = () => addImage(String(r.result));
     r.readAsDataURL(f);
   };
 
+  const copySelection = (cut: boolean) => {
+    if (!sel.current.length) return;
+    clip.items = chosen();
+    clip.n = 0;
+    if (cut) deleteSelection();
+  };
+  /** The copied items again, a step down and right each time, and selected. */
+  const pasteClip = () => {
+    if (!clip.items.length) return false;
+    const off = 24 * ++clip.n;
+    const copies = clip.items.map((it) => moveItem(it, off, off));
+    const first = strokes.current.length;
+    commit([...strokes.current, ...copies]);
+    sel.current = copies.map((_, i) => first + i);
+    setSelN(copies.length);
+    setTool("select");
+    redraw();
+    return true;
+  };
+  const fitNow = () => {
+    view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+    redraw();
+  };
+  /** A colour for the next note, and for the notes selected now. */
+  const pickNoteColour = (bg: string) => {
+    noteBg.current = bg;
+    setNoteColour(bg);
+    const picked = new Set(sel.current);
+    if (picked.size && strokes.current.some((it, i) => picked.has(i) && it.t === "note")) {
+      const keep = sel.current;
+      commit(strokes.current.map((it, i) => (picked.has(i) && it.t === "note" ? { ...it, bg } : it)));
+      sel.current = keep;
+      setSelN(keep.length);
+      redraw();
+    }
+  };
   const deleteSelection = () => {
     if (!sel.current.length) return;
     const gone = new Set(sel.current);
@@ -551,6 +593,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape") { sel.current = []; setSelN(0); redraw(); return; }
     if (!(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
+    if ((k === "c" || k === "x") && !edit && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
     if (k === "z" || k === "y") {
       e.preventDefault();
       step(k === "z" && !e.shiftKey);
@@ -594,6 +637,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {toolButton("lasso", "Lasso select", Lasso)}
         {toolButton("text", "Text", Type)}
         {toolButton("note", "Sticky note", StickyNote)}
+        {(tool === "note" || (selN > 0 && chosen().some((i) => i.t === "note"))) && (
+          <span role="group" aria-label="Note colour" className="flex items-center gap-0.5 px-0.5">
+            {NOTE_COLOURS.map((c) => (
+              <button key={c} type="button" aria-label={`Note colour ${c}`} aria-pressed={noteColour === c} onClick={() => pickNoteColour(c)}
+                className={`h-4 w-4 rounded-sm border ${noteColour === c ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c }} />
+            ))}
+          </span>
+        )}
         <button type="button" aria-label="Delete selection" title="Delete selection" disabled={!selN} onClick={deleteSelection}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Trash2 size={15} /></button>
         {divider}
@@ -616,6 +667,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 size={15} /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 size={15} /></button>
+        <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board" onClick={fitNow}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
         {divider}
         <button type="button" aria-label="Paper and pen" title="Paper and pen" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)}
           className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
@@ -699,7 +752,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") e.currentTarget.blur(); }}
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent outline-none"
           style={edit.kind === "note"
-            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: NOTE_BG, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
+            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
             : { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, minWidth: 120 * view.current.z, height: Math.max(1, edit.s.split("\n").length) * (size * 4 + 8) * 1.25 * view.current.z, fontSize: (size * 4 + 8) * view.current.z, lineHeight: 1.25, color: colour === "ink" ? "var(--color-text)" : colour }}
         />
       )}
