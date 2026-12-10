@@ -14,6 +14,7 @@ use sqlx::SqlitePool;
 
 const MAX_NODES: usize = 60;
 const MAX_EDGES: usize = 120;
+const MAX_MARKS: usize = 100;
 const NOTE_W: f64 = 170.0;
 const TEXT_SIZE: f64 = 16.0;
 const GAP: f64 = 60.0;
@@ -26,8 +27,12 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
     let need = |m: &Value, keys: &[&str]| -> Result<(), String> {
         match keys.iter().find(|k| !m[**k].is_number()) { Some(k) => Err(format!("a {} mark needs a number for {k}", s(m, "type"))), None => Ok(()) }
     };
+    if marks.len() > MAX_MARKS { return Err(format!("at most {MAX_MARKS} marks in one call")); }
     let mut out = vec![];
     for m in marks {
+        let size_ok = |k: &str| m[k].as_f64().map_or(true, |v| v > 0.0 && v <= 10_000.0);
+        if let Some(k) = ["w", "h", "size"].iter().find(|k| !size_ok(k)) { return Err(format!("a {} mark's {k} must be between 0 and 10000", s(m, "type"))); }
+        if s(m, "label").chars().count() > 200 || s(m, "tex").chars().count() > 2000 { return Err("a mark's label is at most 200 characters and its tex 2000".into()); }
         out.push(match m["type"].as_str().unwrap_or("") {
             "dimension" => {
                 need(m, &["x1", "y1", "x2", "y2"])?;
@@ -541,7 +546,7 @@ fn move_item(it: &mut Value, dx: f64, dy: f64) {
 pub fn tree_layout(items: &mut [Value], root: usize, right: bool) -> usize {
     const SIBLING: f64 = 40.0;
     const LEVEL: f64 = 80.0;
-    if items[root]["id"].as_str().is_none() { return 0 }
+    if items[root]["id"].as_str().is_none() || rect_of(&items[root]).is_none() { return 0 }
     let find = |items: &[Value], id: &str| items.iter().position(|i| i["id"].as_str() == Some(id));
     // Depth-first from the root, children in the order of their current position along the cross axis.
     let mut kids: std::collections::HashMap<usize, Vec<usize>> = Default::default();
@@ -554,7 +559,7 @@ pub fn tree_layout(items: &mut [Value], root: usize, right: bool) -> usize {
         i += 1;
         let id = items[n]["id"].as_str().unwrap_or("").to_string();
         let mut ch: Vec<usize> = items.iter().filter(|c| c["t"] == "shape" && c["a"].as_str() == Some(id.as_str())).filter_map(|c| c["b"].as_str().and_then(|b| find(items, b))).collect();
-        ch.retain(|c| !depth.contains_key(c) && *c != n);
+        ch.retain(|c| !depth.contains_key(c) && *c != n && rect_of(&items[*c]).is_some());
         ch.dedup();
         ch.sort_by(|&p, &q| {
             let at = |k: usize| rect_of(&items[k]).map_or(0.0, |r| if right { r[1] } else { r[0] });
@@ -760,6 +765,15 @@ mod tests {
         let arrow = &items[4];
         assert!((num(arrow, "y2") - b[1]).abs() < 1.0 || (num(arrow, "y2") - c[1]).abs() < 1.0 || num(arrow, "y2") >= root_before[3], "connectors were re-attached: {arrow}");
         assert_eq!(tree_layout(&mut items, 3, false), 0, "a leaf has no tree");
+    }
+
+    #[test]
+    fn a_tree_from_an_item_with_no_shape_is_nothing_not_a_panic_and_marks_are_bounded() {
+        let mut items = vec![json!({ "t": "weird", "id": "w" }), json!({ "t": "shape", "k": "arrow", "x1": 0, "y1": 0, "x2": 5, "y2": 5, "a": "w", "b": "w2" }), json!({ "t": "weird", "id": "w2" })];
+        assert_eq!(tree_layout(&mut items, 0, false), 0);
+        let many = vec![json!({ "type": "ruler", "x1": 0, "y1": 0, "x2": 1, "y2": 1 }); MAX_MARKS + 1];
+        assert!(marks_items(&many).is_err());
+        assert!(marks_items(json!([{ "type": "symbol", "kind": "pin", "x": 0, "y": 0, "w": -5 }]).as_array().unwrap()).is_err());
     }
 
     #[tokio::test]

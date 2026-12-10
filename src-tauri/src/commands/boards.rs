@@ -287,6 +287,7 @@ pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str) -> AppResult<Va
 /// `direction` is `down` (default) or `right`. An item with no id yet is given one.
 pub async fn layout_tree(db: &SqlitePool, id: &str, root: &str, direction: &str) -> AppResult<Value> {
     use crate::tools::boards::{new_id, tree_layout};
+    if !["down", "right"].contains(&direction) { return Err(AppError::Invalid("direction is down or right".into())); }
     let b = get(db, id).await?;
     let mut items: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let at = items.iter().position(|i| i["id"].as_str() == Some(root))
