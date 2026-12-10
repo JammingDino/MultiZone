@@ -139,6 +139,9 @@ test("box select takes what it touches; lasso takes what has a point inside", ()
 test("shapes, text, notes and pictures survive loading; broken ones do not", () => {
   const img = { t: "image", x: 0, y: 0, w: 10, h: 10, src: "data:image/png;base64,AAAA" };
   assert.deepEqual(B.cleanItems([stroke, rect, note, text, img]).length, 5);
+  const g = { t: "graph", c: "ink", x: 0, y: 0, w: 100, h: 80, x0: -1, x1: 1, fns: ["x"] };
+  assert.equal(B.cleanItems([g]).length, 1);
+  assert.equal(B.cleanItems([{ ...g, fns: Array(7).fill("x") }, { ...g, fns: ["x".repeat(201)] }]).length, 0, "a graph is 1 to 6 curves, so a patched board cannot freeze the canvas");
   assert.deepEqual(B.cleanItems([{ ...rect, k: "star" }, { ...text, size: "big" }, { ...note, bg: 3 }]), []);
 });
 
