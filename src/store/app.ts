@@ -9,7 +9,7 @@ import * as dictation from "@/lib/dictation";
 import type { SettingsBundle } from "@/lib/settingsBundle";
 import { clearAttention, finishedNotice, notifyWaiting } from "@/lib/notify";
 import { toolLabel } from "@/lib/stepSummary";
-import { accentButton, accentInk, shade } from "@/lib/color";
+import { accentButton, accentInkOn, shade } from "@/lib/color";
 import { IS_MAC } from "@/lib/shortcuts";
 import { batchable } from "@/lib/batchStore";
 import { BASE_PALETTE, PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, isTranslucent, surfaceVars, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
@@ -1303,8 +1303,9 @@ function applyThemeToDom(theme: ThemePrefs) {
   html.style.setProperty("--color-accent-fill", button.fill);
   html.style.setProperty("--color-on-accent", button.ink);
   html.style.setProperty("--color-accent-fill-hover", button.hover);
-  const panel = ((theme.mode === "light" ? theme.colorsLight : theme.colorsDark) ?? {}).panel;
-  html.style.setProperty("--color-accent-ink", accentInk(theme.accent, /^#[0-9a-f]{6}$/i.test(panel ?? "") ? panel! : BASE_PALETTE[theme.mode].panel));
+  // Accent text sits on the page background (title bar, banners) as well as on panels: read on the worst of them.
+  const pal = { ...BASE_PALETTE[theme.mode], ...(theme.mode === "light" ? theme.colorsLight : theme.colorsDark) };
+  html.style.setProperty("--color-accent-ink", accentInkOn(theme.accent, [pal.bg, pal.panel, pal.panelHover]));
   html.classList.toggle("shadows", !!theme.shadowsEnabled);
   // The composer's tokens are pure CSS (PromptHighlight), so they follow the
   // message style through a class rather than each overlay reading the store.

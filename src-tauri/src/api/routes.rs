@@ -272,7 +272,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/projects/:id/knowledge", "A project's index status"),
     r("POST", "/api/projects/:id/sources/url", "Add a web page as a source ({url}): its readable text is saved as a Markdown file in the project's folder, with the link and date at the top, and the folder is indexed. A link already saved there (the same URL, ignoring case of the host, a fragment and a trailing slash) refreshes that file instead of adding a copy; a page with no title is named after the last part of its path, else its host. Answers {name}, the file's name; 400 when the page has no readable text (nothing is saved), or when it was saved but could not be indexed (the error says why)"),
     r("GET", "/api/projects/:id/sources", "A project's knowledge sources, as indexed: [{id, name, link, chunkCount, status, error, indexedAt}]. `name` is the file's path in the project's folder; `link` is the page a file was saved from (POST …/sources/url), else null; `status` is indexed or failed, with `error` saying why"),
-    r("POST", "/api/projects/:id/sources", "Add files as sources, as the Study pane's Add sources does: copied into the project's folder (made under the save directory when it has none; a taken name gets \" (2)\") and indexed. Body: {files?: [{name, text? | base64?}], paths?: [string]}. `files` carry their content (what a remote caller uses); `paths` name files on the machine the app runs on. Answers {added, names} (`names` for `files`); 400 when a file was saved but could not be indexed (\"Added, but not indexed: …\", also when no embedding model is set)"),
+    r("POST", "/api/projects/:id/sources", "Add files as sources, as the Study pane's Add sources does: copied into the project's folder (made under the save directory when it has none; a taken name gets \" (2)\") and indexed. Body: {files?: [{name, text? | base64?}], paths?: [string]}. `files` carry their content (what a remote caller uses); `paths` name files on the machine the app runs on. Answers {added, names} (`names` for `files`); 400 when a file was saved but could not be indexed (\"Added, but not indexed: …\", also when no embedding model is set), and when a `paths` entry is not an absolute path to a file (nothing is added)"),
     r("DELETE", "/api/projects/:id/sources/:documentId", "Remove a source (its `id` from GET …/sources) from the index. In a study project its file in the project's folder is deleted too; in any other project the folder is the user's own and the file stays (a re-index would bring it back). Answers {fileDeleted}; 404 for a source this project does not have"),
     r("POST", "/api/projects/:id/sources/reindex", "Re-index the project's sources (the same as POST …/knowledge/index): new and changed files are read, deleted ones are dropped"),
     r("POST", "/api/projects/:id/knowledge/config", "Set a project's embedding provider and model ({providerId, embeddingModel}). A change discards its index and, with both set and a directory, starts rebuilding it in the background (GET /api/projects/:id/knowledge shows its progress: `indexing` stays true until it is done)"),
@@ -2496,6 +2496,9 @@ pub async fn add_project_sources_api(
     if uploads.is_empty() && paths.is_empty() {
         return Err(bad("send `files` ([{name, text|base64}]) or `paths`".into()));
     }
+    if let Some(m) = missing_source_path(&paths) {
+        return Err(bad(m));
+    }
     let state = app_state(&st);
     let mut names = Vec::new();
     if !uploads.is_empty() {
@@ -2506,6 +2509,14 @@ pub async fn add_project_sources_api(
         added += crate::project_setup::add_sources(&state.db, &state.http, &st.app, &id, &paths).await?;
     }
     Ok(Json(json!({ "added": added, "names": names })).into_response())
+}
+
+/// A `paths` entry that is not an absolute path to a file on this machine: the copy would skip it
+/// silently and answer `added: 0`, so the caller is told which one instead.
+fn missing_source_path(paths: &[String]) -> Option<String> {
+    paths.iter().find(|p| !std::path::Path::new(p).is_absolute() || !std::path::Path::new(p).is_file()).map(|p| {
+        format!("`{p}` is not an absolute path to a file on this machine, so nothing was added")
+    })
 }
 
 pub async fn remove_project_source(
@@ -3698,6 +3709,14 @@ mod tests {
         assert_eq!(wrote, json!({"apiToken": "secret", "fontSize": 16}));
         let none: Value = serde_json::from_str(&with_stored_api_token(r#"{"apiToken":"mine"}"#, None)).unwrap();
         assert_eq!(none, json!({}));
+    }
+
+    #[test]
+    fn a_source_path_that_is_not_a_file_here_is_named_not_skipped() {
+        let manifest = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        assert!(missing_source_path(&[manifest.clone()]).is_none());
+        assert!(missing_source_path(&[manifest, "relative.md".into()]).unwrap().contains("relative.md"));
+        assert!(missing_source_path(&["/nonexistent/x.md".into()]).is_some());
     }
 
     #[test]

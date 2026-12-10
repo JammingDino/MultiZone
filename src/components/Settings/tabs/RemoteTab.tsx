@@ -131,7 +131,7 @@ function PhoneSync() {
     load();
     const t = setInterval(load, 3000);
     return () => { live = false; clearInterval(t); };
-  }, []);
+  }, [enabled]); // re-read on a switch, or "Sync is off." lingers up to 3 s after turning it on
   const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString() : "never");
   const line = !st ? "" : st.running ? "Syncing…" : st.blocked && enabled
     ? st.blocked

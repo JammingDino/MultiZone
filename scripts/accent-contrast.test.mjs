@@ -2,7 +2,7 @@
 // text on a filled button and the accent as text on the panel both hold 4.5:1 (AA).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accentButton, accentInk, contrast } from "../src/lib/color.ts";
+import { accentButton, accentInk, accentInkOn, contrast } from "../src/lib/color.ts";
 import { THEME_PRESETS, presetPalette } from "../src/lib/themes.ts";
 import { readFileSync } from "node:fs";
 
@@ -36,4 +36,13 @@ test("Daylight and Paper were 3.9:1 as text on the panel; now they read, still b
   assert.ok(contrast("#2f80ed", "#ffffff") < 4.5);
   assert.ok(contrast(accentInk("#2f80ed", "#ffffff"), "#ffffff") >= 4.5);
   assert.equal(accentInk("#4f9cf9", "#14171c"), "#4f9cf9"); // already reads: untouched
+});
+
+test("the title bar and banners sit on the page background, a shade off the panel: accent text reads there too", () => {
+  // The app applies accentInk against the worst of bg, panel and panelHover (accentInkOn); Mist and Paper were 4.37 and 4.31 on bg.
+  for (const p of THEME_PRESETS) {
+    const pal = presetPalette(p);
+    const ink = accentInkOn(pal.accent, [pal.bg, pal.panel, pal.panelHover]);
+    for (const s of [pal.bg, pal.panel, pal.panelHover]) assert.ok(contrast(ink, s) >= 4.5, `${p.id} on ${s}: ${contrast(ink, s).toFixed(2)}`);
+  }
 });
