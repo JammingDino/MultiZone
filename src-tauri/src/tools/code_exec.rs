@@ -12,7 +12,7 @@ pub fn definition() -> Tool {
         function: ToolFunction {
             name: "execute_code".into(),
             description:
-                "Execute a short code snippet in a sandboxed subprocess. Returns stdout, stderr, and the exit code. If the result indicates `error_kind: \"environment\"`, the host machine is missing the runtime — do not retry, instead inform the user."
+                "Execute a short code snippet in a subprocess (not sandboxed). Returns stdout, stderr, and the exit code. If the result indicates `error_kind: \"environment\"`, the host machine is missing the runtime: don't retry; tell the user."
                     .into(),
             parameters: json!({
                 "type": "object",
