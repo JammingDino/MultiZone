@@ -43,6 +43,14 @@ use tauri::{AppHandle, Manager};
 /// the user's own server may already hold.
 pub const PREFERRED_PORT: u16 = 8766;
 
+/// 8766 for the normal app; 0 (the OS picks) for a test profile, so it never holds the user's port.
+fn preferred_port(profile: Option<&str>) -> u16 {
+    match profile {
+        Some(p) if p != "default" => 0,
+        _ => PREFERRED_PORT,
+    }
+}
+
 /// Long enough for a cold browser to start and load the page; short enough that
 /// a code left in the history is dead long before anyone reads it.
 const CODE_TTL: Duration = Duration::from_secs(120);
@@ -205,7 +213,7 @@ pub async fn ensure_server(app: &AppHandle) -> crate::error::AppResult<u16> {
         st.http.clone(),
         st.active_streams.clone(),
         st.tool_approvals.clone(),
-        PREFERRED_PORT,
+        preferred_port(crate::util::profile().as_deref()),
     )
     .await?;
     let port = handle.port;
@@ -535,6 +543,13 @@ async fn dialog(app: &AppHandle, options: Value, save: bool) -> Result<Value, Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_profile_does_not_take_the_users_port() {
+        assert_eq!(preferred_port(None), 8766);
+        assert_eq!(preferred_port(Some("default")), 8766);
+        assert_eq!(preferred_port(Some("w1")), 0);
+    }
 
     #[test]
     fn a_code_works_once_and_only_while_fresh() {
