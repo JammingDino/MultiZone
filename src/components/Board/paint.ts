@@ -189,16 +189,14 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
     if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
     ctx.imageSmoothingQuality = "high";
+    const flip = !!(it.fx || it.fy); // mirrored: the picture (cropped or not) turned about its own middle
+    if (flip) { ctx.save(); ctx.translate(it.x + it.w / 2, it.y + it.h / 2); ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1); }
+    const [dx, dy] = flip ? [-it.w / 2, -it.h / 2] : [it.x, it.y];
     if (it.cr) { // cropped: only that part of the picture, in the box
       const [sw, sh] = src === img ? [img.naturalWidth, img.naturalHeight] : [(src as HTMLCanvasElement).width, (src as HTMLCanvasElement).height], [l, t, r, b] = it.cr;
-      ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, it.x, it.y, it.w, it.h);
-    } else if (it.fx || it.fy) { // mirrored: the picture turned about its own middle
-      ctx.save();
-      ctx.translate(it.x + it.w / 2, it.y + it.h / 2);
-      ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1);
-      ctx.drawImage(src, -it.w / 2, -it.h / 2, it.w, it.h);
-      ctx.restore();
-    } else ctx.drawImage(src, it.x, it.y, it.w, it.h);
+      ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, dx, dy, it.w, it.h);
+    } else ctx.drawImage(src, dx, dy, it.w, it.h);
+    if (flip) ctx.restore();
   } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
 }
 

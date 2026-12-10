@@ -125,9 +125,12 @@ export function withGroups(items: BoardItem[], chosen: number[]): number[] {
   return [...out].sort((a, b) => a - b);
 }
 
-/** The chosen items grouped, or, if any is grouped already, let go of their groups. */
+/** Whether the chosen items are exactly one group (then the menu says Ungroup); a group with something else, or two groups, is grouped afresh as one. */
+export const isOneGroup = (items: BoardItem[], chosen: number[]) => chosen.length > 0 && !!items[chosen[0]]?.g && chosen.every((i) => items[i]?.g === items[chosen[0]].g);
+
+/** The chosen items grouped (a mix of free items and groups becomes one group), or, if they are one group already, let go of it. */
 export function toggleGroup(items: BoardItem[], chosen: number[], id: string): BoardItem[] {
-  const set = new Set(chosen), on = chosen.some((i) => items[i]?.g);
+  const set = new Set(chosen), on = isOneGroup(items, chosen);
   return items.map((it, i) => {
     if (!set.has(i)) return it;
     if (on) { const { g: _gone, ...rest } = it; return rest as BoardItem; }

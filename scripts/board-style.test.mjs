@@ -164,3 +164,27 @@ test("a PDF hit's box lands on the board where the page picture is, cropped or n
   const cropped = { x: 100, y: 200, w: 200, h: 800, cr: [0.5, 0, 1, 1] }; // the right half of the page
   assert.deepEqual(rectOnBoard(cropped, { x: 0.75, y: 0.5, w: 0.25, h: 0.1 }), [200, 600, 100, 80]);
 });
+
+test("cropping a mirrored picture cuts the side you see, and showing the whole picture puts the box back", async () => {
+  const { cropImages, uncrop } = await import("../src/lib/boardStyle.ts");
+  const img = { t: "image", x: 100, y: 50, w: 200, h: 100, src: "data:", fx: true };
+  const [left] = cropImages([img], [0], 0, 0.1);
+  assert.deepEqual(left.cr, [0, 0, 0.9, 1], "the visible left of a mirrored picture is the source's right");
+  assert.ok(Math.abs(left.x - 120) < 1e-9 && Math.abs(left.w - 180) < 1e-9, "the box loses its left tenth");
+  const [back] = uncrop([left], [0]);
+  assert.ok(Math.abs(back.x - 100) < 1e-9 && Math.abs(back.w - 200) < 1e-9 && !back.cr, "uncrop restores the box");
+  const [top] = cropImages([{ ...img, fx: undefined, fy: true }], [0], 1, 0.2);
+  assert.deepEqual(top.cr, [0, 0, 1, 0.8]);
+  assert.ok(Math.abs(top.y - 70) < 1e-9 && Math.abs(top.h - 80) < 1e-9);
+  assert.ok(Math.abs(uncrop([top], [0])[0].y - 50) < 1e-9);
+});
+
+test("pen setups: never more than eight, the oldest goes, a repeat id replaces", async () => {
+  const { savePen, MAX_PENS } = await import("../src/lib/boardPens.ts");
+  let pens = [];
+  for (let i = 0; i < 10; i++) pens = savePen(pens, { name: `P${i}`, tool: "pen", colour: "#000", size: 1, id: `id${i}` });
+  assert.equal(pens.length, MAX_PENS);
+  assert.equal(pens[0].name, "P2", "the two oldest went");
+  assert.equal(savePen(pens, { ...pens[3], name: "renamed" })[3].name, "renamed");
+  assert.equal(savePen(pens, { ...pens[3], name: "renamed" }).length, MAX_PENS);
+});

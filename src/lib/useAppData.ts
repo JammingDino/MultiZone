@@ -4,6 +4,7 @@ import * as api from "@/lib/tauri";
 import { loadUiRow } from "@/lib/uiState";
 import { createResumeGate } from "@/lib/resumeGate";
 import { planIntake, type ShareIntake } from "@/lib/shareIntake";
+import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
 
@@ -66,7 +67,8 @@ export function useAppData() {
     const take = () => void import("@tauri-apps/api/core").then((m) => m.invoke<ShareIntake>("take_share_intake")).then(run).catch(reportError("Couldn't open what was shared"));
     const w = window as unknown as { __mzShareIntake?: () => void; __mzShareIntakeWith?: (p: ShareIntake) => void };
     w.__mzShareIntakeWith = run; // the same path, for a browser to simulate a share
-    if (!("__TAURI_INTERNALS__" in window)) return;
+    // A browser tab has a stand-in shell with no such command: asking would only toast an error at every start.
+    if (!("__TAURI_INTERNALS__" in window) || isLocalBrowser() || browserRemoteOrigin()) return;
     w.__mzShareIntake = take;
     take();
   }, []);
