@@ -3426,7 +3426,7 @@ pub async fn pair(
     let _ = st.app.emit("devices-changed", json!({ "deviceId": grant.device_id }));
     let bind = crate::commands::api::read_bind_state(&st.db).await;
     let mut out = serde_json::to_value(&grant).unwrap_or(Value::Null);
-    out["mac"] = json!(crate::wake::local_mac(bind.as_ref().map(|b| b.address.as_str())));
+    out["mac"] = json!(crate::wake::local_mac_cached(bind.as_ref().map(|b| b.address.as_str())).await);
     Ok(Json(out).into_response())
 }
 

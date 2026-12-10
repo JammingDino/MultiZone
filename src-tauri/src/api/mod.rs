@@ -872,7 +872,7 @@ async fn health(State(st): State<ApiState>, req: axum::extract::Request) -> impl
         "machine": crate::remote::local::machine_name(),
         "clientAddress": peer_address(&req),
         // For a phone's Wake-on-LAN; only shown to a paired device.
-        "mac": if token_accepted { crate::wake::local_mac(bind.as_ref().map(|b| b.address.as_str())) } else { None },
+        "mac": if token_accepted { crate::wake::local_mac_cached(bind.as_ref().map(|b| b.address.as_str())).await } else { None },
     }))
 }
 

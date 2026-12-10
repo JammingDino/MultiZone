@@ -80,6 +80,29 @@ pub fn local_mac(_address: Option<&str>) -> Option<String> {
     None
 }
 
+const MAC_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+type MacEntry = (Option<String>, Option<String>, std::time::Instant); // (bound address, mac, when read)
+static MAC_CACHE: std::sync::Mutex<Option<MacEntry>> = std::sync::Mutex::new(None);
+
+fn mac_entry_fresh(e: &MacEntry, address: Option<&str>, now: std::time::Instant) -> bool {
+    e.0.as_deref() == address && now.duration_since(e.2) < MAC_TTL
+}
+
+/// [`local_mac`] without running `ifconfig` per request: read once off the async thread,
+/// reused for a few minutes or until the bound address changes.
+pub async fn local_mac_cached(address: Option<&str>) -> Option<String> {
+    if let Some(e) = MAC_CACHE.lock().unwrap().as_ref() {
+        if mac_entry_fresh(e, address, std::time::Instant::now()) {
+            return e.1.clone();
+        }
+    }
+    let addr = address.map(str::to_string);
+    let a2 = addr.clone();
+    let mac = tokio::task::spawn_blocking(move || local_mac(a2.as_deref())).await.ok().flatten();
+    *MAC_CACHE.lock().unwrap() = Some((addr, mac.clone(), std::time::Instant::now()));
+    mac
+}
+
 /// Wake the computer with this MAC. On the phone's own backend, not the computer's.
 #[tauri::command]
 pub async fn wake_computer(mac: String) -> AppResult<bool> {
@@ -101,6 +124,15 @@ mod tests {
         for i in 0..16 {
             assert_eq!(&p[6 + i * 6..12 + i * 6], &mac);
         }
+    }
+
+    #[test]
+    fn mac_cache_expires_and_follows_the_address() {
+        let now = std::time::Instant::now();
+        let e: MacEntry = (Some("192.168.1.3".into()), Some("aa:bb:cc:dd:ee:01".into()), now);
+        assert!(mac_entry_fresh(&e, Some("192.168.1.3"), now));
+        assert!(!mac_entry_fresh(&e, Some("10.0.0.2"), now));
+        assert!(!mac_entry_fresh(&e, Some("192.168.1.3"), now + MAC_TTL));
     }
 
     #[test]
