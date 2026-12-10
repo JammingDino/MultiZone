@@ -39,7 +39,9 @@ pub async fn sync(_app: &tauri::AppHandle, streams: &RwLock<HashMap<String, Arc<
             let h = h.clone();
             // The call waits for the shell's answer; keep it off the async workers.
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                let _ = h.run_mobile_plugin::<serde_json::Value>("set", serde_json::json!({ "count": n }));
+                if let Err(e) = h.run_mobile_plugin::<serde_json::Value>("set", serde_json::json!({ "count": n })) {
+                    eprintln!("keep_alive: set({n}) failed: {e}"); // logcat: RustStdoutStderr
+                }
             });
         }
     }
