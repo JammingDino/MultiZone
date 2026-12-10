@@ -192,7 +192,7 @@ pub async fn connect_mcp_server(
 ///
 /// Shared by the Connect button and by [`start_enabled`] so an autostarted
 /// server ends up with exactly the same rows a hand-connected one does.
-async fn sync_tools(
+pub(crate) async fn sync_tools(
     db: &SqlitePool,
     server_id: &str,
     discovered: &[DiscoveredTool],
