@@ -18,6 +18,7 @@ mod approvals;
 mod questions;
 mod help;
 mod keep_alive;
+mod share_intake;
 mod phone_notify;
 mod audio;
 mod checkpoints;
@@ -255,6 +256,7 @@ pub fn run() {
         .plugin(window_bounds::plugin())
         // A phone keeps its process alive while a chat is working — see `keep_alive`.
         .plugin(keep_alive::plugin())
+        .plugin(share_intake::plugin())
         // Local files by URL, for the workspace viewer's HTML preview (0.17.9)
         // — see `preview`.
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, request| preview::serve(request))
@@ -765,6 +767,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::pending_questions,
         commands::messages::answer_question,
         phone_notify::set_app_visible,
+        share_intake::take_share_intake,
         commands::voice::list_voice_input_devices,
         commands::voice::start_dictation,
         commands::voice::stop_dictation,

@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">MultiZone</string>
     <string name="main_activity_title">MultiZone</string>
+    <string name="shortcut_new_chat">New chat</string>
+    <string name="shortcut_new_board">New board</string>
 </resources>

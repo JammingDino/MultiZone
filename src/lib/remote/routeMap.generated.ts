@@ -341,6 +341,7 @@ export const GUI_ONLY: Record<string, string> = {
   start_dictation: "captures from this machine's microphone",
   stop_dictation: "ends a capture that only the window could have started",
   take_pending_launch: "hands the desktop window the path this machine launched it on",
+  take_share_intake: "the phone reading what it was opened for: a share from another app, or a launcher shortcut; only the phone itself has it",
   transcribe_audio_file: "transcribes a file chosen in a native file dialog",
   upload_attachment: "moves bytes the window already holds into app storage",
   watch_dir: "the window watching the folder its explorer shows; the API lists with GET /api/fs/list",

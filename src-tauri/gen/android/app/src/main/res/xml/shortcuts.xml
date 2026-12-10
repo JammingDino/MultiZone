@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the launcher icon (MainActivity's `android.app.shortcuts`). Both open the app through the page's own
+     entry points (src/lib/shareIntake.ts). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_chat">
+        <intent
+            android:action="com.multizone.desktop.NEW_CHAT"
+            android:targetPackage="@string/app_id"
+            android:targetClass="com.multizone.desktop.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_board"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_board">
+        <intent
+            android:action="com.multizone.desktop.NEW_BOARD"
+            android:targetPackage="@string/app_id"
+            android:targetClass="com.multizone.desktop.MainActivity" />
+    </shortcut>
+</shortcuts>

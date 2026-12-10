@@ -45,7 +45,7 @@ export function ContextMeter({ chatId }: { chatId: string }) {
         onClick={() => focusWorkspace("context")}
         className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${workspaceOpen ? CHROME_ACTIVE : CHROME_QUIET}`}
         data-testid="context-meter"
-        aria-label={u.empty ? "Context: nothing sent yet" : window ? `Context: ${formatTokens(u.chatTotal)} of ${formatTokens(window)} tokens used. Opens the breakdown.` : `Context: ${formatTokens(u.chatTotal)} tokens so far, window unknown. Opens the breakdown.`}
+        aria-label={u.empty ? "Context: nothing sent yet" : window ? `Context: ${formatTokens(u.chatTotal)} of ${formatTokens(window)} tokens used. Opens the breakdown.` : `Context: ${formatTokens(u.chatTotal)} ${u.chatTotal === 1 ? "token" : "tokens"} so far, window unknown. Opens the breakdown.`}
         title={[
           u.empty
             ? "Nothing sent yet. Opens the context breakdown."
@@ -65,7 +65,7 @@ export function ContextMeter({ chatId }: { chatId: string }) {
             <span className="mz-meter-num font-mono tabular-nums">
               <span className="font-sans text-[var(--color-text-muted)]">Context </span>
               <span style={fraction !== null && fraction >= 0.8 ? { color: tone } : undefined}>{formatTokens(u.chatTotal)}</span>
-              {window ? <span className="text-[var(--color-text-muted)]"> / {formatTokens(window)}</span> : <span className="font-sans text-[var(--color-text-muted)]"> tokens</span>}
+              {window ? <span className="text-[var(--color-text-muted)]"> / {formatTokens(window)}</span> : <span className="font-sans text-[var(--color-text-muted)]"> {u.chatTotal === 1 ? "token" : "tokens"}</span>}
             </span>
           </>
         )}
