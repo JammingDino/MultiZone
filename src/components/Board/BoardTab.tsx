@@ -995,7 +995,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       { k: "title", text: "Pen setups" },
       { k: "rows", items: [
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
-        A("Keep this pen as a setup", BookmarkPlus, keepPen, { off: tool !== "pen" && tool !== "highlighter" }),
+        A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
       { k: "rows", items: [...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
@@ -1632,7 +1632,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               <span className="min-w-0 flex-1 truncate">{q.name}</span><span className="text-[var(--color-text-muted)]">Alt+{n + 1}</span>
             </button>
           ))}
-          <button type="button" onClick={keepPen} disabled={tool !== "pen" && tool !== "highlighter"} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40"><BookmarkPlus size={14} />Keep this pen</button>
+          <button type="button" onClick={keepPen} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40"><BookmarkPlus size={14} />Keep this pen</button>
         </div>
       )}
       {paperMenu && (
