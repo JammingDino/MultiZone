@@ -1320,6 +1320,30 @@ export interface AppSettings {
   notifyPreview: boolean;
   /** Flash the taskbar entry too (0.18.3); the quiet half of a notice. */
   notifyFlashTaskbar: boolean;
+  /** Boards (Settings → Boards). What a right click, or a pen's barrel button, does on a board. */
+  boardRightClick: "erase" | "pan" | "select" | "menu" | "none";
+  /** The tool a board opens with. */
+  boardTool: "pen" | "highlighter" | "eraser" | "select" | "pan";
+  /** The pen colour a board opens with: "ink" (the theme's text colour) or a CSS colour. */
+  boardColour: string;
+  /** The pen width a board opens with: 0, 1 or 2 for thin, medium, thick. */
+  boardSize: number;
+  /** A pen's pressure sets the line width; off draws one width. */
+  boardPressure: boolean;
+  /** How much a finished line is steadied, 0 (almost not) to 1 (strongly); corners stay sharp. */
+  boardSmoothing: number;
+  /** Hold still at the end of a stroke this long (ms) to snap it to a line, arrow or shape; 0 is off. */
+  boardHoldMs: number;
+  /** Scribbling over drawing rubs it out. */
+  boardScribbleErase: boolean;
+  /** The plain scroll wheel: pans (Ctrl or a pinch zooms), or zooms. */
+  boardWheel: "pan" | "zoom";
+  /** Paper for new boards. */
+  boardPaper: "plain" | "lined" | "grid" | "dots";
+  /** Paper colour for new boards: a CSS colour, or empty for the theme's own. */
+  boardPaperColor: string;
+  /** What one finger does on a new board. */
+  boardTouch: "draw" | "pan";
   /**
    * How streamed text arrives (0.18.3) — see lib/streamReveal.ts. Smoothing
    * trails the model by about this many ms to even out bursty tokens; 0 shows
@@ -1896,6 +1920,18 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   notifyWhenFinished: true,
   notifyPreview: true,
   notifyFlashTaskbar: true,
+  boardRightClick: "erase",
+  boardTool: "pen",
+  boardColour: "ink",
+  boardSize: 1,
+  boardPressure: true,
+  boardSmoothing: 0.5,
+  boardHoldMs: 550,
+  boardScribbleErase: true,
+  boardWheel: "pan",
+  boardPaper: "plain",
+  boardPaperColor: "",
+  boardTouch: "draw",
   streamSmoothingMs: 250,
   streamUnit: "adaptive",
   streamAnimation: "fade",

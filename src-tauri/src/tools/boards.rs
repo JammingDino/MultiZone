@@ -97,7 +97,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_read".into(),
-                description: "Read a drawing board as text: items, positions, a summary of pen strokes. Without board_id, list boards.".into(),
+                description: "Read a board as text: items, positions, a summary of pen strokes. Without board_id, list boards.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": { "board_id": { "type": "string" } }
@@ -108,7 +108,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a drawing board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths, calc). Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks (dimensions, symbols, graphs, maths, calc). Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

@@ -12,7 +12,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
-import { PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, settle, smoothStep, xyOf } from "@/lib/ink";
+import { PEN_COLOURS, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
 import type { Board, BoardGraph, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -30,7 +30,7 @@ const inkOf = (cv: HTMLElement, paperColor: string) => {
 /** This window's name in `boards-changed`, so it skips reloading what it saved itself. */
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
 /** "ink" is the theme's text colour, so a board reads in light and dark. */
-const COLOURS = ["ink", "#e5484d", "#2563eb", "#16a34a", "#eab308", "#9333ea"];
+const COLOURS = PEN_COLOURS;
 const SIZES = [2, 4, 8];
 const HIGHLIGHT = 5; // a highlighter is this many times the pen's width
 const ERASER_PX = 10;
@@ -95,9 +95,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const metaRef = useRef<Meta>(META);
   const saveTimer = useRef(0);
   const frame = useRef(0);
-  const [tool, setTool] = useState<Tool>("pen");
-  const [colour, setColour] = useState(COLOURS[0]);
-  const [size, setSize] = useState(SIZES[1]);
+  // Settings → Boards: read when a gesture needs them, so a change applies to a board that is open.
+  const prefs = useRef(useApp.getState().appSettings);
+  useEffect(() => useApp.subscribe((st) => { prefs.current = st.appSettings; }), []);
+  const [tool, setTool] = useState<Tool>(() => prefs.current.boardTool ?? "pen");
+  const [colour, setColour] = useState(() => prefs.current.boardColour || COLOURS[0]);
+  const [size, setSize] = useState(() => SIZES[prefs.current.boardSize] ?? SIZES[1]);
   const [meta, setMeta] = useState<Meta>(META);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [selN, setSelN] = useState(0);
@@ -105,6 +108,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
   const [narrow, setNarrow] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
+  const [ctx, setCtx] = useState<Pt | null>(null);
   const [shapesOpen, setShapesOpen] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
@@ -520,7 +525,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (presenting.current) return;
       const v = view.current, p = at(e);
       // A trackpad pinch arrives as a wheel with ctrl held.
-      view.current = e.ctrlKey || e.metaKey ? zoomAt(v, p.x, p.y, Math.exp(-e.deltaY * 0.01)) : { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
+      const zoom = e.ctrlKey || e.metaKey || (prefs.current.boardWheel === "zoom" && !e.shiftKey);
+      view.current = zoom ? zoomAt(v, p.x, p.y, Math.exp(-e.deltaY * 0.01)) : { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
       redraw();
     };
     let scale = 1;
@@ -564,18 +570,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = toBoard(view.current, p.x, p.y);
     // A pen's line is steadied as it is drawn (a causal low-pass, so a long stroke never refilters); a highlighter is not.
     if (s.e) { s.p.push(round(x, 100), round(y, 100), 0.5); return; }
-    raw.current.push(x, y, pen ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5);
+    raw.current.push(x, y, pen && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5);
     smoothStep(raw.current, s.p);
     for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], 100); // 0.01 of a board unit: a tenth shows as steps at 800%
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
     stopHold();
+    if (prefs.current.boardHoldMs === 0) return; // snapping to a shape is off
     holdTimer.current = window.setTimeout(() => {
       const s = draft.current;
       const r = s && !s.e && recognise(raw.current); // the pen as it moved, not the steadied line, which rounds a barb away
       if (s && r) { snap.current = { t: "shape", c: s.c, w: s.w, ...r }; redraw(); }
-    }, HOLD_MS);
+    }, prefs.current.boardHoldMs || HOLD_MS);
   };
 
   const board = (p: Pt) => toBoard(view.current, p.x, p.y);
@@ -782,6 +789,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    setCtx(null);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -800,8 +808,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (pointers.current.size > 1) return;
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
-    if (e.button === 1 || tool === "pan" || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
-    else if (tool === "select" || tool === "lasso") {
+    // The right button, or a pen's barrel button, does what Settings → Boards says; the middle button pans.
+    let tl: Tool = tool;
+    if (e.button === 2) {
+      const act = prefs.current.boardRightClick ?? "erase";
+      if (act === "none") return;
+      if (act === "menu") { setCtx(at(e)); return; }
+      tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
+    }
+    if (e.button === 1 || tl === "pan" || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
+    else if (tl === "select" || tl === "lasso") {
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
       const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
@@ -815,15 +831,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
         drag.current = { box: sb, corner, from: [bx, by], moved: false };
       } else {
         gesture.current = "marquee";
-        marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tool === "lasso" };
+        marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso" };
         sel.current = [];
         setSelN(0);
       }
       redraw();
-    } else if ((SHAPE_TOOLS as readonly string[]).includes(tool)) {
+    } else if ((SHAPE_TOOLS as readonly string[]).includes(tl)) {
       sel.current = [];
       setSelN(0);
-      if (tool === "angle" && anglePend.current) {
+      if (tl === "angle" && anglePend.current) {
         // The second arm: where the pointer comes down closes the angle.
         const a = anglePend.current;
         anglePend.current = shapeDraft.current = null;
@@ -833,24 +849,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }
       gesture.current = "shape";
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
-      const link = tool === "connector" || tool === "elbow", [fx, fy] = [bx, by];
+      const link = tl === "connector" || tl === "elbow", [fx, fy] = [bx, by];
       makeDraft.current = ([x, y]) => {
-        if (tool === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
-        if (tool === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
-        if (tool === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
-        if (tool === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
-        if (tool === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
-        return { t: "shape", k: link ? "arrow" : (tool as "rect"), c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, ...(tool === "elbow" ? { r: "elbow" as const } : {}) };
+        if (tl === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
+        if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
+        if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
+        if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
+        if (tl === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
+        return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}) };
       };
       shapeDraft.current = makeDraft.current([bx, by]);
       redraw();
-    } else if (tool === "text" || tool === "note" || tool === "math") {
+    } else if (tl === "text" || tl === "note" || tl === "math") {
       sel.current = [];
       setSelN(0);
       // The box opens when the pointer lifts: opening it now, the click's own focus change would close it at once.
       gesture.current = "place";
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
-    } else if (tool === "eraser" || (e.buttons & 32) !== 0) {
+    } else if (tl === "eraser" || (e.buttons & 32) !== 0) {
       sel.current = [];
       setSelN(0);
       gesture.current = "erase";
@@ -860,7 +876,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       sel.current = [];
       setSelN(0);
       gesture.current = "draw";
-      const hl = tool === "highlighter";
+      const hl = tl === "highlighter";
       draft.current = { t: "stroke", c: colour, w: hl ? size * HIGHLIGHT : size, p: [], ...(hl ? { e: true } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
       raw.current = [];
       snap.current = null;
@@ -952,11 +968,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (g === "draw" && draft.current) {
       const s = draft.current, shape = snap.current;
       draft.current = snap.current = null;
-      if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), (e.pointerType === "mouse" ? 1.2 : 0.4) / view.current.z); // iron out whole-pixel steps, close the low-pass's lag
+      if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), relaxPx(prefs.current.boardSmoothing ?? 0.5) / view.current.z); // steady the line as the original does, close the low-pass's lag
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
       if (e.type === "pointercancel") redraw();
       else if (shape) { const all = [...strokes.current, shape]; commit(bindEnds(all, all.length - 1, 8 / view.current.z)); }
-      else if (!s.e && isScribble(s.p)) {
+      else if (!s.e && prefs.current.boardScribbleErase !== false && isScribble(s.p)) {
         // Scrubbing out: whatever the scribble crossed goes, and the scribble itself is not kept.
         const reach = 3 / view.current.z;
         const along = densify(xyOf(s.p), 6 / view.current.z);
@@ -1090,6 +1106,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onContextMenu={(e) => e.preventDefault()}
         onDoubleClick={onDoubleClick}
       />
+      {ctx && (
+        <div role="menu" aria-label="Board menu" style={{ left: Math.min(ctx.x, 9999), top: ctx.y }}
+          className="absolute z-20 flex min-w-[10rem] flex-col rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-1 text-xs shadow-lg">
+          {([
+            ["Undo", !hist.u, () => step(true)],
+            ["Redo", !hist.r, () => step(false)],
+            ["Paste", false, () => pasteClip()],
+            ["Select all", !strokes.current.length, () => { sel.current = strokes.current.map((_, k) => k); setSelN(sel.current.length); setTool("select"); redraw(); }],
+            ["Fit to content", false, () => fitNow()],
+          ] as [string, boolean, () => void][]).map(([label, off, run]) => (
+            <button key={label} type="button" role="menuitem" disabled={off} onClick={() => { setCtx(null); run(); }}
+              className="rounded px-2 py-1 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40">{label}</button>
+          ))}
+        </div>
+      )}
       <div ref={mathLayer} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
       <div className={`pointer-events-none absolute left-1/2 top-2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-1${present ? " hidden" : ""}`}>
       <div role="toolbar" aria-label="Board tools"

@@ -180,10 +180,15 @@ fn pages_text(body: &Value) -> AppResult<Option<String>> {
 pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let title = clean_title(body.get("title").and_then(Value::as_str).unwrap_or(""))?;
     let items = merged_items("[]", body)?.unwrap_or_else(|| "[]".into());
-    let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| "plain".into());
-    let touch = one_of(body, "touch", TOUCH)?.unwrap_or_else(|| "draw".into());
+    // A new board starts as Settings → Boards says (boardPaper, boardTouch, boardPaperColor).
+    let app = crate::limit_resume::app_setting(db, "boardPaper").await;
+    let pick = |v: Value, ok: &[&str], d: &str| v.as_str().filter(|s| ok.contains(s)).unwrap_or(d).to_string();
+    let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| pick(app, PAPERS, "plain"));
+    let touch_default = pick(crate::limit_resume::app_setting(db, "boardTouch").await, TOUCH, "draw");
+    let touch = one_of(body, "touch", TOUCH)?.unwrap_or(touch_default);
     let pressure = one_of(body, "pressure", PRESSURE)?.unwrap_or_else(|| "normal".into());
-    let colour = body.get("paperColor").and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
+    let colour_default = crate::limit_resume::app_setting(db, "boardPaperColor").await;
+    let colour = body.get("paperColor").and_then(Value::as_str).or(colour_default.as_str()).unwrap_or("").chars().take(64).collect::<String>();
     let unit = one_of(body, "unit", UNITS)?.unwrap_or_else(|| "px".into());
     let scale = scale_of(body)?.unwrap_or(1.0);
     let pages = pages_text(body)?.unwrap_or_else(|| "[]".into());

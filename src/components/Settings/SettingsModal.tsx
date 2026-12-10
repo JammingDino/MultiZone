@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, SquareArrowOutUpRight, Bookmark, ChartColumn } from "lucide-react";
+import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, SquareArrowOutUpRight, Bookmark, ChartColumn } from "lucide-react";
 import { useApp } from "@/store/app";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -16,6 +16,7 @@ import { KnowledgeTab } from "./tabs/KnowledgeTab";
 import { McpTab } from "./tabs/McpTab";
 import { MemoryTab } from "./tabs/MemoryTab";
 import { NotificationsTab } from "./tabs/NotificationsTab";
+import { BoardsTab } from "./tabs/BoardsTab";
 import { ProvidersTab } from "./tabs/ProvidersTab";
 import { RemoteTab } from "./tabs/RemoteTab";
 import { SchedulesTab } from "./tabs/SchedulesTab";
@@ -27,9 +28,9 @@ import { ZoneLibrary } from "@/components/Zones/ZoneLibrary";
 import { useSettingsSearch } from "./SettingsSearch";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 
-type Tab = "providers" | "zones" | "appearance" | "chat" | "notifications" | "agents" | "approvals" | "schedules" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
+type Tab = "providers" | "zones" | "appearance" | "chat" | "boards" | "notifications" | "agents" | "approvals" | "schedules" | "savedRuns" | "voice" | "speech" | "skills" | "mcp" | "knowledge" | "memory" | "remote" | "api" | "usage" | "data";
 
-const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "notifications", "agents", "approvals", "schedules", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data"];
+const TAB_IDS: Tab[] = ["providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "savedRuns", "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data"];
 /** On the phone (0.24) "Phone & remote" comes first: it holds "Connect to my
  *  computer". On its own, a phone has no MCP servers or schedules to set up. */
 const PHONE = isPhoneApp();
@@ -38,7 +39,7 @@ const PHONE_ALONE = phoneStandalone();
 /** The nav label for each tab, reused when a tab fails to render so the message
  * names the screen the user actually clicked. */
 const TAB_LABELS: Record<Tab, string> = {
-  providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", savedRuns: "Saved runs",
+  providers: "Providers", zones: "Zones", appearance: "Appearance", chat: "Chat", boards: "Boards", notifications: "Notifications", agents: "Runs", approvals: "Approvals", schedules: "Schedules", savedRuns: "Saved runs",
   voice: "Dictation", speech: "Speech", skills: "Skills", mcp: "MCP",
   knowledge: "Knowledge", memory: "Memory", remote: "Phone & remote", api: "API", usage: "Usage", data: "Data",
 };
@@ -166,6 +167,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavGroup label="Interface" />
       <NavItem active={tab === "appearance"} icon={<Palette size={14} />} label="Appearance" onClick={() => setTab("appearance")} />
       <NavItem active={tab === "chat"} icon={<MessageSquare size={14} />} label="Chat" onClick={() => setTab("chat")} />
+      <NavItem active={tab === "boards"} icon={<PenLine size={14} />} label="Boards" onClick={() => setTab("boards")} />
       <NavItem active={tab === "notifications"} icon={<Bell size={14} />} label="Notifications" onClick={() => setTab("notifications")} />
       <NavItem active={tab === "voice"} icon={<Mic size={14} />} label="Dictation" onClick={() => setTab("voice")} />
       <NavItem active={tab === "speech"} icon={<Volume2 size={14} />} label="Speech" onClick={() => setTab("speech")} />
@@ -230,6 +232,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
                 {tab === "providers" && <ProvidersTab />}
                 {tab === "appearance" && <AppearanceTab />}
                 {tab === "chat" && <ChatTab />}
+                {tab === "boards" && <BoardsTab />}
                 {tab === "notifications" && <NotificationsTab />}
                 {tab === "agents" && <AgentsTab />}
                 {tab === "approvals" && <ApprovalsTab />}
