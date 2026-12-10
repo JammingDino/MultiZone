@@ -36,6 +36,7 @@ pub mod research;
 pub mod compete;
 pub mod reviews;
 pub mod boards;
+pub mod dpo_import;
 pub mod settings_bundle;
 
 pub fn now_ts() -> i64 {

@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from "react";
-import { Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { FileDown, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
-import { BoardList, newBoard } from "./BoardList";
+import { BoardList, importWorkings, newBoard } from "./BoardList";
+import { reportError } from "@/lib/reportError";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { setUi, usePersistentSet } from "@/lib/uiState";
 import { resolveBaseModel } from "@/lib/baseZone";
@@ -337,9 +338,14 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             <SectionLabel
               label="Boards"
               action={
+                <>
+                <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
+                  <FileDown size={13} />
+                </button>
                 <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 ${CHROME_QUIET}`}>
                   <Plus size={13} />
                 </button>
+                </>
               }
             />
             <BoardList editingId={editingBoard} setEditingId={setEditingBoard} />

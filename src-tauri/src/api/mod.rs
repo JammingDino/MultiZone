@@ -308,6 +308,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/desk", post(h::board_desk))
         .route("/api/boards/:id/flowchart", post(h::board_flowchart))
         .route("/api/boards/:id/pdf", post(h::board_pdf))
+        .route("/api/boards/import-dpo", post(h::board_import_dpo))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
         .route("/api/chats/:id/messages/:messageId", axum::routing::patch(h::update_message))
         .route("/api/chats/:id/messages/from", axum::routing::delete(h::delete_messages_from))

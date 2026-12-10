@@ -373,7 +373,7 @@ fn layout(nodes: &[Node], edges: &[Edge], right: bool, origin: (f64, f64)) -> Ve
 }
 
 /// Where a line from the middle of `r` toward (tx, ty) leaves the rectangle.
-fn exit(r: &[f64; 4], tx: f64, ty: f64) -> (f64, f64) {
+pub fn exit(r: &[f64; 4], tx: f64, ty: f64) -> (f64, f64) {
     let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
     let (dx, dy) = (tx - cx, ty - cy);
     if dx == 0.0 && dy == 0.0 { return (cx, cy); }

@@ -315,6 +315,30 @@ pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, p
     Ok(json!({ "board": b, "placed": got.iter().map(|(n, _)| n).collect::<Vec<_>>(), "pageCount": r.page_count, "truncated": r.truncated }))
 }
 
+/// A Workings `.dpo` (or `.board`) file as a new board: `{board, imported, dropped: {type: count}}`.
+pub async fn import_dpo(db: &SqlitePool, path: &str, project_id: Option<&str>) -> AppResult<Value> {
+    if !std::path::Path::new(path).is_absolute() {
+        return Err(AppError::Invalid(format!("path must be a file's absolute path, not `{path}`")));
+    }
+    let mut r = super::dpo_import::read_file(std::path::Path::new(path))?;
+    let imported = r.items.len();
+    // The board says what was left out, in a note above the drawing, so nobody has to remember it.
+    if !r.dropped.is_empty() {
+        let list = r.dropped.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", ");
+        let (x, y) = crate::tools::boards::extent(&r.items).map_or((40.0, 40.0), |e| (e[0], e[1] - 150.0));
+        r.items.push(json!({ "t": "note", "x": x, "y": y, "w": 320, "h": 120, "s": format!("Imported from Workings. Left out: {list}."), "bg": "#fecaca" }));
+    }
+    let b = create(db, &json!({ "title": r.title, "projectId": project_id, "items": r.items, "paper": r.paper })).await?;
+    Ok(json!({ "board": b, "imported": imported, "dropped": r.dropped }))
+}
+
+#[tauri::command]
+pub async fn import_dpo_board(app: AppHandle, state: State<'_, AppState>, path: String, project_id: Option<String>) -> AppResult<Value> {
+    let out = import_dpo(&state.db, &path, project_id.as_deref()).await?;
+    announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn add_pdf_pages(app: AppHandle, state: State<'_, AppState>, board_id: String, path: String, pages: Option<String>) -> AppResult<Value> {
     let out = place_pdf(&app, &state.db, &board_id, &path, pages.as_deref().unwrap_or("1")).await?;
@@ -393,6 +417,22 @@ mod tests {
         assert_eq!((items[0]["x"].as_f64(), items[0]["y"].as_f64(), items[0]["h"].as_f64()), (Some(10.0), Some(180.0), Some(1067.0)));
         assert_eq!(items[1]["x"], 850.0);
         assert_eq!((items[3]["x"].as_f64(), items[3]["y"].as_f64()), (Some(10.0), Some(180.0 + 1067.0 + 40.0)), "the fourth starts a row");
+    }
+
+    #[tokio::test]
+    async fn a_dpo_file_becomes_a_board_with_a_note_of_what_was_left_out() {
+        let pool = pool().await;
+        let f = std::env::temp_dir().join(format!("w3-{}.dpo", std::process::id()));
+        std::fs::write(&f, include_str!("../../tests/fixtures/dpo-every-item.json")).unwrap();
+        let out = import_dpo(&pool, f.to_str().unwrap(), None).await.unwrap();
+        std::fs::remove_file(&f).ok();
+        assert_eq!(out["dropped"]["graph"], 1);
+        let b = get(&pool, out["board"]["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(b.paper, "grid");
+        let items = b.items.unwrap();
+        let last = items.as_array().unwrap().last().unwrap();
+        assert!(last["s"].as_str().unwrap().starts_with("Imported from Workings. Left out:") && last["s"].as_str().unwrap().contains("1 graph"), "{last}");
+        assert!(import_dpo(&pool, "rel.dpo", None).await.is_err());
     }
 
     #[test]

@@ -325,6 +325,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse, c, w, x1, y1, x2, y2} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
     r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
+    r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (an outline and its name; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is there: {mermaid}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
     r("POST", "/api/boards/:id/pdf", "Put pages of a PDF on a board as pictures to write over: {path (absolute, .pdf), pages?: \"3\" | \"1-4,9\" | \"all\", default \"1\"}, laid out 3 to a row below what is there. Answers {board, placed, pageCount, truncated}. The window renders them, so 409 when none is open; 400 for a path that is not a PDF, or when the board would pass 8 MB (a page is about 0.5 MB, so place a few at a time)"),
     r("POST", "/api/boards/:id/desk", "Open the board on the study desk: {source} (a file's absolute path, e.g. a PDF in the project) opens as a tab, and the board in a pane beside it. Without source, the board opens beside what is in front. 400 when source is not an absolute path; 409 when no window is open to carry it out"),
@@ -569,6 +570,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::get_board", Route("GET /api/boards/:id")),
     ("boards::update_board", Route("PATCH /api/boards/:id")),
     ("boards::delete_board", Route("DELETE /api/boards/:id")),
+    ("boards::import_dpo_board", Route("POST /api/boards/import-dpo")),
     ("boards::add_flowchart", Route("POST /api/boards/:id/flowchart")),
     ("boards::add_pdf_pages", Route("POST /api/boards/:id/pdf")),
     ("reviews::dismiss_review", Route("POST /api/reviews/:id/dismiss")),
@@ -2698,6 +2700,13 @@ pub async fn board_flowchart(State(st): State<ApiState>, Path(id): Path<String>,
     let out = commands::boards::flowchart(&st.db, &id, &mermaid).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
+}
+
+pub async fn board_import_dpo(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let path = body.get("path").and_then(Value::as_str).unwrap_or("");
+    let out = commands::boards::import_dpo(&st.db, path, body.get("projectId").and_then(Value::as_str).filter(|p| !p.is_empty())).await?;
+    commands::boards::announce(&st.app, out["board"]["id"].as_str().unwrap_or(""), false, None);
+    Ok((axum::http::StatusCode::CREATED, Json(out)).into_response())
 }
 
 pub async fn board_pdf(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
