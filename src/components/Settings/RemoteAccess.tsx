@@ -395,7 +395,7 @@ function PairingSection({
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               onClick={close}
-              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)]"
+              className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)]"
             >
               <X size={12} /> Stop waiting
             </button>
@@ -403,7 +403,7 @@ function PairingSection({
                 somebody is driving by hand, or an older build. */}
             <button
               onClick={showCode}
-              className="rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
+              className="rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
             >
               Show a code now instead
             </button>
@@ -445,13 +445,13 @@ function PairingSection({
               <div className="mt-3 flex gap-2">
                 <button
                   onClick={arm}
-                  className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)]"
+                  className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)]"
                 >
                   <RefreshCw size={12} /> Start again
                 </button>
                 <button
                   onClick={close}
-                  className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)]"
+                  className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)]"
                 >
                   <X size={12} /> Done
                 </button>
@@ -596,7 +596,7 @@ function DeviceList({
                 <button
                   onClick={() => setAsk({ id: d.id, name: d.name, revoked })}
                   disabled={pendingId === d.id}
-                  className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                  className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
                 >
                   {pendingId === d.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
                   {revoked ? "Remove" : "Revoke"}

@@ -761,7 +761,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     : "Say what to change in the plan…"
                   : "Send a message…"
             }
-            className={`relative block w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm leading-relaxed outline-none ${
+            className={`relative block w-full resize-none overflow-y-auto bg-transparent px-1 py-1 coarse:py-2.5 text-sm leading-relaxed outline-none ${
               tokens.textClass
             }`}
             style={{ maxHeight: expanded ? "70vh" : "40vh", minHeight: expanded ? "40vh" : 24, scrollbarGutter: "stable" }}
@@ -973,7 +973,7 @@ function OvChip({
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
+      className={`flex items-center gap-1 rounded-full px-2 py-0.5 coarse:min-h-10 coarse:px-3 text-xs ${
         active ? `${CHROME_ACTIVE} bg-[var(--color-accent)]/10` : CHROME_OUTLINED
       }`}
     >

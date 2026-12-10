@@ -120,11 +120,13 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
     collapsedBranches.toggle(chatId);
   }
 
-  function openMenu(e: React.MouseEvent, chatId: string) {
+  function openMenu(e: React.MouseEvent, chatId: string, anchor?: HTMLElement) {
     e.preventDefault();
     setMovingTo(false);
     setExporting(false);
-    setMenu({ chatId, x: e.clientX, y: e.clientY });
+    // From the "..." button the menu hangs off the button, not off wherever the finger landed.
+    const r = anchor?.getBoundingClientRect();
+    setMenu({ chatId, x: r ? r.right : e.clientX, y: r ? r.bottom : e.clientY });
   }
 
   function startRename(chat: Chat) {
@@ -300,7 +302,7 @@ export function ChatList({ chats, activeId, onSelect, projectId, limit, step }: 
           <button
             type="button"
             aria-label={`More for ${chat.title}`}
-            onClick={(e) => { e.stopPropagation(); openMenu(e, chat.id); }}
+            onClick={(e) => { e.stopPropagation(); openMenu(e, chat.id, e.currentTarget); }}
             className="hidden h-10 w-10 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] coarse:flex"
           >
             <MoreHorizontal size={16} />
