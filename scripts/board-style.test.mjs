@@ -146,3 +146,13 @@ test("a PDF of three pages lists three, each object where the table says", () =>
   assert.equal(table.length, 11);
   table.forEach((o, i) => assert.ok(text.startsWith(`${i + 1} 0 obj`, o), `object ${i + 1}`));
 });
+
+import { arcPoints } from "../src/lib/boardArc.ts";
+test("an arc runs from a to b through the bulge, to either side", () => {
+  for (const sag of [30, -30, 80]) {
+    const p = arcPoints([0, 0], [100, 0], sag, 20), mid = [p[30], p[31]];
+    assert.deepEqual([p[0], p[1], p[60], p[61]].map((v) => v + 0), [0, 0, 100, 0]);
+    assert.ok(Math.abs(mid[0] - 50) < 1 && Math.abs(mid[1] - -sag) < 0.1, `apex at ${mid} for ${sag}`);
+  }
+  assert.equal(arcPoints([0, 0], [100, 0], 0, 20).length, 6);
+});

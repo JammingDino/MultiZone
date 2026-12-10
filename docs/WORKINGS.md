@@ -367,6 +367,7 @@ P  laser pointer as a tool (toolbar, menu), not only in Present
 P  chisel nib (`nib: "chisel"` on a stroke; `boardNib` setting, pen setups, menu)
 P  frame paper sizes (A4, A3, A5, Letter, 16:9, 4:3, square, turn sideways) and copy a selection or frame as a picture
 P  copy style / paste style
+P  arcs take a second click for their bulge (to either side); boxes, ellipses, polygons and arcs snap to points like the measuring tools; a stroke begun on a ruler edge or a protractor arm runs along it
 P  zoom pad (`boardZoomPad`: touch, always, off): a round pad, drag up to zoom in, down to out, double-tap to fit
 P  cropping by dragging a picture's edges (menu: Crop by dragging the edges); crop by tenths stays
 P  calc block toolbar button (shapes flyout), and the menu row
@@ -386,11 +387,11 @@ P  smart guides, snap to grid, flip, nudge, duplicate, front / back, group, fram
 P  pages, presenting (frame by frame), history, sound recording and replay, PDFs, pictures, `.dpo` import
 P  connectors that follow items, elbow routes, tree layout, flowcharts, graphs, typeset maths, calculator, units, symbols,
    dimensions, ruler, protractor
-N  arcs with a second click for the bulge (ours bulge a fixed amount); snapping for the other tools; stencils that follow a protractor's curve
 N  search inside a PDF's text layer; the original's quieter shading of the other matches
 P  the action bar that follows a selection (`boardActionBar`: touch, always, off): copy, cut, duplicate, delete, arrange, turn, flip, group, edit
 P  a small padlock drawn on locked items
+W  a stencil that follows a protractor's curve: ours is a reading with two arms, not a physical protractor with a curve to follow
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync
 
-Counts (lines above): ported 30, not yet 2, won't 2.
+Counts (lines above): ported 31, not yet 1, won't 3.

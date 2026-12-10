@@ -7,6 +7,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { arcPoints } from "@/lib/boardArc";
 import { snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
@@ -95,6 +96,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const gesture = useRef<"crop" | "draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
   const shapeDraft = useRef<BoardItem | null>(null); // the box, connector, dimension… being dragged out
   const makeDraft = useRef<(to: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
+  const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
   const mathEls = useRef(new Map<string, HTMLElement>());
@@ -703,8 +705,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const board = (p: Pt) => toBoard(view.current, p.x, p.y);
-  /** The measuring tools' points land on the ends, corners and middles of what is near. */
-  const sp = (t: Tool, pt: [number, number]): [number, number] => (t === "dim" || t === "ruler" || t === "angle" || t === "measure") && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
+  /** The arc on chord a-b whose bulge reaches the board point q (to either side), as an unsaved stroke. */
+  const arcThrough = (a: [number, number], b: [number, number], q: [number, number]): Stroke => {
+    const ch = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, sag = ((q[0] - (a[0] + b[0]) / 2) * (b[1] - a[1]) - (q[1] - (a[1] + b[1]) / 2) * (b[0] - a[0])) / ch;
+    return { t: "stroke", c: colour, w: size, p: arcPoints(a, b, Math.max(-ch, Math.min(ch, sag)), Math.max(12, Math.round((ch * view.current.z) / 8))) };
+  };
+  /** The drawing tools' points land on the ends, corners and middles of what is near. */
+  const sp = (t: Tool, pt: [number, number]): [number, number] => (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
   const chosen = () => sel.current.map((i) => strokes.current[i]).filter(Boolean);
 
   const finishEdit = (ed: Edit | null) => {
@@ -1338,6 +1345,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if ((SHAPE_TOOLS as readonly string[]).includes(tl)) {
       sel.current = [];
       setSelN(0);
+      if (tl === "arc" && arcPend.current) {
+        const ap = arcPend.current, arc = arcThrough(ap.a, ap.b, [bx, by]);
+        arcPend.current = shapeDraft.current = null;
+        commit([...strokes.current, arc]);
+        setNote(null);
+        redraw();
+        return;
+      }
       if (tl === "angle" && anglePend.current) {
         // The second arm: where the pointer comes down closes the angle.
         const a = anglePend.current;
@@ -1387,9 +1402,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       snap.current = null;
       edge.current = null;
       if (!hl && prefs.current.boardSnapPoints !== false) for (const it of strokes.current) { // starting at a ruler's edge: draw along it
-        if (it.t !== "ruler") continue;
-        const q = rulerGeometry(it), r = 10 / view.current.z;
-        for (const [a, b] of [[[it.x1, it.y1], [it.x2, it.y2]], [[q.d[0], q.d[1]], [q.c[0], q.c[1]]]] as [number, number][][]) {
+        if (it.t !== "ruler" && it.t !== "angle") continue;
+        const r = 10 / view.current.z, q = it.t === "ruler" ? rulerGeometry(it) : null;
+        const edges = it.t === "angle" ? [[[it.x, it.y], [it.x1, it.y1]], [[it.x, it.y], [it.x2, it.y2]]] : [[[it.x1, it.y1], [it.x2, it.y2]], [[q!.d[0], q!.d[1]], [q!.c[0], q!.c[1]]]];
+        for (const [a, b] of edges as [number, number][][]) { // a ruler's two edges, a protractor's two arms
           const [dx, dy] = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((bx - a[0]) * dx + (by - a[1]) * dy) / (dx * dx + dy * dy || 1)));
           if (Math.hypot(bx - (a[0] + t * dx), by - (a[1] + t * dy)) <= r) edge.current = [a[0], a[1], b[0], b[1]];
         }
@@ -1407,6 +1423,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (tool === "laser") { laser.current = at(e); redraw(); }
     const last = pointers.current.get(e.pointerId);
     if (!last) {
+      const ap = arcPend.current;
+      if (ap) { shapeDraft.current = arcThrough(ap.a, ap.b, board(at(e))); redraw(); return; }
       const a = anglePend.current;
       if (a) { const [x, y] = board(at(e)); shapeDraft.current = { t: "angle", c: colour, w: 2, x: a.x, y: a.y, x1: a.x1, y1: a.y1, x2: x, y2: y }; redraw(); }
       return;
@@ -1562,16 +1580,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (far) { anglePend.current = { x: from[0], y: from[1], x1: to[0], y1: to[1] }; shapeDraft.current = { t: "angle", c: colour, w: 2, x: from[0], y: from[1], x1: to[0], y1: to[1], x2: to[0], y2: to[1] }; }
         } else if (tool === "measure") { // a reading, not a drawing: nothing is kept
           if (far) { const [dx, dy] = [to[0] - from[0], to[1] - from[1]]; setNote(`${fmtLen(Math.hypot(dx, dy), metaRef.current)}  at ${((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(1)}°   Δx ${fmtLen(Math.abs(dx), metaRef.current)}  Δy ${fmtLen(Math.abs(dy), metaRef.current)}`); }
-        } else if (tool === "arc") { // the chord's arc, bulging to the left of the way it was drawn, as ink
-          if (far) {
-            const [cx, cy] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2], ch = Math.hypot(to[0] - from[0], to[1] - from[1]), sag = ch * 0.3, r = (ch * ch / 4 + sag * sag) / (2 * sag);
-            const [nx, ny] = [(to[1] - from[1]) / ch, -(to[0] - from[0]) / ch], [ox, oy] = [cx - nx * (r - sag), cy - ny * (r - sag)];
-            const a0 = Math.atan2(from[1] - oy, from[0] - ox), a1 = Math.atan2(to[1] - oy, to[0] - ox);
-            let d = a1 - a0; while (d > 0) d -= 2 * Math.PI; // the short way round, the bulge side
-            const p: number[] = [], n = Math.max(12, Math.round(ch * view.current.z / 8));
-            for (let i = 0; i <= n; i++) { const a = a0 + (d * i) / n; p.push(+(ox + r * Math.cos(a)).toFixed(2), +(oy + r * Math.sin(a)).toFixed(2), 0.5); }
-            commit([...strokes.current, { t: "stroke", c: colour, w: size, p }]);
-          }
+        } else if (tool === "arc") { // the chord is set; the next click sets how far it bulges
+          if (far) { arcPend.current = { a: from, b: to }; shapeDraft.current = arcThrough(from, to, [(from[0] + to[0]) / 2 + (to[1] - from[1]) * 0.3, (from[1] + to[1]) / 2 - (to[0] - from[0]) * 0.3]); setNote("Click where the arc should bulge"); }
         } else if (tool === "symbol") {
           commit([...strokes.current, far && s ? s : { t: "symbol", kind: symbol, c: colour, x: from[0] - SYMBOL_W / 2, y: from[1] - SYMBOL_H / 2, w: SYMBOL_W, h: SYMBOL_H }]);
         } else if (s && far) {
@@ -1652,7 +1662,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
     if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
-    if (e.key === "Escape") { sel.current = []; anglePend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
+    if (e.key === "Escape") { sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
       const k = e.key.toLowerCase(), plain = !(e.ctrlKey || e.metaKey || e.altKey), n = e.shiftKey ? 10 : 1;
