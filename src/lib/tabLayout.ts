@@ -462,9 +462,8 @@ export function ensureHome(layout: TabLayout): TabLayout {
   if (all.some((g) => g.tabs.some((t) => !isPanelTab(t)))) return layout;
   const empty = groups(layout.root).find((g) => g.tabs.length === 0);
   if (empty) {
-    // Nothing open at all keeps the bare empty group — Trellis draws the
-    // new-chat screen for an empty window — unless panels share the window.
-    if (all.length === 1) return layout;
+    // A lone empty group is not left bare: Trellis loops re-rendering it, in the
+    // main window too (an empty `PUT /api/layout`, or every tab and panel closed).
     return withGroups(layout, (g) => (g.id === empty.id ? { ...g, tabs: [HOME_TAB], active: HOME_TAB } : g), empty.id);
   }
   const home = group([HOME_TAB]);
