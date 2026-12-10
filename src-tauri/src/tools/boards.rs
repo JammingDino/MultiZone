@@ -677,6 +677,7 @@ pub fn resolve_page(pages: &Value, want: &Value) -> Result<(usize, Option<Value>
             Some(n) => Ok((n as usize - 1, None)),
             None => Err(format!("page {n}: the board has {} page(s)", ids.len().max(1))),
         },
+        Value::String(w) if w.trim().is_empty() => Err("page is a number (1 is the first) or a name; a name cannot be empty".into()),
         Value::String(w) => {
             if let Some(i) = names.iter().position(|n| n.eq_ignore_ascii_case(w.trim())) { return Ok((i, None)); }
             if let Ok(n) = w.trim().parse::<usize>() { return resolve_page(pages, &json!(n)); }
@@ -767,6 +768,11 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_empty_page_name_is_refused_not_added() {
+        assert!(resolve_page(&json!([]), &json!("  ")).is_err());
+        assert_eq!(resolve_page(&json!([]), &json!("Two")).unwrap().0, 1);
+    }
     use super::*;
 
     #[test]

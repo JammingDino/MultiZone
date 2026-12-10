@@ -257,15 +257,22 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
 const HISTORY_GAP_MS: i64 = 5 * 60 * 1000;
 /// shortcut: versions hold whole item lists (pictures included), so 20 a board; thin them if boards grow past tens of MB.
 const HISTORY_CAP: i64 = 20;
+/// ...and at most this many characters of items in all (the newest is always kept).
+const HISTORY_BYTES: i64 = 48_000_000;
 
 async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &str, force: bool) -> AppResult<bool> {
     if items == "[]" && !force {
         return Ok(false);
     }
-    let last: Option<(i64, String)> = sqlx::query_as("SELECT created_at, items FROM board_versions WHERE board_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).fetch_optional(db).await?;
+    // Only the time first: an autosave inside the quiet gap must not read the last version's items (up to 8 MB).
+    let last: Option<(i64,)> = sqlx::query_as("SELECT created_at FROM board_versions WHERE board_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).fetch_optional(db).await?;
     let now = super::now_ts();
-    if let Some((at, text)) = &last {
-        if text == items || (!force && now - at < HISTORY_GAP_MS) {
+    if let Some((at,)) = last {
+        if !force && now - at < HISTORY_GAP_MS {
+            return Ok(false);
+        }
+        let same: (bool,) = sqlx::query_as("SELECT items = ?2 FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).bind(items).fetch_one(db).await?;
+        if same.0 {
             return Ok(false);
         }
     }
@@ -273,6 +280,9 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
         .bind(super::new_id()).bind(id).bind(now).bind(label).bind(items).bind(pages).execute(db).await?;
     sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id NOT IN (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)")
         .bind(id).bind(HISTORY_CAP).execute(db).await?;
+    // Twenty versions of a board full of pictures is hundreds of MB: past HISTORY_BYTES keep only the newest.
+    sqlx::query("DELETE FROM board_versions WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER w AS n, SUM(length(items)) OVER w AS run FROM board_versions WHERE board_id = ?1 WINDOW w AS (ORDER BY created_at DESC, rowid DESC)) WHERE n > 1 AND run > ?2)")
+        .bind(id).bind(HISTORY_BYTES).execute(db).await?;
     Ok(true)
 }
 
@@ -665,6 +675,18 @@ mod tests {
         delete(&pool, &b.id).await.unwrap();
         let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM board_versions").fetch_one(&pool).await.unwrap();
         assert_eq!(left.0, 0, "versions go with the board");
+    }
+
+    #[tokio::test]
+    async fn history_stops_at_a_total_size_and_keeps_the_newest() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "Big", "items": [{ "t": "text", "x": 0, "y": 0, "s": "now", "c": "ink", "size": 16 }] })).await.unwrap();
+        for t in 1..=3 {
+            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, items) VALUES (?, ?, ?, '[' || char(34) || replace(hex(zeroblob(8000000)), '0', 'a') || char(34) || ']')").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
+        }
+        let v = save_version(&pool, &b.id, "new").await.unwrap();
+        assert_eq!(v["versions"].as_array().unwrap().len(), 3, "the oldest went: {v}");
+        assert_eq!(v["versions"][0]["label"], "new");
     }
 
     #[tokio::test]

@@ -2812,13 +2812,22 @@ pub async fn board_present(State(st): State<ApiState>, Path(id): Path<String>, b
     commands::boards::get(&st.db, &id).await?;
     commands::layout::window_takes_it(&st.app)?;
     let b = body.map_or(json!({}), |b| b.0);
-    let _ = st.app.emit("board-present", json!({ "id": id, "on": b.get("on").and_then(Value::as_bool).unwrap_or(true), "page": b.get("page").and_then(Value::as_u64) }));
+    let page = page_arg(&b)?;
+    let _ = st.app.emit("board-present", json!({ "id": id, "on": b.get("on").and_then(Value::as_bool).unwrap_or(true), "page": page }));
     Ok(Json(json!({ "ok": true })).into_response())
+}
+
+/// `page`: a 1-based whole number; none means the first. Anything else is a mistake, not the first page.
+fn page_arg(body: &Value) -> ApiResult<usize> {
+    match body.get("page").filter(|p| !p.is_null()) {
+        None => Ok(0),
+        Some(p) => p.as_u64().map(|n| n as usize).ok_or_else(|| ApiError(crate::error::AppError::Invalid("page must be a whole number, 1 for the first".into()))),
+    }
 }
 
 pub async fn board_flowchart(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let mermaid = body.get("mermaid").and_then(Value::as_str).unwrap_or("").to_string();
-    let out = commands::boards::flowchart(&st.db, &id, &mermaid, body.get("page").and_then(Value::as_u64).unwrap_or(0) as usize).await?;
+    let out = commands::boards::flowchart(&st.db, &id, &mermaid, page_arg(&body)?).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
 }
@@ -2840,7 +2849,7 @@ pub async fn board_import_dpo(State(st): State<ApiState>, Json(body): Json<Value
 pub async fn board_pdf(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
     let path = body.get("path").and_then(Value::as_str).unwrap_or("");
     let pages = body.get("pages").map(|p| p.as_str().map(str::to_string).unwrap_or_else(|| p.to_string())).unwrap_or_else(|| "1".into());
-    let out = commands::boards::place_pdf(&st.app, &st.db, &id, path, &pages, body.get("page").and_then(Value::as_u64).unwrap_or(0) as usize).await?;
+    let out = commands::boards::place_pdf(&st.app, &st.db, &id, path, &pages, page_arg(&body)?).await?;
     commands::boards::announce(&st.app, &id, false, None);
     Ok(Json(out).into_response())
 }
