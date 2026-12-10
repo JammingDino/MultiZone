@@ -367,24 +367,26 @@ P  laser pointer as a tool (toolbar, menu), not only in Present
 P  chisel nib (`nib: "chisel"` on a stroke; `boardNib` setting, pen setups, menu)
 P  frame paper sizes (A4, A3, A5, Letter, 16:9, 4:3, square, turn sideways) and copy a selection or frame as a picture
 P  copy style / paste style
+P  hatching on closed shapes; dimensions, rulers and protractors snap to ends, corners and middles (`boardSnapPoints`)
+P  stencils, as far as drawing goes: a stroke begun on a ruler's edge runs straight along it (our ruler is an item)
+P  calc blocks: text with `calc` draws each line's answer after it (menu: New calc block here, Calculate each line)
+P  cropping a picture, a tenth at a time from any side, and back to whole (menu; `cr` on the image)
+P  save a frame (or any selection) as PNG or a one-page PDF (native `write_export_bytes`); copy as a picture
+P  repeat: copies stepped right or down, or in a ring of 6 or 12 (menu)
+P  turn 90 degrees (menu, Shift+R, arrange bar): points turn; words, pictures, symbols and graphs stay upright and move round, notes and frames swap sides
+P  equal-gap guides: dragging spaces a box evenly between neighbours (or as the pair before it), with each gap's size labelled
 P  pen pressure curve, taper, steadying, sizes, highlighter, eraser (object and partial), scribble erase, shape snap on hold
 P  smart guides, snap to grid, flip, nudge, duplicate, front / back, group, frames, tap undo
 P  pages, presenting (frame by frame), history, sound recording and replay, PDFs, pictures, `.dpo` import
 P  connectors that follow items, elbow routes, tree layout, flowcharts, graphs, typeset maths, calculator, units, symbols,
    dimensions, ruler, protractor
-N  equal-gap guides with size labels (the guides show edges and middles only)
-N  turn by 90 degrees (text and pictures cannot be rotated here yet)
-N  stencils: a ruler and protractor to draw along (ours are items, a stroke does not run along them)
-N  repeat (copy along a line or around a point)
 N  zoom pad; two fingers held still keep undoing
-N  per-frame PDF and PNG export, and a pages list per frame (copy as a picture works; saving a binary file needs a native command)
+N  CAD: arcs, regular polygons, the measure tool, snapping the other tools, arrow-head choices; stencils that follow a protractor's curve
+N  per-frame ruling and a pages list; saving a whole board as PDF
 N  search inside a PDF's text layer; the original's quieter shading of the other matches
-N  calc blocks (a calculator written on the board that keeps answering); we have the calculator panel
-N  drawing aids: snapping to ends, corners and midpoints, arcs, regular polygons, hatching, arrow heads, the measure tool
-N  cropping a picture
 N  the action bar that follows a selection on touch (ours is the fixed arrange bar, and the long-press menu)
 P  a small padlock drawn on locked items
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync
 
-Counts (lines above): ported 14, not yet 12, won't 2.
+Counts (lines above): ported 23, not yet 5, won't 2.

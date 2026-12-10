@@ -51,13 +51,38 @@ export function guidesOf(M: Box, boxes: Box[], eps: number): Guide[] {
   return [...out.values()];
 }
 
+/** An equal gap shown while dragging: a run along `axis` from a to b, at `at` on the other axis. */
+export interface GapMark { axis: Axis; a: number; b: number; at: number }
+
+/**
+ * Equal gaps (the original's size-labelled guides): the box M put so the space between it and its neighbour on each side
+ * is the same, or the same as the space between that neighbour and the next one. Returns how far to move along `axis`
+ * (null when nothing is within `tol`) and the gaps to mark.
+ */
+export function equalGaps(M: Box, boxes: Box[], axis: Axis, tol: number): { d: number; marks: GapMark[] } | null {
+  const [a0, a1, c0, c1] = axis === "x" ? [0, 2, 1, 3] : [1, 3, 0, 2];
+  const alongs = boxes.filter((T) => T[c0] < M[c1] && T[c1] > M[c0]); // those that M could be level with
+  const before = alongs.filter((T) => T[a1] <= M[a0]).sort((p, q) => q[a1] - p[a1]), after = alongs.filter((T) => T[a0] >= M[a1]).sort((p, q) => p[a0] - q[a0]);
+  const L = before[0], R = after[0], mid = (M[c0] + M[c1]) / 2;
+  const mark = (x0: number, x1: number): GapMark => ({ axis, a: x0, b: x1, at: mid });
+  const tries: { d: number; marks: GapMark[] }[] = [];
+  if (L && R) { const gl = M[a0] - L[a1], gr = R[a0] - M[a1], d = (gr - gl) / 2; tries.push({ d, marks: [mark(L[a1], M[a0] + d), mark(M[a1] + d, R[a0])] }); }
+  if (L && before[1]) { const g = L[a0] - before[1][a1], d = L[a1] + g - M[a0]; tries.push({ d, marks: [mark(before[1][a1], L[a0]), mark(L[a1], L[a1] + g)] }); }
+  if (R && after[1]) { const g = after[1][a0] - R[a1], d = R[a0] - g - M[a1]; tries.push({ d, marks: [mark(R[a1], after[1][a0]), mark(R[a0] - g, R[a0])] }); }
+  const ok = tries.filter((t) => Math.abs(t.d) <= tol && t.marks.every((m) => m.b - m.a > 0.5)).sort((p, q) => Math.abs(p.d) - Math.abs(q.d))[0];
+  return ok ?? null;
+}
+
 /** The box B dragged by (dx, dy), drawn onto the nearest edges and middles of `boxes` within `tol`: the offset to use and the lines to show. */
-export function snapMove(B: Box, boxes: Box[], dx: number, dy: number, tol: number): { dx: number; dy: number; guides: Guide[] } {
+export function snapMove(B: Box, boxes: Box[], dx: number, dy: number, tol: number): { dx: number; dy: number; guides: Guide[]; gaps: GapMark[] } {
   const nx = nearest(shift(B, dx, dy), boxes, "x", tol);
   if (nx !== null) dx += nx;
   const ny = nearest(shift(B, dx, dy), boxes, "y", tol);
   if (ny !== null) dy += ny;
-  return { dx, dy, guides: guidesOf(shift(B, dx, dy), boxes, Math.max(1e-6, tol * 0.04)) };
+  const gaps: GapMark[] = []; // an edge line wins over an equal gap on the same axis
+  if (nx === null) { const g = equalGaps(shift(B, dx, dy), boxes, "x", tol); if (g) { dx += g.d; gaps.push(...g.marks); } }
+  if (ny === null) { const g = equalGaps(shift(B, dx, dy), boxes, "y", tol); if (g) { dy += g.d; gaps.push(...g.marks); } }
+  return { dx, dy, guides: guidesOf(shift(B, dx, dy), boxes, Math.max(1e-6, tol * 0.04)), gaps };
 }
 
 /** The box B dragged by (dx, dy) with its top-left corner on the nearest grid point. */
@@ -129,4 +154,20 @@ export function insideFrames(items: BoardItem[], fi: number[]): number[] {
     const b = bounds(it), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     return fs.some((f) => cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h) ? [i] : [];
   });
+}
+
+/** The points of an item a drawing can be snapped to: ends and middles of lines; corners, side middles and the centre of a box. */
+function keyPoints(it: BoardItem): [number, number][] {
+  if (it.t === "stroke" || it.t === "frame") return [];
+  if (it.t === "shape" && (it.k === "line" || it.k === "arrow")) return [[it.x1, it.y1], [it.x2, it.y2], [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2]];
+  if (it.t === "dim" || it.t === "ruler") return [[it.x1, it.y1], [it.x2, it.y2]];
+  if (it.t === "angle") return [[it.x, it.y], [it.x1, it.y1], [it.x2, it.y2]];
+  const b = it.t === "shape" ? ([Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] as Box) : bounds(it), [mx, my] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [mx, b[1]], [b[2], my], [mx, b[3]], [b[0], my], [mx, my]];
+}
+/** (x, y) moved onto the nearest key point of any item within `tol`, else as it was. */
+export function snapPoint(items: BoardItem[], x: number, y: number, tol: number): [number, number] {
+  let best: [number, number] = [x, y], d = tol;
+  for (const it of items) for (const p of keyPoints(it)) { const k = Math.hypot(p[0] - x, p[1] - y); if (k <= d) { d = k; best = p; } }
+  return best;
 }

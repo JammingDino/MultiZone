@@ -218,6 +218,20 @@ fn guess_image_mime(path: &str) -> &'static str {
     }
 }
 
+/// Write bytes (base64 over the wire) to a path the user picked in a save dialog: a board frame exported as PNG or PDF.
+#[tauri::command]
+pub async fn write_export_bytes(path: String, b64: String) -> AppResult<()> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim())?;
+    let p = PathBuf::from(&path);
+    if let Some(parent) = p.parent() {
+        if !parent.exists() {
+            return Err(AppError::Invalid(format!("folder does not exist: {}", parent.display())));
+        }
+    }
+    crate::util::atomic::write(std::path::Path::new(&p), &bytes)?;
+    Ok(())
+}
+
 /// Write text to a user-chosen path from an export flow.
 ///
 /// The fs plugin scopes writes to a small set of app dirs, so a path returned by
