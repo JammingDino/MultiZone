@@ -3398,9 +3398,15 @@ pub async fn import_chats(State(st): State<ApiState>, Json(body): Json<Value>) -
     Ok(Json(rep).into_response())
 }
 
-pub async fn import_chats_upload(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn import_chats_upload(State(st): State<ApiState>, Json(mut body): Json<Value>) -> ApiResult<Response> {
     let dry = b(&body, "dryRun").unwrap_or(false);
-    let rep = commands::chat_import::import_upload(&st.db, &required(&body, "name")?, &required(&body, "data")?, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
+    let name = required(&body, "name")?;
+    // Moved out of the body rather than cloned: it can be a couple of hundred MB.
+    let data = match body.get_mut("data").map(Value::take) {
+        Some(Value::String(d)) if !d.is_empty() => d,
+        _ => return Err(ApiError(crate::error::AppError::Invalid("'data' is required".into()))),
+    };
+    let rep = commands::chat_import::import_upload(&st.db, &name, data, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
     if rep.imported > 0 && !dry {
         use tauri::Emitter;
         let _ = st.app.emit("chats-changed", json!({}));

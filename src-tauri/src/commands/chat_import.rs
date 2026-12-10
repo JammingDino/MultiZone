@@ -488,8 +488,9 @@ pub async fn import_file(db: &SqlitePool, path: &str, zone_id: Option<String>, p
 }
 
 /// The same, for a file the caller holds (a phone's upload): `name` is its file name, `data` its bytes as base64.
-pub async fn import_upload(db: &SqlitePool, name: &str, data: &str, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
-    let (name, data) = (name.to_string(), data.to_string());
+pub async fn import_upload(db: &SqlitePool, name: &str, data: String, zone_id: Option<String>, project_id: Option<String>, dry_run: bool) -> AppResult<ImportReport> {
+    // Owned, not copied: `data` can be a couple of hundred MB of base64.
+    let name = name.to_string();
     let chats = tokio::task::spawn_blocking(move || -> AppResult<Vec<ImpChat>> {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| AppError::Invalid(format!("the file's bytes are not base64: {e}")))?;
@@ -517,7 +518,7 @@ pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, pat
 #[tauri::command]
 pub async fn import_chats_upload(app: tauri::AppHandle, state: State<'_, AppState>, name: String, data: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
     let dry = dry_run.unwrap_or(false);
-    let rep = import_upload(&state.db, &name, &data, zone_id, project_id, dry).await?;
+    let rep = import_upload(&state.db, &name, data, zone_id, project_id, dry).await?;
     if rep.imported > 0 && !dry {
         use tauri::Emitter;
         let _ = app.emit("chats-changed", serde_json::json!({}));
@@ -617,12 +618,12 @@ mod tests {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let data = base64::engine::general_purpose::STANDARD.encode(claude().to_string());
-        let dry = import_upload(&pool, "conversations.json", &data, None, None, true).await.unwrap();
+        let dry = import_upload(&pool, "conversations.json", data.clone(), None, None, true).await.unwrap();
         assert_eq!((dry.found, dry.imported), (1, 1));
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats").fetch_one(&pool).await.unwrap();
         assert_eq!(n, 0);
-        assert_eq!(import_upload(&pool, "conversations.json", &data, None, None, false).await.unwrap().imported, 1);
-        assert!(import_upload(&pool, "x.json", "not base64!!", None, None, false).await.is_err());
+        assert_eq!(import_upload(&pool, "conversations.json", data.clone(), None, None, false).await.unwrap().imported, 1);
+        assert!(import_upload(&pool, "x.json", "not base64!!".to_string(), None, None, false).await.is_err());
     }
 
     #[tokio::test]
