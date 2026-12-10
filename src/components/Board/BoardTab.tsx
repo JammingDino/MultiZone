@@ -1659,6 +1659,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (e.key === " " && !edit && !(e.target as HTMLElement).closest("input, textarea, select, button, [contenteditable]")) { e.preventDefault(); if (!spaceRef.current) { spaceRef.current = true; setSpace(true); } return; }
     if ((e.key === "Delete" || e.key === "Backspace") && !edit) { e.preventDefault(); deleteSelection(); return; }
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) { // the keyboard's way to the right-click menu, at the selection or the middle
+      e.preventDefault();
+      const cv = canvasRef.current, sb = unionBox(chosen()), z = view.current.z;
+      if (cv) openMenu(sb ? { x: ((sb[0] + sb[2]) / 2) * z + view.current.x, y: ((sb[1] + sb[3]) / 2) * z + view.current.y } : { x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
+      return;
+    }
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
     if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }

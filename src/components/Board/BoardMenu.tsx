@@ -30,7 +30,7 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
   }, []);
   const arrow = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled), [role=group] button") ?? [])], i = items.indexOf(document.activeElement as HTMLElement);
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled), [data-mg] button") ?? [])], i = items.indexOf(document.activeElement as HTMLElement);
     const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
     e.preventDefault(); e.stopPropagation(); items[next]?.focus();
   };
@@ -76,7 +76,7 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
           </div>
         );
         if (s.k === "swatches") return (
-          <div key={n} role="group" aria-label={s.label} className="flex items-center gap-1 px-2 py-1">
+          <div key={n} role="group" data-mg aria-label={s.label} className="flex items-center gap-1 px-2 py-1">
             <span className="w-12 shrink-0 text-[var(--color-text-muted)]">{s.label}</span>
             {s.colours.map((c) => (
               <button key={c} type="button" aria-label={`${s.label} ${c === "ink" ? "ink" : c}`} aria-pressed={s.value === c} onClick={() => { onClose(); s.pick(c); }}
@@ -86,7 +86,7 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
           </div>
         );
         return (
-          <div key={n} role="group" aria-label={s.label} className="flex items-center gap-1 px-2 py-1">
+          <div key={n} role="group" data-mg aria-label={s.label} className="flex items-center gap-1 px-2 py-1">
             <span className="w-12 shrink-0 text-[var(--color-text-muted)]">{s.label}</span>
             <button type="button" aria-label="Thinner" title="Thinner" onClick={() => { onClose(); s.thinner(); }} className="rounded px-1.5 py-0.5 hover:bg-[var(--color-panel-hover)]">−</button>
             {[0, 1, 2].map((i) => (

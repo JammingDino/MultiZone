@@ -120,6 +120,7 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
       { keys: ["Shift", "H"], description: "Flip the selection left to right; Shift+V top to bottom" },
       { keys: ["Shift", "F"], description: "Put a frame around the selection" },
       { keys: ["Shift", "R"], description: "Turn the selection a quarter turn clockwise" },
+      { keys: ["Menu key or Shift", "F10"], description: "Open the board menu at the selection (arrows move through it, Escape closes it)" },
       { keys: ["Right click"], description: "A menu for what is under it: group, delete, colour, size, align, lock, pen setups. A long press on touch. Drag to draw a selection" },
       { keys: ["Alt", "1 to 8"], description: "Switch to a saved pen setup" },
       { keys: ["Ctrl or Alt", "drag"], description: "Move without lining up to other items or the grid" },
