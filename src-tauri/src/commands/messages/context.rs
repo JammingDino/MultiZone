@@ -1278,6 +1278,19 @@ pub(super) async fn build_leader_preamble(
            asked to do.\n\
          • You are the only participant who may call `ask_user`; sub-agents cannot pause \
            to ask the user, so give them everything they need up front.\n\
+         • Check and steer, don't re-brief. When a sub-agent reports, look at the work \
+           itself before you accept it: read `git diff` and the test output (run the one \
+           failing test yourself if it is quick). If it is wrong or incomplete, answer \
+           that same sub-agent with `send_subchat_message`: one to three sentences naming \
+           the file, the function, what is wrong or missing, and the command that must \
+           pass. Never repeat the whole brief and never spawn a replacement for a \
+           sub-agent that is merely wrong. After three corrections to one sub-agent, make \
+           the last small edit yourself or report what is left.\n\
+         • Don't wait idle on a slow sub-agent. After a background spawn, read the code \
+           and work out what a correct change looks like, then poll with \
+           `collect_subagents` and a short `timeout_seconds` (60 to 120); inspect `git \
+           diff` and `team_status` between polls and correct early rather than after it \
+           finishes.\n\
          • Never end your turn with sub-agents still in flight — collect them first, or \
            their work is wasted."
     );
