@@ -934,8 +934,16 @@ pub(crate) async fn model_vision_capable(db: &SqlitePool, model: &str) -> bool {
     match vision_override(db, model).await.as_deref() {
         Some("on") => true,
         Some("off") => false,
-        _ => crate::ocr::is_vision_capable(model),
+        // what the provider's own model list said, when it was read; else the name
+        _ => vision_detected(db, model).await.unwrap_or_else(|| crate::ocr::is_vision_capable(model)),
     }
+}
+
+/// The `vision_detected` row: what each provider's model listing said about image input (see `fetch_models`).
+pub(crate) async fn vision_detected(db: &SqlitePool, model: &str) -> Option<bool> {
+    let raw: Option<Option<String>> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'vision_detected'")
+        .fetch_optional(db).await.ok().flatten();
+    serde_json::from_str::<serde_json::Value>(&raw.flatten()?).ok()?.get(model)?.as_bool()
 }
 
 /// Can this model take audio (or video) as input? The `audioOverrides` /

@@ -1132,11 +1132,7 @@ pub(crate) async fn build_message_history(
     // The per-model `visionOverrides` app setting (0.7.4) beats the name
     // heuristic in both directions, for models the heuristic can't classify
     // (e.g. fine-tunes whose names hide the base family).
-    let vision_capable = match vision_override(db, &zone.model).await.as_deref() {
-        Some("on") => true,
-        Some("off") => false,
-        _ => crate::ocr::is_vision_capable(&zone.model),
-    };
+    let vision_capable = super::model_vision_capable(db, &zone.model).await;
     let ocr_lang = if vision_capable { String::new() } else { ocr_language(db).await };
     // Audio and video (0.18.1) are decided the same way. A recording sent
     // while a listening model was on stays in the history; if the chat later

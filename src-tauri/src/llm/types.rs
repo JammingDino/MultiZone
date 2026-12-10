@@ -289,6 +289,10 @@ pub struct ModelList {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModelEntry {
     pub id: String,
+    /// Everything else the server says about the model (oMLX `model_type`, LM Studio `type`, OpenRouter
+    /// `architecture`, ...), read by [`crate::ocr::vision_from_listing`].
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[cfg(test)]

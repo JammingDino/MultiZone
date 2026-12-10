@@ -93,5 +93,10 @@ pub async fn fetch_models(
     .ok_or_else(|| AppError::NotFound(format!("provider {provider_id}")))?;
 
     let client = LlmClient::new(&state.http, &row.base_url, row.api_key.as_deref());
-    client.list_models().await
+    let models = client.list_models_detailed().await?;
+    // What the server says about image input is kept per model id, so the send path (which knows only the
+    // model name) can send pictures as pictures to a local VLM whose name hides it. Best effort.
+    let seen: Vec<(String, bool)> = models.iter().filter_map(|m| Some((m.id.clone(), crate::ocr::vision_from_listing(&m.extra)?))).collect();
+    let _ = crate::commands::settings::merge_bool_map(&state.db, "vision_detected", &seen).await;
+    Ok(models.into_iter().map(|m| m.id).collect())
 }

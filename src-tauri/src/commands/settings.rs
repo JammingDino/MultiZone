@@ -132,6 +132,18 @@ pub async fn set_setting(
 /// read and its write and then be overwritten by it.
 static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Merge `entries` into a settings row that holds one JSON object of booleans (what a provider's listing says
+/// about each model), under the same lock as every other write.
+pub(crate) async fn merge_bool_map(db: &SqlitePool, key: &str, entries: &[(String, bool)]) -> AppResult<()> {
+    if entries.is_empty() { return Ok(()); }
+    let _one_at_a_time = WRITES.lock().await;
+    let raw: Option<Option<String>> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(key).fetch_optional(db).await?;
+    let mut map: serde_json::Map<String, serde_json::Value> =
+        raw.flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    for (k, v) in entries { map.insert(k.clone(), serde_json::Value::Bool(*v)); }
+    write_row(db, key, &serde_json::Value::Object(map).to_string()).await
+}
+
 async fn write_row(db: &SqlitePool, key: &str, value: &str) -> AppResult<()> {
     sqlx::query(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)

@@ -26,6 +26,7 @@ import {
   useAttachments,
 } from "@/components/Chat/Attachments";
 import { resolveVisionCapable } from "@/lib/vision";
+import { useVisionDetected } from "@/lib/useVisionDetected";
 import { resolveBaseModel, resolveBaseProvider, resolveZoneRun } from "@/lib/baseZone";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import {
@@ -138,6 +139,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
   const visionOverrides = useApp((s) => s.appSettings.visionOverrides);
+  const visionDetected = useVisionDetected();
   const audioOverrides = useApp((s) => s.appSettings.audioOverrides);
   const videoOverrides = useApp((s) => s.appSettings.videoOverrides);
   const planMode = !!chats.find((c) => c.id === chatId)?.planMode;
@@ -284,7 +286,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // will be sent as OCR-extracted text instead. Honors the per-model manual
   // override (Settings / zone editor) over the name heuristic.
   const ocrFallback =
-    effectiveModel != null && !resolveVisionCapable(effectiveModel, visionOverrides);
+    effectiveModel != null && !resolveVisionCapable(effectiveModel, visionOverrides, visionDetected);
   // Staged files. When the chosen model can't see images, PDFs are attached as
   // extracted text — better quality than OCR'ing rendered pages — regardless of
   // the global preference.
