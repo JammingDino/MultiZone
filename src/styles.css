@@ -1438,6 +1438,16 @@ body,
   overflow-x: hidden;
 }
 
+/* 1b. A page beside the rail is a flex child of a column on a phone, and a flex
+ *     child will not shrink below its content (min-height:auto). The Zones page
+ *     is a column of its own with a scroller inside; with no min-height:0 it grew
+ *     to the full length of the list, its scroller never overflowed, and the
+ *     host's overflow:hidden cut the rest off — Settings > Zones could not scroll
+ *     on a phone while Appearance (which is itself the scroller) could. */
+.mz-rail-host > * {
+  min-height: 0;
+}
+
 /* 2. Long unbroken strings — a file path, a URL, a token — are the usual cause.
  *    Wrapped rather than clipped, because the whole point of showing an address
  *    is that somebody can read it. Everything else that needs a different

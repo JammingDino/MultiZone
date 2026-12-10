@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, SquareArrowOutUpRight, Bookmark, ChartColumn } from "lucide-react";
 import { useApp } from "@/store/app";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { CHROME_QUIET } from "@/lib/chrome";
@@ -79,12 +80,14 @@ export function SettingsModal() {
   const closeSettings = useApp((s) => s.closeSettings);
   const showSettingsTab = useApp((s) => s.showSettingsTab);
   const search = useSettingsSearch();
+  // A phone shows one tab at a time and keeps Settings out of them: nothing to pop out to.
+  const narrow = useIsNarrow();
   return (
     <Modal
       onClose={closeSettings}
       header={<><ModalTitle>Settings</ModalTitle>{search.field}</>}
       actions={
-        <button
+        narrow ? undefined : <button
           onClick={() => {
             handoffQuery = search.query;
             showSettingsTab();

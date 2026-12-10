@@ -469,7 +469,7 @@ function MessagePreviewModal({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="relative rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-5 shadow-2xl outline-none"
+        className="relative max-h-full max-w-full overflow-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-5 shadow-2xl outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
