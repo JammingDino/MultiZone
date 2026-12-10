@@ -3972,13 +3972,18 @@ pub async fn sync_changes(
 pub struct SyncApply {
     origin: String,
     changes: Vec<crate::sync::Change>,
+    /// Where the phone's pull ended, and its clock skew: rows this computer changed since are not overwritten.
+    #[serde(default)]
+    since: Option<i64>,
+    #[serde(default, rename = "skewMs")]
+    skew_ms: i64,
 }
 
 pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>) -> ApiResult<Response> {
     if body.origin.trim().is_empty() {
         return Err(ApiError(crate::error::AppError::Invalid("'origin' is required".into())));
     }
-    let n = crate::sync::apply(&st.db, &body.changes, Some(&body.origin)).await?;
+    let n = crate::sync::apply_push(&st.db, body.changes, &body.origin, body.since, body.skew_ms).await?;
     if n > 0 {
         let _ = st.app.emit("chats-changed", json!({}));
     }

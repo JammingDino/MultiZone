@@ -102,13 +102,18 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
     }
     let mut out = Vec::new();
     for (seq, tbl, id, chat_id, deleted) in log {
+        let Some(c) = cols.get(tbl.as_str()) else { continue };
+        let row = if deleted { None } else { row_json(db, &tbl, c, &id).await? };
+        // A chat's own memory (scope 'chat') belongs to that chat: it is deleted with it.
+        let chat_id = chat_id.or_else(|| {
+            let r = row.as_ref().filter(|r| r.get("scope").and_then(Value::as_str) == Some("chat"))?;
+            r.get("scope_id")?.as_str().map(str::to_string)
+        });
         let chat = if tbl == "chats" { Some(&id) } else { chat_id.as_ref() };
         // Locked chats stay on their device: their rows are sealed with its keys.
         if !deleted && chat.is_some_and(|c| locked.contains(c)) {
             continue;
         }
-        let Some(c) = cols.get(tbl.as_str()) else { continue };
-        let row = if deleted { None } else { row_json(db, &tbl, c, &id).await? };
         let deleted = row.is_none();
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
     }
@@ -201,9 +206,26 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
                     q = q.bind(*p);
                 }
                 n += q.execute(&mut *tx).await?.rows_affected() as usize;
+                if tbl == "chats" {
+                    // Plans and a chat's own memories go with it (same rule as the chat).
+                    for sql in ["DELETE FROM plans WHERE chat_id = ?1", "DELETE FROM memories WHERE scope = 'chat' AND scope_id = ?1"] {
+                        n += sqlx::query(sql).bind(c.id.as_str()).execute(&mut *tx).await?.rows_affected() as usize;
+                    }
+                }
                 continue;
             }
         };
+        // A plan or chat memory whose chat is not here (deleted, or locked) stays out.
+        let owner = match tbl.as_str() {
+            "plans" => row.get("chat_id").and_then(Value::as_str),
+            "memories" if row.get("scope").and_then(Value::as_str) == Some("chat") => row.get("scope_id").and_then(Value::as_str),
+            _ => None,
+        };
+        if let Some(o) = owner {
+            if sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(o).fetch_optional(&mut *tx).await?.is_none() {
+                continue;
+            }
+        }
         let sql = format!("SELECT 1 FROM {tbl} WHERE {}", pk_where(&pk));
         let mut q = sqlx::query_scalar::<_, i64>(&sql);
         for p in &parts {
@@ -266,6 +288,82 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
     sqlx::query("UPDATE sync_meta SET origin = NULL WHERE id = 1").execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(n)
+}
+
+/// The computer's side of a push: leave out the rows it changed itself after
+/// the phone's pull (`since`), by the normal rules: a delete wins, otherwise the
+/// later `updated_at` wins (the phone's stamp corrected by `skew_ms`, computer
+/// minus phone), and a tie, or a row with no `updated_at`, stays the computer's.
+/// The phone drops its copy and takes the computer's at its next pull.
+pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origin: &str, skew_ms: i64) -> AppResult<Vec<Change>> {
+    let gone: HashSet<String> = sqlx::query_scalar(
+        "SELECT row_id FROM sync_log WHERE tbl = 'chats' AND deleted = 1 AND seq > ?1 AND origin IS NOT ?2",
+    )
+    .bind(since)
+    .bind(origin)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut cols = HashMap::new();
+    let mut out = Vec::new();
+    for c in changes {
+        if c.deleted {
+            out.push(c);
+            continue;
+        }
+        if chat_of(&c).is_some_and(|k| gone.contains(k)) {
+            continue;
+        }
+        let ours: Option<bool> = sqlx::query_scalar("SELECT deleted FROM sync_log WHERE tbl = ?1 AND row_id = ?2 AND seq > ?3 AND origin IS NOT ?4")
+            .bind(&c.tbl)
+            .bind(&c.id)
+            .bind(since)
+            .bind(origin)
+            .fetch_optional(db)
+            .await?;
+        let keep = match ours {
+            None => true,
+            Some(true) => false,
+            Some(false) => {
+                if !cols.contains_key(&c.tbl) {
+                    cols.insert(c.tbl.clone(), columns(db, &c.tbl).await?);
+                }
+                let mine = row_json(db, &c.tbl, &cols[&c.tbl], &c.id).await?;
+                let mine = mine.and_then(|r| r.get("updated_at")?.as_i64());
+                matches!((updated(&c), mine), (Some(p), Some(m)) if p + skew_ms > m)
+            }
+        };
+        if keep {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// A push from a phone: `drop_stale` (when it says where its pull ended), then `apply`.
+pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, since: Option<i64>, skew_ms: i64) -> AppResult<usize> {
+    let changes = match since {
+        Some(s) => drop_stale(db, changes, s, origin, skew_ms).await?,
+        None => changes,
+    };
+    apply(db, &changes, Some(origin)).await
+}
+
+/// Split into pushes of about `max` bytes; a row bigger than that goes alone.
+fn batches(out: &[Change], max: usize) -> Vec<Vec<Change>> {
+    let mut all: Vec<Vec<Change>> = Vec::new();
+    let mut size = 0;
+    for c in out {
+        let n = serde_json::to_string(c).map(|s| s.len()).unwrap_or(0);
+        if all.last().is_none() || size + n > max {
+            all.push(Vec::new());
+            size = 0;
+        }
+        all.last_mut().unwrap().push(c.clone());
+        size += n;
+    }
+    all
 }
 
 fn updated(c: &Change) -> Option<i64> {
@@ -347,13 +445,13 @@ impl Peer {
         }
     }
 
-    async fn push(&self, me: &str, changes: &[Change]) -> AppResult<()> {
+    async fn push(&self, me: &str, changes: &[Change], since: i64, skew_ms: i64) -> AppResult<()> {
         match self {
             Peer::Http { base, token, http } => {
                 let res = http
                     .post(format!("{base}/api/sync/apply"))
                     .bearer_auth(token)
-                    .json(&json!({ "origin": me, "changes": changes }))
+                    .json(&json!({ "origin": me, "changes": changes, "since": since, "skewMs": skew_ms }))
                     .send()
                     .await?;
                 if !res.status().is_success() {
@@ -362,7 +460,7 @@ impl Peer {
                 Ok(())
             }
             #[cfg(test)]
-            Peer::Db(db) => apply(db, changes, Some(me)).await.map(|_| ()),
+            Peer::Db(db) => apply_push(db, changes.to_vec(), me, Some(since), skew_ms).await.map(|_| ()),
         }
     }
 }
@@ -409,20 +507,9 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     let page = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?;
     let mut out = page.changes;
     out.sort_by_key(|c| (TABLES.iter().position(|t| *t == c.tbl), c.seq));
-    // shortcut: chunks by size for axum's 2 MB body limit; a single row over it fails the sync.
-    let mut chunk = Vec::new();
-    let mut size = 0;
-    for c in out.iter() {
-        size += serde_json::to_string(c).map(|s| s.len()).unwrap_or(0);
-        chunk.push(c.clone());
-        if size > 1_000_000 {
-            peer.push(me, &chunk).await?;
-            chunk.clear();
-            size = 0;
-        }
-    }
-    if !chunk.is_empty() {
-        peer.push(me, &chunk).await?;
+    // The route's body limit is raised, so a huge row goes in a push of its own.
+    for chunk in batches(&out, 1_000_000) {
+        peer.push(me, &chunk, since, skew).await?;
     }
     st.pushed = out.len();
     st.local_seq = page.next;
@@ -470,6 +557,8 @@ async fn branch(db: &SqlitePool, chat: &str, theirs: &[Change]) -> AppResult<()>
 // ── Running it on the phone ─────────────────────────────────────────────────
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// A kick that arrived while a sync was running: one more pass picks up what it missed.
+static AGAIN: AtomicBool = AtomicBool::new(false);
 
 async fn setting(db: &SqlitePool, key: &str) -> Option<String> {
     sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(key).fetch_optional(db).await.ok().flatten()
@@ -517,10 +606,12 @@ pub async fn status(db: &SqlitePool) -> Value {
 /// a failure is recorded in the status.
 pub async fn run_now(app: &tauri::AppHandle) -> Value {
     use tauri::{Emitter, Manager};
-    let state = app.state::<crate::state::AppState>();
+    let Some(state) = app.try_state::<crate::state::AppState>() else { return json!({}) };
     let db = state.db.clone();
     if let Ok((base, token, me)) = gate(&db).await {
-        if !RUNNING.swap(true, Ordering::SeqCst) {
+        if RUNNING.swap(true, Ordering::SeqCst) {
+            AGAIN.store(true, Ordering::SeqCst);
+        } else {
             let mut st = load_state(&db).await;
             st.last_attempt = Some(crate::commands::now_ts());
             let peer = Peer::Http { base, token, http: state.http.clone() };
@@ -537,6 +628,9 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
                 let _ = app.emit("chats-changed", json!({}));
             }
             let _ = app.emit("sync-status", json!({}));
+            if AGAIN.swap(false, Ordering::SeqCst) && st.last_error.is_none() {
+                kick(app);
+            }
         }
     }
     status(&db).await
@@ -665,6 +759,97 @@ mod tests {
         for db in [&p, &c] {
             assert_eq!(ids(db, "SELECT title FROM chats").await, vec!["computer"]);
         }
+    }
+
+    async fn memory(db: &SqlitePool, id: &str, scope: &str, scope_id: Option<&str>, t: i64) {
+        sqlx::query("INSERT INTO memories (id, scope, scope_id, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?1, ?4, ?4)")
+            .bind(id).bind(scope).bind(scope_id).bind(t).execute(db).await.unwrap();
+    }
+    async fn plan(db: &SqlitePool, id: &str, chat: &str, t: i64) {
+        sqlx::query("INSERT INTO plans (id, chat_id, steps, created_at, updated_at) VALUES (?1, ?2, '[]', ?3, ?3)")
+            .bind(id).bind(chat).bind(t).execute(db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_computer_edit_after_the_pull_is_not_overwritten_by_the_push() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "a", 1).await;
+        chat(&c, "b", 1).await;
+        chat(&c, "d", 1).await;
+        memory(&c, "mem", "global", None, 1).await;
+        run(&p, &c, &mut st).await;
+        let since = st.remote_seq;
+        // The phone edits four rows; the computer then edits three of them (and deletes d) before the push lands.
+        sqlx::query("UPDATE chats SET title = 'phone-a', updated_at = 2000 WHERE id = 'a'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'phone-b', updated_at = 9000 WHERE id = 'b'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'phone-d', updated_at = 9000 WHERE id = 'd'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE memories SET content = 'phone-mem', updated_at = 2000 WHERE id = 'mem'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'computer-a', updated_at = 3000 WHERE id = 'a'").execute(&c).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'computer-b', updated_at = 3000 WHERE id = 'b'").execute(&c).await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'd'").execute(&c).await.unwrap();
+        let pushed = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+        apply_push(&c, pushed, "phone1", Some(since), 0).await.unwrap();
+        assert_eq!(ids(&c, "SELECT title FROM chats").await, vec!["computer-a", "phone-b"], "later stamp wins, d stays deleted");
+        assert_eq!(ids(&c, "SELECT content FROM memories").await, vec!["phone-mem"], "untouched on the computer: the phone's edit lands");
+        // A skewed clock is corrected: the phone's 2000 is 2500 computer time against the computer's 3000, so the computer still wins; at 1500 skew it loses.
+        let (p2, c2) = (pool().await, pool().await);
+        let mut st2 = SyncState::default();
+        chat(&c2, "t", 1).await;
+        run(&p2, &c2, &mut st2).await;
+        sqlx::query("UPDATE chats SET title = 'phone', updated_at = 2000 WHERE id = 't'").execute(&p2).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'computer', updated_at = 3000 WHERE id = 't'").execute(&c2).await.unwrap();
+        let pushed = changes(&p2, st2.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+        apply_push(&c2, pushed.clone(), "phone1", Some(st2.remote_seq), 500).await.unwrap();
+        assert_eq!(ids(&c2, "SELECT title FROM chats").await, vec!["computer"]);
+        apply_push(&c2, pushed, "phone1", Some(st2.remote_seq), 1500).await.unwrap();
+        assert_eq!(ids(&c2, "SELECT title FROM chats").await, vec!["phone"]);
+        // The phone then converges on the computer's version at its next sync.
+        run(&p2, &c2, &mut st2).await;
+        assert_eq!(ids(&p2, "SELECT title FROM chats").await, ids(&c2, "SELECT title FROM chats").await);
+    }
+
+    #[tokio::test]
+    async fn plans_and_chat_memories_go_with_a_deleted_chat() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "x", 1).await;
+        chat(&c, "y", 1).await;
+        plan(&c, "px", "x", 1).await;
+        plan(&c, "py", "y", 1).await;
+        memory(&c, "mx", "chat", Some("x"), 1).await;
+        memory(&c, "my", "chat", Some("y"), 1).await;
+        memory(&c, "mg", "global", None, 1).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM plans").await, vec!["px", "py"]);
+        // Each side deletes only the chat row; the plan and chat memory must follow on the other device.
+        sqlx::query("DELETE FROM chats WHERE id = 'x'").execute(&p).await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'y'").execute(&c).await.unwrap();
+        // The computer also edits x's memory meanwhile: the delete still wins.
+        sqlx::query("UPDATE memories SET content = 'late', updated_at = 9 WHERE id = 'mx'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert!(ids(db, "SELECT id FROM chats").await.is_empty());
+        }
+        assert!(ids(&c, "SELECT id FROM plans WHERE chat_id = 'x'").await.is_empty());
+        assert!(ids(&p, "SELECT id FROM plans WHERE chat_id = 'y'").await.is_empty());
+        assert_eq!(ids(&c, "SELECT id FROM memories").await, vec!["mg", "my"]);
+        assert_eq!(ids(&p, "SELECT id FROM memories").await, vec!["mg", "mx"]);
+    }
+
+    #[test]
+    fn pushes_are_batched_by_size_and_a_huge_row_goes_alone() {
+        let big = |id: &str, n: usize| {
+            let mut c = row("memories", id, 1);
+            c.row.as_mut().unwrap().insert("content".into(), json!("x".repeat(n)));
+            c
+        };
+        let rows = vec![big("a", 300), big("b", 300), big("huge", 5_000), big("c", 300)];
+        let b = batches(&rows, 1_000);
+        let shape: Vec<Vec<&str>> = b.iter().map(|g| g.iter().map(|c| c.id.as_str()).collect()).collect();
+        assert_eq!(shape, vec![vec!["a", "b"], vec!["huge"], vec!["c"]]);
+        assert!(batches(&[], 10).is_empty());
     }
 
     fn row(tbl: &str, id: &str, updated: i64) -> Change {

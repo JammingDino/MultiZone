@@ -496,7 +496,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/layout", get(h::get_layout).put(h::set_layout))
         .route("/api/layout/show", post(h::show_tab))
         .route("/api/sync/changes", get(h::sync_changes))
-        .route("/api/sync/apply", post(h::sync_apply))
+        // A tool output can be tens of MB: this route takes what the default 2 MB limit refuses.
+        .route("/api/sync/apply", post(h::sync_apply).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/api/sync/now", post(h::sync_now))
         .route("/api/sync/status", get(h::sync_status))
         .route("/api/layout/windows", post(h::open_window))
