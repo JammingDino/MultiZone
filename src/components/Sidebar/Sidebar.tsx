@@ -250,23 +250,25 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
+      <div className="@container grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
-          className="flex h-8 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
+          aria-label="New chat"
         >
-          <Plus size={15} />
-          New chat
+          <Plus size={15} className="shrink-0" />
+          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Chat</span><span className="hidden @[13rem]:inline">New chat</span></span>
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
-          className="flex h-8 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex h-8 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="New board: draw, sketch, mark up PDFs"
+          aria-label="New board"
         >
-          <PenLine size={15} />
-          New board
+          <PenLine size={15} className="shrink-0" />
+          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Board</span><span className="hidden @[13rem]:inline">New board</span></span>
         </button>
       </div>
 
