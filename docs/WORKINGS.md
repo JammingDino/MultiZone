@@ -384,7 +384,7 @@ N  zoom pad; two fingers held still keep undoing
 N  CAD: arcs, regular polygons, the measure tool, snapping the other tools, arrow-head choices; stencils that follow a protractor's curve
 N  per-frame ruling and a pages list; saving a whole board as PDF
 N  search inside a PDF's text layer; the original's quieter shading of the other matches
-N  the action bar that follows a selection on touch (ours is the fixed arrange bar, and the long-press menu)
+P  the action bar that follows a selection (`boardActionBar`: touch, always, off): copy, cut, duplicate, delete, arrange, turn, flip, group, edit
 P  a small padlock drawn on locked items
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync

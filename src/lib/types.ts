@@ -1345,6 +1345,8 @@ export interface AppSettings {
   boardGuides: boolean;
   /** Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. */
   boardSnapPoints: boolean;
+  /** A bar of actions just over the selection: for touch and pen only, always, or never. */
+  boardActionBar: "touch" | "always" | "off";
   /** Dragging a selection puts its corner on the paper's grid or dots; plain and lined paper have none. */
   boardSnapGrid: boolean;
   /** Two fingers tapped together undo and three redo, on touch. */
@@ -1950,6 +1952,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardEraser: "object",
   boardGuides: true,
   boardSnapGrid: false,
+  boardActionBar: "touch",
   boardSnapPoints: true,
   boardTapUndo: true,
   boardPaper: "plain",

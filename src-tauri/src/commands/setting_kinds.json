@@ -23,6 +23,11 @@
  "autoTitle": "boolean",
  "baseZoneId": "string",
  "bashMaxTimeoutSecs": "number",
+ "boardActionBar": [
+  "touch",
+  "always",
+  "off"
+ ],
  "boardColour": "string",
  "boardEraser": [
   "object",

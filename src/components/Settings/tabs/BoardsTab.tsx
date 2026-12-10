@@ -93,6 +93,7 @@ export function BoardsTab() {
         <h3 className="mb-1 text-sm font-medium">Selection</h3>
         <div className="flex flex-col gap-3">
           <ToggleRow label="Smart guides" description="Dragging lines up with the edges and middles of what is near, and draws a line to show it." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
+          <OptionCards value={s.boardActionBar} onChange={(boardActionBar) => set({ boardActionBar })} options={[["touch", "Action bar on touch", "Copy, delete, arrange and edit, just over what is selected, on a phone or tablet."], ["always", "Action bar always"], ["off", "No action bar"]]} />
           <ToggleRow label="Snap to grid" description="Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid." checked={s.boardSnapGrid} onChange={(boardSnapGrid) => set({ boardSnapGrid })} />
           <ToggleRow label="Snap measuring tools to points" description="Dimensions, rulers and protractors start and end on the ends, corners and middles of what is near." checked={s.boardSnapPoints} onChange={(boardSnapPoints) => set({ boardSnapPoints })} />
           <ToggleRow label="Tap to undo" description="On touch, two fingers tapped together undo and three redo." checked={s.boardTapUndo} onChange={(boardTapUndo) => set({ boardTapUndo })} />

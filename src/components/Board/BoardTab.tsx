@@ -141,6 +141,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number } | null>(null);
   const edge = useRef<[number, number, number, number] | null>(null); // the ruler edge a stroke is running along
+  const barRef = useRef<HTMLDivElement>(null);
+  const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
   const rightDrag = useRef(false); // the selection being drawn is a right drag's: the select tool takes over when it is done
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
@@ -178,6 +180,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const replayPg = useRef<number | null>(null);
   const preReplay = useRef<View | null>(null);
 
+  /** The action bar rides just over the selection (under it when there is no room above); hidden while a drag, a menu or a typed box has the pointer. Moved with a transform, never a re-render. */
+  const placeBar = (sb: Box | null, v: View, cv: HTMLCanvasElement) => {
+    const el = barRef.current;
+    if (!el) return;
+    const g = gesture.current, busy = g === "move" || g === "resize" || g === "marquee" || g === "pinch" || g === "draw" || ctxOpen.current;
+    if (!sb || busy) { el.style.visibility = "hidden"; return; }
+    const w = el.offsetWidth, h = el.offsetHeight, W = cv.clientWidth, H = cv.clientHeight;
+    const cx = (sb[0] + sb[2]) / 2 * v.z + v.x, top = sb[1] * v.z + v.y, bottom = sb[3] * v.z + v.y;
+    if (bottom < 0 || top > H || sb[2] * v.z + v.x < 0 || sb[0] * v.z + v.x > W) { el.style.visibility = "hidden"; return; }
+    let y = top - h - 14;
+    if (y < 56) y = bottom + 14; // under the toolbar, so below the selection
+    if (y + h > H - 8) y = Math.min(H - h - 8, Math.max(56, top + 8));
+    const x = Math.max(8, Math.min(W - w - 8, cx - w / 2));
+    el.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    el.style.visibility = "visible";
+  };
   const draw = useCallback(() => {
     const cv = canvasRef.current;
     const ctx = cv?.getContext("2d");
@@ -219,6 +237,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const sb = unionBox(sel.current.map((i) => strokes.current[i]).filter(Boolean));
+    placeBar(sb, v, cv);
     if (sb) {
       ctx.strokeRect(sb[0], sb[1], sb[2] - sb[0], sb[3] - sb[1]);
       ctx.setLineDash([]);
@@ -1576,6 +1595,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
   };
 
+  ctxOpen.current = !!ctx;
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
+  const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
   const toolButton = (t: Tool, label: string, Icon: typeof Pen) => (
     <button type="button" aria-label={label} title={label} aria-pressed={tool === t} onClick={() => setTool(t)}
       className={`rounded p-1.5 ${tool === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
@@ -1775,7 +1798,27 @@ export function BoardTab({ boardId }: { boardId: string }) {
             className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Add to the board</button>
         </div>
       )}
-      {selN > 0 && !present && (
+      {selN > 0 && !present && barOn && (
+        <div ref={(el) => { barRef.current = el; if (el) requestAnimationFrame(() => draw()); }} role="toolbar" aria-label="Selection actions" style={{ position: "absolute", left: 0, top: 0, visibility: "hidden" }}
+          className="pointer-events-auto z-20 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-1 shadow-lg">
+          {([
+            ["Copy", Copy, () => { copySelection(false); setNote("Copied"); }],
+            ["Cut", Scissors, () => copySelection(true)],
+            ["Duplicate", Copy, duplicateSel],
+            ["Delete", Trash2, deleteSelection],
+            ["Bring to front", BringToFront, () => arrangeSel("front")],
+            ["Send to back", SendToBack, () => arrangeSel("back")],
+            ["Turn 90°", RotateCw, () => applyAll((all, k) => turnItems(all, k))],
+            ["Flip left to right", FlipHorizontal2, () => flipSel("x")],
+            [grouped ? "Ungroup" : "Group", grouped ? Ungroup : Group, groupSel],
+            ...(selN === 1 && ["text", "note", "math", "shape", "frame"].includes(chosen()[0]?.t) ? [["Edit the text", Pencil, () => startEdit(sel.current[0])] as [string, typeof Copy, () => void]] : []),
+          ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
+            <button key={label} type="button" aria-label={label} title={label} onClick={run}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--color-panel-hover)] ${label === "Delete" ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-text)]"}`}><Icon size={18} /></button>
+          ))}
+        </div>
+      )}
+      {selN > 0 && !present && !barOn && (
         <div role="group" aria-label="Arrange the selection" className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
           {([
             ["Bring to front (])", BringToFront, () => arrangeSel("front")],
