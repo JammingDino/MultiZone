@@ -111,7 +111,7 @@ measured. Not tried on real touch or a pen.
 - **Mermaid** carries nodes in `[ ]`, `( )`, `(( ))`, `{ }`, edges `-->`, `---`,
   `-.->`, `==>` with `|label|` or `-- label -->`, chains and `;`. Subgraphs,
   `style`, `class`, `click` and anything else are listed as left out. A diamond
-  is an ellipse. Pasting or dropping a flowchart on a board works too.
+  is a diamond (an ellipse before phase 5). Pasting or dropping a flowchart on a board works too.
 - **Send to chat** goes to the focused chat's composer, or to the new-chat
   screen when none is open.
 - **PDF pages** are rendered by the app window (PDF.js; 1568 px on the long
@@ -126,10 +126,65 @@ measured. Not tried on real touch or a pen.
   the new board lists what was left out: PDF pages, graphs, dimensions, symbols
   (their labels stay), controls, other shape kinds, and fills, rotation, dashes
   and arrowheads. Test file: `src-tauri/tests/fixtures/dpo-every-item.json`.
-- **Limits:** an arrow is a plain shape, not a connector, so moving a box leaves
-  its arrows; copy and paste keep to this page's memory, not the system clipboard.
+- **Limits:** copy and paste keep to this page's memory, not the system clipboard.
+  (Arrows are connectors since phase 5.)
 
-## Later phases (a proposal, not scheduled; 1 to 4 below are built)
+## Phase 5: engineering tools (built, 10 Dec)
+
+| Part | Where |
+| --- | --- |
+| Connectors, diamond, shape labels, tree layout | `lib/board.ts` (`relink`, `bindEnds`, `edgePoint`, `connectorPath`), `Board/paint.ts`, `tools/boards.rs` (`tree_layout`), `POST /api/boards/:id/tree {root, direction?}` |
+| Units per board (migration `091_board_units.sql`) | `unit` px, mm, cm or in, and `scale` (how many units one board unit is), on the board and `PATCH /api/boards/:id` |
+| Dimension, ruler, angle (protractor), symbols | items `dim`, `ruler`, `angle`, `symbol`; `lib/symbols.ts` (15 symbols in an 80 x 40 box) |
+| Units calculator | `lib/calc.ts`; the calculator button in the shapes group |
+| Typeset maths | item `math` (TeX), KaTeX in a layer over the canvas |
+| Graph | item `graph`; `lib/graph.ts`, the same evaluator as the calculator |
+
+- **Connectors.** A line or arrow with `a` and `b` (the `id`s of two items) follows
+  them: after any move, resize, paste or load the canvas puts its ends back on the
+  items' outlines (`relink`; an ellipse and a diamond are met on their curve or
+  corner, a box on its edge, an elbow on the middle of the facing side). Delete an
+  item and the connector lets go of that end and stays put. Any item that can be
+  attached to gets an `id` the first time (shapes, text, notes, pictures, graphs, maths,
+  symbols). Made by the connector and elbow tools (drag from one item to another), by a
+  pen line or arrow snapped on an item, by `board_write` edges (`route: "elbow"`),
+  by Mermaid, by `.dpo` edges and arrows bound to shapes, or by writing `a` and `b` over
+  `PATCH`. A closed shape has a label (`s`, double-click to type), a connector's label sits on it.
+- **Tree layout.** The tree button (or `POST /api/boards/:id/tree {root: id or #n,
+  direction: down|right}`) lays out everything reachable from the root along connectors
+  (`a` to `b`): the root stays, each level is a row, parents sit over their children, children keep their
+  left-to-right order. A node reached twice keeps its first place. Done in Rust, so the API and the button share it.
+- **Measuring.** A dimension shows `length x scale` in the board's unit (`100.0 mm`),
+  or its own text `s`; `off` is how far its line sits to the side (negative: above a
+  left-to-right line). The ruler is ticked at 1, 2 or 5 times a power of ten of the unit.
+  The protractor is drawn as one arm (drag from the corner), then a click for the other, and
+  reads the angle in degrees. Choosing a unit in the paper menu sets the scale that makes a board
+  unit a printed pixel (1/96 inch) at 100%; the number can be edited.
+- **Calculator.** `5 km + 300 m` is `5.3 km`, `1 h to min` is `60 min`, `F = 2 kN`
+  then `M = F*3 m` is `6 kN·m`. Dimensions are checked (`5 m + 3 s` says so). It keeps the
+  unit the sum was written in, else a named SI unit. Multiplication by juxtaposition binds
+  tighter than `/`, `in` converts only before a unit name (use `to` for inches). No temperatures,
+  complex numbers, matrices or calculus (Workings has them). Its lines are put on the board as plain text.
+- **Maths** is typeset with KaTeX, already a dependency (`rehype-katex`, loaded at start), in a
+  layer over the canvas, so it is not in a PNG of the board: Send to chat and PNG export show the TeX
+  source (the text part of the message carries it too).
+- **Graphs.** `y = f(x)` for up to six functions, sampled 400 times over `x0` to `x1`, drawn on the canvas
+  with a grid, ticks and a legend. Without `y0` and `y1` the y range is the 2nd to 98th percentile of the curves
+  (so `tan` is readable); a curve breaks where it is not a number or leaps across the plot. `deg: true` makes trig take degrees.
+  Select a graph to edit its functions and ranges. It does not reuse the chat's `plot_function` (function-plot):
+  that draws SVG, these have to be canvas items that move, resize and export with the board.
+- **The tools.** `board_write` `marks`: `dimension`, `ruler`, `angle`, `symbol`, `graph`, `math`, plus `unit`
+  and `scale`; node `kind: "diamond"`. `board_read` lists them (dimensions in the board's unit, an angle in degrees,
+  connectors as `#a -> #b`).
+- **`.dpo` import** now maps diamonds (decisions), edges and arrows bound to shapes as attached connectors (elbow
+  edges as elbows, labels kept), linear dimensions, angles, symbols whose kind we have (a resistor keeps its label), graphs
+  (functions, x range, y range unless auto, degrees) and the drawing scale. Still dropped: PDF pages, 3D graphs, radius and diameter
+  dimensions, reflex angles, other symbols (their label stays as text), other shape kinds, fills, rotation, dashes, arrowheads.
+- **Limits:** a connector alone cannot be moved (it snaps back to its items); a dimension is not attached to the
+  shape it measures; angle and dimension handles do not exist, set `off` or the points over the API; symbols
+  cannot be rotated and are stretched to their box; the calculator has no API route; none of it tried on touch or a pen.
+
+## Later phases (a proposal, not scheduled; 1 to 5 below are built)
 
 Grouped from the Workings README. Each phase ships alone.
 
@@ -148,7 +203,7 @@ Grouped from the Workings README. Each phase ships alone.
    - `board_write` / `board_read` tools, so a model can add notes, nodes and
      edges.
    - Mermaid arriving as native nodes.
-5. **Engineering tools:**
+5. **Engineering tools** (built, see Phase 5 above):
    - Flow-chart nodes and connectors, and decision trees.
    - Dimensions, ruler and protractor, symbols.
    - The units calculator, typeset and handwritten maths, and graphs.

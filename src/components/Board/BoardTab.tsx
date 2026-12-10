@@ -119,7 +119,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const live = snap.current ?? draft.current ?? shapeDraft.current;
     const all = live ? [...strokes.current, live] : strokes.current;
     for (const s of all) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, metaRef.current); // highlighter under the ink
-    all.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && i !== editIdx.current) paintItem(ctx, s, ink, metaRef.current); });
+    all.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && i !== editIdx.current) paintItem(ctx, s, ink, metaRef.current); }); // maths is typeset in the layer over the canvas
     const accent = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
     ctx.strokeStyle = ctx.fillStyle = accent;
     ctx.lineWidth = 1.5 / v.z;
@@ -266,11 +266,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
       scale = g.scale;
       redraw();
     };
+    // "ink" is the theme's text colour: redraw when the theme changes under an open board.
+    const mo = new MutationObserver(() => redraw());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
     cv.addEventListener("wheel", onWheel, { passive: false });
     cv.addEventListener("gesturestart", onGesture);
     cv.addEventListener("gesturechange", onGesture);
     return () => {
       ro.disconnect();
+      mo.disconnect();
       cv.removeEventListener("wheel", onWheel);
       cv.removeEventListener("gesturestart", onGesture);
       cv.removeEventListener("gesturechange", onGesture);
