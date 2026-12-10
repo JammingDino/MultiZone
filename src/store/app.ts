@@ -1442,6 +1442,8 @@ function retryLoad(key: string, again: () => void) {
   if (n <= 5) setTimeout(again, 700 * n);
 }
 
+const resuming = new Set<string>();
+
 export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null }; text: string; at: number }
 
 const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
@@ -2516,6 +2518,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     });
   },
   async resumeRun(chatId) {
+    // Several cards (and the online and visibility events) can ask at once: one resume per chat, and none into a live turn.
+    if (resuming.has(chatId) || get().streamingByChat[chatId]) return;
+    resuming.add(chatId);
     get().dismissChatErrors(chatId);
     set((s) => {
       const interruptedByChat = { ...s.interruptedByChat };
@@ -2530,6 +2535,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       set((s) => ({
         errorsByChat: { ...s.errorsByChat, [chatId]: [...(s.errorsByChat[chatId] ?? []), { message: String(e), at: Date.now() }] },
       }));
+    } finally {
+      resuming.delete(chatId);
     }
   },
   async cancelLimitResume(chatId) {
