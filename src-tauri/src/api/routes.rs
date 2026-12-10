@@ -2490,6 +2490,9 @@ pub async fn add_project_sources_api(
     if uploads.is_empty() && paths.is_empty() {
         return Err(bad("send `files` ([{name, text|base64}]) or `paths`".into()));
     }
+    if let Some(m) = missing_source_path(&paths) {
+        return Err(bad(m));
+    }
     let state = app_state(&st);
     let mut names = Vec::new();
     if !uploads.is_empty() {
@@ -2500,6 +2503,14 @@ pub async fn add_project_sources_api(
         added += crate::project_setup::add_sources(&state.db, &state.http, &st.app, &id, &paths).await?;
     }
     Ok(Json(json!({ "added": added, "names": names })).into_response())
+}
+
+/// A `paths` entry that is not an absolute path to a file on this machine: the copy would skip it
+/// silently and answer `added: 0`, so the caller is told which one instead.
+fn missing_source_path(paths: &[String]) -> Option<String> {
+    paths.iter().find(|p| !std::path::Path::new(p).is_absolute() || !std::path::Path::new(p).is_file()).map(|p| {
+        format!("`{p}` is not an absolute path to a file on this machine, so nothing was added")
+    })
 }
 
 pub async fn remove_project_source(
@@ -3672,6 +3683,14 @@ mod tests {
         assert_eq!(wrote, json!({"apiToken": "secret", "fontSize": 16}));
         let none: Value = serde_json::from_str(&with_stored_api_token(r#"{"apiToken":"mine"}"#, None)).unwrap();
         assert_eq!(none, json!({}));
+    }
+
+    #[test]
+    fn a_source_path_that_is_not_a_file_here_is_named_not_skipped() {
+        let manifest = format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+        assert!(missing_source_path(&[manifest.clone()]).is_none());
+        assert!(missing_source_path(&[manifest, "relative.md".into()]).unwrap().contains("relative.md"));
+        assert!(missing_source_path(&["/nonexistent/x.md".into()]).is_some());
     }
 
     #[test]
