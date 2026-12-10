@@ -17,16 +17,16 @@ export function NotificationsTab() {
     <div className="flex flex-col gap-6">
       <section>
         <h3 className="mb-1 text-sm font-medium">Notify me when</h3>
-        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Only while the window is in the background.</p>
+        <p className="mb-2 text-xs text-[var(--color-text-muted)]">Only while the window is in the background. On a phone: while the app is out of sight but still running — Android may close it, and then nothing can be sent.</p>
         <ToggleRow
           label="A run needs my input"
-          description="Approvals, questions and plans."
+          description="Approvals, questions, plans and a compete run ready to pick."
           checked={settings.notifyWhenWaiting}
           onChange={(v) => set({ notifyWhenWaiting: v })}
         />
         <ToggleRow
           label="A run finishes"
-          description="An answer, an error, or a stop at a limit."
+          description="An answer, an error, a stop at a limit or a failed compete run."
           checked={settings.notifyWhenFinished}
           onChange={(v) => set({ notifyWhenFinished: v })}
         />

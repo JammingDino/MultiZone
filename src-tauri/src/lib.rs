@@ -16,6 +16,7 @@ mod mobile;
 mod api;
 mod approvals;
 mod questions;
+mod phone_notify;
 mod audio;
 mod checkpoints;
 mod checks;
@@ -756,6 +757,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::pending_approvals,
         commands::messages::pending_questions,
         commands::messages::answer_question,
+        phone_notify::set_app_visible,
         commands::voice::list_voice_input_devices,
         commands::voice::start_dictation,
         commands::voice::stop_dictation,

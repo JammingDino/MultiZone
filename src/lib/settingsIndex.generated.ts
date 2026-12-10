@@ -459,12 +459,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "notifications",
     "tabLabel": "Notifications",
     "heading": "Notify me when",
-    "description": "Only while the window is in the background.",
+    "description": "Only while the window is in the background. On a phone: while the app is out of sight but still running — Android may close it, and then nothing can be sent.",
     "keywords": [
       "A run needs my input",
-      "Approvals, questions and plans.",
+      "Approvals, questions, plans and a compete run ready to pick.",
       "A run finishes",
-      "An answer, an error, or a stop at a limit."
+      "An answer, an error, a stop at a limit or a failed compete run."
     ]
   },
   {
