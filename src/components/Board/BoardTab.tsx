@@ -2127,6 +2127,27 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.length > 0 && (() => { // the original's W, H, X, Y: type a size or a place for the selection
+            const b = unionBox(picked)!, cur = { W: b[2] - b[0], H: b[3] - b[1], X: b[0], Y: b[1] };
+            const set = (k: keyof typeof cur, v: number) => {
+              if (!Number.isFinite(v) || Math.round(v) === Math.round(cur[k]) || ((k === "W" || k === "H") && v < 1)) return;
+              applyAll((all, ix) => all.map((it, n) => !ix.includes(n) ? it
+                : k === "X" ? moveItem(it, v - b[0], 0) : k === "Y" ? moveItem(it, 0, v - b[1])
+                : scaleItem(it, k === "W" ? v / cur.W : 1, k === "H" ? v / cur.H : 1, b[0], b[1])));
+            };
+            return (<>
+              {head("Size and place")}
+              <div className="grid grid-cols-4 gap-1">
+                {(Object.keys(cur) as (keyof typeof cur)[]).map((k) => (
+                  <label key={k} className="flex flex-col text-[10px] text-[var(--color-text-muted)]">{k}
+                    <input key={Math.round(cur[k])} type="number" aria-label={{ W: "Width", H: "Height", X: "Left", Y: "Top" }[k]} defaultValue={Math.round(cur[k])}
+                      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); }} onBlur={(e) => set(k, Number(e.currentTarget.value))}
+                      className="w-full rounded bg-[var(--color-bg)] px-1 py-0.5 text-xs text-[var(--color-text)] outline-none" />
+                  </label>
+                ))}
+              </div>
+            </>);
+          })()}
           {picked.length > 0 && (<>
             {head("Arrange")}
             <div className="grid grid-cols-5 gap-0.5">
