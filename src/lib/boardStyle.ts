@@ -3,10 +3,10 @@ import type { BoardItem } from "./types.ts";
 
 // What the right-click menu does to a selection (the original's press menu, plus colour and size): pure functions over the item list.
 
-/** Pen widths: thin, medium, thick (what the original's 1.5, 3 and 5.5 draw with a mouse). */
-export const SIZES = [1.2, 2.2, 4.2];
+/** Pen widths, thinnest to thickest: what the original's 1.5, 3, 5.5, 9 and 16 draw with a mouse. */
+export const SIZES = [1.2, 2.2, 4.2, 6.9, 12.3];
 /** The highlighter's widths, by pen size. */
-export const HIGHLIGHT = [10, 22, 40];
+export const HIGHLIGHT = [10, 22, 40, 56, 72];
 const W_MIN = 0.4, W_MAX = 120, TEXT_MIN = 6, TEXT_MAX = 400;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -40,12 +40,12 @@ export function thicken(items: BoardItem[], ix: number[], k: number): BoardItem[
   });
 }
 
-/** Strokes and lines of `ix` set to the pen size `i` (0 thin, 1 medium, 2 thick); a highlighter stroke to its own widths; text to 14, 18 or 28. */
+/** Strokes and lines of `ix` set to the pen size `i` (0 thinnest to 4 thickest); a highlighter stroke to its own widths; text to 14, 18, 28, 46 or 64. */
 export function sizeTo(items: BoardItem[], ix: number[], i: number): BoardItem[] {
   return some(items, ix, (it) => {
     if (it.t === "stroke") return { ...it, w: it.e ? HIGHLIGHT[i] : SIZES[i] };
     if (it.t === "shape" || it.t === "dim" || it.t === "angle") return { ...it, w: SIZES[i] + 0.8 };
-    if (hasText(it)) return { ...it, size: [14, 18, 28][i] } as BoardItem;
+    if (hasText(it)) return { ...it, size: [14, 18, 28, 46, 64][i] } as BoardItem;
     return it;
   });
 }
@@ -97,10 +97,19 @@ export function alignItems(items: BoardItem[], ix: number[], how: Align): BoardI
 }
 
 /** A look to copy from one item to others: colour, width, font size, a note's paper. */
-export interface Look { c?: string; w?: number; size?: number; bg?: string }
+export interface Look { c?: string; w?: number; size?: number; bg?: string; f?: string; dash?: number; o?: number; rr?: number }
+/** The parts of a shape's or stroke's look beyond colour and weight: fill, line style, opacity, corners. */
+const EXTRA = ["f", "dash", "o", "rr"] as const;
+const extraOf = (it: BoardItem): Look => {
+  const out: Look = {};
+  if (it.t !== "shape" && it.t !== "stroke") return out;
+  const r = it as unknown as Record<string, unknown>;
+  for (const k of EXTRA) if (r[k] !== undefined) (out as Record<string, unknown>)[k] = r[k];
+  return out;
+};
 export const lookOf = (it: BoardItem): Look => ({
   ...(hasInk(it) ? { c: (it as { c: string }).c } : {}), ...(hasWidth(it) ? { w: (it as { w: number }).w } : {}),
-  ...(hasText(it) ? { size: (it as { size: number }).size } : {}), ...(it.t === "note" ? { bg: it.bg } : {}),
+  ...(hasText(it) ? { size: (it as { size: number }).size } : {}), ...(it.t === "note" ? { bg: it.bg } : {}), ...extraOf(it),
 });
 /** The items in `ix` given the parts of `look` that mean something to them. */
 export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardItem[] {
@@ -110,9 +119,22 @@ export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardIt
     if (look.w !== undefined && hasWidth(it)) n.w = look.w;
     if (look.size !== undefined && hasText(it)) n.size = look.size;
     if (look.bg !== undefined && it.t === "note") n.bg = look.bg;
-    return n as unknown as BoardItem;
+    if (it.t === "shape" || it.t === "stroke") for (const k of EXTRA) delete n[k];
+    return restyleOne(n as unknown as BoardItem, extraOf({ t: "shape", ...look } as BoardItem));
   });
 }
+/** Set a fill, line style, opacity or corner radius where it means something: fill and corners on closed shapes (corners on boxes), line style on shapes, opacity on shapes and pen strokes. A fill of "" or a style of 0 takes it off; opacity 1 is none. */
+function restyleOne(it: BoardItem, p: Look): BoardItem {
+  if (it.t !== "shape" && !(it.t === "stroke" && !it.e)) return it;
+  const n = { ...it } as Record<string, unknown>, closed = it.t === "shape" && it.k !== "line" && it.k !== "arrow";
+  const put = (k: string, v: unknown, ok: boolean, none: unknown) => { if (v === undefined || !ok) return; if (v === none) delete n[k]; else n[k] = v; };
+  put("f", p.f, closed, "");
+  put("dash", p.dash, it.t === "shape", 0);
+  put("o", p.o === undefined ? undefined : clamp(p.o, 0.1, 1), true, 1);
+  put("rr", p.rr, it.t === "shape" && it.k === "rect", 0);
+  return n as unknown as BoardItem;
+}
+export const restyle = (items: BoardItem[], ix: number[], p: Look): BoardItem[] => some(items, ix, (it) => restyleOne(it, p));
 
 /** The items in `ix` turned a quarter turn clockwise about the middle of their box. Words, pictures, symbols and graphs keep upright and move round; notes and frames swap width and height. */
 export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {

@@ -471,3 +471,20 @@ export function labelPoint(it: BoardShape): [number, number] {
   const p = connectorPath(it), k = ((p.length / 2 - 2) / 2) | 0; // the middle segment
   return [(p[2 * k] + p[2 * k + 2]) / 2, (p[2 * k + 1] + p[2 * k + 3]) / 2];
 }
+
+/**
+ * Shift and Alt while drawing, as the original has them: Shift keeps a line to 15 degree steps and a box square;
+ * Alt draws a box out from its centre. Answers the drag's start and end to draw with.
+ */
+export function constrainDrag(from: [number, number], to: [number, number], line: boolean, shift: boolean, alt: boolean): [[number, number], [number, number]] {
+  let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+  if (shift && line) {
+    const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12), len = Math.hypot(dx, dy);
+    [dx, dy] = [Math.cos(a) * len, Math.sin(a) * len];
+  } else if (shift) {
+    const m = Math.max(Math.abs(dx), Math.abs(dy));
+    [dx, dy] = [Math.sign(dx || 1) * m, Math.sign(dy || 1) * m];
+  }
+  const end: [number, number] = [from[0] + dx, from[1] + dy];
+  return alt && !line ? [[from[0] - dx, from[1] - dy], end] : [from, end];
+}

@@ -6,9 +6,9 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints } from "@/lib/boardArc";
-import { snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
+import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
@@ -25,7 +25,7 @@ import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
-import { PEN_COLOURS, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
+import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
@@ -49,14 +49,18 @@ const inkOf = (cv: HTMLElement, paperColor: string) => {
 const SOURCE = `w${Math.random().toString(36).slice(2)}`;
 /** "ink" is the theme's text colour, so a board reads in light and dark. */
 const COLOURS = PEN_COLOURS;
+/** The original's palette on a dark board: the same hues, lighter. */
+const COLOURS_DARK = PEN_COLOURS_DARK;
 const ERASER_PX = 13; // the original's 26 wide eraser, in screen pixels at any zoom
 const SAVE_MS = 400;
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
-const SHAPE_TOOLS = ["polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
+type Tool = "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+/** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
+const BOX_TOOLS: string[] = ["rect", "ellipse", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
+const SHAPE_TOOLS = ["line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -96,7 +100,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<"crop" | "draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
   const shapeDraft = useRef<BoardItem | null>(null); // the box, connector, dimension… being dragged out
-  const makeDraft = useRef<(to: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
+  const makeDraft = useRef<(to: [number, number], from?: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
   const findSeq = useRef(0); // a newer search ends an older one still reading PDF pages
   const findRef = useRef<{ q: string; n: number; hits: Hit[] } | null>(null);
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
@@ -107,7 +111,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symbol, setSymbol] = useState("resistor");
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
@@ -135,6 +139,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const toolRef = useRef<Tool>("pen");
   const [colour, setColour] = useState(() => prefs.current.boardColour || COLOURS[0]);
   const [size, setSize] = useState(() => SIZES[prefs.current.boardSize] ?? SIZES[1]);
+  /** A shape's weight for the pen size in hand: the original's shape weights 1.5, 3, 5, 8. */
+  const shapeW = size <= 1.2 ? 1.5 : size <= 2.2 ? 3 : size <= 4.2 ? 5 : 8;
   toolRef.current = tool;
   const [meta, setMeta] = useState<Meta>(META);
   const [find, setFind] = useState<{ q: string; n: number; hits: Hit[] } | null>(null);
@@ -160,6 +166,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
   const [noteColour, setNoteColour] = useState(NOTE_BG);
+  /** Colours mixed with the any-colour well, newest first (nine, kept on this device, as the original's second row). */
+  const [recent, setRecent] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("mz.board.recentColours") || "[]"); return Array.isArray(v) ? v.filter((c) => typeof c === "string").slice(0, 9) : []; } catch { return []; } });
+  /** The board's rail, panel and bars are shown (Ctrl+\ hides them all, as the original). */
+  const [chrome, setChrome] = useState(true);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
   const titleRef = useRef("board");
@@ -647,7 +657,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const v = view.current, p = at(e);
       // A trackpad pinch arrives as a wheel with ctrl held.
       const zoom = e.ctrlKey || e.metaKey || (prefs.current.boardWheel === "zoom" && !e.shiftKey);
-      view.current = zoom ? zoomAt(v, p.x, p.y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0035)) : { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
+      view.current = zoom ? zoomAt(v, p.x, p.y, Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0035)) : e.shiftKey && !e.deltaX ? { ...v, x: v.x - e.deltaY } : { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
       redraw();
     };
     let scale = 1;
@@ -954,6 +964,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setSelN(1);
     redraw();
   };
+  /** Tab and Enter on a box: a child below or a sibling beside, joined by an elbow, its label open to type. */
+  const addTreeNode = (i: number, kind: "child" | "sibling") => {
+    const r = growTree(strokes.current, i, kind);
+    if (r.index < 0) return;
+    commit(r.items);
+    sel.current = [r.index]; setSelN(1);
+    redraw();
+    startEdit(r.index);
+  };
+  /** A colour picked from the palette, the any-colour well or the recent row: the pen comes back from the eraser or pan, and an any-colour pick is kept in the recent row. */
+  const pickColour = (c: string, kept = false) => {
+    setColour(c);
+    if (tool === "eraser" || tool === "pan") setTool("pen");
+    if (kept) setRecent((r) => { const next = [c, ...r.filter((x) => x !== c)].slice(0, 9); try { localStorage.setItem("mz.board.recentColours", JSON.stringify(next)); } catch { /* private window */ } return next; });
+  };
   const nudge = (dx: number, dy: number) => { if (sel.current.length) editChosen((items) => items.map((it) => moveItem(it, dx, dy))); };
   const grouped = selN > 0 && chosen().some((i) => i.g);
   const deleteSelection = () => {
@@ -1019,7 +1044,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** Keep the pen in hand as a setup. */
   const keepPen = () => {
-    const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as 0 | 1 | 2;
+    const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as BoardPen["size"];
     if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
     void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pr.boardPressure, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
     setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
@@ -1145,7 +1170,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const main: MenuSection[] = [
         { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
       ];
-      if (picked.some(hasInk)) main.push({ k: "swatches", label: "Colour", colours: COLOURS, value: sharedInk(items, ix), pick: (v) => applyAll((all, k) => recolour(all, k, v)) });
+      if (picked.some(hasInk)) main.push({ k: "swatches", label: "Colour", colours: darkUi ? COLOURS_DARK : COLOURS, value: sharedInk(items, ix), pick: (v) => applyAll((all, k) => recolour(all, k, v)) });
       if (picked.some((i) => i.t === "note")) main.push({ k: "swatches", label: "Paper", colours: NOTE_COLOURS, value: sharedInk(items, ix, true), pick: (v) => applyAll((all, k) => recolour(all, k, v, true)) });
       if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
       main.push(
@@ -1302,6 +1327,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     setCtx(null);
+    if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
@@ -1355,8 +1381,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
         drag.current = { box: sb, corner: -1, from: [bx, by], moved: false, end };
       } else if (sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]))) {
         gesture.current = corner >= 0 ? "resize" : "move";
+        let dupBase: BoardItem[] | undefined;
+        if (corner < 0 && e.altKey) { // Alt+drag carries off a copy and leaves the original, as the original app does
+          dupBase = strokes.current;
+          const copies = cloneItems(chosen(), strokes.current), first = strokes.current.length;
+          strokes.current = eraseBase.current = [...strokes.current, ...copies];
+          sel.current = copies.map((_, k) => first + k);
+        }
         const carry = corner < 0 ? insideFrames(strokes.current, sel.current) : []; // a frame takes what is inside it along
-        drag.current = { box: sb, corner, from: [bx, by], moved: false, ...(carry.length ? { carry: new Set(carry) } : {}) };
+        drag.current = { box: sb, corner, from: [bx, by], moved: false, ...(carry.length ? { carry: new Set(carry) } : {}), ...(dupBase ? { dupBase } : {}) };
       } else {
         gesture.current = "marquee";
         marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso" };
@@ -1386,18 +1419,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
       gesture.current = "shape";
       const [sx0, sy0] = sp(tl, [bx, by]);
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [sx0, sy0], moved: false };
-      const link = tl === "connector" || tl === "elbow", [fx, fy] = [sx0, sy0];
-      makeDraft.current = ([x, y]) => {
+      const link = tl === "connector" || tl === "elbow" || tl === "arrow";
+      makeDraft.current = ([x, y], [fx, fy] = [sx0, sy0]) => {
         if (tl === "frame") return { t: "frame", x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(1, Math.abs(x - fx)), h: Math.max(1, Math.abs(y - fy)) };
         if (tl === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
         if (tl === "measure") return { t: "dim", c: "#f0389b", w: 1.5, x1: fx, y1: fy, x2: x, y2: y, off: -22 };
         if (tl === "arc") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
-        if (tl === "polygon") return { t: "shape", k: "poly", n: 6, c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
+        if (tl === "polygon" || tl === "triangle") return { t: "shape", k: "poly", n: tl === "triangle" ? 3 : 6, c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y };
+        if (tl === "line") return { t: "shape", k: "line", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
         if (tl === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
-        return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}) };
+        return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: link ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" ? { rr: 10 } : {}) };
       };
       shapeDraft.current = makeDraft.current([bx, by]);
       redraw();
@@ -1530,7 +1564,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
       redraw();
     } else if (gesture.current === "shape" && shapeDraft.current) {
-      shapeDraft.current = makeDraft.current(sp(tool, board(p)));
+      const [f, t] = constrainDrag(drag.current.from as [number, number], sp(tool, board(p)), !BOX_TOOLS.includes(tool), e.shiftKey, e.altKey);
+      shapeDraft.current = makeDraft.current(t, f);
       redraw();
     } else if (gesture.current === "marquee" && marquee.current) {
       marquee.current.pts.push(board(p));
@@ -1584,10 +1619,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (e.type !== "pointercancel") commit(after);
       sel.current = keep; setSelN(keep.length); redraw();
     } else if (g === "move" || g === "resize") {
-      const after = strokes.current, keep = sel.current;
-      strokes.current = eraseBase.current;
+      const after = strokes.current, keep = sel.current, dup = drag.current.dupBase;
+      strokes.current = dup ?? eraseBase.current;
       guides.current = []; gaps.current = [];
-      if (e.type === "pointercancel" || !drag.current.moved) { redraw(); return; }
+      if (e.type === "pointercancel" || !drag.current.moved) { if (dup) { sel.current = []; setSelN(0); } redraw(); return; }
       const ix = keep[0];
       commit(drag.current.end && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
       sel.current = keep; // the same items, moved or resized: still selected
@@ -1609,9 +1644,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         } else if (s && far) {
           if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
-          const link = s.t === "shape" && s.k === "arrow";
+          const link = s.t === "shape" && (s.k === "arrow" || s.k === "line");
           commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : all);
-          if (!link) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
+          // The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
+          if (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow")) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
         }
       }
       redraw();
@@ -1638,10 +1674,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (tool !== "select" && tool !== "lasso") return;
-    const [x, y] = board(at(e));
-    const i = strokes.current.map((it) => it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / view.current.z))) || (it.t === "frame" && hits(it, x, y, 4 / view.current.z))).lastIndexOf(true);
-    startEdit(i);
+    // As the original: words are edited with any drawing tool out, and a double-click on bare board with select starts a text box.
+    if (tool === "eraser" || tool === "text" || tool === "note" || tool === "math" || tool === "laser" || tool === "pan") return;
+    const [x, y] = board(at(e)), z = view.current.z;
+    if (tool === "pen" || tool === "highlighter") { // the two dots the clicks drew are taken back
+      let n = strokes.current.length, k = 0;
+      while (k < 2 && n > 0) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
+      if (k) { commit(strokes.current.slice(0, n)); redraw(); }
+    }
+    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / z))) || (it.t === "frame" && hits(it, x, y, 4 / z)))).lastIndexOf(true);
+    if (i >= 0) startEdit(i);
+    else if (tool === "select") { editIdx.current = -1; setEdit({ i: -1, kind: "text", x, y: y - 12, w: 160, h: 120, s: "" }); }
   };
   /** Open the words of item `i` (text, a note, a shape's label, a frame's name) for typing. */
   const startEdit = (i: number) => {
@@ -1690,7 +1733,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape" && ctx) { setCtx(null); return; }
     if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
-    if (e.key === "Escape") { sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = null; setSelN(0); redraw(); return; }
+    if (e.key === "Escape") { // one step at a time, as the original: drop what is in progress and the selection; with nothing to drop, back to select
+      const had = sel.current.length || anglePend.current || arcPend.current;
+      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = null; setSelN(0);
+      if (!had && tool !== "select" && tool !== "lasso") setTool("select");
+      redraw(); return;
+    }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
       const k = e.key.toLowerCase(), plain = !(e.ctrlKey || e.metaKey || e.altKey), n = e.shiftKey ? 10 : 1;
@@ -1701,28 +1749,63 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if ((e.ctrlKey || e.metaKey) && k === "d") { e.preventDefault(); duplicateSel(); return; }
       if ((e.ctrlKey || e.metaKey) && k === "g") { e.preventDefault(); groupSel(); return; }
     }
-    if (!(e.ctrlKey || e.metaKey)) {
-      // The original's one-letter tools: V select, P or B pen, H highlighter, E eraser, T text, K note, G lasso; 1 to 6 pick a colour.
-      const key = e.key.toLowerCase();
-      if (e.altKey && /^Digit[1-8]$/.test(e.code) && !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) { const pen = pens[+e.code.slice(5) - 1]; if (pen) { e.preventDefault(); usePen(pen); } return; }
-      if (edit || e.altKey || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
-      const to = ({ v: "select", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", g: "lasso", f: "frame" } as Record<string, Tool>)[key];
-      if (to) { e.preventDefault(); setTool(to); } else if (/^[1-6]$/.test(key)) { e.preventDefault(); setColour(COLOURS[+key - 1]); }
+    const typing = edit || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
+    if (typing) return;
+    const k = e.key.toLowerCase(), cv = canvasRef.current;
+    const zoomMid = (f: number) => { if (cv) { view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, f); redraw(); } };
+    if (e.key === "F5") { e.preventDefault(); startPresent(); return; }
+    if (e.key === "F2" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey)) { // edit the one selected thing's words; Enter on a box adds a sibling below
+      if (sel.current.length !== 1) return;
+      e.preventDefault();
+      const it = strokes.current[sel.current[0]];
+      if (e.key === "Enter" && it?.t === "shape" && bindable(it) && it.k !== "line" && it.k !== "arrow") { addTreeNode(sel.current[0], "sibling"); return; }
+      startEdit(sel.current[0]);
       return;
     }
-    const k = e.key.toLowerCase();
-    if (k === "f" && !edit && !e.shiftKey) { e.preventDefault(); openFind(); return; }
-    if ((k === "c" || k === "x") && !edit && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
-    if (k === "z" || k === "y") {
-      e.preventDefault();
-      step(k === "z" && !e.shiftKey);
+    if (e.key === "Tab" && sel.current.length === 1) { // a box, diamond or ellipse: a child joined by an elbow, its label open
+      const it = strokes.current[sel.current[0]];
+      if (it?.t === "shape" && it.k !== "line" && it.k !== "arrow") { e.preventDefault(); addTreeNode(sel.current[0], "child"); }
+      return;
     }
+    if (e.key === "PageDown" || e.key === "PageUp") { e.preventDefault(); goPage(Math.max(0, Math.min(pagesRef.current.length - 1, cur.current + (e.key === "PageDown" ? 1 : -1)))); return; }
+    if (e.ctrlKey || e.metaKey) {
+      if (e.altKey && (k === "c" || k === "v")) { // copy and paste style
+        e.preventDefault();
+        if (k === "c" && sel.current.length) { looks.held = lookOf(chosen()[0]); setNote("Style copied"); }
+        else if (k === "v" && looks.held && sel.current.length) applyAll((all, ks) => paintLook(all, ks, looks.held!));
+        return;
+      }
+      if (k === "f" && !e.shiftKey) { e.preventDefault(); openFind(); return; }
+      if ((k === "c" || k === "x") && sel.current.length) { e.preventDefault(); copySelection(k === "x"); return; }
+      if (k === "a") { e.preventDefault(); sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); return; }
+      if (k === "r" && sel.current.length) { e.preventDefault(); applyAll((all, ks) => (e.shiftKey ? turnItems(turnItems(turnItems(all, ks), ks), ks) : turnItems(all, ks))); return; }
+      if (k === "h" && e.shiftKey) { e.preventDefault(); setPanel((p) => (p ? null : "history")); return; }
+      if (k === "0") { e.preventDefault(); zoomMid(1 / view.current.z); return; }
+      if (k === "=" || k === "+") { e.preventDefault(); zoomMid(1.25); return; }
+      if (k === "-") { e.preventDefault(); zoomMid(0.8); return; }
+      if (k === "'") { e.preventDefault(); setBoard({ paper: PAPERS[(PAPERS.indexOf(metaRef.current.paper) + 1) % PAPERS.length] }); return; }
+      if (k === "\\") { e.preventDefault(); setChrome((c) => !c); return; }
+      if (k === "z" || k === "y") { e.preventDefault(); step(k === "z" && !e.shiftKey); }
+      return;
+    }
+    // Alt+1 to 8: pen setups
+    if (e.altKey && /^Digit[1-8]$/.test(e.code)) { const pen = pens[+e.code.slice(5) - 1]; if (pen) { e.preventDefault(); usePen(pen); } return; }
+    if (e.altKey) return;
+    if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) { e.preventDefault(); fitNow(); return; }
+    // 1 to 8: a colour, put on the selection when there is one
+    if (/^[1-8]$/.test(e.key)) { const c = palette[+e.key - 1]; if (!c) return; e.preventDefault(); if (sel.current.length) applyAll((all, ks) => recolour(all, ks, c)); pickColour(c); return; }
+    // The original's one-letter tools: V select, G lasso, P or B pen, H highlighter, E eraser, T text, K note, C connector, Q laser, F frame (its page tool),
+    // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols.
+    const to = ({ v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
+    if (to && !e.shiftKey) { e.preventDefault(); setTool(to); if (to === "symbol") setSymbolsOpen(true); }
   };
 
   ctxOpen.current = !!ctx;
   findRef.current = find;
   cropRef.current = cropOn && selN === 1 && chosen()[0]?.t === "image";
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const darkUi = useApp((st) => st.theme.mode) === "dark";
+  const palette = tool === "highlighter" ? HIGHLIGHTER_COLOURS : darkUi ? COLOURS_DARK : COLOURS;
   const barMode = useApp((st) => st.appSettings.boardActionBar) ?? "touch";
   const padMode = useApp((st) => st.appSettings.boardZoomPad) ?? "touch";
   const padOn = !present && (padMode === "always" || (padMode === "touch" && (coarse || narrow)));

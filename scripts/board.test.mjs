@@ -397,3 +397,55 @@ test("a locked item is not erased", () => {
   assert.equal(eraseAt(all, 50, 0, 3), all);
   assert.equal(erasePart(all, 50, 0, 3), all);
 });
+
+test("Shift keeps a line to 15 degrees and a box square; Alt draws a box from its centre", async () => {
+  const { constrainDrag } = await import("../src/lib/board.ts");
+  const [, e] = constrainDrag([0, 0], [100, 12], true, true, false);
+  assert.ok(Math.abs(e[1]) < 1e-9 && Math.abs(e[0] - Math.hypot(100, 12)) < 1e-9, "7 degrees is pulled flat, length kept");
+  assert.deepEqual(constrainDrag([0, 0], [40, -90], false, true, false), [[0, 0], [90, -90]], "square, the way it was dragged");
+  assert.deepEqual(constrainDrag([10, 10], [30, 50], false, false, true), [[-10, -30], [30, 50]], "from the centre");
+  assert.deepEqual(constrainDrag([10, 10], [30, 50], true, false, true), [[10, 10], [30, 50]], "a line ignores Alt");
+});
+
+test("a held triangle snaps to a 3-sided polygon and a held diamond to a diamond", async () => {
+  const { recognise } = await import("../src/lib/ink.ts");
+  const side = (a, b, n = 14) => Array.from({ length: n }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n + wobble(i), a[1] + ((b[1] - a[1]) * i) / n + wobble(i + 3)]);
+  const t = recognise(tri([...side([100, 0], [200, 170]), ...side([200, 170], [0, 170]), ...side([0, 170], [99, 2])]));
+  assert.equal(t?.k, "poly"); assert.equal(t?.n, 3);
+  const d = recognise(tri([...side([100, 0], [200, 80]), ...side([200, 80], [100, 160]), ...side([100, 160], [0, 80]), ...side([0, 80], [98, 2])]));
+  assert.equal(d?.k, "diamond");
+});
+
+test("Tab grows a child under a box, joined by an elbow; Enter a sibling beside it under the same parent", async () => {
+  const { growTree } = await import("../src/lib/boardArrange.ts");
+  const root = { t: "shape", k: "rect", c: "ink", w: 3, x1: 0, y1: 0, x2: 120, y2: 60, s: "Start", rr: 10 };
+  const a = growTree([root], 0, "child");
+  const kid = a.items[a.index], edge = a.items.at(-1);
+  assert.equal(kid.k, "rect"); assert.equal(kid.s, undefined, "the label is not copied");
+  assert.ok(kid.y1 > 60, "below"); assert.equal(kid.x2 - kid.x1, 120, "same size");
+  assert.equal(edge.r, "elbow"); assert.equal(edge.a, a.items[0].id); assert.equal(edge.b, kid.id);
+  const b = growTree(a.items, a.index, "sibling");
+  const sib = b.items[b.index];
+  assert.equal(sib.y1, kid.y1, "on the same row"); assert.ok(sib.x1 > kid.x2, "to the right, in free space");
+  assert.equal(b.items.at(-1).a, a.items[0].id, "the same parent");
+  assert.equal(growTree([{ t: "stroke", c: "ink", w: 2, p: [] }], 0, "child").index, -1, "not a box: nothing");
+});
+
+test("fill, line style, opacity and corners go only where they mean something, and copy with the style", async () => {
+  const { restyle, lookOf, paintLook } = await import("../src/lib/boardStyle.ts");
+  const items = [
+    { t: "shape", k: "rect", c: "ink", w: 3, x1: 0, y1: 0, x2: 10, y2: 10 },
+    { t: "shape", k: "line", c: "ink", w: 3, x1: 0, y1: 0, x2: 10, y2: 10 },
+    { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5] },
+    { t: "stroke", c: "#ff0", w: 22, p: [0, 0, 0.5], e: true },
+  ];
+  const out = restyle(items, [0, 1, 2, 3], { f: "#eef1ff", dash: 3, o: 0.5, rr: 12 });
+  assert.deepEqual([out[0].f, out[0].dash, out[0].o, out[0].rr], ["#eef1ff", 3, 0.5, 12]);
+  assert.equal(out[1].f, undefined, "a line has no fill"); assert.equal(out[1].dash, 3); assert.equal(out[1].rr, undefined);
+  assert.equal(out[2].o, 0.5, "a pen stroke takes opacity"); assert.equal(out[2].dash, undefined);
+  assert.equal(out[3].o, undefined, "a highlighter keeps its own see-through");
+  const off = restyle(out, [0], { f: "", dash: 0, o: 1 });
+  assert.deepEqual([off[0].f, off[0].dash, off[0].o], [undefined, undefined, undefined], "none, solid and 1 take them off");
+  const pasted = paintLook(items, [1], lookOf(out[0]));
+  assert.equal(pasted[1].dash, 3, "paste style carries the line style"); assert.equal(pasted[1].f, undefined);
+});

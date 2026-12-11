@@ -30,7 +30,10 @@ export function BoardsTab() {
           ]}
         />
         <div className="mt-3">
-          <ToggleRow label="Hold for the menu" description="On touch, holding a finger still on the board opens the same menu there, since a phone has no right button." checked={s.boardHoldMenu} onChange={(boardHoldMenu) => set({ boardHoldMenu })} />
+          <ToggleRow label="Hold for the menu" description="On touch, holding a finger still on the board opens the same menu there, since a phone has no right button. A ring fills while you hold." checked={s.boardHoldMenu} onChange={(boardHoldMenu) => set({ boardHoldMenu })} />
+          <ToggleRow label="Hold the pen for the menu" description="A pen held still where it landed opens the menu too. Holding still at the end of a stroke is the shape snap, never the menu." checked={s.boardHoldPen} onChange={(boardHoldPen) => set({ boardHoldPen })} />
+          <SliderRow label="Hold for" value={s.boardHoldDelay} min={200} max={1500} step={50} display={`${s.boardHoldDelay} ms`} onChange={(boardHoldDelay) => set({ boardHoldDelay })} />
+          <ToggleRow label="Keep the tool" description="After drawing a shape, the tool stays in hand and nothing is selected. Off, what you drew is selected and the select tool comes out." checked={s.boardStickyTools} onChange={(boardStickyTools) => set({ boardStickyTools })} />
         </div>
       </section>
       <PenSetups />
@@ -60,7 +63,7 @@ export function BoardsTab() {
           <OptionCards
             value={s.boardSize}
             onChange={(boardSize) => set({ boardSize })}
-            options={[[0, "Thin"], [1, "Medium"], [2, "Thick"]]}
+            options={[[0, "Fine"], [1, "Medium"], [2, "Thick"], [3, "Bold"], [4, "Marker"]]}
           />
           <OptionCards value={s.boardNib} onChange={(boardNib) => set({ boardNib })} options={[["round", "Round nib"], ["chisel", "Chisel nib", "Thick across the nib, thin along it, like a calligraphy pen."]]} />
           <ToggleRow label="Pen pressure" description="A harder press draws a wider line. Off draws one width." checked={s.boardPressure} onChange={(boardPressure) => set({ boardPressure })} />
