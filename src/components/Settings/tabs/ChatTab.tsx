@@ -8,6 +8,7 @@ import { ApprovalCategoryGrid, NumberField, OptionCards, PrefixList, SettingSele
 import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
 import { QuickAssistantSection } from "../QuickAssistant";
+import { isPhoneApp } from "@/lib/remote/phone";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 export function ChatTab() {
@@ -49,7 +50,7 @@ export function ChatTab() {
           </p>
         )}
       </section>
-      <QuickAssistantSection />
+      {!isPhoneApp() && <QuickAssistantSection />}
       <section>
         <h3 className="mb-1 text-sm font-medium">Deep research</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
