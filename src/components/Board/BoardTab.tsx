@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpRight, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
+import { Activity, ArrowUpRight, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -20,6 +20,7 @@ import { saveBytesFile } from "@/lib/saveFile";
 import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { splitDrop } from "@/lib/dropPaths";
+import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -159,6 +160,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const barRef = useRef<HTMLDivElement>(null);
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
+  const [stripOn, setStripOn] = useState(false); // the zoom pad: a strip to write large in, landing small on the board
+  const stripBox = useRef<StripBox | null>(null), stripPaint = useRef<(() => void) | null>(null), stripDrag = useRef<{ id: number; x: number; y: number; bx: number; by: number } | null>(null);
   const [dropper, setDropper] = useState(false); // the eyedropper is in hand: the next press takes the colour under it
   const penAt = useRef(-1e9), palms = useRef(new Set<number>()); // when the pen was last seen; touches taken for a resting palm
   const ptrKind = useRef("mouse"); // the last press's pointer type: how near counts as on an item
@@ -299,6 +302,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.beginPath(); ctx.arc(tx, ty, 6 / v.z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = accent;
     }
+    const zb = stripBox.current;
+    if (zb) { // the zoom pad's box, dashed, with the tab that drags it
+      ctx.save(); ctx.strokeStyle = ctx.fillStyle = "#4f6bff"; ctx.lineWidth = 1.5 / v.z; ctx.setLineDash([5 / v.z, 4 / v.z]);
+      ctx.strokeRect(zb.x, zb.y, zb.w, zb.h); ctx.setLineDash([]);
+      const t = 22 / v.z; ctx.beginPath(); ctx.roundRect(zb.x - t, zb.y - t, t, t, [6 / v.z, 0, 0, 6 / v.z]); ctx.fill(); ctx.restore();
+    }
+    stripPaint.current?.();
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) for (const [x, y] of [[one.x1, one.y1], [one.x2, one.y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 / v.z, 0, Math.PI * 2); ctx.fill(); } // its ends can be dragged off
     if (gaps.current.length) { // equal gaps, each marked with its size
@@ -1042,6 +1052,28 @@ export function BoardTab({ boardId }: { boardId: string }) {
     startEdit(r.index);
   };
   /** A colour picked from the palette, the any-colour well or the recent row: the pen comes back from the eraser or pan, and an any-colour pick is kept in the recent row. */
+  /** A stroke with the pen's (or highlighter's) colour, width and look, no points yet. */
+  const newStroke = (hl: boolean): Stroke => ({ t: "stroke" as const, c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) });
+  const stripHost: StripHost = {
+    items: () => strokes.current,
+    ink: () => inkOf(canvasRef.current!, metaRef.current.paperColor),
+    paper: () => metaRef.current.paperColor || getComputedStyle(canvasRef.current!).getPropertyValue("--color-bg").trim() || "#fff",
+    units: () => metaRef.current,
+    view: () => view.current,
+    setView: (v) => { view.current = v; redraw(); },
+    size: () => [canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0],
+    stroke: () => newStroke(tool === "highlighter"),
+    touchWrites: () => metaRef.current.touch !== "pan",
+    pressure: (e) => (e.pointerType === "pen" && tool !== "highlighter" && prefs.current.boardPressure !== false ? pressureCurve(e.pressure, metaRef.current.pressure) : 0.5),
+    add: (s, px) => { s.p = settle(s.p, undefined, relaxPx(prefs.current.boardSmoothing ?? 0.5) * px); commit([...strokes.current, s]); },
+    redraw: () => redraw(),
+  };
+  const toggleStrip = () => {
+    if (stripOn) { stripBox.current = null; setStripOn(false); redraw(); return; }
+    const cv = canvasRef.current; if (!cv) return;
+    stripBox.current = openBox(stripHost, cv.clientWidth - 16, Math.min(cv.clientHeight * 0.34, 220) - 36);
+    setStripOn(true);
+  };
   const pickColour = (c: string, kept = false) => {
     setColour(c);
     if (tool === "eraser" || tool === "pan") setTool("pen");
@@ -1401,6 +1433,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
+    const zb = stripBox.current;
+    if (zb && e.button === 0) { // the zoom pad box's tab drags the box
+      const p = at(e), v = view.current, ax = zb.x * v.z + v.x, ay = zb.y * v.z + v.y;
+      if (p.x >= ax - 28 && p.x <= ax + 4 && p.y >= ay - 28 && p.y <= ay + 4) { stripDrag.current = { id: e.pointerId, x: p.x, y: p.y, bx: zb.x, by: zb.y }; e.currentTarget.setPointerCapture(e.pointerId); return; }
+    }
     if (dropper) { // the colour of what is drawn there (the board's own pixels, so it works in every web view)
       setDropper(false);
       const cv = e.currentTarget, p = at(e), k = cv.width / cv.clientWidth, d = cv.getContext("2d")?.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data;
@@ -1539,7 +1576,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(0);
       gesture.current = "draw";
       const hl = tl === "highlighter";
-      draft.current = { t: "stroke", c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
+      draft.current = newStroke(hl);
       raw.current = [];
       snap.current = null;
       edge.current = null;
@@ -1562,6 +1599,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === "pen") penAt.current = performance.now(); // hovering counts: the hand is down with it
     if (palms.current.has(e.pointerId)) return;
+    const sd = stripDrag.current;
+    if (sd && sd.id === e.pointerId && stripBox.current) { const p = at(e); stripBox.current.x = sd.bx + (p.x - sd.x) / view.current.z; stripBox.current.y = sd.by + (p.y - sd.y) / view.current.z; redraw(); return; }
     tapMove(e);
     if (presenting.current) { presentPointer(e, "move"); return; }
     if (tool === "laser") { laser.current = at(e); redraw(); }
@@ -1679,6 +1718,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (palms.current.delete(e.pointerId)) return;
+    if (stripDrag.current?.id === e.pointerId) { stripDrag.current = null; if (stripBox.current) stripBox.current.lineX = stripBox.current.x; return; }
     tapUp(e);
     clearHoldMenu();
     if (presenting.current) { presentPointer(e, "up"); return; }
@@ -2200,10 +2240,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {chrome && !present && (
         <div role="toolbar" aria-label="Zoom"
-          className={`absolute left-2 z-10 flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-md ${narrow ? "bottom-14" : "bottom-2"}`}>
+          className={`absolute left-2 z-30 flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-md ${narrow ? "bottom-14" : "bottom-2"}`}
+          style={stripOn ? { bottom: "calc(min(34%, 220px) + 1rem)" } : undefined}>
           <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, 0.8); redraw(); }} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus size={15} /></button>
           <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" onClick={() => { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, 1 / view.current.z); redraw(); }} className="min-w-[3rem] rounded px-1 py-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{zoomPct}%</button>
           <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, 1.25); redraw(); }} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus size={15} /></button>
+          <button type="button" aria-label="Zoom pad" title="Zoom pad: write large in a strip, it lands small on the board" aria-pressed={stripOn} onClick={toggleStrip} className={`rounded p-1.5 ${stripOn ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><PenLine size={15} /></button>
           {!narrow && <>
           <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--color-border)]" />
           <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
@@ -2434,6 +2476,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <button type="button" aria-label="Leave Present mode" title="Leave (Esc)" onClick={stopPresent} className="rounded p-1"><X size={16} /></button>
         </div>
       )}
+      {stripOn && !present && <WritingStrip host={stripHost} box={stripBox} repaint={stripPaint} onClose={toggleStrip} />}
       {edit && (
         <textarea
           autoFocus
