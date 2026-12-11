@@ -24,18 +24,18 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | F2 | One-letter keys | R O L A D shapes, C connector, N node, Q laser, Y graph, S symbols, M measure, F page, Ctrl+A, Ctrl+R turn, F2 / Enter edit, Ctrl+0 / Ctrl+= / Ctrl+- zoom, Shift+1 fit, Ctrl+' paper, F5 present, 1-8 colour (recolours a selection), mouse side buttons undo and redo, Esc falls back to select | V P B H E T K G F and 1-6 only; R drew with the pen | closed (M, N not: see the tables) |
 | F3 | After drawing a box | The box tool stays in hand and nothing is selected ("Keep drawing tool after each shape", on) | Switched to select with the box selected | closed: `boardStickyTools` (on, as the original) |
 | F4 | Shapes look different | Rectangles have rounded corners (10), weight 3, a fill, five line styles, opacity | Square corners, weight 2, no fill, solid only, opaque | closed: corners, weight from the size, fill, dash, opacity |
-| F5 | Hold the pen still for a menu | Pen or finger held 500 ms: a ring fills, locks, the menu opens on lift (or 350 ms later); hold then drag draws a selection | A finger only, through the browser's context menu (no ring); a pen never | closed for the pen and the ring; hold-then-drag selection: gap |
+| F5 | Hold the pen still for a menu | Pen or finger held 500 ms: a ring fills, locks, the menu opens on lift (or 350 ms later); hold then drag draws a selection | A finger only, through the browser's context menu (no ring); a pen never | closed: pen and finger, ring, hold then drag draws a box from the hold point (the original also offers a lasso) |
 | F6 | Double-click | Edits text, notes, labels with any tool; on bare board with select it starts a text box | Only with select or lasso; bare board did nothing | closed |
-| F7 | Selection handles | Eight handles (sides too), a turn ring on a stalk above, the box turns with what it holds | Four corner handles, dashed box, no free turning | partly: side handles closed; free turning gap (largest remaining) |
+| F7 | Selection handles | Eight handles (sides too), a turn ring on a stalk above, the box turns with what it holds | Four corner handles, dashed box, no free turning | closed: eight handles and a turn handle on a stalk; boxes turn (`rot`), words, notes and pictures go round upright; the selection box stays upright |
 | F8 | A finger pans | One finger always pans; the pen draws (Settings can hand touch to the tool) | One finger draws (the phase 1 brief); the board's One finger setting says Pans | ok, kept: an existing per-board setting, default left as it is |
 | F9 | Hold to snap | Line, arrow, rect, ellipse, **diamond, triangle** | Line, arrow, rect, ellipse | closed |
 | F10 | Shift and Alt while drawing | Shift: square / circle, 15 degree lines; Alt: from the centre; Alt+drag a selection duplicates it | None | closed |
 | F11 | The eraser shows its size | A ring round the pointer (and the pen's eraser end before it touches) | A cell cursor | closed (the ring follows a mouse or pen in range) |
 | F12 | Decision trees by keyboard | Select a node: Tab adds a child, Enter a sibling, placed in free space, joined by an elbow, label open | None | closed for boxes, diamonds and ellipses |
-| F13 | Text panel | Size S / M / L / XL (14, 20, 30, 46), font Clean or Hand, align | One size (18) | closed: sizes; font and align gap |
-| F14 | The zoom pad | A writing strip along the bottom (Samsung Notes): write large in it, it lands small in a box on the board, the box steps along a line | A round zoom slider called the zoom pad | gap (a different feature with the same name) |
-| F15 | Ruler and protractor | Stencils laid over the board from the zoom bar, moved and turned, drawn along (the protractor's curve too), not saved | Ruler and protractor are items on the board; a stroke begun on an edge or arm runs along it | gap |
-| F16 | Any colour | Every colour row ends in a rainbow swatch for any colour; picked colours kept in a second row (9); an eyedropper | Six fixed colours | closed: any colour and the recent row; eyedropper gap (Chromium's EyeDropper is not in WebKit) |
+| F13 | Text panel | Size S / M / L / XL (14, 20, 30, 46), font Clean or Hand, align | One size (18) | closed: sizes, font Clean or Hand, align |
+| F14 | The zoom pad | A writing strip along the bottom (Samsung Notes): write large in it, it lands small in a box on the board, the box steps along a line | A round zoom slider called the zoom pad | closed: the Zoom pad button opens the writing strip (back, on, new line, larger, smaller, tab drag); our round zoom slider stays |
+| F15 | Ruler and protractor | Stencils laid over the board from the zoom bar, moved and turned, drawn along (the protractor's curve too), not saved | Ruler and protractor are items on the board; a stroke begun on an edge or arm runs along it | closed: Ruler and Protractor stencils from the zoom bar, moved, turned by the knob, drawn along (the curve too, with the angle); our ruler and protractor items stay |
+| F16 | Any colour | Every colour row ends in a rainbow swatch for any colour; picked colours kept in a second row (9); an eyedropper | Six fixed colours | closed: any colour, the recent row, and an eyedropper that reads the board's own pixels (works in WebKit) |
 
 ## Module by module
 
@@ -45,17 +45,17 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | --- | --- | --- | --- |
 | Long-press delay | 500 ms (Settings → Touch and hold), +300 ms on what select can drag | Browser's context menu (about 500 ms), touch only | closed: our own timer, `boardHoldMs`-like `boardHoldDelay` 500, pen and touch |
 | Menu once armed | Opens on lift, or after 350 ms more still | Opened at once | closed (350 ms) |
-| Hold then drag | Draws a box or lasso from the hold point, any tool | None | gap |
+| Hold then drag | Draws a box or lasso from the hold point, any tool | None | closed (a box; the tool stays in hand) |
 | Right click | Instant long-press: click menu, drag box selection | Same (`boardRightClick: menu`) | ok |
 | Middle drag, Space drag | Pan | Pan | ok |
 | Mouse side buttons | Undo, redo | Browser back and forward (nothing) | closed |
-| Hit tolerance | touch 16, pen 10, mouse 8 px | Per item, about 4-6 px | gap (small) |
+| Hit tolerance | touch 16, pen 10, mouse 8 px | Per item, about 4-6 px | closed |
 | Handle pad | touch 12, pen 6, mouse 3 px | 10 px at any pointer | ok |
 | Tap | 280 ms, slop touch 12 / pen 6 / mouse 4 px | Two-finger taps only | ok for what we have |
-| Double tap | 380 ms, slop touch 28 / pen 12; the two dots drawn are taken back | Browser dblclick; a pen's dots stay | gap (dots stay) |
-| Palm | A finger within 1 s of the pen, or a contact over 70 px, is a palm | Second finger cancels the stroke | gap (pen-near palm rule) |
+| Double tap | 380 ms, slop touch 28 / pen 12; the two dots drawn are taken back | Browser dblclick; a pen's dots stay | closed: the dots are taken back (the browser's double-click timing stays) |
+| Palm | A finger within 1 s of the pen, or a contact over 70 px, is a palm | Second finger cancels the stroke | closed |
 | Finger on a selection with select | Drags it; elsewhere pans | Draws (finger draws by default) | ok with finger-draws; with Pans set: gap |
-| Selection made with another tool | Pen inside it drags it | Lets go | gap |
+| Selection made with another tool | Pen inside it drags it | Lets go | closed |
 | Escape | Drops selection; with none, back to select | Drops selection only | closed |
 | Ctrl+A | Select all | Menu only | closed |
 | Ctrl+D, Ctrl+G, [ ], Shift+H/V | Yes | Yes | ok |
@@ -70,7 +70,7 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Alt+1..8 | Pen favourites | Pen setups | ok |
 | Alt+drag | Duplicates | None | closed |
 | Ctrl+drag | Moves without smart guides | Guides always | closed |
-| Paste, drop pictures and PDFs | Yes; a dropped PDF lands where dropped | Paste pictures; drop a flowchart; PDFs by button | gap (drop a PDF or picture file) |
+| Paste, drop pictures and PDFs | Yes; a dropped PDF lands where dropped | Paste pictures; drop a flowchart; PDFs by button | closed: pictures land where dropped; a PDF opens the pages panel with its path (where the window can read it) |
 | Autosave | 0.5 s after the pen lifts; "saved" in the top bar; rescue on unload | 400 ms; no "saved" | ok (no word shown) |
 
 ### ui.js: rail, style panel, bars
@@ -78,15 +78,15 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Behaviour | Original | Ours | Status |
 | --- | --- | --- | --- |
 | Tool rail | Left, vertical, flyouts on 420 ms hold, right click or a second tap; badge on flyout tools | Top strip | closed |
-| Style panel | Right, per tool: pen (colour, 5 sizes, opacity, smoothing, nib, favourites), highlighter (8 pastel colours, 4 sizes), eraser (mode, size), shape (kind, stroke, fill, hatch, weight, line, ends, head size, opacity, corners, sides), text (colour, size, font, align), note (colour), selection (the same plus W, H, X, Y, Turn, Arrange) | Colours and sizes in the strip; the rest in the right-click menu | closed for colour, size, opacity, line, fill, corners, text size, note colour; W/H/X/Y fields, head size: gap |
-| Zoom bar | −, %, + (click % for 100%), fit, paper, pages, search, ruler, protractor, zoom pad | Fit, search in the strip | closed: −, %, +, fit, paper, search, pages; ruler/protractor stencils: gap |
+| Style panel | Right, per tool: pen (colour, 5 sizes, opacity, smoothing, nib, favourites), highlighter (8 pastel colours, 4 sizes), eraser (mode, size), shape (kind, stroke, fill, hatch, weight, line, ends, head size, opacity, corners, sides), text (colour, size, font, align), note (colour), selection (the same plus W, H, X, Y, Turn, Arrange) | Colours and sizes in the strip; the rest in the right-click menu | closed for colour, size, opacity, line, fill, corners, text size, font, align, note colour, W/H/X/Y; head size, hatch and smoothing in the panel: gap (they are in the menu) |
+| Zoom bar | −, %, + (click % for 100%), fit, paper, pages, search, ruler, protractor, zoom pad | Fit, search in the strip | closed: −, %, +, fit, paper, search, ruler, protractor, zoom pad (pages are the page strip) |
 | Top bar | Menu, title, undo, redo, insert picture/PDF, export, calculator, microphone, theme, settings, "saved" | Undo, redo, send to chat, PDF, flowchart, present, history, sound in the strip | closed (the board's own top cluster); theme and title are the app's |
 | Folding | Each of the four folds away; Ctrl+\ all | None | closed (style panel folds; Ctrl+\ hides all) |
 | Palette | ink, grey, blue, sky, green, amber, red, violet (lighter set in dark) | ink, red, blue, green, yellow, violet | closed |
 | Highlighter colours | yellow, mint, blue, pink, orange, lilac, green, rose | The pen's | closed |
 | Note colours | 8 | 6 | ok |
-| Any colour, recent row, eyedropper | Yes | No | closed but the eyedropper |
-| Toasts | Undo after scribble-erase; "what it recognised" on snap; two-finger undo says what | Note line for undo/redo | gap (small) |
+| Any colour, recent row, eyedropper | Yes | No | closed |
+| Toasts | Undo after scribble-erase; "what it recognised" on snap; two-finger undo says what | Note line for undo/redo | closed for snap and scribble-erase (a note that goes by itself); two-finger undo says Undo |
 
 ### tools.js and freehand.js: drawing
 
@@ -95,14 +95,14 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Pen sizes | 1.5, 3, 5.5, 9, 16 | 1.2, 2.2, 4.2 (what the first three draw) | closed: five (adds 6.9, 12.3) |
 | Pressure curve, taper, smoothing, chisel | Yes | Matched in round three | ok |
 | Hold to snap | 550 ms, 7 px | 550 ms, 7 px | ok |
-| Shapes in the flyout | rect, ellipse, circle (from centre), diamond, triangle, polygon, line, arrow, polyline, force, moment, arc | rect, ellipse, diamond, polygon, arc, connector, elbow | closed: line, arrow, triangle; circle, polyline, force, moment: gap |
+| Shapes in the flyout | rect, ellipse, circle (from centre), diamond, triangle, polygon, line, arrow, polyline, force, moment, arc | rect, ellipse, diamond, polygon, arc, connector, elbow | closed: line, arrow, triangle, circle; polyline, force, moment: gap |
 | Sticky tools | On | Off | closed |
 | Shift / Alt | Square, 15 degrees / from the centre | None | closed |
-| Readouts beside the pen | Length and angle, W x H while drawing | Only the measure tool | gap |
+| Readouts beside the pen | Length and angle, W x H while drawing | Only the measure tool | closed for lines (length, angle) and boxes (W x H) |
 | Select: drag over a PDF page selects the ink on it; hold 300 ms lifts the page | Yes | Drags the page | gap |
 | Eraser | Object or part, 26 across, ring | Matched (13 px radius), cell cursor | closed: ring |
 | Text sizes | 14 / 20 / 30 / 46 | 18 | closed |
-| Text font Hand, align | Yes | No | gap |
+| Text font Hand, align | Yes | No | closed |
 | Polyline Enter to finish | Yes | No polyline | gap |
 
 ### recognize.js
@@ -130,7 +130,7 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Behaviour | Original | Ours | Status |
 | --- | --- | --- | --- |
 | Two-finger tap undo, three redo | 320 ms, 160 ms join, 14 px | Yes | ok |
-| Two fingers held keep undoing faster | 550 ms, then 280 ms falling to 90 ms (x0.82) | No | gap |
+| Two fingers held keep undoing faster | 550 ms, then 280 ms falling to 90 ms (x0.82) | No | closed |
 
 ### camera.js and zoom
 
@@ -139,7 +139,7 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Range | 0.05x-24x | Same | ok |
 | Wheel | Pans; Ctrl zooms at 0.0035 a unit; Shift pans across | Same; Shift: deltaX only | closed: Shift+wheel pans across |
 | Fit | Pads 90 px, at most 200% | Pads, at most 100% | ok |
-| View per board remembered | Yes (`dpo:view:`) | Per page while open | gap (small) |
+| View per board remembered | Yes (`dpo:view:`) | Per page while open | closed (per page, in this browser) |
 
 ### Feature modules
 
@@ -149,8 +149,8 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | editor.js | A textarea scaled with the camera | Same | ok |
 | frames.js (pages) | Page tool F: A4…16:9 sheets, rulings, Pages list with thumbnails and ⋮⋮ reorder, Page Up/Down | Frames with paper sizes and rulings, a Frames list; Page Up/Down step frames | ok; thumbnails and drag-reorder: gap |
 | present.js | F5; laser in hand; corner arrows | Button, F5 since this round; L laser, I ink | closed |
-| stencils.js | Ruler and protractor overlays | Items | gap (F15) |
-| zoompad.js | Writing strip | Zoom slider | gap (F14) |
+| stencils.js | Ruler and protractor overlays | Items | closed (F15) |
+| zoompad.js | Writing strip | Zoom slider | closed (F14) |
 | links.js | Chain badge on the item, tap it, toast with Back | Menu and Ctrl+click | gap (badge, Back) |
 | search.js | Ctrl+F, PDF words, shades others | Same since round five and 8b097c7 | ok |
 | history.js | Kept at most every 10 min, thinned by age (hour / 3 h / day / week), Restore, Open as a new board, Ctrl+Shift+H | 20 versions after 5 quiet minutes; Restore | gap (thinning, open as new); Ctrl+Shift+H closed |
@@ -162,7 +162,7 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | calc.js, math.js | Keypad (Ctrl+K), tabs, history, chips; complex, matrices, calculus | Calculator panel, units only | gap (keypad, complex, matrices, calculus) |
 | tex.js | `$…$` inside text and notes, Copy as LaTeX, Typeset beside it | A separate maths item | gap (inline `$…$`) |
 | inkmath.js | Handwritten sums answered on `=` | No | won't: thousands of lines of recogniser; the chat reads a board's picture |
-| pdf.js | Pages tiled at any zoom, dark-inverted in dark mode | One texture up to 8192 px; not inverted | gap (inversion; tiles past 1000%) |
+| pdf.js | Pages tiled at any zoom, dark-inverted in dark mode | One texture up to 8192 px; not inverted | closed: dark inversion; tiles past 1000%: gap |
 | exportpdf.js, exportdlg.js, png.js | Export dialog with preview; PDF vector, PNG tiled 2x, SVG, `.board` | PDF of the board or a frame, PNG of a selection; no SVG, no dialog | gap (SVG, preview dialog) |
 | store.js, format.js, merge.js | IndexedDB, versioned format, merge two machines | Database rows, app sync | ok / won't (merge: boards sync through the app) |
 | desktop.js, sw.js, perf.js | Folder saving, updates, offline, Ctrl+Shift+P | The app's own | ok |
@@ -172,11 +172,11 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 
 Counted from the status column when this round ended.
 
-- **Feel (F1-F16):** 16 found. 15 were gaps, one (F8, a finger pans) is ours kept on purpose. 12 closed (F5, F13 and
-  F16 with a smaller part open: hold-then-drag, font and align, the eyedropper), F7 partly (side handles done, free
-  turning open), F14 and F15 open.
-- **Module rows:** 88 behaviours compared. 32 the same or ours kept, 32 gaps closed, 23 still open, 1 won't. 12 of the
+- **Feel (F1-F16):** 16 found. 15 were gaps, one (F8, a finger pans) is ours kept on purpose. All 15 closed.
+- **Module rows:** 89 behaviours compared. 32 the same or ours kept, 47 gaps closed, 9 still open, 1 won't. 8 of the
   "same" or "closed" rows still carry a smaller open part, named in their cell.
-- **Biggest open, in order:** free turning with a ring (F7), hold-then-drag selection under any tool (F5), the zoom pad
-  writing strip (F14), ruler and protractor as overlays (F15), text font and align, W/H/X/Y fields, the eyedropper,
-  dropping PDF or picture files, the pen dragging a selection made with another tool, the pen-near palm rule.
+- **Still open, biggest first:** links badge with Back; dragging over a PDF page to pick its ink and holding to lift
+  the page; the polyline, force and moment tools; symbols that span, wires and R1 naming; attached, radius and diameter
+  dimensions, path and area measuring, calibrate, snap words; the calculator keypad, complex numbers, matrices and
+  calculus; inline `$…$` maths; the export dialog with preview and SVG; history thinned by age and Open as a new board;
+  head size and hatch in the style panel; page thumbnails and drag-reorder; PDF tiles past 1000%.

@@ -390,17 +390,17 @@ P  connectors that follow items, elbow routes, tree layout, flowcharts, graphs, 
 N  search inside a PDF's text layer; the original's quieter shading of the other matches
 P  the action bar that follows a selection (`boardActionBar`: touch, always, off): copy, cut, duplicate, delete, arrange, turn, flip, group, edit
 P  a small padlock drawn on locked items
-N  ruler and protractor as stencils laid over the board, the protractor's curve drawn along (reconsidered 12 Dec: doable as an
-   overlay that is not saved; open as F15 in the parity audit)
+P  ruler and protractor as stencils laid over the board, the protractor's curve drawn along (was won't; reconsidered and
+   built 12 Dec as an overlay that is not saved, F15 in the parity audit)
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync
 
-Counts (lines above): ported 31, not yet 2, won't 2.
+Counts (lines above): ported 32, not yet 1, won't 2.
 
 ### This round (12 Dec, w1): the parity audit
 
 The checklist above was a feature at a time. [WORKINGS_PARITY.md](WORKINGS_PARITY.md) goes module by module through the
-original and asks how it feels; it found 15 feel gaps and 55 behaviour gaps the checklist missed or called done.
+original and asks how it feels; it found 15 feel gaps and 56 behaviour gaps the checklist missed or called done; 15 and 47 are closed.
 Closed this round:
 
 P  the original's chrome: tool rail down the left with flyouts (420 ms hold, right click or a second click), a foldable
@@ -415,8 +415,16 @@ P  the original's keys: R O L A D C Q Y S F, Ctrl+A, Ctrl+R / Ctrl+Shift+R, F2 /
 P  Tab adds a child box, Enter a sibling, joined by an elbow arrow, label open
 P  double-click edits with any drawing tool; on bare board it starts a text box
 P  hold the pen (or finger) still: a ring fills, then the menu (`boardHoldPen`, `boardHoldDelay`); the eraser shows its ring
-P  eight handles (sides stretch one way) and the original's selection outline
+P  eight handles (sides stretch one way), the original's selection outline, and a turn handle on a stalk: boxes turn
+   (`rot` on a shape), words, notes and pictures go round upright; Shift keeps to 15 degrees
+P  hold then drag draws a selection with any tool, and the tool stays in hand: a press on the selection moves it
 P  the original's palettes (eight colours, a lighter set in dark, pastel highlighters) and five pen sizes
-N  free turning with a ring, hold-then-drag selection, the zoom pad writing strip, ruler / protractor overlays, text font
-   and align, W/H/X/Y fields, the eyedropper, dropping files, and the rest in the audit's tables
+P  the zoom pad: a strip along the bottom to write large in, landing small in a box that steps along the line
+P  ruler and protractor stencils over the board (zoom bar), moved, turned by the knob, drawn along (the curve too)
+P  text font (Clean or Hand, `font: "hand"`) and align (`al`); W, H, X, Y fields; an eyedropper; a circle tool
+P  dropping picture files where they land; a dropped PDF opens the pages panel
+P  picking reach per pointer (16 / 10 / 8 px), the palm rule, two fingers held keep undoing, readouts beside the pen,
+   PDF pages dark on dark paper, each page's view kept, notes that say what a snap or scribble did
+N  links badge with Back, PDF page ink picking, polyline / force / moment, symbol wires, more dimensions, calculator
+   keypad and matrices, inline `$…$`, the export dialog and SVG, history thinning (the audit's last section)
 
