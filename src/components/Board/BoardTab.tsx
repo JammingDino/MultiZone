@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpRight, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
+import { Activity, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -60,10 +60,10 @@ const SAVE_MS = 400;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+type Tool = "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
-const BOX_TOOLS: string[] = ["rect", "ellipse", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
-const SHAPE_TOOLS = ["line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
+const BOX_TOOLS: string[] = ["rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
+const SHAPE_TOOLS = ["circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -1607,6 +1607,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (tl === "measure") return { t: "dim", c: "#f0389b", w: 1.5, x1: fx, y1: fy, x2: x, y2: y, off: -22 };
         if (tl === "arc") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "polygon" || tl === "triangle") return { t: "shape", k: "poly", n: tl === "triangle" ? 3 : 6, c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
+        if (tl === "circle") return { t: "shape", k: "ellipse", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look }; // from its centre (the drag keeps it round)
         if (tl === "line") return { t: "shape", k: "line", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
@@ -1771,7 +1772,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
       redraw();
     } else if (gesture.current === "shape" && shapeDraft.current) {
-      const [f, t] = constrainDrag(drag.current.from as [number, number], sp(tool, board(p)), !BOX_TOOLS.includes(tool), e.shiftKey, e.altKey);
+      const [f, t] = constrainDrag(drag.current.from as [number, number], sp(tool, board(p)), !BOX_TOOLS.includes(tool), e.shiftKey || tool === "circle", e.altKey || tool === "circle");
       shapeDraft.current = makeDraft.current(t, f);
       redraw();
     } else if (gesture.current === "marquee" && marquee.current) {
@@ -2032,7 +2033,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railCls = (on: boolean) => `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
     select: [["select", "Rectangle select (V)", MousePointer2], ["lasso", "Lasso select (G)", Lasso]],
-    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
+    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
     link: [["connector", "Connector (C): drag from one item to another", ArrowUpRight], ["elbow", "Elbow connector", CornerDownRight]],
     measure: [["measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler], ["dim", "Dimension: drag along what to measure", MoveHorizontal], ["ruler", "Ruler: drag a ticked strip", Ruler], ["angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass]],
     insert: [["graph", "Graph (Y): drag a box, then type the functions", Activity], ["math", "Typeset maths (TeX)", Sigma], ["symbol", "Symbols (S): circuits, logic, mechanics", Zap], ["frame", "Frame (F): a named page that holds what is inside it", Frame]],
