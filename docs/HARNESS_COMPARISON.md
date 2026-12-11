@@ -1424,3 +1424,25 @@ Per task, lead reps (solved, minutes, $): sympy-17630 yes 23 min $0.28 / **no** 
 **Verdict.** On tasks like these the lead+local mode isn't worth it for speed or money: Sonnet alone solves them in 1-5 minutes for about 15 cents. The local model alone is free and gets 5 of 7. The lead's value shows only on a task the local model fails and Sonnet solves, where it turned two failures into passes for under 30 cents (3 of 4 attempts). So: use it when you want to spend Claude's budget on the hard part but not the whole job, on a task big enough that Sonnet alone would be dearer than lead-plus-checks (this suite has none: Sonnet's dearest cell was $0.25) and when you can wait. It is a poor fit when the answer is needed quickly or the task is small. A fair test needs tasks that cost Sonnet $1+ and several minutes; this Verified subset has few, since the ones that long are the ones Sonnet itself fails. Two reps per cell is not enough to separate 13/14 from a flaky 12/14.
 
 **Not checked:** the new lead wording against the old (`teamlocal`) on these same tasks (the 10 Dec cells are different tasks); one rep of local alone and of Sonnet alone; tasks that cost Sonnet $1+; a worker model slower or weaker than this one; whether the steering text, the ask or the smaller tasks caused the lack of cap hits.
+
+## Local model: which tool descriptions and defaults help? (2026-12-11, w2)
+
+Question: can a tool description or default make the local Qwen4-35B-A3B solve more or run faster? Method: its 40 default-config mz transcripts (rounds 1209a, 1210a, 1211scr, 1211la), then three A/Bs on django-13449, -15629 and -14007 (the tasks it fails or is slow on), 3 reps each, A and B side by side on the local server (two cells at once, `swe/ab-w2.sh`), debug build of feat/0.21 at b393a62.
+
+**What the transcripts say.** Tool-call errors are rare: about 20 in 248 `edit` calls (7 missing `path`, 4 old_text not found, a few "Read X before changing it"), 3 bash timeouts. Wrong anchors and malformed calls are not what costs it. Wall time is 81% model generation (21.9k s of 27k s), 17% `bash`. Only 9% of steps carry more than one tool call, so steps are about equal to calls. The failures are loops: the same grep returning nothing 8 times (13449), the same `execute_code` call until the 45-minute cap. It also fetches upstream source and patches (`execute_code` with urllib, `curl`, `smart_fetch` on the ticket): 185 calls in one django-12325 cell. Nothing in the prompt forbids that; the bench zone prompt says "look things up instead of guessing".
+
+| Round | A | B | Solved A / B (of 9) | Median wall A / B | Mean wall A / B |
+|---|---|---|---|---|---|
+| 1211w2t temperature | 0.3 | 0.7 | 8 / 7 | 296 / 332 s | 515 / 417 s |
+| 1211w2c repeat note | baseline | a repeated identical call gets "you already ran this exact call, try something different" on its result, from the 2nd repeat | 6 / 5 | 557 / 567 s | 972 / 1100 s |
+| 1211w2b batching | baseline | `read`, `grep`, `bash` descriptions say several calls can go in one reply | 7 / 6 | 532 / 407 s | 827 / 465 s |
+
+**Verdict: nothing beats noise, nothing kept, no app change.**
+- Temperature: the two misses of 0.7 and the one miss of 0.3 are inside the spread. Zone default stays 0.3.
+- Repeat note: it did not stop the loops. Three of its cells still ran 190+ calls (two at the 2704 s cap) against two for the baseline; mean calls 116 against 80.
+- Batching: calls per step were 1.10 against 1.09. The model did not batch more, so the wording does not engage it (the system prompt already has the rule). The lower mean wall time is two long baseline cells, not a mechanism.
+- No Sonnet check was run, as nothing was kept.
+
+Cells spread 200-2700 s on the same task, so a speed or solve change smaller than a few cells' worth needs far more than 3 reps. The loop failures look like the model's own repetition, not a tool-text gap; a fix would have to change what the model sees at the loop (retry with a different sampling, or hand it a fresh context), not the tool text.
+
+**Not checked:** a prompt line against fetching the project's own upstream fix (not written: a real user may want that lookup; if wanted, keep it in the bench zone only); `top_p` or repetition penalty (the zone has no repetition-penalty setting); Sonnet or the CLI; any task but these three. Scripts: `ZONE_TEMP`, `ZONE_TOPP`, `ZONE_EXTRA` in `swe/run.mjs`, `swe/ab-w2.sh`; rounds `1211w2t`, `1211w2c`, `1211w2b` in `swe/results.jsonl`.
