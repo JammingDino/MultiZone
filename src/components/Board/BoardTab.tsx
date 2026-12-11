@@ -200,6 +200,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
+  const toast = (m: string) => { setNote(m); window.setTimeout(() => setNote((n) => (n === m ? null : n)), 3500); }; // a note that goes by itself, as the original's toasts
   const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
@@ -1811,13 +1812,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (!shape) s.p = settle(s.p, s.e ? undefined : raw.current.slice(-3), relaxPx(prefs.current.boardSmoothing ?? 0.5) / view.current.z); // steady the line as the original does, close the low-pass's lag
       if (s.at !== undefined && recAt.current !== null) s.d = Math.max(1, Math.round(performance.now() - recAt.current) - s.at);
       if (e.type === "pointercancel") redraw();
-      else if (shape) { const all = [...strokes.current, shape]; commit(bindEnds(all, all.length - 1, 8 / view.current.z)); }
+      else if (shape) {
+        const all = [...strokes.current, shape];
+        commit(bindEnds(all, all.length - 1, 8 / view.current.z));
+        if (shape.t === "shape") toast(`Snapped to ${shape.k === "poly" ? (shape.n === 3 ? "a triangle" : "a polygon") : shape.k === "rect" ? "a rectangle" : shape.k === "ellipse" ? "an ellipse" : `a${shape.k === "arrow" ? "n" : ""} ${shape.k}`}.`); // what it recognised
+      }
       else if (!s.e && prefs.current.boardScribbleErase !== false && isScribble(s.p)) {
         // Scrubbing out: whatever the scribble crossed goes, and the scribble itself is not kept.
         const reach = 3 / view.current.z;
         const along = densify(xyOf(s.p), 6 / view.current.z);
         const left = strokes.current.filter((it) => it.lk || !along.some(([x, y]) => hits(it, x, y, reach)));
-        if (left.length < strokes.current.length) { commit(left); redraw(); } else commit([...strokes.current, s]);
+        const gone = strokes.current.length - left.length;
+        if (gone) { commit(left); redraw(); toast(`Scribbled out ${gone === 1 ? "one item" : `${gone} items`}. Ctrl+Z brings ${gone === 1 ? "it" : "them"} back.`); } else commit([...strokes.current, s]);
       } else commit([...strokes.current, s]);
     } else if (g === "erase") {
       const after = strokes.current;
