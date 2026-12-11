@@ -3048,7 +3048,7 @@ export interface BoardShape {
   rot?: number;
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
-export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number }
+export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r" }
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */

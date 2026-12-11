@@ -24,7 +24,7 @@ import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
+import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
@@ -178,6 +178,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [opacity, setOpacity] = useState(1);
   const [corners, setCorners] = useState(10);
   const [textSize, setTextSize] = useState(20);
+  const [textFont, setTextFont] = useState<"hand" | undefined>(undefined), [textAl, setTextAl] = useState<"c" | "r" | undefined>(undefined);
   const [zoomPct, setZoomPct] = useState(100);
   const railRef = useRef<HTMLDivElement>(null);
   const flyHold = useRef(0); // a held rail button opens its flyout (420 ms, as the original)
@@ -816,7 +817,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (ed.s.trim()) {
       if (ed.kind === "math") item = old?.t === "math" ? { ...old, s: ed.s } : { t: "math", x: ed.x, y: ed.y, s: ed.s, c: colour, size: 24 };
-      else if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: textSize };
+      else if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: textSize, ...(textFont ? { font: textFont } : {}), ...(textAl ? { al: textAl } : {}) };
       else {
         if (ctx) ctx.font = `${NOTE_FONT}px sans-serif`;
         const lines = ctx ? wrap(ctx, ed.s, ed.w - 2 * NOTE_PAD).length : 1;
@@ -2080,6 +2081,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
                 return <button key={v} type="button" aria-label={`Text size ${l}`} aria-pressed={on} onClick={() => { setTextSize(v); if (picked.length) applyAll((all, k) => all.map((it, n) => (k.includes(n) && it.t === "text" ? { ...it, size: v } : it))); }} className={segCls(on)}>{l}</button>;
               })}
             </div>
+            {head("Font")}
+            <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[undefined, "Clean"], ["hand", "Hand"]] as const).map(([v, l]) => {
+                const on = (picked.length ? (picked.find((i) => i.t === "text") as { font?: string } | undefined)?.font : textFont) === v;
+                return <button key={l} type="button" aria-pressed={on} style={v ? { fontFamily: HAND_FONT } : undefined} onClick={() => { setTextFont(v); if (picked.length) applyAll((all, k) => all.map((it, n) => { if (!k.includes(n) || it.t !== "text") return it; const { font: _f, ...rest } = it; return v ? { ...rest, font: v } : rest; })); }} className={segCls(on)}>{l}</button>;
+              })}
+            </div>
+            {head("Align")}
+            <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[undefined, "Left"], ["c", "Centre"], ["r", "Right"]] as const).map(([v, l]) => {
+                const on = (picked.length ? (picked.find((i) => i.t === "text") as { al?: string } | undefined)?.al : textAl) === v;
+                return <button key={l} type="button" aria-pressed={on} onClick={() => { setTextAl(v); if (picked.length) applyAll((all, k) => all.map((it, n) => { if (!k.includes(n) || it.t !== "text") return it; const { al: _a, ...rest } = it; return v ? { ...rest, al: v } : rest; })); }} className={segCls(on)}>{l}</button>;
+              })}
+            </div>
           </>)}
           {noteCtx && (<>
             {head("Note")}
@@ -2387,7 +2402,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: 300 * view.current.z, height: 90 * view.current.z, fontSize: 14 * view.current.z, fontFamily: "monospace", textAlign: "left", color: "var(--color-text)", background: "var(--color-bg)" }
             : edit.kind === "note"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
-            : { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, minWidth: 120 * view.current.z, height: Math.max(1, edit.s.split("\n").length) * (size * 4 + 8) * 1.25 * view.current.z, fontSize: (size * 4 + 8) * view.current.z, lineHeight: 1.25, color: colour === "ink" ? "var(--color-text)" : colour }}
+            : (() => { // the text's own size, font and alignment (a new one: the panel's)
+                const t = strokes.current[edit.i] as { t?: string; size?: number; font?: string; al?: string } | undefined, own = t?.t === "text" ? t : undefined, fs = own?.size ?? textSize, al = own ? own.al : textAl;
+                return { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, minWidth: 120 * view.current.z, height: Math.max(1, edit.s.split("\n").length) * fs * 1.25 * view.current.z, fontSize: fs * view.current.z, lineHeight: 1.25, fontFamily: (own ? own.font : textFont) === "hand" ? HAND_FONT : undefined, textAlign: al === "c" ? "center" : al === "r" ? "right" : "left", color: colour === "ink" ? "var(--color-text)" : colour } as const;
+              })()}
         />
       )}
       {state !== "ready" && (

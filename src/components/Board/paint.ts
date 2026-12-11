@@ -228,11 +228,17 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.restore();
 }
 
+/** The original's Hand font stack. */
+export const HAND_FONT = '"Segoe Print","Bradley Hand","Comic Sans MS",cursive';
 function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   ctx.fillStyle = it.c === "ink" ? ink : it.c;
-  ctx.font = `${it.size}px sans-serif`;
+  ctx.font = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
   ctx.textBaseline = "top";
-  if (!it.calc) { it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); return; }
+  if (!it.calc) {
+    const lines = it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = Math.max(0, ...ws);
+    lines.forEach((l, i) => ctx.fillText(l, it.x + (it.al ? (wide - ws[i]) / (it.al === "c" ? 2 : 1) : 0), it.y + i * it.size * 1.25));
+    return;
+  }
   let res = calcCache.get(it.s);
   if (!res) { res = calcLines(it.s); calcCache.set(it.s, res); if (calcCache.size > 200) calcCache.delete(calcCache.keys().next().value!); }
   res.forEach((r, i) => {
