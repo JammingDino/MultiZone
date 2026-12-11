@@ -485,3 +485,23 @@ test("a box turned a quarter stretches along what is seen", async () => {
   const b = bounds(scaleItem(q, 1, 2, 0, -20)); // twice as tall about its top
   assert.ok(Math.abs(b[3] - b[1] - 80) < 1e-6 && Math.abs(b[2] - b[0] - 10) < 1e-6 && Math.abs(b[1] + 20) < 1e-6);
 });
+
+import { followEdge, snapTurn, stencilHit, RULER_W, PROT_R, knobAt, toScreen } from "../src/lib/stencil.ts";
+test("stencils: hits, following an edge or the protractor's curve, and the knob's steps", () => {
+  const v = { x: 0, y: 0, z: 2 }, ruler = { kind: "ruler", x: 100, y: 100, ang: 0 }; // centre on screen at (200, 200)
+  assert.deepEqual(stencilHit(ruler, v, 200, 200 + RULER_W / 2 + 3), { what: "edge", kind: "edge", side: 1 });
+  assert.deepEqual(stencilHit(ruler, v, 200, 200), { what: "body" });
+  const [kx, ky] = toScreen(ruler, v, ...knobAt(ruler));
+  assert.deepEqual(stencilHit(ruler, v, kx, ky), { what: "knob" });
+  assert.equal(stencilHit(ruler, v, 200, 400), null);
+  const along = followEdge(ruler, v, { what: "edge", kind: "edge", side: 1 }, 2, 260, 260); // a wobble off the edge is put back on it
+  assert.deepEqual(along.p.map(Math.round), [260, 200 + RULER_W / 2 + 2]);
+  const turned = { ...ruler, ang: Math.PI / 2 }; // upright: the edge on the screen's left side
+  assert.deepEqual(followEdge(turned, v, { what: "edge", kind: "edge", side: 1 }, 0, 100, 230).p.map(Math.round), [200 - RULER_W / 2, 230]);
+  const prot = { kind: "protractor", x: 100, y: 100, ang: 0 };
+  const top = followEdge(prot, v, { what: "edge", kind: "arc", side: 1 }, 0, 200, 50); // straight up from the centre reads 90 degrees
+  assert.deepEqual(top.p.map(Math.round), [200, 200 - PROT_R]);
+  assert.equal(Math.round(top.deg), 90);
+  assert.ok(Math.abs(snapTurn(-(14 * Math.PI) / 180) + (15 * Math.PI) / 180) < 1e-9, "within 2 degrees of 15: 15");
+  assert.equal(Math.round((-snapTurn(-(22.4 * Math.PI) / 180) * 180) / Math.PI), 22);
+});
