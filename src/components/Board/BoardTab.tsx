@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown } from "lucide-react";
+import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -9,7 +9,7 @@ import { plainError } from "@/lib/errors";
 import { constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints } from "@/lib/boardArc";
 import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
-import { cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { restyle, cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { openBeside } from "@/lib/tabLayout";
@@ -109,7 +109,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const mathEls = useRef(new Map<string, HTMLElement>());
   const [calc, setCalc] = useState<string | null>(null);
   const [symbol, setSymbol] = useState("resistor");
-  const [symbolsOpen, setSymbolsOpen] = useState(false);
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
@@ -161,8 +160,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
   const rightDrag = useRef(false); // the selection being drawn is a right drag's: the select tool takes over when it is done
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
-  const [pensOpen, setPensOpen] = useState(false);
-  const [shapesOpen, setShapesOpen] = useState(false);
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
   const [noteColour, setNoteColour] = useState(NOTE_BG);
@@ -170,6 +167,25 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [recent, setRecent] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("mz.board.recentColours") || "[]"); return Array.isArray(v) ? v.filter((c) => typeof c === "string").slice(0, 9) : []; } catch { return []; } });
   /** The board's rail, panel and bars are shown (Ctrl+\ hides them all, as the original). */
   const [chrome, setChrome] = useState(true);
+  /** The style panel on the right is open (folded by its chevron; remembered on this device; folded on a phone-width pane). */
+  const [stylePanel, setStylePanel] = useState<boolean | null>(() => { try { const v = localStorage.getItem("mz.board.stylePanel"); return v === null ? null : v === "1"; } catch { return null; } });
+  /** The rail's flyout that is open, and the tool each rail group last had. */
+  const [fly, setFly] = useState<{ g: string; top: number } | null>(null);
+  const [groupPick, setGroupPick] = useState<Record<string, Tool>>({ select: "select", shapes: "rect", link: "connector", measure: "measure", insert: "graph" });
+  /** The look new shapes, strokes and text get, from the style panel. */
+  const [fillIn, setFillIn] = useState("");
+  const [dashIn, setDashIn] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [opacity, setOpacity] = useState(1);
+  const [corners, setCorners] = useState(10);
+  const [textSize, setTextSize] = useState(20);
+  const [zoomPct, setZoomPct] = useState(100);
+  const railRef = useRef<HTMLDivElement>(null);
+  const flyHold = useRef(0); // a held rail button opens its flyout (420 ms, as the original)
+  const flyHeld = useRef(false);
+  /** A pen or finger held still where it landed: the menu's ring fills, then the press is armed like a right press (lift: the menu; drag: a selection). */
+  const holdMenu = useRef<{ x: number; y: number; t0: number; delay: number; id: number; slop: number; timer: number; menuTimer: number; armed: boolean } | null>(null);
+  /** Where a mouse or pen hovers with the eraser out, for its ring. */
+  const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
   const titleRef = useRef("board");
@@ -219,6 +235,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const cv = canvasRef.current;
     const ctx = cv?.getContext("2d");
     if (!cv || !ctx) return;
+    setZoomPct(Math.round(view.current.z * 100));
     let shown = strokes.current;
     if (replay.current !== null) {
       lists.current[cur.current] = strokes.current;
@@ -267,10 +284,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.setLineDash([]); ctx.fillStyle = accent; const s = 10 / v.z;
       for (const [x, y] of [[sb[0], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[1]], [sb[2], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[3]]]) ctx.fillRect(x - s / 2, y - s / 2, s, s);
     }
-    if (sb) {
-      ctx.strokeRect(sb[0], sb[1], sb[2] - sb[0], sb[3] - sb[1]);
-      ctx.setLineDash([]);
-      for (const [x, y] of [[sb[0], sb[1]], [sb[2], sb[1]], [sb[2], sb[3]], [sb[0], sb[3]]]) ctx.fillRect(x - 4 / v.z, y - 4 / v.z, 8 / v.z, 8 / v.z);
+    if (sb) { // as the original: a thin solid outline a little outside, and eight hollow handles (corners and the middles of the sides)
+      const pad = 3 / v.z, [x0, y0, x1, y1] = [sb[0] - pad, sb[1] - pad, sb[2] + pad, sb[3] + pad], [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], hs = 7 / v.z;
+      ctx.setLineDash([]); ctx.lineWidth = 1 / v.z;
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.fillStyle = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
+      for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [mx, y0], [x1, my], [mx, y1], [x0, my]]) { ctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); ctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs); }
+      ctx.fillStyle = accent;
     }
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) for (const [x, y] of [[one.x1, one.y1], [one.x2, one.y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 / v.z, 0, Math.PI * 2); ctx.fill(); } // its ends can be dragged off
@@ -301,7 +321,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    if (presenting.current || toolRef.current === "laser") paintPointer(ctx, dpr);
+    if (presenting.current || toolRef.current === "laser" || toolRef.current === "eraser" || holdMenu.current) paintPointer(ctx, dpr, ink);
     syncMath(ink, shown);
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts
@@ -357,7 +377,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     ctx.setTransform(dpr * v.z, 0, 0, dpr * v.z, dpr * v.x, dpr * v.y);
   }
   /** The laser dot and the ink that fades, in screen pixels over the page. */
-  function paintPointer(ctx: CanvasRenderingContext2D, dpr: number) {
+  function paintPointer(ctx: CanvasRenderingContext2D, dpr: number, ink = "#888") {
+    const cv = ctx.canvas;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const now = performance.now();
     trail.current = trail.current.filter((t) => !t.end || now - t.end < INK_FADE_MS);
@@ -379,6 +400,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.arc(l.x, l.y, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
+    }
+    const h = holdMenu.current;
+    if (h) { // the original's hold ring: it fills over the last 340 ms before the menu (never before 120 ms), then stays full
+      const lead = Math.min(340, h.delay - 120), k = h.armed ? 1 : Math.max(0, Math.min(1, (performance.now() - h.t0 - (h.delay - lead)) / lead));
+      if (k > 0) {
+        const acc = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
+        ctx.lineWidth = 3; ctx.strokeStyle = acc; ctx.globalAlpha = 0.25;
+        ctx.beginPath(); ctx.arc(h.x, h.y, 26, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(h.x, h.y, 26, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
+        if (h.armed) { ctx.fillStyle = acc; ctx.beginPath(); ctx.arc(h.x, h.y, 4, 0, Math.PI * 2); ctx.fill(); }
+      }
+      if (!h.armed) redraw();
+    }
+    const ha = hoverAt.current;
+    if (ha && toolRef.current === "eraser" && !pointers.current.size) { // the eraser's size, shown round the pointer
+      ctx.lineWidth = 1; ctx.strokeStyle = ink; ctx.globalAlpha = 0.7;
+      ctx.beginPath(); ctx.arc(ha.x, ha.y, ERASER_PX, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
     }
     if (trail.current.some((t) => t.end)) redraw();
   }
@@ -712,6 +751,28 @@ export function BoardTab({ boardId }: { boardId: string }) {
     smoothStep(r, s.p, r.length > 3 ? liveAmount(prefs.current.boardSmoothing ?? 0.5, Math.hypot(x - r[n - 3], y - r[n - 2]) * z) : undefined);
     for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], i % 3 === 2 ? 100 : 1000); // a thousandth of a board unit: a tenth shows as steps at 800%
   };
+  const clearHoldMenu = () => { const h = holdMenu.current; if (h) { window.clearTimeout(h.timer); window.clearTimeout(h.menuTimer); holdMenu.current = null; redraw(); } };
+  const armHoldMenu = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    clearHoldMenu();
+    const p = at(e), delay = prefs.current.boardHoldDelay || 500;
+    const h = { x: p.x, y: p.y, t0: performance.now(), delay, id: e.pointerId, slop: e.pointerType === "touch" ? 10 : 6, timer: 0, menuTimer: 0, armed: false };
+    h.timer = window.setTimeout(() => {
+      if (holdMenu.current !== h || !pointers.current.has(h.id)) return;
+      // What the press had started goes, leaving no trace: a dot of ink, a box, a move, a text box about to open.
+      draft.current = snap.current = shapeDraft.current = null;
+      marquee.current = null;
+      stopHold();
+      if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize" || gesture.current === "crop") strokes.current = eraseBase.current;
+      gesture.current = null;
+      guides.current = []; gaps.current = [];
+      h.armed = true;
+      rightAt.current = { x: h.x, y: h.y }; // armed as a right press is: lift for the menu, drag on for a selection
+      h.menuTimer = window.setTimeout(() => { if (holdMenu.current === h && rightAt.current) { const q = rightAt.current; rightAt.current = null; clearHoldMenu(); openMenu(q); } }, 350); // still held: the menu opens without waiting for the lift
+      redraw();
+    }, delay);
+    holdMenu.current = h;
+    redraw();
+  };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
     stopHold();
@@ -752,7 +813,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     if (ed.s.trim()) {
       if (ed.kind === "math") item = old?.t === "math" ? { ...old, s: ed.s } : { t: "math", x: ed.x, y: ed.y, s: ed.s, c: colour, size: 24 };
-      else if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: size * 4 + 8 };
+      else if (ed.kind === "text") item = old?.t === "text" ? { ...old, s: ed.s } : { t: "text", x: ed.x, y: ed.y, s: ed.s, c: colour, size: textSize };
       else {
         if (ctx) ctx.font = `${NOTE_FONT}px sans-serif`;
         const lines = ctx ? wrap(ctx, ed.s, ed.w - 2 * NOTE_PAD).length : 1;
@@ -1015,7 +1076,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     e.preventDefault();
     const n = e.nativeEvent as MouseEvent & { pointerType?: string };
     if (n.isTrusted && n.pointerType !== "touch") return; // a real right click is handled on press
-    if (prefs.current.boardHoldMenu === false) return;
+    if (prefs.current.boardHoldMenu === false || (n.isTrusted && (holdMenu.current || rightAt.current || ctxOpen.current))) return; // our own hold timer has it
     const now = [...pointers.current.values()][0], d = downAt.current;
     if (now && d && Math.hypot(now.x - d.x, now.y - d.y) > 4) return; // drew, then held: that is the snap to a shape, not the menu
     draft.current = snap.current = null;
@@ -1336,6 +1397,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     pointers.current.set(e.pointerId, at(e));
     downAt.current = at(e);
     if (e.pointerType === "touch" && pointers.current.size >= 2) {
+      clearHoldMenu();
       // A second finger: the stroke the first one started was the start of a pinch.
       draft.current = snap.current = null;
       marquee.current = null;
@@ -1345,7 +1407,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
       return;
     }
-    if (pointers.current.size > 1) return;
+    if (pointers.current.size > 1) { clearHoldMenu(); return; }
+    const holdable = (e.pointerType === "touch" || (e.pointerType === "pen" && prefs.current.boardHoldPen !== false)) && prefs.current.boardHoldMenu !== false;
+    if (holdable && e.button === 0 && !spaceRef.current && tool !== "eraser" && tool !== "pan" && (e.buttons & 32) === 0 && !(e.pointerType === "touch" && metaRef.current.touch === "pan" && tool !== "select" && tool !== "lasso")) armHoldMenu(e);
     if (tool === "laser" && e.button !== 1 && !spaceRef.current) { laser.current = at(e); redraw(); return; } // a pointer to show with, nothing is drawn
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
@@ -1420,18 +1484,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const [sx0, sy0] = sp(tl, [bx, by]);
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [sx0, sy0], moved: false };
       const link = tl === "connector" || tl === "elbow" || tl === "arrow";
+      const look = { ...(fillIn && BOX_TOOLS.includes(tl) ? { f: fillIn } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) };
       makeDraft.current = ([x, y], [fx, fy] = [sx0, sy0]) => {
         if (tl === "frame") return { t: "frame", x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(1, Math.abs(x - fx)), h: Math.max(1, Math.abs(y - fy)) };
         if (tl === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
         if (tl === "measure") return { t: "dim", c: "#f0389b", w: 1.5, x1: fx, y1: fy, x2: x, y2: y, off: -22 };
         if (tl === "arc") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
-        if (tl === "polygon" || tl === "triangle") return { t: "shape", k: "poly", n: tl === "triangle" ? 3 : 6, c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y };
-        if (tl === "line") return { t: "shape", k: "line", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y };
+        if (tl === "polygon" || tl === "triangle") return { t: "shape", k: "poly", n: tl === "triangle" ? 3 : 6, c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
+        if (tl === "line") return { t: "shape", k: "line", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
         if (tl === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
-        return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: link ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" ? { rr: 10 } : {}) };
+        return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: link ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" && corners ? { rr: corners } : {}), ...look };
       };
       shapeDraft.current = makeDraft.current([bx, by]);
       redraw();
@@ -1453,7 +1518,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(0);
       gesture.current = "draw";
       const hl = tl === "highlighter";
-      draft.current = { t: "stroke", c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
+      draft.current = { t: "stroke", c: colour, w: hl ? HIGHLIGHT[Math.max(0, SIZES.indexOf(size))]! : size, p: [], ...(hl ? { e: true } : nib === "chisel" ? { nib: "chisel" as const } : {}), ...(!hl && opacity < 1 ? { o: opacity } : {}), ...(recAt.current !== null ? { at: Math.round(performance.now() - recAt.current) } : {}) };
       raw.current = [];
       snap.current = null;
       edge.current = null;
@@ -1478,6 +1543,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (presenting.current) { presentPointer(e, "move"); return; }
     if (tool === "laser") { laser.current = at(e); redraw(); }
     const last = pointers.current.get(e.pointerId);
+    if (tool === "eraser" && e.pointerType !== "touch") { hoverAt.current = last ? null : at(e); if (!last) redraw(); }
     if (!last) {
       const ap = arcPend.current;
       if (ap) { shapeDraft.current = arcThrough(ap.a, ap.b, board(at(e))); redraw(); return; }
@@ -1486,6 +1552,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       return;
     }
     const p = at(e);
+    const hm = holdMenu.current;
+    if (hm && e.pointerId === hm.id && Math.hypot(p.x - hm.x, p.y - hm.y) > hm.slop) { if (hm.armed) { window.clearTimeout(hm.menuTimer); holdMenu.current = null; } else clearHoldMenu(); }
     if (gesture.current === "pinch") {
       if (pointers.current.size < 2) return;
       const before = touchPair();
@@ -1582,6 +1650,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     tapUp(e);
+    clearHoldMenu();
     if (presenting.current) { presentPointer(e, "up"); return; }
     pointers.current.delete(e.pointerId);
     if (rightAt.current) { const p = rightAt.current; rightAt.current = null; if (e.type !== "pointercancel") openMenu(p); return; }
@@ -1797,7 +1866,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     // The original's one-letter tools: V select, G lasso, P or B pen, H highlighter, E eraser, T text, K note, C connector, Q laser, F frame (its page tool),
     // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols.
     const to = ({ v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
-    if (to && !e.shiftKey) { e.preventDefault(); setTool(to); if (to === "symbol") setSymbolsOpen(true); }
+    if (to && !e.shiftKey) { e.preventDefault(); setTool(to); }
   };
 
   ctxOpen.current = !!ctx;
@@ -1811,17 +1880,64 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const padOn = !present && (padMode === "always" || (padMode === "touch" && (coarse || narrow)));
   const padLast = useRef<number | null>(null);
   const barOn = barMode === "always" || (barMode === "touch" && (coarse || narrow));
-  const toolButton = (t: Tool, label: string, Icon: typeof Pen) => (
-    <button type="button" aria-label={label} title={label} aria-pressed={tool === t} onClick={() => setTool(t)}
-      className={`rounded p-1.5 ${tool === t ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
-      <Icon size={15} />
+  const divider = <span className="mx-1 h-5 w-px bg-[var(--color-border)]" aria-hidden />;
+  // ── The original's chrome: a tool rail on the left, a style panel on the right, a zoom bar bottom left ──
+  const railCls = (on: boolean) => `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
+  const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
+    select: [["select", "Rectangle select (V)", MousePointer2], ["lasso", "Lasso select (G)", Lasso]],
+    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
+    link: [["connector", "Connector (C): drag from one item to another", ArrowUpRight], ["elbow", "Elbow connector", CornerDownRight]],
+    measure: [["measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler], ["dim", "Dimension: drag along what to measure", MoveHorizontal], ["ruler", "Ruler: drag a ticked strip", Ruler], ["angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass]],
+    insert: [["graph", "Graph (Y): drag a box, then type the functions", Activity], ["math", "Typeset maths (TeX)", Sigma], ["symbol", "Symbols (S): circuits, logic, mechanics", Zap], ["frame", "Frame (F): a named page that holds what is inside it", Frame]],
+  };
+  const pickTool = (t: Tool, g?: string) => { setTool(t); setFly(null); if (g) setGroupPick((p) => ({ ...p, [g]: t })); };
+  const railTool = (t: Tool, label: string, Icon: typeof Pen) => (
+    <button key={t} type="button" aria-label={label} title={label} aria-pressed={tool === t} onClick={() => pickTool(t)} className={railCls(tool === t)}><Icon size={18} /></button>
+  );
+  const railGroup = (g: string, label: string) => {
+    const list = GROUPS[g]!, inG = list.find(([t]) => t === tool), shown = inG ?? list.find(([t]) => t === groupPick[g]) ?? list[0]!;
+    const open = (el: HTMLElement) => setFly((f) => (f?.g === g ? null : { g, top: el.offsetTop - (el.parentElement?.scrollTop ?? 0) }));
+    const Icon = shown[2];
+    return (
+      <button key={g} type="button" aria-label={`${label}: ${shown[1]}`} title={`${shown[1]} (again, a right click or a hold for the others)`} aria-haspopup="true" aria-expanded={fly?.g === g} aria-pressed={!!inG}
+        onClick={(e) => { if (flyHeld.current) { flyHeld.current = false; return; } if (inG) open(e.currentTarget); else pickTool(shown[0], g); }}
+        onContextMenu={(e) => { e.preventDefault(); open(e.currentTarget); }}
+        onPointerDown={(e) => { const el = e.currentTarget; window.clearTimeout(flyHold.current); flyHold.current = window.setTimeout(() => { flyHeld.current = true; open(el); }, 420); }}
+        onPointerUp={() => window.clearTimeout(flyHold.current)} onPointerLeave={() => window.clearTimeout(flyHold.current)}
+        className={railCls(!!inG)}>
+        <Icon size={18} /><span aria-hidden className="absolute bottom-1 right-1 h-1.5 w-1.5 bg-current opacity-60 [clip-path:polygon(100%_0,100%_100%,0_100%)]" />
+      </button>
+    );
+  };
+  const picked = selN ? chosen() : [];
+  const pickedIx = selN ? sel.current : [];
+  const lineTools: string[] = ["line", "arrow", "connector", "elbow", "dim", "angle", "measure"];
+  const shapeCtx = picked.length ? picked.some((i) => i.t === "shape") : BOX_TOOLS.includes(tool) || lineTools.includes(tool);
+  const closedCtx = picked.length ? picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") : BOX_TOOLS.includes(tool) && tool !== "graph" && tool !== "symbol" && tool !== "frame";
+  const inkCtx = picked.length ? picked.some(hasInk) : !["eraser", "pan", "laser", "select", "lasso", "note", "frame"].includes(tool);
+  const sizeCtx = picked.length ? picked.some((i) => i.t === "stroke" || i.t === "shape") : tool === "pen" || tool === "highlighter" || shapeCtx;
+  const textCtx = picked.length ? picked.some((i) => i.t === "text") : tool === "text";
+  const noteCtx = picked.length ? picked.some((i) => i.t === "note") : tool === "note";
+  const firstShape = picked.find((i): i is BoardShape => i.t === "shape");
+  const firstInk = picked.find((i) => i.t === "shape" || (i.t === "stroke" && !i.e)) as (BoardShape | (BoardStroke & { t: "stroke" })) | undefined;
+  const colourNow = picked.length ? sharedInk(strokes.current, pickedIx) : colour;
+  const onColour = (c: string, kept = false) => { if (picked.length) applyAll((all, k) => recolour(all, k, c)); pickColour(c, kept); };
+  const onLook = (p: Look) => { if (picked.length) applyAll((all, k) => restyle(all, k, p)); };
+  const FILLS = ["", "#eef1ff", "#e8f7ee", "#fff4e0", "#fde8e8", "#f3ebff", "ink"];
+  const panelOpen = !present && chrome && (stylePanel ?? !narrow);
+  const foldPanel = (open: boolean) => { setStylePanel(open); try { localStorage.setItem("mz.board.stylePanel", open ? "1" : "0"); } catch { /* private window */ } };
+  const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
+  const swatch = (c: string, on: boolean, label: string, pick: () => void) => (
+    <button key={c || "none"} type="button" aria-label={label} title={label} aria-pressed={on} onClick={pick}
+      className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-[var(--color-accent)]" : "border-transparent"}`}>
+      <span className="block h-full w-full rounded-full border border-[var(--color-border)]" style={{ background: c === "ink" ? "var(--color-text)" : c || "transparent", ...(c ? {} : { backgroundImage: "linear-gradient(135deg, transparent 45%, var(--color-danger,#e5484d) 45%, var(--color-danger,#e5484d) 55%, transparent 55%)" }) }} />
     </button>
   );
-  const divider = <span className="mx-1 h-5 w-px bg-[var(--color-border)]" aria-hidden />;
+  const segCls = (on: boolean) => `flex-1 rounded-md px-1.5 py-1 ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`;
 
   return (
     <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
-      onPointerDownCapture={(e) => { if (ctx && !(e.target as HTMLElement).closest("[data-board-menu]")) setCtx(null); }}
+      onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); }}
       onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
@@ -1832,128 +1948,228 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ref={canvasRef}
         aria-label="Drawing board"
         className="absolute inset-0 h-full w-full"
-        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : space || tool === "pan" ? "grab" : tool === "eraser" ? "cell" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
+        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : space || tool === "pan" ? "grab" : tool === "eraser" ? "none" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
-        onPointerLeave={() => { if ((presenting.current && !swipe.current) || tool === "laser") { laser.current = null; redraw(); } }}
+        onPointerLeave={() => { hoverAt.current = null; if ((presenting.current && !swipe.current) || tool === "laser" || tool === "eraser") { laser.current = null; redraw(); } }}
         onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
       />
       {ctx && <BoardMenu key={`${ctx.x},${ctx.y}`} x={ctx.x} y={ctx.y} model={buildMenu(ctx)} onClose={() => setCtx(null)} />}
       <div ref={mathLayer} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
-      <div className={`pointer-events-none absolute left-1/2 top-2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col items-center gap-1${present ? " hidden" : ""}`}>
-      <div role="toolbar" aria-label="Board tools"
-        className="pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
-        {toolButton("pen", "Pen", Pen)}
-        {toolButton("highlighter", "Highlighter", Highlighter)}
-        {toolButton("eraser", "Eraser", Eraser)}
-        {toolButton("pan", "Pan", Hand)}
-        {(!narrow || moreOpen) && toolButton("laser", "Laser pointer: a red dot to point with, nothing is drawn", Crosshair)}
-        {toolButton("select", "Select (box)", BoxSelect)}
-        {(!narrow || moreOpen) && (
-        <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
-        {toolButton("lasso", "Lasso select", Lasso)}
-        {toolButton("text", "Text", Type)}
-        {toolButton("note", "Sticky note", StickyNote)}
-        <button type="button" aria-label="Shapes and connectors" title="Shapes and connectors" aria-pressed={shapesOpen || (SHAPE_TOOLS as readonly string[]).includes(tool)} onClick={() => setShapesOpen((o) => !o)}
-          className={`rounded p-1.5 ${shapesOpen || (SHAPE_TOOLS as readonly string[]).includes(tool) ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Shapes size={15} /></button>
-        {shapesOpen && (
-          <span role="group" aria-label="Shapes" className="flex items-center gap-0.5 rounded bg-[var(--color-bg)] px-0.5">
-            {toolButton("rect", "Box", Square)}
-            {toolButton("ellipse", "Ellipse", Circle)}
-            {toolButton("diamond", "Diamond (a decision)", Diamond)}
-            {toolButton("polygon", "Regular polygon: drag a box (sides in the right-click menu)", Hexagon)}
-            {toolButton("arc", "Arc: drag the chord; the arc bulges to the left of the way you drag", Spline)}
-            {toolButton("measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler)}
-            {toolButton("connector", "Connector: drag from one item to another", ArrowUpRight)}
-            {toolButton("elbow", "Elbow connector", CornerDownRight)}
-            {toolButton("dim", "Dimension: drag along what to measure", MoveHorizontal)}
-            {toolButton("ruler", "Ruler: drag a ticked strip", Ruler)}
-            {toolButton("angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass)}
-            {toolButton("graph", "Graph: drag a box, then type the functions", Activity)}
-            {toolButton("frame", "Frame: drag a named rectangle that holds what is inside it (F)", Frame)}
-            {toolButton("math", "Typeset maths (TeX)", Sigma)}
-            <button type="button" aria-label="Calc block" title="Calc block: text whose lines are sums, each answered beside it" onClick={() => { const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 }); addCalcBlock(cx, cy); }}
-              className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Equal size={15} /></button>
-            <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
-              className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={15} /></button>
-            <button type="button" aria-label="Symbols" title="Symbols: circuits, logic, mechanics" aria-pressed={symbolsOpen || tool === "symbol"} onClick={() => setSymbolsOpen((o) => !o)}
-              className={`rounded p-1.5 ${symbolsOpen || tool === "symbol" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Zap size={15} /></button>
-            <button type="button" aria-label="Lay out as a tree" title="Lay out what hangs off the selected item as a tree" disabled={selN !== 1 || !bindableSel()} onClick={() => void layoutTree()}
-              className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Network size={15} /></button>
-          </span>
-        )}
-        {(tool === "note" || (selN > 0 && chosen().some((i) => i.t === "note"))) && (
-          <span role="group" aria-label="Note colour" className="flex items-center gap-0.5 px-0.5">
-            {NOTE_COLOURS.map((c) => (
-              <button key={c} type="button" aria-label={`Note colour ${c}`} aria-pressed={noteColour === c} onClick={() => pickNoteColour(c)}
-                className={`h-4 w-4 rounded-sm border ${noteColour === c ? "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c }} />
-            ))}
-          </span>
-        )}
-        <button type="button" aria-label="Delete selection" title="Delete selection" disabled={!selN} onClick={deleteSelection}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Trash2 size={15} /></button>
-        {divider}
-        {COLOURS.map((c) => (
-          <button key={c} type="button" aria-label={c === "ink" ? "Ink colour" : `Colour ${c}`} aria-pressed={colour === c}
-            onClick={() => { setColour(c); if (tool === "eraser" || tool === "pan") setTool("pen"); }}
-            className={`m-0.5 h-5 w-5 rounded-full border-2 ${colour === c ? "border-[var(--color-accent)]" : "border-transparent"}`}>
-            <span className="block h-full w-full rounded-full" style={{ background: c === "ink" ? "var(--color-text)" : c }} />
-          </button>
-        ))}
-        {divider}
-        {SIZES.map((s) => (
-          <button key={s} type="button" aria-label={`Size ${s}`} aria-pressed={size === s} onClick={() => setSize(s)}
-            className={`flex h-7 w-7 items-center justify-center rounded ${size === s ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)]" : ""}`}>
-            <span className="rounded-full bg-[var(--color-text)]" style={{ width: s + 2, height: s + 2 }} />
-          </button>
-        ))}
-        <button type="button" aria-label="Pen setups" title="Pen setups: saved pens (Alt+1 to 8)" aria-pressed={pensOpen} onClick={() => setPensOpen((o) => !o)}
-          className={`rounded p-1.5 ${pensOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Bookmark size={15} /></button>
-        {divider}
+      {chrome && !present && (
+        <div ref={railRef} role="toolbar" aria-label="Board tools" aria-orientation="vertical"
+          className="absolute left-2 top-2 z-10 flex max-h-[calc(100%-3.75rem)] flex-col items-center gap-0.5 overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-md [scrollbar-width:none]">
+          {railGroup("select", "Select")}
+          {railTool("pen", "Pen (P)", Pen)}
+          {railTool("highlighter", "Highlighter (H)", Highlighter)}
+          {railTool("eraser", "Eraser (E, or flip the pen)", Eraser)}
+          <span aria-hidden className="my-0.5 h-px w-6 shrink-0 bg-[var(--color-border)]" />
+          {railGroup("shapes", "Shapes and arrows")}
+          {railTool("text", "Text (T)", Type)}
+          {railTool("note", "Sticky note (K)", StickyNote)}
+          {railGroup("link", "Connectors")}
+          {railGroup("measure", "Measuring")}
+          {railGroup("insert", "Graphs, maths, symbols and frames")}
+          <span aria-hidden className="my-0.5 h-px w-6 shrink-0 bg-[var(--color-border)]" />
+          {railTool("laser", "Laser pointer (Q): a red dot to point with, nothing is drawn", Crosshair)}
+          {railTool("pan", "Pan (hold Space)", Hand)}
         </div>
-        )}
+      )}
+      {fly && chrome && !present && (
+        <div role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}
+          style={{ left: 58, top: Math.max(8, 8 + fly.top - 4) }}
+          className="absolute z-20 flex max-w-[calc(100%-4.5rem)] flex-wrap gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-1 shadow-lg">
+          {GROUPS[fly.g]!.map(([t, label, Icon]) => (
+            <button key={t} type="button" role="menuitemradio" aria-checked={tool === t} aria-label={label} title={label} onClick={() => pickTool(t, fly.g)} className={railCls(tool === t)}><Icon size={18} /></button>
+          ))}
+          {fly.g === "link" && (
+            <button type="button" role="menuitem" aria-label="Lay out as a tree" title="Lay out what hangs off the selected item as a tree (Tab adds a child, Enter a sibling)" disabled={selN !== 1 || !bindableSel()} onClick={() => { setFly(null); void layoutTree(); }}
+              className={`${railCls(false)} disabled:opacity-40`}><Network size={18} /></button>
+          )}
+          {fly.g === "insert" && (
+            <button type="button" role="menuitem" aria-label="Calc block" title="Calc block: text whose lines are sums, each answered beside it" onClick={() => { setFly(null); const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 }); addCalcBlock(cx, cy); }}
+              className={railCls(false)}><Equal size={18} /></button>
+          )}
+        </div>
+      )}
+      {chrome && !present && !panelOpen && (
+        <button type="button" aria-label="Show the style panel" title="Show the style panel (colour, size, fill, line)" onClick={() => foldPanel(true)}
+          className="absolute right-0 top-1/2 z-10 -translate-y-1/2 rounded-l-lg border border-r-0 border-[var(--color-border)] bg-[var(--color-panel)] px-0.5 py-3 text-[var(--color-text-muted)] shadow-md hover:text-[var(--color-text)]"><ChevronLeft size={14} /></button>
+      )}
+      {panelOpen && (
+        <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
+          className="absolute right-2 top-2 z-10 flex max-h-[calc(100%-3.75rem)] w-56 flex-col overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs shadow-md">
+          <button type="button" aria-label="Hide the style panel" title="Hide the style panel (Ctrl+\ hides everything)" onClick={() => foldPanel(false)}
+            className="absolute right-1.5 top-1.5 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ChevronRight size={14} /></button>
+          {inkCtx && (<>
+            {head(picked.length ? "Colour" : tool === "highlighter" ? "Highlighter" : shapeCtx ? "Shape" : tool === "text" ? "Text" : "Pen")}
+            <div className="flex flex-wrap items-center gap-[3px]">
+              {palette.map((c) => swatch(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
+              <label title="Any colour" className="relative h-5 w-5 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--color-border)]" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
+                <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} onChange={(e) => onColour(e.target.value, true)} className="absolute inset-0 cursor-pointer opacity-0" />
+              </label>
+            </div>
+            {recent.length > 0 && <div className="mt-1 flex flex-wrap gap-1" aria-label="Colours picked before">{recent.map((c) => swatch(c, colourNow === c, `Colour ${c}`, () => onColour(c)))}</div>}
+          </>)}
+          {closedCtx && (<>
+            {head("Fill")}
+            <div className="flex flex-wrap gap-1">{FILLS.map((f) => swatch(f, (picked.length ? firstShape?.f ?? "" : fillIn) === f, f ? (f === "ink" ? "Fill with ink" : `Fill ${f}`) : "No fill", () => { setFillIn(f); onLook({ f }); }))}</div>
+          </>)}
+          {sizeCtx && (<>
+            {head(shapeCtx && tool !== "pen" ? "Weight" : "Size")}
+            <div className="flex items-center justify-between">
+              {SIZES.map((w, i) => (
+                <button key={w} type="button" aria-label={`Size ${i + 1}`} aria-pressed={!picked.length && size === w} onClick={() => { setSize(w); if (picked.length) applyAll((all, k) => sizeTo(all, k, i)); }}
+                  className={`flex h-8 w-8 items-center justify-center rounded-md ${!picked.length && size === w ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
+                  <span className="rounded-full bg-[var(--color-text)]" style={{ width: Math.min(16, w + 2), height: Math.min(16, w + 2) }} />
+                </button>
+              ))}
+            </div>
+          </>)}
+          {(sizeCtx && tool !== "highlighter") && (
+            <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
+              <span className="flex justify-between">Opacity<span className="tabular-nums">{Math.round((picked.length ? firstInk?.o ?? 1 : opacity) * 100)}%</span></span>
+              <input type="range" aria-label="Opacity" min={10} max={100} step={5} value={Math.round((picked.length ? firstInk?.o ?? 1 : opacity) * 100)}
+                onChange={(e) => { const v = Number(e.target.value) / 100; setOpacity(v); if (picked.length) { strokes.current = restyle(strokes.current, pickedIx, { o: v }); redraw(); } }}
+                onPointerDown={() => { if (picked.length) eraseBase.current = strokes.current; }}
+                onPointerUp={() => { if (picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
+            </label>
+          )}
+          {shapeCtx && (<>
+            {head("Line")}
+            <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([0, 1, 2, 3, 4] as const).map((d) => (
+                <button key={d} type="button" aria-label={["Solid", "Dashed", "Dotted", "Centre line", "Hidden line"][d]} title={["Solid", "Dashed", "Dotted", "Centre line (dash-dot)", "Hidden line"][d]} aria-pressed={(picked.length ? firstShape?.dash ?? 0 : dashIn) === d}
+                  onClick={() => { setDashIn(d); onLook({ dash: d }); }} className={segCls((picked.length ? firstShape?.dash ?? 0 : dashIn) === d)}>
+                  <svg viewBox="0 0 24 8" className="h-2 w-full" aria-hidden><line x1="1" y1="4" x2="23" y2="4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={["", "5 3.5", "0.1 4", "8 3 0.1 3", "2.5 3"][d]} /></svg>
+                </button>
+              ))}
+            </div>
+          </>)}
+          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
+            <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
+              <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>
+              <input type="range" aria-label="Corners" min={0} max={40} step={1} value={picked.length ? firstShape?.rr ?? 0 : corners}
+                onChange={(e) => { const v = Number(e.target.value); setCorners(v); if (picked.length) { strokes.current = restyle(strokes.current, pickedIx, { rr: v }); redraw(); } }}
+                onPointerDown={() => { if (picked.length) eraseBase.current = strokes.current; }}
+                onPointerUp={() => { if (picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
+            </label>
+          )}
+          {textCtx && (<>
+            {head("Text size")}
+            <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[14, "S"], [20, "M"], [30, "L"], [46, "XL"]] as const).map(([v, l]) => {
+                const on = (picked.length ? (picked.find((i) => i.t === "text") as { size?: number } | undefined)?.size : textSize) === v;
+                return <button key={v} type="button" aria-label={`Text size ${l}`} aria-pressed={on} onClick={() => { setTextSize(v); if (picked.length) applyAll((all, k) => all.map((it, n) => (k.includes(n) && it.t === "text" ? { ...it, size: v } : it))); }} className={segCls(on)}>{l}</button>;
+              })}
+            </div>
+          </>)}
+          {noteCtx && (<>
+            {head("Note")}
+            <div className="flex flex-wrap gap-1">
+              {NOTE_COLOURS.map((c) => (
+                <button key={c} type="button" aria-label={`Note colour ${c}`} aria-pressed={noteColour === c} onClick={() => pickNoteColour(c)}
+                  className={`h-5 w-5 rounded-md border-2 ${noteColour === c ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`} style={{ background: c }} />
+              ))}
+            </div>
+          </>)}
+          {(tool === "pen" || tool === "highlighter") && !picked.length && (<>
+            {head("Pen setups")}
+            <div className="flex flex-col gap-0.5">
+              {pens.map((q, n) => (
+                <button key={q.id} type="button" aria-pressed={isPen(q, tool, colour, Math.max(0, SIZES.indexOf(size)))} onClick={() => usePen(q)}
+                  className="flex items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]">
+                  <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--color-border)]" style={{ background: q.colour === "ink" ? "var(--color-text)" : q.colour }} />
+                  <span className="min-w-0 flex-1 truncate">{q.name}</span><span className="text-[var(--color-text-muted)]">Alt+{n + 1}</span>
+                </button>
+              ))}
+              <button type="button" aria-label="Keep this pen" onClick={keepPen} className="flex items-center gap-2 rounded px-1.5 py-1 text-left text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><BookmarkPlus size={14} />Keep this pen</button>
+              {tool === "pen" && <button type="button" aria-pressed={nib === "chisel"} onClick={() => setNib(nib === "chisel" ? "round" : "chisel")} className="flex items-center gap-2 rounded px-1.5 py-1 text-left text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]"><Pencil size={14} />Chisel nib{nib === "chisel" ? " (on)" : ""}</button>}
+            </div>
+          </>)}
+          {tool === "eraser" && !picked.length && (<>
+            {head("Eraser")}
+            <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([["object", "Whole strokes"], ["partial", "Part of a stroke"]] as const).map(([v, l]) => (
+                <button key={v} type="button" aria-pressed={(prefs.current.boardEraser ?? "object") === v} onClick={() => void useApp.getState().setAppSettings({ boardEraser: v })} className={segCls((prefs.current.boardEraser ?? "object") === v)}>{l}</button>
+              ))}
+            </div>
+          </>)}
+          {picked.length > 0 && (<>
+            {head("Arrange")}
+            <div className="grid grid-cols-5 gap-0.5">
+              {([
+                ["Bring to front (])", BringToFront, () => arrangeSel("front")],
+                ["Send to back ([)", SendToBack, () => arrangeSel("back")],
+                ["Duplicate (Ctrl+D)", Copy, duplicateSel],
+                [grouped ? "Ungroup (Ctrl+G)" : "Group (Ctrl+G)", grouped ? Ungroup : Group, groupSel],
+                ["Lock in place", Lock, () => commit(lockItems(strokes.current, sel.current, true))],
+                ["Flip left to right (Shift+H)", FlipHorizontal2, () => flipSel("x")],
+                ["Flip top to bottom (Shift+V)", FlipVertical2, () => flipSel("y")],
+                ["Turn 90° (Ctrl+R)", RotateCw, () => applyAll((all, k) => turnItems(all, k))],
+                ["Frame the selection (Shift+F)", Frame, frameSel],
+                ["Delete (Del)", Trash2, deleteSelection],
+              ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
+                <button key={label} type="button" aria-label={label} title={label} onClick={run}
+                  className="flex h-8 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"><Icon size={15} /></button>
+              ))}
+            </div>
+          </>)}
+          {!inkCtx && !picked.length && !noteCtx && tool !== "eraser" && <p className="pr-4 text-[var(--color-text-muted)]">{tool === "select" || tool === "lasso" ? "Pick something to style it. Double-click bare board for text." : tool === "laser" ? "A red dot to point with; nothing is drawn." : "Nothing to set for this tool."}</p>}
+        </aside>
+      )}
+      {chrome && !present && (
+        <div role="toolbar" aria-label="Zoom"
+          className={`absolute left-2 z-10 flex items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-md ${narrow ? "bottom-14" : "bottom-2"}`}>
+          <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, 0.8); redraw(); }} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus size={15} /></button>
+          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" onClick={() => { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, 1 / view.current.z); redraw(); }} className="min-w-[3rem] rounded px-1 py-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{zoomPct}%</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => { const cv = canvasRef.current!; view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, 1.25); redraw(); }} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus size={15} /></button>
+          {!narrow && <>
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-[var(--color-border)]" />
+          <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board (Shift+1)" onClick={fitNow} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
+          <button type="button" aria-label="Paper and pen" title="Paper, units, one finger, pressure (Ctrl+' steps the paper)" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)} className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
+          <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())} className={`rounded p-1.5 ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search size={15} /></button>
+          </>}
+        </div>
+      )}
+      <div className={`pointer-events-none absolute top-2 flex w-max flex-col items-start gap-1 ${chrome ? "left-14" : "left-2"} ${panelOpen ? "max-w-[calc(100%-18.5rem)]" : "max-w-[calc(100%-4.5rem)]"}${present ? " hidden" : ""}`}>
+      {chrome && (
+      <div role="toolbar" aria-label="Board actions"
+        className="pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-md">
         <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.u} onClick={() => step(true)}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 size={15} /></button>
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 size={16} /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 size={15} /></button>
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Redo2 size={16} /></button>
+        {divider}
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={15} /></button>
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={16} /></button>
         {narrow && (
-          <button type="button" aria-label="More tools" title="More tools: shapes, colours, sizes, paper, pages, history" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
-            className={`order-2 rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={15} /></button>
+          <button type="button" aria-label="More tools" title="More: PDF, flowchart, calculator, sound, history, present" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
+            className={`rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={16} /></button>
         )}
         {(!narrow || moreOpen) && (
-        <div className={narrow ? "order-3 flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
-        <button type="button" aria-label="Fit to content" title="Fit the view to everything on the board" onClick={fitNow}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Maximize2 size={15} /></button>
-        <button type="button" aria-label="Save the board as PDF" title="Save the board as a PDF, a page for each page" onClick={() => void saveBoardPdf()}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={15} /></button>
-        <button type="button" aria-label="Search the board" title="Search the board (Ctrl+F)" aria-pressed={!!find} onClick={() => (find ? setFind(null) : openFind())}
-          className={`rounded p-1.5 ${find ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Search size={15} /></button>
-        {divider}
-        <button type="button" aria-label="Paper and pen" title="Paper and pen" aria-pressed={paperMenu} onClick={() => setPaperMenu((m) => !m)}
-          className={`rounded p-1.5 ${paperMenu ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Grid3x3 size={15} /></button>
-        <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
-          className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={15} /></button>
+        <div className={narrow ? "flex w-full flex-wrap items-center justify-center gap-0.5" : "contents"}>
         {!phoneStandalone() && <button type="button" aria-label="Place PDF pages" title="Put pages of a PDF on the board to write over" aria-pressed={!!pdf} onClick={() => setPdf((p) => (p ? null : { path: "", pages: "1" }))}
-          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={15} /></button>}
+          className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={16} /></button>}
+        <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
+          className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={16} /></button>
+        <button type="button" aria-label="Save the board as PDF" title="Save the board as a PDF, a page for each page" onClick={() => void saveBoardPdf()}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={16} /></button>
         {divider}
-        <button type="button" aria-label="Present" title="Present this page full-window (Esc leaves)" onClick={() => startPresent()}
-          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Presentation size={15} /></button>
-        <button type="button" aria-label="History" title="Versions of this board: step back, restore" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p ? null : "history"))}
-          className={`rounded p-1.5 ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History size={15} /></button>
+        <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
+          className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={16} /></button>
         {sound.mode === "recording" ? (
-          <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded p-1.5 text-[var(--color-danger,#e5484d)]"><Mic size={15} className="animate-pulse" /><span className="text-xs">Recording</span></button>
+          <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded p-1.5 text-[var(--color-danger,#e5484d)]"><Mic size={16} className="animate-pulse" /><span className="text-xs">Recording</span></button>
         ) : sound.ms === null ? (
           <button type="button" aria-label="Record sound" title="Record sound while you draw; playback replays the strokes in time with it" onClick={() => void sound.start()}
-            className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Mic size={15} /></button>
+            className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Mic size={16} /></button>
         ) : (
           <span role="group" aria-label="Recording" className="flex items-center gap-0.5">
             <button type="button" aria-label={sound.mode === "playing" ? "Pause replay" : "Play the recording"} title={sound.mode === "playing" ? "Pause" : "Play the sound and replay the drawing"} onClick={() => (sound.mode === "playing" ? sound.pause() : void sound.play())}
-              className="rounded p-1.5 text-[var(--color-accent)]">{sound.mode === "playing" ? <Pause size={15} /> : <Play size={15} />}</button>
+              className="rounded p-1.5 text-[var(--color-accent)]">{sound.mode === "playing" ? <Pause size={16} /> : <Play size={16} />}</button>
             {sound.mode !== "idle" && (
               <>
                 <input type="range" aria-label="Replay position" min={0} max={sound.ms} value={Math.min(sound.pos, sound.ms)} onChange={(e) => sound.seek(Number(e.target.value))} className="w-24" />
@@ -1964,9 +2180,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 size={13} /></button>
           </span>
         )}
+        <button type="button" aria-label="History" title="Versions of this board: step back, restore (Ctrl+Shift+H)" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p ? null : "history"))}
+          className={`rounded p-1.5 ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History size={16} /></button>
+        <button type="button" aria-label="Present" title="Present this page full-window (F5; Esc leaves)" onClick={() => startPresent()}
+          className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Presentation size={16} /></button>
         </div>
         )}
       </div>
+      )}
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setAll(cleanItems(b.items), b.pages);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
@@ -1979,7 +2200,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
         redraw();
       }} />}
-      {symbolsOpen && shapesOpen && (
+      {tool === "symbol" && (
         <div role="group" aria-label="Symbols" className="pointer-events-auto grid w-72 max-w-full grid-cols-5 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-md">
           {Object.entries(SYMBOLS).map(([k, d]) => (
             <button key={k} type="button" aria-label={d.label} title={d.label} aria-pressed={tool === "symbol" && symbol === k} onClick={() => { setSymbol(k); setTool("symbol"); }}
@@ -2055,23 +2276,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ))}
         </div>
       , wrapRef.current)}
-      {selN > 0 && !present && !barOn && (
-        <div role="group" aria-label="Arrange the selection" className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1.5 py-1 shadow-sm">
-          {([
-            ["Bring to front (])", BringToFront, () => arrangeSel("front")],
-            ["Send to back ([)", SendToBack, () => arrangeSel("back")],
-            ["Duplicate (Ctrl+D)", Copy, duplicateSel],
-            [grouped ? "Ungroup (Ctrl+G)" : "Group (Ctrl+G)", grouped ? Ungroup : Group, groupSel],
-            ["Flip left to right (Shift+H)", FlipHorizontal2, () => flipSel("x")],
-            ["Flip top to bottom (Shift+V)", FlipVertical2, () => flipSel("y")],
-            ["Turn 90° (Shift+R)", RotateCw, () => applyAll((all, k) => turnItems(all, k))],
-            ["Frame the selection (Shift+F)", Frame, frameSel],
-          ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
-            <button key={label} type="button" aria-label={label} title={label} onClick={run}
-              className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Icon size={15} /></button>
-          ))}
-        </div>
-      )}
       {note && (
         <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
       )}
@@ -2086,20 +2290,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <button type="button" aria-label="Previous match" disabled={!find.hits.length} onClick={() => stepFind(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={14} /></button>
           <button type="button" aria-label="Next match" disabled={!find.hits.length} onClick={() => stepFind(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={14} /></button>
           <button type="button" aria-label="Close search" onClick={() => setFind(null)} className="rounded p-1"><X size={14} /></button>
-        </div>
-      )}
-      {pensOpen && (
-        <div role="group" aria-label="Pen setups" className="pointer-events-auto flex w-60 max-w-full flex-col gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-1.5 text-xs shadow-md">
-          {pens.length === 0 && <p className="px-2 py-1 text-[var(--color-text-muted)]">No pens kept yet. Pick a colour and width, then keep the pen.</p>}
-          {pens.map((q, n) => (
-            <button key={q.id} type="button" aria-pressed={isPen(q, tool, colour, Math.max(0, SIZES.indexOf(size)))} onClick={() => { usePen(q); setPensOpen(false); }}
-              className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]">
-              <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--color-border)]" style={{ background: q.colour === "ink" ? "var(--color-text)" : q.colour }} />
-              <span className="min-w-0 flex-1 truncate">{q.name}</span><span className="text-[var(--color-text-muted)]">Alt+{n + 1}</span>
-            </button>
-          ))}
-          <button type="button" aria-pressed={nib === "chisel"} onClick={() => setNib(nib === "chisel" ? "round" : "chisel")} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] aria-pressed:text-[var(--color-accent)]"><Pencil size={14} />Chisel nib{nib === "chisel" ? " (on)" : ""}</button>
-          <button type="button" onClick={keepPen} className="flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] disabled:opacity-40"><BookmarkPlus size={14} />Keep this pen</button>
         </div>
       )}
       {paperMenu && (
