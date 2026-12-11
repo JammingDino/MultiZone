@@ -19,6 +19,7 @@ import { boardPng } from "./exportPng";
 import { saveBytesFile } from "@/lib/saveFile";
 import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
+import { splitDrop } from "@/lib/dropPaths";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -833,7 +834,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
 
-  const addImage = (src: string) => {
+  const addImage = (src: string, where?: [number, number]) => {
     const img = new Image();
     img.onload = () => {
       const k = Math.min(1, IMAGE_MAX / Math.max(img.naturalWidth, img.naturalHeight));
@@ -847,7 +848,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }
       const w = Math.min(img.naturalWidth, IMAGE_SHOWN) , h = (w * img.naturalHeight) / img.naturalWidth;
       const cv = canvasRef.current!;
-      const [cx, cy] = board({ x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
+      const [cx, cy] = where ?? board({ x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
       commit([...strokes.current, { t: "image", x: cx - w / 2, y: cy - h / 2, w, h, src: out }]);
       sel.current = [strokes.current.length - 1];
       setSelN(1);
@@ -1962,8 +1963,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); }}
       onKeyUp={(e) => { if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); }}
-      onDrop={(e) => { const w = e.dataTransfer.getData("text/plain"); if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); } }}
+      onDragOver={(e) => { const t = e.dataTransfer.types; if (t.includes("text/plain") || t.includes("Files")) e.preventDefault(); }}
+      onDrop={(e) => {
+        const w = e.dataTransfer.getData("text/plain");
+        if (isFlowchart(w)) { e.preventDefault(); void addFlowchart(w); return; }
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        const [x, y] = board(at(e)), { files, paths } = splitDrop(e.dataTransfer); // pictures land where dropped, as the original
+        files.filter((f) => f.type.startsWith("image/")).forEach((f, k) => { const r = new FileReader(); r.onload = () => addImage(String(r.result), [x + k * 24, y + k * 24]); r.readAsDataURL(f); });
+        if (files.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name))) void paths.then(({ paths: ps }) => { // a PDF: the pages panel opens with it, to pick which pages
+          const p = ps.find((q) => /\.pdf$/i.test(q.path))?.path;
+          if (p && !phoneStandalone()) setPdf({ path: p, pages: "1" }); else setNote("This window can't read where a dropped PDF lives: use the PDF button.");
+        });
+      }}
       style={meta.paperColor ? { background: meta.paperColor } : undefined}
       className={`overflow-hidden bg-[var(--color-bg)] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 flex-1"}`}>
       <canvas
