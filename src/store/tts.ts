@@ -2,6 +2,7 @@ import { create } from "zustand";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { errorText } from "@/lib/errors";
+import { cleanForSpeech, drainSentences } from "@/lib/speechChunks";
 
 /**
  * Text-to-speech playback (0.8.1). A single-active-session player that
@@ -98,54 +99,6 @@ let pendingBuffer = "";
 let emittedCount = 0;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/** Strip markdown so the synthesizer reads prose, not syntax. */
-function cleanForSpeech(t: string): string {
-  return t
-    .replace(/```[\s\S]*?```/g, " (code omitted) ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/[*_>~]/g, "")
-    .replace(/\|/g, " ")
-    .replace(/\n{2,}/g, ". ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-const TERMINATORS = ".!?。！？\n";
-const MAX_CHUNK = 240;
-
-/**
- * Pulls complete sentences off the front of `buf`, leaving a remainder. With
- * `force`, the trailing remainder is emitted too (end of stream / one-shot).
- */
-function drainSentences(buf: string, force: boolean): [string[], string] {
-  const out: string[] = [];
-  let start = 0;
-  for (let p = 0; p < buf.length; p++) {
-    const isEnd = TERMINATORS.includes(buf[p]);
-    if (isEnd) {
-      let e = p + 1;
-      while (e < buf.length && (TERMINATORS.includes(buf[e]) || buf[e] === " ")) e++;
-      const seg = buf.slice(start, e).trim();
-      if (seg) out.push(seg);
-      start = e;
-      p = e - 1;
-    } else if (p - start > MAX_CHUNK && buf[p] === " ") {
-      const seg = buf.slice(start, p).trim();
-      if (seg) out.push(seg);
-      start = p + 1;
-    }
-  }
-  let remainder = buf.slice(start);
-  if (force && remainder.trim()) {
-    out.push(remainder.trim());
-    remainder = "";
-  }
-  return [out, remainder];
-}
 
 let store: {
   set: (partial: Partial<TtsStore>) => void;
@@ -326,14 +279,22 @@ export const useTts = create<TtsStore>((set, get) => {
     speakDevice(messageId, text) {
       if (typeof speechSynthesis === "undefined" || !text.trim()) return;
       stopEngine();
-      const u = new SpeechSynthesisUtterance(text);
+      // Sentence-sized utterances: Android's engine drops or truncates one long utterance,
+      // and the first sentence starts speaking at once.
+      const parts = drainSentences(cleanForSpeech(text), true)[0];
+      const token = sessionToken;
+      let left = parts.length;
       const done = () => {
+        if (--left > 0 || token !== sessionToken) return;
         if (get().activeMessageId === messageId) set({ activeMessageId: null, status: "idle" });
       };
-      u.onend = done;
-      u.onerror = done;
       set({ activeMessageId: messageId, status: "playing", error: null, errorMessageId: null });
-      speechSynthesis.speak(u);
+      for (const part of parts) {
+        const u = new SpeechSynthesisUtterance(part);
+        u.onend = done;
+        u.onerror = done;
+        speechSynthesis.speak(u);
+      }
     },
 
     async readAloud(messageId, chatId, text, v) {

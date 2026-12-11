@@ -707,11 +707,14 @@ function ReadAloudButton({
   const errorMessageId = useTts((s) => s.errorMessageId);
   const clearError = useTts((s) => s.clearError);
   const readAloud = useTts((s) => s.readAloud);
+  const speakDevice = useTts((s) => s.speakDevice);
   const pause = useTts((s) => s.pause);
   const resume = useTts((s) => s.resume);
   const stop = useTts((s) => s.stop);
 
-  if (!ttsConfigured) return null;
+  // No provider: the device's own voice, only where it exists (Android WebView often has none).
+  const deviceOnly = !ttsConfigured && typeof speechSynthesis !== "undefined";
+  if (!ttsConfigured && !deviceOnly) return null;
   const isActive = activeMessageId === messageId && status !== "idle";
   const voice = zoneVoice(zone?.toolConfig) ?? (globalVoice || null);
 
@@ -719,7 +722,7 @@ function ReadAloudButton({
     return (
       <>
         <ActionButton
-          onClick={() => readAloud(messageId, chatId, text, voice)}
+          onClick={() => (deviceOnly ? speakDevice(messageId, text) : readAloud(messageId, chatId, text, voice))}
           label="Read aloud"
         >
           <Volume2 size={ACTION_ICON} />
