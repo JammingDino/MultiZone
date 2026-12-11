@@ -139,7 +139,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // for this chat (spoken responses are required for the hands-free loop).
   const autoSpeakSetting = useApp((s) => s.appSettings.ttsAutoSpeak);
   const conversationActive = useApp((s) => s.conversationChatId === chatId);
-  const autoSpeak = autoSpeakSetting || conversationActive;
+  // Only the chat on screen speaks: an answer finishing in a tab the user has left stays quiet.
+  const onScreen = useApp((s) => s.activeChatId === chatId);
+  const autoSpeak = (autoSpeakSetting && onScreen) || conversationActive;
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZone = useApp((s) => {
@@ -151,7 +153,10 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // the device's voice instead.
   const deviceSpeech = autoSpeak && !ttsConfigured && typeof speechSynthesis !== "undefined";
   useEffect(() => {
-    if (!deviceSpeech) return;
+    if (!deviceSpeech) {
+      lastStreamRef.current = null;
+      return;
+    }
     if (streaming) lastStreamRef.current = { id: streaming.messageId, text: streaming.content };
     else if (lastStreamRef.current) {
       const l = lastStreamRef.current;
