@@ -207,6 +207,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const pagesRef = useRef<BoardPage[]>(normPages());
   const lists = useRef<BoardItem[][]>([[]]);
   const views = useRef<View[]>([]);
+  const viewKey = `mz.board.view.${boardId}`, viewSaved = useRef(0), viewRestored = useRef(false); // each page's view kept between visits, as the original's dpo:view:
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
@@ -248,6 +249,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const ctx = cv?.getContext("2d");
     if (!cv || !ctx) return;
     setZoomPct(Math.round(view.current.z * 100));
+    window.clearTimeout(viewSaved.current);
+    viewSaved.current = window.setTimeout(() => { // keep each page's view for the next visit
+      if (presenting.current || replay.current !== null) return;
+      views.current[cur.current] = view.current;
+      try { localStorage.setItem(viewKey, JSON.stringify(Object.fromEntries(pagesRef.current.flatMap((pg, i) => (views.current[i] ? [[pg.id, views.current[i]]] : []))))); } catch { /* private window */ }
+    }, 600);
     let shown = strokes.current;
     if (replay.current !== null) {
       lists.current[cur.current] = strokes.current;
@@ -560,6 +567,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (!live) return;
         titleRef.current = b.title;
         setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
+        if (!viewRestored.current) { // the first load: each page's view as it was left last time
+          viewRestored.current = true;
+          try {
+            const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
+            pagesRef.current.forEach((pg, i) => { if (ok(kept[pg.id])) views.current[i] = kept[pg.id]; });
+            if (views.current[cur.current]) view.current = views.current[cur.current];
+          } catch { /* nothing kept, or private window */ }
+        }
         sound.setMs(b.recordingMs ?? null);
         metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
         setMeta(metaRef.current);
