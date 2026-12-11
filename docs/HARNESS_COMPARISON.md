@@ -1446,3 +1446,30 @@ Question: can a tool description or default make the local Qwen4-35B-A3B solve m
 Cells spread 200-2700 s on the same task, so a speed or solve change smaller than a few cells' worth needs far more than 3 reps. The loop failures look like the model's own repetition, not a tool-text gap; a fix would have to change what the model sees at the loop (retry with a different sampling, or hand it a fresh context), not the tool text.
 
 **Not checked:** a prompt line against fetching the project's own upstream fix (not written: a real user may want that lookup; if wanted, keep it in the bench zone only); `top_p` or repetition penalty (the zone has no repetition-penalty setting); Sonnet or the CLI; any task but these three. Scripts: `ZONE_TEMP`, `ZONE_TOPP`, `ZONE_EXTRA` in `swe/run.mjs`, `swe/ab-w2.sh`; rounds `1211w2t`, `1211w2c`, `1211w2b` in `swe/results.jsonl`.
+
+## Local model, harder tasks: mz against the CLI, and a looser loop guard (2026-12-12, w2)
+
+Same local model both sides (Qwen4-35B-A3B on oMLX; mz via its OpenAI endpoint, the CLI via the Anthropic one), mz at `maxToolSteps` 100 and otherwise default, debug build of feat/0.21 at 2402d4f. Eleven SWE-bench Verified tasks not in the 8 Dec set, picked from `results.jsonl` as ones Sonnet takes 2-5 minutes or sometimes fails: django-13344, -11400, -15128, -14631, -11885, -12325, -14011; sympy-13878, -13852, -17630; pytest-10356. Two reps, paired and balanced (`pair.sh`, round `1212f`, 44 cells). CLI cost column is its own estimate for an unknown model; mz is 0.
+
+| Round 1212f (22 cells each) | Solved | Median time, all | Median, 14 cells both solved | Total time |
+|---|---|---|---|---|
+| mz | 16/22 | 322 s | 301 s | 253 min |
+| cli | 18/22 | 664 s | 638 s | 332 min |
+
+sympy-17630 failed on both sides in both reps (the patch did not apply to the checkout, the CLI's too), so without it: mz 16/20, cli 18/20.
+
+- **mz failures (6):** django-13344 twice (used its 100 steps; 99-112 calls, 2343 and 2704 s, one ended with `fetch failed` at the cap; the CLI solved both, in 1669 and 1900 s), sympy-13878 rep 1 (loop guard, `repeat`), django-14011 rep 1 (the model decided the folder was not a Django checkout and gave up; no guard involved), sympy-17630 twice (rep 1 a loop-guard `repeat`; both reps a patch that does not apply).
+- **CLI failures (4):** sympy-17630 twice, django-11885 rep 1 (41/43 of the old tests, 2389 s), django-12325 rep 2 (hidden tests 0/2).
+- **So this time the guard ended 2 of 22 mz cells, not 3 of 4 failures as on 8 Dec.** The step cap (django-13344) cost more.
+- mz was about twice as fast on tasks both solved (301 s against 638 s), and used the same number of tool calls or a few more.
+
+**Variant: a looser loop guard (1212v).** `LoopGuard` let the model carry on 16 more identical calls past the stop threshold (warn at 4 and stop at 8 became warn at 4 and stop at 24; error and oscillation rules the same, 16 more), keeping the stop. A/B on the two tasks where the guard ended a turn, 3 reps, baseline and variant side by side on the local server (`ab-w2.sh`, instances ww2 and ww2p):
+
+| Task | Baseline | Variant |
+|---|---|---|
+| sympy-13878 | 3/3, 1552 / 2283 / 892 s | 3/3, 1077 / 802 / 912 s |
+| sympy-17630 | 0/3 (patch does not apply) | 0/3 |
+
+Nothing to separate: the baseline did not loop-fail on sympy-13878 in any of its three reps (the one guard stop in 1212f did not repeat), and sympy-17630 cannot pass either way. The variant's faster times are two long baseline cells (2283 s) against noise this wide. **Not kept**, reverted (8d0f0f7, then 9aecd1e); no app change, and the full checks were not run since nothing ships.
+
+**Not checked:** the guard on a task where it reliably ends a turn (none found: 13878 recovered on its own in 5 of 6 cells); the step cap (django-13344 hit 100 steps twice, the CLI needed 64-107 calls: a higher default or a model-scaled one is the likelier gain, untested here); django-14011's give-up; sympy-17630's patch failure (the fix edits a file the patch builder cannot apply; the CLI hit it too); Sonnet on these tasks; more than 2 reps. Rounds `1212f`, `1212v` in `swe/results.jsonl`.
