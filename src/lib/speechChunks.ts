@@ -3,14 +3,15 @@
 /** Strip markdown so the synthesizer reads prose, not syntax. */
 export function cleanForSpeech(t: string): string {
   return t
-    .replace(/```[\s\S]*?```/g, " (code omitted) ")
+    .replace(/```[\s\S]*?(```|$)/g, " (code omitted) ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-+]\s+/gm, "")
     .replace(/[*_>~]/g, "")
     .replace(/\|/g, " ")
-    .replace(/\n{2,}/g, ". ")
+    .replace(/([.!?:;])?[ \t]*\n+/g, (_m, p) => (p ? p + " " : ". ")) // a line break ends the sentence, without doubling the stop
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -25,7 +26,15 @@ const MAX_CHUNK = 240;
 export function drainSentences(buf: string, force: boolean): [string[], string] {
   const out: string[] = [];
   let start = 0;
+  let inFence = false;
   for (let p = 0; p < buf.length; p++) {
+    // A code block is one unit: never cut inside it (it is skipped when spoken).
+    if (buf.startsWith("```", p)) {
+      inFence = !inFence;
+      p += 2;
+      continue;
+    }
+    if (inFence) continue;
     const isEnd = TERMINATORS.includes(buf[p]);
     if (isEnd) {
       let e = p + 1;
