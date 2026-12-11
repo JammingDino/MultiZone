@@ -14,10 +14,10 @@ A board is a free canvas for drawing, notes, shapes and PDFs. Make one from the 
 A zone can start helper agents for parts of a job. Under Settings > Chat you choose Automatically (they start when useful, faster but uses more of your quota) or Only when I ask (type /agents to allow them in a chat). Each helper shows as its own row under the chat.
 
 ## Phone and pairing
-The Android app works on its own with its own models, or as a remote for your computer. To drive your computer: on the computer open Settings > Phone & remote, show the pairing code, and enter or scan it on the phone. They must be on the same network, or both on Tailscale. With the screen off, a chat that is working keeps going and shows a notification.
+The Android app works on its own with its own models, or as a remote for your computer: the switch is Settings > Phone & remote > Connect to my computer. On its own, the phone keeps its chats and boards and copies them with a paired computer whenever they can reach each other (Sync with my computer, same page); it has no files, shell, schedules or MCP. To drive your computer: on the computer open Settings > Phone & remote, show the pairing code, and enter or scan it on the phone. They must be on the same network, or both on Tailscale. With the screen off, a chat that is working keeps going and shows a notification.
 
 ## Schedules
-A schedule runs a prompt in a zone at set times, for example a daily summary. Make one in Settings > Schedules. Runs show up as chats. They need the computer to be on.
+A schedule runs a prompt in a zone at set times, for example a daily summary. Make one in Settings > Schedules (on a computer, or a phone connected to one). Runs show up as chats. They need the computer to be on.
 
 ## Local models
 Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and others. Add it in Settings > Providers with its address (for example http://localhost:11434/v1) and a key if it needs one. On a phone use the computer's network or Tailscale address, not localhost. Pictures go to a model as pictures when its own model list says it can see them; you can override this per model.

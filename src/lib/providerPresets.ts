@@ -264,7 +264,7 @@ export const FREE_TIER_PRESETS: ProviderPreset[] = PROVIDER_PRESETS.filter(
  * costs: free tiers are generally funded by the prompts sent to them.
  */
 export const FREE_TIER_CAVEAT =
-  "These send your messages to that company's servers, and free tiers are usually the ones that train on what you send. Nothing is shared until you pick one, and a local model stays entirely on this machine.";
+  "These send your messages to that company's servers, and free tiers are usually the ones that train on what you send. Nothing is shared until you pick one, and " + (phoneStandalone() ? "a model on your own network stays on that network." : "a local model stays entirely on this machine.");
 
 /** The preset a base URL belongs to, if any — used to label an existing row. */
 export function presetForBaseUrl(baseUrl: string | null | undefined): ProviderPreset | null {
