@@ -86,6 +86,8 @@ let consumerRunning = false;
 /** The session token the running consumer belongs to. */
 let consumerToken = -1;
 let paused = false;
+/** True while the device voice (not the provider player) is the active session. */
+let deviceSession = false;
 let currentAudio: HTMLAudioElement | null = null;
 /** Resolver for the clip currently being awaited, so a stop can release it. */
 let currentPlayResolve: (() => void) | null = null;
@@ -225,6 +227,7 @@ function resetBuffers() {
 function stopEngine() {
   if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
   sessionToken++;
+  deviceSession = false;
   streamingOpen = false;
   paused = false;
   resetBuffers();
@@ -282,6 +285,7 @@ export const useTts = create<TtsStore>((set, get) => {
       // Sentence-sized utterances: Android's engine drops or truncates one long utterance,
       // and the first sentence starts speaking at once.
       const parts = drainSentences(cleanForSpeech(text), true)[0];
+      deviceSession = true;
       const token = sessionToken;
       let left = parts.length;
       const done = () => {
@@ -354,12 +358,22 @@ export const useTts = create<TtsStore>((set, get) => {
     },
 
     pause() {
+      if (deviceSession) {
+        speechSynthesis.pause();
+        set({ status: "paused" });
+        return;
+      }
       paused = true;
       if (currentAudio) currentAudio.pause();
       set({ status: "paused" });
     },
 
     resume() {
+      if (deviceSession) {
+        speechSynthesis.resume();
+        set({ status: "playing" });
+        return;
+      }
       paused = false;
       if (currentAudio) {
         currentAudio.play().catch(() => {});
