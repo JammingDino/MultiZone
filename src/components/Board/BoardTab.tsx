@@ -158,6 +158,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const barRef = useRef<HTMLDivElement>(null);
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
+  const ptrKind = useRef("mouse"); // the last press's pointer type: how near counts as on an item
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
@@ -1056,7 +1057,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   // ---------------------------------------------------------------- right-click menu (the original's press menu)
   /** The topmost item under a board point, or -1. */
   const pickAt = (bx: number, by: number) => {
-    const items = strokes.current, r = 6 / view.current.z;
+    const items = strokes.current, r = (ptrKind.current === "touch" ? 16 : ptrKind.current === "pen" ? 10 : 8) / view.current.z; // the original's reach for each pointer
     for (let i = items.length - 1; i >= 0; i--) if (hits(items[i], bx, by, r) || (items[i].t === "shape" && bindable(items[i]) && within(items[i], bx, by, 0))) return i;
     return -1;
   };
@@ -1398,6 +1399,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     wrapRef.current?.focus({ preventScroll: true });
     pointers.current.set(e.pointerId, at(e));
     downAt.current = at(e);
+    ptrKind.current = e.pointerType;
     if (e.pointerType === "touch" && pointers.current.size >= 2) {
       clearHoldMenu();
       // A second finger: the stroke the first one started was the start of a pinch.
