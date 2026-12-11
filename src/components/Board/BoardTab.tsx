@@ -158,7 +158,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const barRef = useRef<HTMLDivElement>(null);
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
-  const rightDrag = useRef(false); // the selection being drawn is a right drag's: the select tool takes over when it is done
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
@@ -1424,6 +1423,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (act === "menu") { rightAt.current = at(e); return; } // the original's way: a click opens the menu, a drag draws a selection
       tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
     }
+    if (e.button === 0 && tl !== "select" && tl !== "lasso" && tl !== "eraser" && sel.current.length) { // as the original: with another tool in hand, a press on the selection (or its handles) moves it; elsewhere the tool draws and it lets go
+      const sb = unionBox(chosen()), r = 10 / view.current.z, th = sb && turnHandleAt(sb, view.current.z);
+      if (sb && ((bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]) || cornerAt(sb, bx, by, r) >= 0 || (th && Math.hypot(bx - th[0], by - th[1]) <= r))) tl = "select";
+    }
     if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
     else if (tl === "select" && cropRef.current && sel.current.length === 1 && (() => {
       const [x0, y0, x1, y1] = bounds(strokes.current[sel.current[0]]), r = 16 / view.current.z, inY = by >= y0 - r && by <= y1 + r, inX = bx >= x0 - r && bx <= x1 + r;
@@ -1573,7 +1576,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (Math.hypot(p.x - rightAt.current.x, p.y - rightAt.current.y) < 6) return;
       const [fx, fy] = board(rightAt.current);
       rightAt.current = null;
-      rightDrag.current = true;
       gesture.current = "marquee";
       marquee.current = { from: [fx, fy], pts: [[fx, fy]], lasso: false };
       sel.current = [];
@@ -1748,7 +1750,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const set = new Set(found.filter((it) => !it.lk)); // what is locked is not picked
       sel.current = withGroups(items, items.flatMap((it, i) => (set.has(it) ? [i] : []))); // a group is picked whole
       setSelN(sel.current.length);
-      if (rightDrag.current) { rightDrag.current = false; if (sel.current.length && tool !== "select" && tool !== "lasso") setTool("select"); }
       redraw();
     }
   };
