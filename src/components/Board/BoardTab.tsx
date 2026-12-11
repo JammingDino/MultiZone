@@ -119,7 +119,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
   const [frameN, setFrameN] = useState(-1); // the same, for the buttons
   const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
-  const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View } | null>(null);
+  const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View; held?: boolean; timer?: number } | null>(null);
   const editIdx = useRef(-1);
   const eraseBase = useRef<BoardItem[]>([]);
   const spaceRef = useRef(false);
@@ -1449,10 +1449,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const tapDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType !== "touch") { if (taps.current) taps.current.dead = true; return; }
     if (prefs.current.boardTapUndo === false) return;
-    const t = performance.now(), s = (taps.current ??= { t0: t, fingers: new Map(), live: 0, most: 0, moved: false, dead: false, view: { ...view.current } });
+    const t = performance.now(), s = (taps.current ??= { t0: t, fingers: new Map<number, Pt>(), live: 0, most: 0, moved: false, dead: false, view: { ...view.current } } as NonNullable<typeof taps.current>);
     if (t - s.t0 > 160) s.dead = true;
     s.fingers.set(e.pointerId, at(e));
     s.most = Math.max(s.most, ++s.live);
+    if (s.live === 2 && !s.dead) { // two fingers held still keep undoing, faster and faster, as the original
+      let gap = 280;
+      const again = () => {
+        if (taps.current !== s || s.moved || s.dead || s.live !== 2) return;
+        s.held = true; view.current = s.view;
+        if (!undo.current.length) { setNote("Nothing to undo"); redraw(); return; }
+        step(true); setNote("Undo");
+        s.timer = window.setTimeout(again, gap); gap = Math.max(90, gap * 0.82);
+      };
+      s.timer = window.setTimeout(again, 550);
+    }
   };
   const tapMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const s = taps.current, f = s?.fingers.get(e.pointerId);
@@ -1464,6 +1475,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.type === "pointercancel") s.dead = true;
     if (--s.live > 0) return;
     taps.current = null;
+    window.clearTimeout(s.timer);
+    if (s.held) { window.setTimeout(() => setNote((n) => (n === "Undo" || n === "Nothing to undo" ? null : n)), 900); return; }
     if (s.dead || s.moved || performance.now() - s.t0 > 320 || (s.most !== 2 && s.most !== 3)) return;
     view.current = s.view;
     const back = s.most === 2;
