@@ -120,6 +120,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // 48rem = max-w-3xl per column; 1rem = gap-4 between columns.
   const columnsMaxWidth = `calc(${maxColumns} * 48rem + ${maxColumns - 1} * 1rem)`;
 
+  // Playback belongs to the chat it started in.
+  useEffect(() => () => useTts.getState().stop(), [chatId]);
+
   useEffect(() => {
     if (!messagesLoaded) loadMessages(chatId);
   }, [chatId, messagesLoaded, loadMessages]);
@@ -418,7 +421,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
         </div>
       </div>
 
-      {autoSpeak && ttsStatus !== "idle" && (
+      {ttsStatus !== "idle" && (
         <button
           onClick={() => useTts.getState().stop()}
           style={{ bottom: bottomInset + 56 }}

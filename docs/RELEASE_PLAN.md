@@ -104,7 +104,7 @@ Found by installing the APK and using it, not by reading the code.
 - [x] Dictation from the phone: the WebView captures, the desktop transcribes. `POST /api/transcribe`
 - [x] `mergeAppSettings` drops `undefined` — `{ x: cond ? true : undefined }` was erasing `x`, which clobbered `apiEnabled` and `apiToken` and would have stopped the API starting at the next launch
 - [ ] Live partial transcripts while dictating from a phone (would re-upload the whole recording every tick)
-- [ ] Speech playback of answers on the phone
+- [x] Speech playback of answers on the phone (2026-12-11, w1). Paired: the existing `POST /api/voice/speech` route was already mapped, so Read aloud works from the phone's remote settings; now also on its own: with no TTS provider, Read aloud uses the WebView's `speechSynthesis` in sentence chunks, and the button is hidden when neither exists. Stop shows while anything plays; playback stops when the chat changes. Chunking moved to `src/lib/speechChunks.ts` with a unit test. Not checked on a real phone: whether Android's WebView has `speechSynthesis`, and whether it lets audio start after the async synth round-trip (autoplay policy)
 
 ### 0.17.5 — The envelope that erased your settings
 
