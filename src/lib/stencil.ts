@@ -102,13 +102,17 @@ export function paintStencil(ctx: CanvasRenderingContext2D, s: Stencil, v: View,
   ctx.fillStyle = dark ? "rgba(30,34,44,0.9)" : "rgba(255,255,255,0.92)"; ctx.fill(); ctx.strokeStyle = edge; ctx.stroke();
   ctx.beginPath(); ctx.arc(kx, ky, KNOB_R - 7, -2.4, 1.4); ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke();
   ctx.restore();
-  if (readout) {
-    ctx.save();
-    ctx.font = "600 13px system-ui, sans-serif";
-    const w = ctx.measureText(readout.text).width + 14, x = readout.x + 18, y = readout.y - 34;
-    ctx.fillStyle = dark ? "rgba(30,34,44,0.92)" : "rgba(255,255,255,0.95)"; ctx.strokeStyle = edge;
-    ctx.beginPath(); ctx.roundRect(x, y, w, 24, 6); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = ink; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(readout.text, x + 7, y + 12);
-    ctx.restore();
-  }
+  if (readout) paintReadout(ctx, readout.text, readout.x, readout.y, dark);
+}
+
+/** A small label beside the pen (screen pixels), as the original shows a length, an angle or a size while drawing. */
+export function paintReadout(ctx: CanvasRenderingContext2D, text: string, px: number, py: number, dark: boolean) {
+  ctx.save();
+  ctx.setLineDash([]); ctx.lineWidth = 1.5;
+  ctx.font = "600 13px system-ui, sans-serif";
+  const w = ctx.measureText(text).width + 14, x = px + 18, y = py - 34;
+  ctx.fillStyle = dark ? "rgba(30,34,44,0.92)" : "rgba(255,255,255,0.95)"; ctx.strokeStyle = dark ? "rgba(125,146,255,0.75)" : "rgba(79,107,255,0.7)";
+  ctx.beginPath(); ctx.roundRect(x, y, w, 24, 6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = dark ? "#e8ebf2" : "#1d2230"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(text, x + 7, y + 12);
+  ctx.restore();
 }

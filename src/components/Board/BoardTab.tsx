@@ -21,7 +21,7 @@ import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
-import { followEdge, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
+import { followEdge, paintReadout, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -344,6 +344,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     ctx.setLineDash([]);
     if (presenting.current || toolRef.current === "laser" || toolRef.current === "eraser" || holdMenu.current) paintPointer(ctx, dpr, ink);
+    const sd = shapeDraft.current;
+    if (sd?.t === "shape" && gesture.current === "shape") { // the original's readout beside the pen: a line's length and angle, a box's size
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const m = metaRef.current, [dx, dy] = [sd.x2 - sd.x1, sd.y2 - sd.y1];
+      const text = sd.k === "line" || sd.k === "arrow" ? `${fmtLen(Math.hypot(dx, dy), m)}  ${Math.round(((-Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360)}°` : `${fmtLen(Math.abs(dx), m)} × ${fmtLen(Math.abs(dy), m)}`;
+      paintReadout(ctx, text, sd.x2 * v.z + v.x, sd.y2 * v.z + v.y, isLight(ink) === true);
+    }
     if (stencil.current) { // over everything, the same size on screen at any zoom
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const m = metaRef.current;
