@@ -121,7 +121,12 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   const columnsMaxWidth = `calc(${maxColumns} * 48rem + ${maxColumns - 1} * 1rem)`;
 
   // Playback belongs to the chat it started in.
-  useEffect(() => () => useTts.getState().stop(), [chatId]);
+  // (lastStreamRef: a half-streamed answer of this chat must not be spoken in the next one.)
+  const lastStreamRef = useRef<{ id: string; text: string } | null>(null);
+  useEffect(() => () => {
+    lastStreamRef.current = null;
+    useTts.getState().stop();
+  }, [chatId]);
 
   useEffect(() => {
     if (!messagesLoaded) loadMessages(chatId);
@@ -134,7 +139,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // for this chat (spoken responses are required for the hands-free loop).
   const autoSpeakSetting = useApp((s) => s.appSettings.ttsAutoSpeak);
   const conversationActive = useApp((s) => s.conversationChatId === chatId);
-  const autoSpeak = autoSpeakSetting || conversationActive;
+  // Only the chat on screen speaks: an answer finishing in a tab the user has left stays quiet.
+  const onScreen = useApp((s) => s.activeChatId === chatId);
+  const autoSpeak = (autoSpeakSetting && onScreen) || conversationActive;
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZone = useApp((s) => {
@@ -145,9 +152,11 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // No TTS provider (a phone on its own, say): speak the finished answer with
   // the device's voice instead.
   const deviceSpeech = autoSpeak && !ttsConfigured && typeof speechSynthesis !== "undefined";
-  const lastStreamRef = useRef<{ id: string; text: string } | null>(null);
   useEffect(() => {
-    if (!deviceSpeech) return;
+    if (!deviceSpeech) {
+      lastStreamRef.current = null;
+      return;
+    }
     if (streaming) lastStreamRef.current = { id: streaming.messageId, text: streaming.content };
     else if (lastStreamRef.current) {
       const l = lastStreamRef.current;
