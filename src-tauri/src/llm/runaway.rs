@@ -47,6 +47,10 @@ const ERROR_LIMIT: usize = 6;
 /// Length of an A, B, A, B tail that draws a warning, and the one that stops.
 const OSCILLATION_WARN: usize = 4;
 const OSCILLATION_LIMIT: usize = 8;
+/// Extra identical calls allowed past a stop threshold (bench 12 Dec: the local
+/// model re-ran a probe, was stopped, and under Claude Code it would have gone
+/// on and recovered). The stop is delayed, never removed: a real loop still ends.
+const GRACE: usize = 16;
 /// Result text quoted back in a warning: enough to recognise, no more.
 const WARN_KEEP: usize = 200;
 /// Error text kept for the report. Enough to identify the failure, not enough to
@@ -219,6 +223,10 @@ pub struct LoopGuard {
     warned: HashSet<u64>,
     /// Warnings not yet handed to the loop.
     warnings: Vec<String>,
+    /// Observations past the stop threshold, by key.
+    over: HashMap<u64, usize>,
+    /// Calls to let through past the threshold before stopping.
+    grace: usize,
 }
 
 fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
@@ -229,7 +237,7 @@ fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
 
 impl LoopGuard {
     pub fn new() -> Self {
-        Self::default()
+        Self { grace: GRACE, ..Self::default() }
     }
 
     /// The warnings queued since the last call, as notes for the model.
@@ -247,7 +255,12 @@ impl LoopGuard {
             self.warnings.push(warning());
             return None;
         }
-        (times >= stop_at).then_some(stop)
+        if times < stop_at {
+            return None;
+        }
+        let over = self.over.entry(key).or_insert(0);
+        *over += 1;
+        (*over > self.grace).then_some(stop)
     }
 
     /// Record an executed call and say whether the turn should stop.
@@ -565,8 +578,20 @@ fn clip_to(s: &str, keep: usize) -> String {
 mod tests {
     use super::*;
 
+    /// No grace: the original thresholds, which most tests below pin.
     fn guard() -> LoopGuard {
-        LoopGuard::new()
+        LoopGuard { grace: 0, ..LoopGuard::default() }
+    }
+
+    /// The default guard lets the model carry on GRACE calls past the old stop,
+    /// then still ends the turn (the hard stop).
+    #[test]
+    fn the_default_guard_allows_a_grace_then_still_stops() {
+        let mut g = LoopGuard::new();
+        for i in 0..REPEAT_LIMIT + GRACE - 1 {
+            assert_eq!(g.observe("grep", "{\"pattern\":\"x\"}", "", false), Runaway::None, "call {i}");
+        }
+        assert!(matches!(g.observe("grep", "{\"pattern\":\"x\"}", "", false), Runaway::Repeat { .. }));
     }
 
     /// Ordinary work must never trip this. The cost of a false positive is a
