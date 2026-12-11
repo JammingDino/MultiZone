@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpRight, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
+import { Activity, ArrowUpRight, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -158,6 +158,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const barRef = useRef<HTMLDivElement>(null);
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
+  const [dropper, setDropper] = useState(false); // the eyedropper is in hand: the next press takes the colour under it
   const ptrKind = useRef("mouse"); // the last press's pointer type: how near counts as on an item
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
@@ -1396,6 +1397,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
+    if (dropper) { // the colour of what is drawn there (the board's own pixels, so it works in every web view)
+      setDropper(false);
+      const cv = e.currentTarget, p = at(e), k = cv.width / cv.clientWidth, d = cv.getContext("2d")?.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data;
+      if (d && d[3] > 0) onColour("#" + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join(""), true);
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     wrapRef.current?.focus({ preventScroll: true });
     pointers.current.set(e.pointerId, at(e));
@@ -1963,7 +1970,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ref={canvasRef}
         aria-label="Drawing board"
         className="absolute inset-0 h-full w-full"
-        style={{ touchAction: "none", cursor: present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : space || tool === "pan" ? "grab" : tool === "eraser" ? "none" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
+        style={{ touchAction: "none", cursor: dropper ? "copy" : present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : space || tool === "pan" ? "grab" : tool === "eraser" ? "none" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
@@ -2026,6 +2033,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
               <label title="Any colour" className="relative h-5 w-5 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[var(--color-border)]" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
                 <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} onChange={(e) => onColour(e.target.value, true)} className="absolute inset-0 cursor-pointer opacity-0" />
               </label>
+              <button type="button" aria-label="Pick a colour from the board" title="Pick a colour from the board" aria-pressed={dropper} onClick={() => setDropper((d) => !d)}
+                className={`grid h-5 w-5 place-items-center rounded-full ${dropper ? "bg-[var(--color-accent)] text-white" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Pipette size={13} /></button>
             </div>
             {recent.length > 0 && <div className="mt-1 flex flex-wrap gap-1" aria-label="Colours picked before">{recent.map((c) => swatch(c, colourNow === c, `Colour ${c}`, () => onColour(c)))}</div>}
           </>)}
