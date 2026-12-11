@@ -2,7 +2,7 @@ import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeom
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
-import { PAPER_STEP, relaxPx, settle } from "@/lib/ink";
+import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 /** The original's five line styles (render.js dashFor), scaled by the line's weight. */
@@ -185,7 +185,7 @@ export const setImageLoaded = (f: () => void) => { onImage = f; };
 export const hires = new Map<string, HTMLCanvasElement>();
 export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.pn}`;
 
-function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>) {
+function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
   let img = images.get(it.src);
   if (!img) {
     img = new Image();
@@ -199,6 +199,8 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
     if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
     ctx.imageSmoothingQuality = "high";
+    const invert = dark && !!it.pdf; // a PDF page on dark paper is shown dark, as the original does (white pages glare); its colours keep their hue
+    if (invert) { ctx.save(); ctx.filter = "invert(1) hue-rotate(180deg)"; } // shortcut: WebKit before Safari 18 ignores canvas filters, so pages stay white there
     const flip = !!(it.fx || it.fy); // mirrored: the picture (cropped or not) turned about its own middle
     if (flip) { ctx.save(); ctx.translate(it.x + it.w / 2, it.y + it.h / 2); ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1); }
     const [dx, dy] = flip ? [-it.w / 2, -it.h / 2] : [it.x, it.y];
@@ -207,6 +209,7 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
       ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, dx, dy, it.w, it.h);
     } else ctx.drawImage(src, dx, dy, it.w, it.h);
     if (flip) ctx.restore();
+    if (invert) ctx.restore();
   } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
 }
 
@@ -483,5 +486,5 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
-  else paintImage(ctx, it);
+  else paintImage(ctx, it, isLight(ink) === true);
 }
