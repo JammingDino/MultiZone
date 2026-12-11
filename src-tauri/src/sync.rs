@@ -160,6 +160,17 @@ pub async fn chat_rows(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Change>>
     Ok(to_changes(db, log).await?.into_iter().filter(|c| !c.deleted).collect())
 }
 
+/// What the Settings line says when a sync fails: no URL or socket detail, and a refused token says to pair again.
+fn error_text(e: &str) -> String {
+    if e.contains("401") || e.contains("403") {
+        "The computer no longer accepts this phone. Pair it again (Settings → Phone & remote).".into()
+    } else if e.contains("couldn't connect") || e.contains("timed out") || e.contains("error sending request") {
+        "Could not reach the computer. Check you are on the same network or Tailscale.".into()
+    } else {
+        format!("Could not sync with the computer: {e}")
+    }
+}
+
 #[cfg(test)]
 async fn head(db: &SqlitePool) -> AppResult<i64> {
     Ok(sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM sync_log").fetch_one(db).await?.unwrap_or(0))
@@ -689,7 +700,7 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
                     st.last_ok = st.last_attempt;
                     st.last_error = None;
                 }
-                Err(e) => st.last_error = Some(format!("Could not reach the computer: {e}")),
+                Err(e) => st.last_error = Some(error_text(&e.to_string())),
             }
             save_state(&db, &st).await;
             RUNNING.store(false, Ordering::SeqCst);
@@ -1037,5 +1048,13 @@ mod tests {
         gone.row = None;
         assert_eq!(resolve(vec![gone.clone()], &[row("memories", "m", 9)], 0).0.len(), 1);
         assert!(resolve(vec![row("memories", "m", 9)], &[gone], 0).0.is_empty());
+    }
+
+    #[test]
+    fn error_text_hides_urls_and_names_a_refused_token() {
+        let t = error_text("the computer answered 401 Unauthorized");
+        assert!(t.contains("Pair it again"));
+        let u = error_text("http error: couldn't connect to http://x:9/api/sync/changes?since=3: Connection refused");
+        assert!(u.contains("same network") && !u.contains("http"));
     }
 }
