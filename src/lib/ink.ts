@@ -137,7 +137,7 @@ export function snapAngle(x1: number, y1: number, x2: number, y2: number, deg: n
   return [x1 + Math.cos(a) * len, y1 + Math.sin(a) * len];
 }
 
-type Snap = Pick<BoardShape, "k" | "x1" | "y1" | "x2" | "y2">;
+type Snap = Pick<BoardShape, "k" | "x1" | "y1" | "x2" | "y2" | "n">;
 
 /** An arrow is a long shaft with a short barb or two doubling back at its end. */
 function detectArrow(p: number[], len: number): Snap | null {
@@ -190,8 +190,20 @@ export function recognise(raw: number[]): Snap | null {
   let s = simplify(p, tol);
   if (s.length >= 4 && dist(s[0], s[1], s[s.length - 2], s[s.length - 1]) < tol * 1.5) s = s.slice(0, -2);
   const corners = s.length / 2;
-  const boxed = (k: "rect" | "ellipse"): Snap => ({ k, x1: b.x, y1: b.y, x2: b.x2, y2: b.y2 });
+  const boxed = (k: "rect" | "ellipse" | "diamond" | "poly"): Snap => ({ k, x1: b.x, y1: b.y, x2: b.x2, y2: b.y2, ...(k === "poly" ? { n: 3 } : {}) });
   if (circularity > 0.74 && fill > 0.62 && fill < 0.92 && corners > 4) return boxed("ellipse");
+  if (corners === 3 && fill > 0.34 && fill < 0.68) return boxed("poly"); // a triangle, as the original's recognise.js
+  if (corners === 4) {
+    // a diamond: its corners sit near the middles of the box's sides
+    const [cx, cy] = [(b.x + b.x2) / 2, (b.y + b.y2) / 2];
+    let mids = 0;
+    for (let i = 0; i < 8; i += 2) {
+      const nearV = Math.abs(s[i] - cx) < b.w * 0.22 && (Math.abs(s[i + 1] - b.y) < b.h * 0.22 || Math.abs(s[i + 1] - b.y2) < b.h * 0.22);
+      const nearH = Math.abs(s[i + 1] - cy) < b.h * 0.22 && (Math.abs(s[i] - b.x) < b.w * 0.22 || Math.abs(s[i] - b.x2) < b.w * 0.22);
+      if (nearV || nearH) mids++;
+    }
+    if (mids >= 3 && fill < 0.72) return boxed("diamond");
+  }
   if (corners === 4 && fill > 0.66) return boxed("rect");
   if (corners >= 4 && corners <= 6 && fill > 0.72) return boxed("rect");
   if (circularity > 0.62 && corners > 4) return boxed("ellipse");
@@ -238,7 +250,11 @@ export function densify(xy: number[], gap: number): [number, number][] {
 }
 
 /** The pen colours a board offers; "ink" follows the theme. */
-export const PEN_COLOURS = ["ink", "#e5484d", "#2563eb", "#16a34a", "#eab308", "#9333ea"];
+/** The original's palette (ui.js PALETTE): ink, grey, blue, sky, green, amber, red, violet; and the lighter set it offers on a dark board. */
+export const PEN_COLOURS = ["ink", "#5b6472", "#4f6bff", "#0ea5e9", "#12a150", "#f5a524", "#e5484d", "#8e4ec6"];
+export const PEN_COLOURS_DARK = ["ink", "#a3adbd", "#7d92ff", "#38bdf8", "#3ecf8e", "#fbbf24", "#ff6b6b", "#c084fc"];
+/** The highlighter's own pastels (ui.js HL). */
+export const HIGHLIGHTER_COLOURS = ["#ffe066", "#a7f3d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#ddd6fe", "#bbf7d0", "#fecaca"];
 export const PAPERS = ["plain", "lined", "grid", "dots"] as const;
 /** Paper colours offered in the toolbar; "" is the theme's own. The API takes any CSS colour. */
 export const PAPER_COLOURS = ["", "#fffbe6", "#f1f5f9", "#e8f5e9", "#1e293b"];
