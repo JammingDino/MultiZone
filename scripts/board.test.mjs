@@ -449,3 +449,12 @@ test("fill, line style, opacity and corners go only where they mean something, a
   const pasted = paintLook(items, [1], lookOf(out[0]));
   assert.equal(pasted[1].dash, 3, "paste style carries the line style"); assert.equal(pasted[1].f, undefined);
 });
+
+test("the middles of a selection's sides are handles that stretch it one way", async () => {
+  const { cornerAt, resizeBy } = await import("../src/lib/board.ts");
+  const b = [0, 0, 100, 50];
+  assert.equal(cornerAt(b, 50, 0, 4), 4); assert.equal(cornerAt(b, 100, 25, 4), 5); assert.equal(cornerAt(b, 50, 50, 4), 6); assert.equal(cornerAt(b, 0, 25, 4), 7);
+  assert.equal(cornerAt(b, 100, 50, 4), 2, "corners still win where they are");
+  assert.deepEqual(resizeBy(b, 5, 150, 999), { sx: 1.5, sy: 1, ox: 0, oy: 0 }, "right side: across only, the left stays");
+  assert.deepEqual(resizeBy(b, 4, 999, -50), { sx: 1, sy: 2, ox: 0, oy: 50 }, "top side: up only, the bottom stays");
+});
