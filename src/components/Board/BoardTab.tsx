@@ -160,6 +160,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const ctxOpen = useRef(false);
   const downAt = useRef<Pt | null>(null); // where the first contact landed: a hold only opens the menu if the finger is still there
   const [dropper, setDropper] = useState(false); // the eyedropper is in hand: the next press takes the colour under it
+  const penAt = useRef(-1e9), palms = useRef(new Set<number>()); // when the pen was last seen; touches taken for a resting palm
   const ptrKind = useRef("mouse"); // the last press's pointer type: how near counts as on an item
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
@@ -1395,6 +1396,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     setCtx(null);
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
+    if (e.pointerType === "pen") penAt.current = performance.now();
+    if (e.pointerType === "touch" && (performance.now() - penAt.current < 1000 || e.width > 70)) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
@@ -1557,6 +1560,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "pen") penAt.current = performance.now(); // hovering counts: the hand is down with it
+    if (palms.current.has(e.pointerId)) return;
     tapMove(e);
     if (presenting.current) { presentPointer(e, "move"); return; }
     if (tool === "laser") { laser.current = at(e); redraw(); }
@@ -1673,6 +1678,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (palms.current.delete(e.pointerId)) return;
     tapUp(e);
     clearHoldMenu();
     if (presenting.current) { presentPointer(e, "up"); return; }
