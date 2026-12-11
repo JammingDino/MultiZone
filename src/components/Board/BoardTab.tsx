@@ -6,10 +6,10 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints } from "@/lib/boardArc";
 import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
-import { restyle, cropImages, uncrop, repeatItems, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
+import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { openBeside } from "@/lib/tabLayout";
@@ -290,6 +290,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
       ctx.fillStyle = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
       for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [mx, y0], [x1, my], [mx, y1], [x0, my]]) { ctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); ctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs); }
+      const [tx, ty] = turnHandleAt(sb, v.z); // the turn handle on its stalk
+      ctx.beginPath(); ctx.moveTo(mx, y0); ctx.lineTo(tx, ty + 6 / v.z); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tx, ty, 6 / v.z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = accent;
     }
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
@@ -1439,7 +1442,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const sb = unionBox(chosen());
       const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
       const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : undefined) : undefined;
-      const corner = sb && !end ? cornerAt(sb, bx, by, r) : -1;
+      const th = sb && !end && !cropRef.current ? turnHandleAt(sb, view.current.z) : null;
+      const corner = th && Math.hypot(bx - th[0], by - th[1]) <= r ? 8 : sb && !end ? cornerAt(sb, bx, by, r) : -1; // 8: the turn handle
       if (sb && end) { // a line's end: drag it off its item, or onto another
         gesture.current = "move";
         drag.current = { box: sb, corner: -1, from: [bx, by], moved: false, end };
@@ -1628,6 +1632,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
             if (n.b && !ids.has(n.b)) delete n.b;
             return n;
           }
+        : d.corner === 8
+        ? (() => { // turn about the middle of the box as it was; Shift keeps to 15 degree steps
+            const [cx, cy] = [(d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2], step = Math.PI / 12;
+            let a = Math.atan2(y - cy, x - cx) - Math.atan2(d.from[1] - cy, d.from[0] - cx);
+            if (e.shiftKey) a = Math.round(a / step) * step;
+            return (it: BoardItem) => rotateAbout(it, cx, cy, a);
+          })()
         : (() => { const r = resizeBy(d.box, d.corner, x, y); return (it: BoardItem) => scaleItem(it, r.sx, r.sy, r.ox, r.oy); })();
       strokes.current = relink(eraseBase.current.map((it, i) => (chosenSet.has(i) ? f(it) : it)));
       redraw();

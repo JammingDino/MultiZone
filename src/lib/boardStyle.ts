@@ -1,4 +1,4 @@
-import { bounds, moveItem, scaleItem, unionBox, type Box } from "./board.ts";
+import { bounds, isBoxShape, moveItem, scaleItem, unionBox, type Box } from "./board.ts";
 import type { BoardItem } from "./types.ts";
 
 // What the right-click menu does to a selection (the original's press menu, plus colour and size): pure functions over the item list.
@@ -168,9 +168,14 @@ export function repeatItems(items: BoardItem[], ix: number[], n: number, step: {
   return out;
 }
 
-/** An item turned by `a` radians about (ox, oy): its points turn, a box's middle goes round and it stays upright. */
-function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardItem {
+/** An item turned by `a` radians about (ox, oy): its points turn, a box shape turns with them (`rot`); words, notes, pictures and the like go round and stay upright. */
+export function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardItem {
   const c = Math.cos(a), s = Math.sin(a), X = (x: number, y: number) => ox + (x - ox) * c - (y - oy) * s, Y = (x: number, y: number) => oy + (x - ox) * s + (y - oy) * c;
+  if (it.t === "shape" && isBoxShape(it)) {
+    const [mx, my] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2], [dx, dy] = [X(mx, my) - mx, Y(mx, my) - my], rot = ((it.rot ?? 0) + a) % (2 * Math.PI);
+    const { rot: _r, ...rest } = it, n = { ...rest, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
+    return Math.abs(rot) < 1e-9 ? n : { ...n, rot };
+  }
   switch (it.t) {
     case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1], n) : n)) };
     case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };

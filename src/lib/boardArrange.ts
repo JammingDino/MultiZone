@@ -97,7 +97,7 @@ export function flipItems(items: BoardItem[], axis: Axis, box: Box): BoardItem[]
   return items.map((it) => {
     switch (it.t) {
       case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
-      case "shape": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+      case "shape": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.rot ? { rot: -it.rot } : {}) };
       case "dim": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), off: -it.off };
       case "ruler": return { ...it, x1: X(it.x2), y1: Y(it.y2), x2: X(it.x1), y2: Y(it.y1) }; // the strip stays on the left of its direction, so the ends swap
       case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };

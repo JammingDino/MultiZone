@@ -79,6 +79,11 @@ export function bounds(it: BoardItem): Box {
     }
     case "shape": {
       const h = it.w / 2;
+      if (it.rot) { // the turned box's corners
+        const [cx, cy, c, s] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.cos(it.rot), Math.sin(it.rot)], ex = Math.abs(it.x2 - it.x1) / 2, ey = Math.abs(it.y2 - it.y1) / 2;
+        const hx = Math.abs(ex * c) + Math.abs(ey * s) + h, hy = Math.abs(ex * s) + Math.abs(ey * c) + h;
+        return [cx - hx, cy - hy, cx + hx, cy + hy];
+      }
       return [Math.min(it.x1, it.x2) - h, Math.min(it.y1, it.y2) - h, Math.max(it.x1, it.x2) + h, Math.max(it.y1, it.y2) + h];
     }
     case "text": {
@@ -152,6 +157,10 @@ export const FRAME_LABEL = 22;
 export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
   if (it.t === "stroke") return touches(it, x, y, r);
   if (it.t === "shape") {
+    if (it.rot && isBoxShape(it)) { // test the point turned back into the shape's own box
+      const [cx, cy, c, s] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.cos(it.rot), Math.sin(it.rot)];
+      [x, y] = [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c];
+    }
     const reach = r + it.w / 2;
     const [x0, y0, x1, y1] = [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)];
     if (it.k === "line" || it.k === "arrow") {
@@ -178,6 +187,9 @@ export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
   }
   return within(it, x, y, r);
 }
+
+/** A shape that is a box (turns as a whole), not a line or arrow (whose ends turn). shortcut: connectors and snap points use a turned box's upright edges; turn them too if a user ties arrows to turned boxes. */
+export const isBoxShape = (s: BoardShape) => s.k !== "line" && s.k !== "arrow";
 
 /** Whether (x, y) is within r of the item's box: where a connector's end counts as landing on it. */
 export function within(it: BoardItem, x: number, y: number, r: number): boolean {
@@ -232,7 +244,13 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
   const X = (x: number) => ox + (x - ox) * sx, Y = (y: number) => oy + (y - oy) * sy, m = (Math.abs(sx) + Math.abs(sy)) / 2;
   switch (it.t) {
     case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
-    case "shape": return { ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+    case "shape": {
+      if (!it.rot) return { ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+      // a turned box: its middle moves with the scale; each of its own sides stretches by how much the scale stretches that direction (exact at quarter turns)
+      const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], fx = Math.hypot(sx * c, sy * s), fy = Math.hypot(sx * s, sy * c);
+      const [cx, cy, ex, ey] = [X((it.x1 + it.x2) / 2), Y((it.y1 + it.y2) / 2), ((it.x2 - it.x1) / 2) * fx, ((it.y2 - it.y1) / 2) * fy];
+      return { ...it, w: it.w * m, x1: cx - ex, y1: cy - ey, x2: cx + ex, y2: cy + ey };
+    }
     case "text": case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
     case "dim": return { ...it, w: it.w * m, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "ruler": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
@@ -299,6 +317,9 @@ export function cleanItems(v: unknown): BoardItem[] {
     }
   }));
 }
+
+/** Where the turn handle of a selection box `b` sits at zoom `z`: on a stalk above the middle of its top, as the original's ring. */
+export const turnHandleAt = (b: Box, z: number): [number, number] => [(b[0] + b[2]) / 2, b[1] - 30 / z];
 
 /** The handle of `b` within r of (x, y): corners 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left; the middles of the sides 4 top, 5 right, 6 bottom, 7 left (as the original's eight handles); or -1. */
 export function cornerAt(b: Box, x: number, y: number, r: number): number {

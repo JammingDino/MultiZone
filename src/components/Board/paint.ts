@@ -464,6 +464,10 @@ export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: str
 function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, units: Units) {
   if (it.t === "stroke") paint(ctx, it, ink);
   else if (it.t === "frame") paintFrame(ctx, it, ink);
+  else if (it.t === "shape" && it.rot) { // turned about its middle
+    const [cx, cy] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2];
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(it.rot); ctx.translate(-cx, -cy); paintShape(ctx, it, ink); ctx.restore();
+  }
   else if (it.t === "shape") paintShape(ctx, it, ink);
   else if (it.t === "note") paintNote(ctx, it);
   else if (it.t === "text") paintText(ctx, it, ink);

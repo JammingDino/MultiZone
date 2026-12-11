@@ -3044,6 +3044,8 @@ export interface BoardShape {
   dash?: 1 | 2 | 3 | 4;
   /** Opacity, 0.1 to 1 (1 when absent). */
   o?: number;
+  /** A box shape's turn about its middle, in radians clockwise (the box x1..y2 is the shape before turning). */
+  rot?: number;
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
 export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number }

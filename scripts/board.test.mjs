@@ -458,3 +458,30 @@ test("the middles of a selection's sides are handles that stretch it one way", a
   assert.deepEqual(resizeBy(b, 5, 150, 999), { sx: 1.5, sy: 1, ox: 0, oy: 0 }, "right side: across only, the left stays");
   assert.deepEqual(resizeBy(b, 4, 999, -50), { sx: 1, sy: 2, ox: 0, oy: 50 }, "top side: up only, the bottom stays");
 });
+
+import { rotateAbout } from "../src/lib/boardStyle.ts";
+import { flipItems } from "../src/lib/boardArrange.ts";
+import { turnHandleAt } from "../src/lib/board.ts";
+test("free turning: a box turns about a point and is hit, bounded and flipped as turned", () => {
+  const rect = { t: "shape", k: "rect", c: "ink", w: 0, x1: -20, y1: -5, x2: 20, y2: 5 };
+  const q = rotateAbout(rect, 0, 0, Math.PI / 2);
+  assert.ok(Math.abs(q.rot - Math.PI / 2) < 1e-9);
+  const b = bounds(q); // a 40 x 10 box turned upright is 10 x 40
+  assert.ok(Math.abs(b[2] - b[0] - 10) < 1e-9 && Math.abs(b[3] - b[1] - 40) < 1e-9);
+  assert.ok(hits(q, 5, 15, 1), "on the turned long side");
+  assert.ok(!hits(q, 15, 5, 1), "where the side was before turning");
+  const off = rotateAbout(rect, 100, 0, Math.PI); // about another point: the middle goes round
+  assert.deepEqual([off.x1 + off.x2, off.y1 + off.y2].map((v) => Math.round(v / 2) + 0), [200, 0]);
+  assert.equal(rotateAbout(q, 0, 0, -Math.PI / 2).rot, undefined, "turned back: no rot left");
+  const line = rotateAbout({ t: "shape", k: "line", c: "ink", w: 1, x1: 0, y1: 0, x2: 10, y2: 0 }, 0, 0, Math.PI / 2);
+  assert.equal(line.rot, undefined);
+  assert.ok(Math.abs(line.x2) < 1e-9 && Math.abs(line.y2 - 10) < 1e-9);
+  assert.equal(flipItems([{ ...rect, rot: 0.5 }], "x", [-20, -5, 20, 5])[0].rot, -0.5);
+  assert.deepEqual(turnHandleAt([0, 100, 40, 140], 2), [20, 85]);
+});
+test("a box turned a quarter stretches along what is seen", async () => {
+  const { scaleItem } = await import("../src/lib/board.ts");
+  const q = { t: "shape", k: "rect", c: "ink", w: 0, x1: -20, y1: -5, x2: 20, y2: 5, rot: Math.PI / 2 }; // seen as 10 wide, 40 tall
+  const b = bounds(scaleItem(q, 1, 2, 0, -20)); // twice as tall about its top
+  assert.ok(Math.abs(b[3] - b[1] - 80) < 1e-6 && Math.abs(b[2] - b[0] - 10) < 1e-6 && Math.abs(b[1] + 20) < 1e-6);
+});
