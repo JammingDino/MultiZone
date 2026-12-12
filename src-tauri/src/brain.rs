@@ -1091,7 +1091,7 @@ If the sources do not answer it, say so in one sentence. Be brief. [brain-ask]";
 
 /// The provider and model that write answers: the brain's model when set,
 /// else the base zone's (or the first zone's) provider on its side model.
-async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, String)> {
+pub(crate) async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, String)> {
     if let Some(pid) = blank(&s.extract_provider_id) {
         let p = knowledge::load_provider(db, &pid).await.ok()?;
         return Some((pid, blank(&s.extract_model).or(p.default_model)?));
