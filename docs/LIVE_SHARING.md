@@ -43,7 +43,7 @@ A guest names themselves and draws on the one board with you, live: a pen in fou
 - **Undo is yours.** Undo takes back only your own last edit, whatever the others did since; the host's too.
 - **View-only**: the pencil beside a guest in the Share dialog makes them view-only (an eye): they watch, move around and see cursors, but can't draw or ask the agent. Press it again to let them draw.
 - **Ask the agent**: the guest's **Ask the agent** panel is the board's room chat, "<board> · shared board", made on the first share (with your default zone) and used again next time. It is an ordinary shared chat: guest-safe tools, no memories, your daily cap per guest, and you see it in your chat list. The agent reads the board as it is before each question. It does not draw on the board yet.
-- **Remove a guest, new link, stop sharing**: as for a chat (above). The board stays as it is, with everyone's work.
+- **Remove a guest, new link, stop sharing**: as for a chat (above). The board stays as it is, with everyone's work. **Deleting the board** deletes its "… · shared board" chat too, with the share and its guests (a deleted chat's guest history goes with the chat, as for any shared chat).
 - Only the board is shared: not its recording, notebook or project, and not the paths of PDF files placed on it.
 
 ## How a board merges

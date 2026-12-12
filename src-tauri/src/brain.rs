@@ -50,6 +50,16 @@ pub struct Setting {
     pub quiet_minutes: i64,
     /// At most this many chats read an hour.
     pub per_hour: i64,
+    /// Read chats not active in the last `RECENT_DAYS` days too ("Read older chats too").
+    pub extract_older: bool,
+}
+
+/// Chats read for decisions by default: those active this recently, and every new one.
+pub const RECENT_DAYS: i64 = 14;
+
+/// Whether a chat last active at `source_at` is read for decisions.
+pub fn reads_for_facts(source_at: i64, now: i64, older: bool) -> bool {
+    older || source_at >= now - RECENT_DAYS * 86_400_000
 }
 
 impl Default for Setting {
@@ -63,6 +73,7 @@ impl Default for Setting {
             extract_model: None,
             quiet_minutes: 10,
             per_hour: 20,
+            extract_older: false,
         }
     }
 }
@@ -1002,13 +1013,15 @@ async fn extract_due(db: &SqlitePool, http: &reqwest::Client, s: &Setting) -> Ap
     }
     let due: Vec<(String, String)> = sqlx::query_as(
         "SELECT d.source_id, d.hash FROM kb_documents d LEFT JOIN brain_extracted e ON e.chat_id = d.source_id
-          WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at <= ?2
+          WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at <= ?2 AND (?4 = 1 OR d.source_at >= ?5)
             AND (e.hash IS NULL OR e.hash <> d.hash)
           ORDER BY d.source_at DESC LIMIT ?3",
     )
     .bind(BRAIN_ID)
     .bind(now - s.quiet_minutes.max(0) * 60_000)
     .bind(room)
+    .bind(s.extract_older)
+    .bind(now - RECENT_DAYS * 86_400_000)
     .fetch_all(db)
     .await?;
     let mut n = 0;
@@ -1185,6 +1198,16 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
     let optout: Vec<(String, String)> = sqlx::query_as("SELECT kind, id FROM brain_optout").fetch_all(db).await?;
     let embedding = embed_choice(db, &s).await;
     let without_vectors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~'").bind(BRAIN_ID).fetch_one(db).await?;
+    let older_unread: i64 = if s.extract_older { 0 } else {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM kb_documents d LEFT JOIN brain_extracted e ON e.chat_id = d.source_id
+              WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at < ?2 AND (e.hash IS NULL OR e.hash <> d.hash)",
+        )
+        .bind(BRAIN_ID)
+        .bind(now_ts() - RECENT_DAYS * 86_400_000)
+        .fetch_one(db)
+        .await?
+    };
     Ok(json!({
         "enabled": s.enabled,
         "sources": by_kind,
@@ -1194,6 +1217,8 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
         "search": if matches!(embed_choice(db, &s).await, Ok(Some(_))) { "keyword and meaning" } else { "keyword" },
         "waitingForVectors": without_vectors,
         "extract": s.extract,
+        "extractOlder": s.extract_older,
+        "olderChatsUnread": older_unread,
         "facts": facts.into_iter().collect::<std::collections::HashMap<_, _>>(),
         "optedOut": {
             "chats": optout.iter().filter(|o| o.0 == "chat").map(|o| &o.1).collect::<Vec<_>>(),
@@ -1208,6 +1233,15 @@ mod tests {
 
     fn p(r: &str, at: i64, t: &str) -> Piece {
         Piece { reference: r.into(), at, text: t.into() }
+    }
+
+    #[test]
+    fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
+        let now = 100 * 86_400_000;
+        assert!(reads_for_facts(now - 13 * 86_400_000, now, false));
+        assert!(reads_for_facts(now, now, false), "a new chat");
+        assert!(!reads_for_facts(now - 15 * 86_400_000, now, false));
+        assert!(reads_for_facts(now - 400 * 86_400_000, now, true));
     }
 
     #[test]
@@ -1380,7 +1414,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('m', 'm', ?1, 'cheap', 0)").bind(&base).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)")
-            .bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0 } }).to_string())
+            .bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0, "extractOlder": true } }).to_string())
             .execute(&db).await.unwrap();
         chat(&db, "a", "Sync", None, &[("user", "Remember to test conflicts"), ("assistant", "Agreed: last-write-wins.")]).await;
         let s = pass(&db, &reqwest::Client::new()).await.unwrap();

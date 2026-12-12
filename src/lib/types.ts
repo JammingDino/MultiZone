@@ -2134,7 +2134,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   zoneAsk: "concurrent",
   agentsDefault: "auto",
   reviewDefault: { enabled: false },
-  brain: { enabled: true, extract: true, quietMinutes: 10, perHour: 20 },
+  brain: { enabled: true, extract: true, quietMinutes: 10, perHour: 20, extractOlder: false },
   zoneLayout: "chronological",
   baseZoneId: null,
   memoryScopeLimit: 50,
@@ -2319,6 +2319,8 @@ export interface BrainSetting {
   extract: boolean;
   extractProviderId?: string | null;
   extractModel?: string | null;
+  /** Also read chats not active in the last 14 days for decisions (default: only recent and new chats). */
+  extractOlder?: boolean;
   quietMinutes: number;
   perHour: number;
 }

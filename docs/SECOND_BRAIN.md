@@ -6,7 +6,7 @@
 
 - **Search everything at once**: chats, boards (titles, page names, notes, text, shape labels, the text of PDFs placed on them), memories, and the files in your project folders and global knowledge base. Each result opens where it came from: a chat at the message, the board, Settings → Memory, or the file.
 - **Ask a question** ("what did I decide about the sync conflict rule?"): the answer cites numbered sources you can click. Decisions and to-dos are listed first.
-- **Decisions and to-dos**: pulled out of each chat once it has been quiet for 10 minutes, each linked to its message. Delete one that is wrong.
+- **Decisions and to-dos**: pulled out of each chat once it has been quiet for 10 minutes, each linked to its message. Delete one that is wrong. Only chats active in the last 14 days and every new chat are read; older chats are searchable but not read (so an upgrade doesn't spend hours of background calls on old chats) until you press **Read older chats too** in Settings → Everything, which shows how many there are and that each is read by its own provider's small model, or the extraction model if chosen. It is `brain.extractOlder`; `GET /api/brain` shows `extractOlder` and `olderChatsUnread`.
 - **Timeline**: with no words, or "Newest first", results group by week. Filter by kind (chats, boards, memories, files), time (week, month, year) and project.
 - **Zones can search it**: the `ask_everything` tool (in the Memory tool group) returns numbered sources for the model to cite.
 - **Leave things out**: a chat from its pane menu (Include in Everything), a project from Settings → Knowledge → Everything. Locked chats are never indexed.
@@ -30,7 +30,7 @@ Where to find it: the palette ("Everything"), the sidebar search ("Search everyt
 ## API
 
 - `GET /api/brain` status; `GET /api/brain/search?q=&kinds=&from=&to=&projectId=&sort=&limit=`; `POST /api/brain/ask {question}`; `GET /api/brain/facts?kind=&q=`; `DELETE /api/brain/facts/:id`; `POST /api/brain/optout {kind, id, excluded}`; `POST /api/brain/refresh {full?}`.
-- Settings: app_settings `brain` `{enabled, embedProviderId, embedModel, extract, extractProviderId, extractModel, quietMinutes, perHour}` via `PATCH /api/settings/app_settings`.
+- Settings: app_settings `brain` `{enabled, embedProviderId, embedModel, extract, extractProviderId, extractModel, extractOlder (false), quietMinutes, perHour}` via `PATCH /api/settings/app_settings`.
 - Migration **110** (`110_brain.sql`): source columns on `kb_documents` / `kb_chunks`, `brain_optout`, `brain_cursor`, `brain_facts`, `brain_extracted`.
 
 ## Not yet (later phases)

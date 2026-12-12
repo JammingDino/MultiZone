@@ -1253,6 +1253,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_a_shared_board_deletes_its_room_chat_and_shares() {
+        let db = board_db().await;
+        let share = start_board(&db, "b", None, None).await.unwrap();
+        let (_t, _g, _) = join(&db, &share.code, "Ana").await.unwrap();
+        crate::commands::boards::delete(&db, "b").await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE id = ?1").bind(&share.chat_id).fetch_one(&db).await.unwrap();
+        assert_eq!(n, 0, "the '· shared board' chat goes with the board");
+        let g: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat_guests").fetch_one(&db).await.unwrap();
+        assert_eq!(g, 0);
+        let c: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!(c, 1, "other chats stay");
+    }
+
+    #[tokio::test]
     async fn a_save_from_a_stale_read_is_refused_and_a_shared_boards_new_items_get_ids() {
         let db = board_db().await;
         start_board(&db, "b", None, None).await.unwrap();
