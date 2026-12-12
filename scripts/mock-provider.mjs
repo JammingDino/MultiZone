@@ -9,6 +9,7 @@
 //
 //   node scripts/mock-provider.mjs [--port 8799] [--tokens 2000] [--delay 2]
 //   MOCK_DUMP=requests.jsonl appends every request body, one per line
+//   MOCK_AUTH=auth.log appends each completion's Authorization header, one per line (a guest's own key, live sharing)
 //   MOCK_EMBED_DIMS=128 embeds with 128 dimensions instead of 256
 //   MOCK_EMBED_DELAY=5000 holds each embeddings reply that long
 //   MOCK_VISION='[{"label":"Voltage","value":12.31,"unit":"V"}, …]' what the notebook's photo
@@ -497,6 +498,11 @@ export function createMockProvider() {
       // Agentic turns stream, so the scripted mode is streaming-only.
       // MOCK_DUMP=<file> appends each request body as a line, to see what the app sent.
       if (process.env.MOCK_DUMP) appendFileSync(process.env.MOCK_DUMP, JSON.stringify(body) + "\n");
+      if (process.env.MOCK_AUTH) appendFileSync(process.env.MOCK_AUTH, (req.headers.authorization ?? "") + "\n");
+      // `echo-auth=1`: refuse like a careless provider that quotes the key it was sent back in its error.
+      if (/\becho-auth=1\b/.test(textOf([...(body.messages ?? [])].reverse().find((m) => m?.role === "user")))) {
+        return json(res, 401, { error: { message: `Incorrect API key provided: ${(req.headers.authorization ?? "").replace(/^Bearer /, "")}` } });
+      }
       const step = body.stream !== false && (reviewStep(body) || scriptStep(body));
       if (step) return void streamStep(res, step, `${step.round}:${JSON.stringify(step)}`).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
 
