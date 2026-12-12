@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Crown, Download, Pencil, Settings as SettingsIcon, Star, Trash2 } from "lucide-react";
+import { Crown, Download, Package, Pencil, Settings as SettingsIcon, Star, Trash2 } from "lucide-react";
+import { openPacks } from "@/lib/packs";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -127,6 +128,7 @@ export function useZoneActions({
       }}
       onRename={() => startRename(menu.zone)}
       onExport={() => onExport(menu.zone)}
+      onShare={() => { const z = menu.zone; setMenu(null); openPacks({ share: { zoneIds: [z.id], name: z.name } }); }}
       onDelete={() => onDelete(menu.zone)}
     />
   ) : null;
@@ -293,10 +295,10 @@ export function InstalledZones({
 }
 
 export function ZoneContextMenu({
-  x, y, onClose, onEdit, onRename, onExport, onDelete,
+  x, y, onClose, onEdit, onRename, onExport, onShare, onDelete,
 }: {
   x: number; y: number; onClose: () => void;
-  onEdit: () => void; onRename: () => void; onExport: () => void; onDelete: () => void;
+  onEdit: () => void; onRename: () => void; onExport: () => void; onShare?: () => void; onDelete: () => void;
 }) {
   // Deleting a zone can't be undone, so the first click only arms it.
   const [armed, setArmed] = useState(false);
@@ -312,6 +314,7 @@ export function ZoneContextMenu({
         <MenuItem icon={<SettingsIcon size={13} />} label="Edit" onClick={onEdit} />
         <MenuItem icon={<Pencil size={13} />} label="Rename" onClick={onRename} />
         <MenuItem icon={<Download size={13} />} label="Export JSON" onClick={onExport} />
+        {onShare && <MenuItem icon={<Package size={13} />} label="Share as a pack…" onClick={onShare} />}
         <div className="my-1 border-t border-[var(--color-border)]" />
         <MenuItem
           icon={<Trash2 size={13} />}

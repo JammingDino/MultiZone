@@ -1,0 +1,77 @@
+/**
+ * Packs (docs/PACKS.md): the shapes Rust's `commands/packs.rs` speaks, and how
+ * any entry point (a zone's menu, a board, the palette, a file dropped on the
+ * zone library) opens Settings → Data → Packs with something already chosen.
+ */
+import { create } from "zustand";
+import { useApp } from "@/store/app";
+
+export const PACK_KIND = "multizone.pack";
+
+export interface PackSelection {
+  name?: string;
+  zoneIds?: string[];
+  skillIds?: string[];
+  skillFolders?: string[];
+  mcpServerIds?: string[];
+  savedRunIds?: string[];
+  boardIds?: string[];
+}
+
+export type Pack = { kind: typeof PACK_KIND; version: number; name: string } & Record<string, unknown>;
+
+export type PackItemKind = "zone" | "skill" | "skillFolder" | "mcpServer" | "savedRun" | "board";
+
+export interface PackPreview {
+  name: string;
+  description: string | null;
+  appVersion: string | null;
+  items: { kind: PackItemKind; name: string; installAs: string; detail: string; needs?: string[]; scripts?: string[] }[];
+  runsCode: string[];
+  renamed: number;
+}
+
+export interface PackInstallResult {
+  installed: { kind: PackItemKind; id: string; name: string }[];
+  renamed: number;
+  failures: string[];
+}
+
+export const KIND_LABEL: Record<PackItemKind, string> = {
+  zone: "Zone",
+  skill: "Skill",
+  skillFolder: "Skill (folder)",
+  mcpServer: "MCP server",
+  savedRun: "Saved run",
+  board: "Board",
+};
+
+/** The parsed file when `text` is a pack, else null. */
+export function packFromText(text: string): Pack | null {
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && v.kind === PACK_KIND ? (v as Pack) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A file name for a pack: `research-buddy.mzpack.json`. */
+export function packFileName(name: string): string {
+  return `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "pack"}.mzpack.json`;
+}
+
+/** What an entry point asked the Packs section to show: a selection to share, or a file to install. */
+export const usePackRequest = create<{ share: PackSelection | null; install: Pack | null; nonce: number }>(() => ({
+  share: null,
+  install: null,
+  nonce: 0,
+}));
+
+/** Open Settings → Data at Packs, with `req` chosen. */
+export function openPacks(req: { share?: PackSelection; install?: Pack } = {}) {
+  usePackRequest.setState((s) => ({ share: req.share ?? null, install: req.install ?? null, nonce: s.nonce + 1 }));
+  useApp.setState({ settingsTab: "data" });
+  useApp.getState().openSettings();
+  setTimeout(() => document.getElementById("packs")?.scrollIntoView({ block: "start" }), 300);
+}
