@@ -425,6 +425,27 @@ P  text font (Clean or Hand, `font: "hand"`) and align (`al`); W, H, X, Y fields
 P  dropping picture files where they land; a dropped PDF opens the pages panel
 P  picking reach per pointer (16 / 10 / 8 px), the palm rule, two fingers held keep undoing, readouts beside the pen,
    PDF pages dark on dark paper, each page's view kept, notes that say what a snap or scribble did
-N  links badge with Back, PDF page ink picking, polyline / force / moment, symbol wires, more dimensions, calculator
-   keypad and matrices, inline `$…$`, the export dialog and SVG, history thinning (the audit's last section)
+
+### Round two (12 Dec, w1): the nine open rows
+
+All nine closed, each compared with the original side by side (the audit's "Round two" section):
+
+P  links: the chain badge on a linked item, a tap follows it, a note with Back; links to a frame (`ln: "#id"`) or a
+   page (`ln: "@pageId"`) of this board as well as to a board
+P  a drag over a PDF page or picture gathers the ink on it (the page only when boxed whole); holding still 300 ms lifts it
+P  polyline, force and moment tools; a line or arrow can run through points (`pts` on a shape: moved, scaled, turned,
+   flipped and exported with it)
+P  a Wire tool between symbols (an elbow line, `r: "elbow"`, tied at both ends), junction dots where three conductors
+   meet, parts named as placed (R1, C1, U1…)
+P  radius and diameter dimensions (`k: "r" | "d"`), dimension ends attached to what they land on (`ar`, `br`: an id and
+   where on its box), path and area measuring
+P  the calculator keypad (Basic, Func, Matrix, Units); complex numbers and matrices in the calculator and calc blocks
+P  `$…$` and `$$…$$` in a text box typeset in place (Pandoc's dollar rule), on the board and in every export
+P  an export dialog with a preview: PDF, PNG or SVG; every page, this page, the selection or the view; SVG is vector
+P  board history thinned by age (every version from the last hour, one per three hours for a day, one a day for a
+   fortnight, one a week for eight weeks; named versions stay)
+P  fixed: arrows on a turned box meet its turned edge; the ruler's knob clear of the style panel; the zoom pad paints
+   only the stroke being written
+N  still open (smaller parts): symbol spanning and the parts strip, calculus, `$…$` in notes, the export dialog's margin,
+   theme and region and a vector PDF, calibrate and snap words, Open as a new board (the audit's hand-off list)
 

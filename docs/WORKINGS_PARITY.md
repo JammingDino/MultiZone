@@ -95,15 +95,15 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | Pen sizes | 1.5, 3, 5.5, 9, 16 | 1.2, 2.2, 4.2 (what the first three draw) | closed: five (adds 6.9, 12.3) |
 | Pressure curve, taper, smoothing, chisel | Yes | Matched in round three | ok |
 | Hold to snap | 550 ms, 7 px | 550 ms, 7 px | ok |
-| Shapes in the flyout | rect, ellipse, circle (from centre), diamond, triangle, polygon, line, arrow, polyline, force, moment, arc | rect, ellipse, diamond, polygon, arc, connector, elbow | closed: line, arrow, triangle, circle; polyline, force, moment: gap |
+| Shapes in the flyout | rect, ellipse, circle (from centre), diamond, triangle, polygon, line, arrow, polyline, force, moment, arc | rect, ellipse, diamond, polygon, arc, connector, elbow | closed: line, arrow, triangle, circle; round two: polyline (a line through `pts`, filled head), force (heavy arrow), moment (three-quarter arc, head where the drag ends) |
 | Sticky tools | On | Off | closed |
 | Shift / Alt | Square, 15 degrees / from the centre | None | closed |
 | Readouts beside the pen | Length and angle, W x H while drawing | Only the measure tool | closed for lines (length, angle) and boxes (W x H) |
-| Select: drag over a PDF page selects the ink on it; hold 300 ms lifts the page | Yes | Drags the page | gap |
+| Select: drag over a PDF page selects the ink on it; hold 300 ms lifts the page | Yes | Drags the page | closed (round two): a box picks a picture or page only when it holds it whole; 300 ms still lifts it, and the hold menu waits 300 ms more |
 | Eraser | Object or part, 26 across, ring | Matched (13 px radius), cell cursor | closed: ring |
 | Text sizes | 14 / 20 / 30 / 46 | 18 | closed |
 | Text font Hand, align | Yes | No | closed |
-| Polyline Enter to finish | Yes | No polyline | gap |
+| Polyline Enter to finish | Yes | No polyline | closed (round two): Enter, or a tap on the last point; Esc drops it |
 
 ### recognize.js
 
@@ -151,32 +151,57 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | present.js | F5; laser in hand; corner arrows | Button, F5 since this round; L laser, I ink | closed |
 | stencils.js | Ruler and protractor overlays | Items | closed (F15) |
 | zoompad.js | Writing strip | Zoom slider | closed (F14) |
-| links.js | Chain badge on the item, tap it, toast with Back | Menu and Ctrl+click | gap (badge, Back) |
+| links.js | Chain badge on the item, tap it, toast with Back; link to a page or a board | Menu and Ctrl+click; boards only | closed (round two): the badge (same look), a tap follows, the note has Back; links to a frame or a page of this board too. A board opens beside (our tabs) and Back closes it |
 | search.js | Ctrl+F, PDF words, shades others | Same since round five and 8b097c7 | ok |
-| history.js | Kept at most every 10 min, thinned by age (hour / 3 h / day / week), Restore, Open as a new board, Ctrl+Shift+H | 20 versions after 5 quiet minutes; Restore | gap (thinning, open as new); Ctrl+Shift+H closed |
+| history.js | Kept at most every 10 min, thinned by age (hour / 3 h / day / week), Restore, Open as a new board, Ctrl+Shift+H | 20 versions after 5 quiet minutes; Restore | closed (round two): thinned by age as the original (named versions always stay; cap 60); Ctrl+Shift+H closed; Open as a new board: gap |
 | audio.js | Mic records; clip on the board; ink picked out as it plays; Play from here | Records; replays the drawing; slider | ok (ours replays); clip item, Play from here: gap |
 | repeat.js, style.js | Row or circle; copy/paste style, Ctrl+Alt+C/V | Same; keys since this round | closed |
-| symbols.js | Strip of parts by tab, drag to span, wires with junction dots, R1 naming, Change to | 15 symbols stretched to a box | gap (spanning, wires, naming) |
+| symbols.js | Strip of parts by tab, drag to span, wires with junction dots, R1 naming, Change to | 15 symbols stretched to a box | closed (round two): Wire tool (square-cornered, tied to the parts at both ends), junction dots where three conductors meet, parts named as placed (R1, C1, U1, k1); spanning, the strip and Change to: gap. Our labels sit under the part, the original's over it |
 | graph.js | y = f(x), 3D surfaces, pen-written functions | y = f(x) | ok; 3D: gap |
-| cad.js | Dimensions (aligned, radius, diameter, angle, attached), measure M (distance, angle, path, area), scale with calibrate, snap markers with a word | Dimensions, ruler, protractor, measure, scale, snap points | gap: attached dimensions, radius/diameter, path and area, calibrate, snap words |
-| calc.js, math.js | Keypad (Ctrl+K), tabs, history, chips; complex, matrices, calculus | Calculator panel, units only | gap (keypad, complex, matrices, calculus) |
-| tex.js | `$…$` inside text and notes, Copy as LaTeX, Typeset beside it | A separate maths item | gap (inline `$…$`) |
+| cad.js | Dimensions (aligned, radius, diameter, angle, attached), measure M (distance, angle, path, area), scale with calibrate, snap markers with a word | Dimensions, ruler, protractor, measure, scale, snap points | closed (round two): radius and diameter (drag from a circle or tap it), ends attached to what they land on (they follow it moving, growing, turning), path and area measuring (a tap a corner; Enter). Calibrate and snap words: gap. The original sets a radius's label on a leader outside the circle; ours lies along the line |
+| calc.js, math.js | Keypad (Ctrl+K), tabs, history, chips; complex, matrices, calculus | Calculator panel, units only | closed (round two): keypad tabs Basic, Func, Matrix, Units (keys type at the caret, wrap a selection); complex numbers (`i`, `10∠30°`, re, im, arg, conj, roots of negatives) and matrices (`[1, 2; 3, 4]`, det, inv, ᵀ, trace, powers, `A \ b`), in calc blocks too. Ctrl+K stays the app's command palette (won't). Calculus, history and chips: gap |
+| tex.js | `$…$` inside text and notes, Copy as LaTeX, Typeset beside it | A separate maths item | closed (round two) for text: `$…$` and `$$…$$` typeset in place by the original's (Pandoc's) dollar rule, so "$5 and $10" stays money; in PNG, PDF and SVG too. Notes, Copy as LaTeX: gap |
 | inkmath.js | Handwritten sums answered on `=` | No | won't: thousands of lines of recogniser; the chat reads a board's picture |
 | pdf.js | Pages tiled at any zoom, dark-inverted in dark mode | One texture up to 8192 px; not inverted | closed: dark inversion; tiles past 1000%: gap |
-| exportpdf.js, exportdlg.js, png.js | Export dialog with preview; PDF vector, PNG tiled 2x, SVG, `.board` | PDF of the board or a frame, PNG of a selection; no SVG, no dialog | gap (SVG, preview dialog) |
+| exportpdf.js, exportdlg.js, png.js | Export dialog with preview; PDF vector, PNG tiled 2x, SVG, `.board` | PDF of the board or a frame, PNG of a selection; no SVG, no dialog | closed (round two): Export (top bar and the board menu) opens a dialog with a preview: PDF, PNG or SVG; every page, this page, the selection or the view; transparent background; the file name. SVG is vector, drawn by the same painting code into an SVG writer. Margin, theme and region choices, a vector PDF: gap |
 | store.js, format.js, merge.js | IndexedDB, versioned format, merge two machines | Database rows, app sync | ok / won't (merge: boards sync through the app) |
 | desktop.js, sw.js, perf.js | Folder saving, updates, offline, Ctrl+Shift+P | The app's own | ok |
 | ext.js | Feature registry | React components | ok (not user-facing) |
 
+## Round two (12 Dec, w1)
+
+The nine open rows were closed, biggest first, each checked against the original side by side (Chromium, 1200 x 800,
+dark; `pw/ww1-parity3.mjs <step>` for ours and `pw/ww1-parity3-orig.mjs` for the original; shots in
+`~/Development/MultiZone2-shots/parity2/`). What a user of the original sees:
+
+- **Links:** the same blue chain badge at the top right of a linked item; a tap on it follows the link and the note
+  that follows has **Back**. "Link to…" now also offers a frame or another page of this board.
+- **PDF pages:** a quick drag over a page gathers the ink written on it (the page only when boxed whole); holding still
+  300 ms lifts the page to move.
+- **Polyline, force, moment** in the shapes flyout, drawn as the original's (press, drag, lift for each corner; a tap on
+  the last point or Enter finishes; the moment's head lands where the drag ends, anticlockwise).
+- **Circuits:** a Wire tool joins parts with square-cornered wires tied at both ends; dots where three conductors meet;
+  parts are named R1, R2, C1… as placed.
+- **Dimensions:** radius and diameter; a dimension's ends stay on what they were drawn on; path length and area
+  (with the perimeter) measured a corner at a time.
+- **Calculator:** the keypad in tabs, complex numbers and matrices.
+- **Inline maths:** `$…$` in a text box is typeset where it stands.
+- **Export:** a dialog with a preview, PDF, PNG or **SVG** (vector).
+- **History:** thinned by age as the original's, so a week-old board still has its yesterday and last week.
+
+Known limits fixed: an arrow tied to a turned box meets the turned edge (was its unturned box); the ruler opens with its
+knob clear of the style panel on a narrow pane; the zoom pad paints the board under its box once and then only the
+stroke being written (it painted every item on every pen sample).
+
 ## Counts
 
-Counted from the status column when this round ended.
+Counted from the status column when round two ended.
 
 - **Feel (F1-F16):** 16 found. 15 were gaps, one (F8, a finger pans) is ours kept on purpose. All 15 closed.
-- **Module rows:** 89 behaviours compared. 32 the same or ours kept, 47 gaps closed, 9 still open, 1 won't. 8 of the
-  "same" or "closed" rows still carry a smaller open part, named in their cell.
-- **Still open, biggest first:** links badge with Back; dragging over a PDF page to pick its ink and holding to lift
-  the page; the polyline, force and moment tools; symbols that span, wires and R1 naming; attached, radius and diameter
-  dimensions, path and area measuring, calibrate, snap words; the calculator keypad, complex numbers, matrices and
-  calculus; inline `$…$` maths; the export dialog with preview and SVG; history thinned by age and Open as a new board;
-  head size and hatch in the style panel; page thumbnails and drag-reorder; PDF tiles past 1000%.
+- **Module rows:** 89 behaviours compared. 32 the same or ours kept, 56 gaps closed (47 in the first round, 9 in round
+  two), none open, 1 won't. Several "closed" rows still carry a smaller open part, named in their cell.
+- **Hand-off: the smaller parts still open, biggest first:** symbols that span a drag, the parts strip and Change to;
+  the calculator's calculus, history and variable chips; `$…$` in notes and Copy as LaTeX; the export dialog's margin,
+  theme and region, and a vector PDF (ours is a picture per page); calibrating the scale from a line, and snap markers
+  with a word; history's Open as a new board; head size and hatch in the style panel; page thumbnails and drag-reorder;
+  PDF tiles past 1000%; a polyline or moment tied to what its ends touch (they stay where drawn).
