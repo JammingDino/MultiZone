@@ -146,6 +146,7 @@ pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
 
 /// Drop a mailbox's mail from the index and the store, and its bookmark.
 async fn forget(db: &SqlitePool, source: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM brain_mentions WHERE src_kind = 'email' AND src_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(source).execute(db).await?;
     sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'email' AND source_id IN (SELECT id FROM brain_mail WHERE source_id = ?2)")
         .bind(crate::brain::BRAIN_ID)
         .bind(source)

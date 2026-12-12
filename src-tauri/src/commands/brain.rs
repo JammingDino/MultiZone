@@ -21,15 +21,17 @@ pub async fn brain_search(
     project_id: Option<String>,
     sort: Option<String>,
     limit: Option<usize>,
+    entities: Option<String>,
 ) -> AppResult<Vec<Hit>> {
     let kinds = kinds.unwrap_or_default().split(',').map(str::trim).filter(|k| !k.is_empty()).map(String::from).collect();
-    let q = brain::Query { q: q.unwrap_or_default(), kinds, from, to, project_id, sort, limit };
+    let entities = entities.unwrap_or_default().split(',').map(str::trim).filter(|k| !k.is_empty()).map(String::from).collect();
+    let q = brain::Query { q: q.unwrap_or_default(), kinds, from, to, project_id, sort, limit, entities };
     brain::search(&state.db, &state.http, &q).await
 }
 
 #[tauri::command]
-pub async fn brain_ask(state: State<'_, AppState>, question: String) -> AppResult<Value> {
-    brain::ask(&state.db, &state.http, &question).await
+pub async fn brain_ask(state: State<'_, AppState>, question: String, entities: Option<Vec<String>>) -> AppResult<Value> {
+    brain::ask(&state.db, &state.http, &question, &entities.unwrap_or_default()).await
 }
 
 #[tauri::command]
@@ -78,4 +80,28 @@ pub async fn brain_mail_set_source(state: State<'_, AppState>, id: String, enabl
 #[tauri::command]
 pub async fn brain_mail_get(state: State<'_, AppState>, id: String) -> AppResult<Value> {
     crate::brain_mail::get(&state.db, &id).await
+}
+
+/// People and topics found in Everything (`kind`: person | topic), most mentioned first; `hidden` lists the hidden ones.
+#[tauri::command]
+pub async fn brain_entities(state: State<'_, AppState>, kind: Option<String>, q: Option<String>, hidden: Option<bool>) -> AppResult<Vec<Value>> {
+    crate::brain_people::list(&state.db, kind.as_deref().filter(|k| !k.is_empty()), q.as_deref(), hidden.unwrap_or(false)).await
+}
+
+/// One person's or topic's page: decisions, to-dos, chats, boards, emails, notebook lines.
+#[tauri::command]
+pub async fn brain_entity(state: State<'_, AppState>, id: String) -> AppResult<Value> {
+    crate::brain_people::page(&state.db, &state.http, &id).await
+}
+
+/// Rename (`name`) or hide / show (`hidden`) a person or topic.
+#[tauri::command]
+pub async fn brain_entity_update(state: State<'_, AppState>, id: String, name: Option<String>, hidden: Option<bool>) -> AppResult<()> {
+    crate::brain_people::update(&state.db, &id, name.as_deref(), hidden).await
+}
+
+/// Merge a person or topic into another of its kind.
+#[tauri::command]
+pub async fn brain_entity_merge(state: State<'_, AppState>, id: String, into: String) -> AppResult<()> {
+    crate::brain_people::merge(&state.db, &id, &into).await
 }

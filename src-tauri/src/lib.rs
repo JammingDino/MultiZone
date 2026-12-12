@@ -37,6 +37,7 @@ mod instructions;
 mod knowledge;
 mod brain;
 mod brain_mail;
+mod brain_people;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;
@@ -534,6 +535,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::brain::brain_mail_sources,
         commands::brain::brain_mail_set_source,
         commands::brain::brain_mail_get,
+        commands::brain::brain_entities,
+        commands::brain::brain_entity,
+        commands::brain::brain_entity_update,
+        commands::brain::brain_entity_merge,
         commands::runs::list_saved_runs,
         commands::runs::upsert_saved_run,
         commands::runs::delete_saved_run,

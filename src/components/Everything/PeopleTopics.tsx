@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil, Sparkles, User, Hash, MessageSquare, PenLine, Mail, Mic, FileText } from "lucide-react";
+import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
+import { openBoard } from "@/components/Sidebar/BoardList";
+import { openMail } from "@/lib/everything";
+import type { BrainEntity, BrainEntityItem, BrainEntityPage, BrainKind } from "@/lib/types";
+
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+type Open = (kind: BrainKind, id: string, ref: string | null, path?: string | null) => void;
+
+function Section({ title, icon, count, children }: { title: string; icon: React.ReactNode; count: number; children: React.ReactNode }) {
+  if (!count) return null;
+  return (
+    <section className="mt-4" data-testid={`entity-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
+      <h3 className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{icon} {title} ({count})</h3>
+      <ul className="flex flex-col gap-0.5">{children}</ul>
+    </section>
+  );
+}
+
+function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
+  return (
+    <>
+      {items.map((it, i) => (
+        <li key={`${it.sourceId}:${it.ref}:${i}`}>
+          <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+            <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(it.at)}</span></div>
+            {it.text && <div className="line-clamp-2 text-xs text-[var(--color-text-muted)]">{it.text}</div>}
+          </button>
+        </li>
+      ))}
+    </>
+  );
+}
+
+/** One person's or topic's page: what they are in, over time, each line openable. */
+function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string; all: BrainEntity[]; onBack: () => void; onOpen: Open; onAsk: (e: BrainEntity) => void; onChanged: () => void }) {
+  const [page, setPage] = useState<BrainEntityPage | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const load = useCallback(() => { api.brainEntity(id).then(setPage).catch(() => setFailed(true)); }, [id]);
+  useEffect(load, [load]);
+  if (failed) return <p className="text-xs text-[var(--color-text-muted)]">This is gone (everything it was found in was left out or removed).</p>;
+  if (!page) return <Loader2 size={14} className="animate-spin" />;
+  const same = all.filter((e) => e.kind === page.kind && e.id !== id);
+  const self = all.find((e) => e.id === id);
+  const save = async () => {
+    const name = (editing ?? "").trim();
+    setEditing(null);
+    if (name && name !== page.name) await api.brainEntityUpdate(id, { name }).catch(reportError("Couldn't rename"));
+    load();
+    onChanged();
+  };
+  return (
+    <div data-testid="entity-page">
+      <button onClick={onBack} className="mb-2 flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> People &amp; Topics</button>
+      <div className="flex flex-wrap items-center gap-2">
+        {editing === null ? <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{page.name}</h2>
+          : <input autoFocus value={editing} onChange={(e) => setEditing(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); if (e.key === "Escape") setEditing(null); }} onBlur={() => void save()} aria-label="Name" className="input h-8 text-base" />}
+        <span className="rounded-full border border-[var(--color-border)] px-2 text-[11px] text-[var(--color-text-muted)]">{page.kind}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
+          {self && <button onClick={() => onAsk(self)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]"><Sparkles size={12} /> Ask about {page.name}</button>}
+          <button onClick={() => setEditing(page.name)} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]"><Pencil size={12} /> Rename</button>
+          {same.length > 0 && (
+            <label className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1"><Merge size={12} />
+              <select aria-label="Merge into" value="" className="bg-transparent text-xs"
+                onChange={(e) => { const into = e.target.value; if (into) void api.brainEntityMerge(id, into).then(() => { onChanged(); onBack(); }).catch(reportError("Couldn't merge")); }}>
+                <option value="">Merge into…</option>
+                {same.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+              </select>
+            </label>
+          )}
+          <button onClick={() => void api.brainEntityUpdate(id, { hidden: !page.hidden }).then(() => { onChanged(); onBack(); }).catch(reportError("Couldn't change it"))} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)]">
+            {page.hidden ? <><Eye size={12} /> Show</> : <><EyeOff size={12} /> Hide</>}
+          </button>
+        </div>
+      </div>
+      {(page.aliases.length > 1 || page.emails.length > 0) && <p className="mt-1 text-xs text-[var(--color-text-muted)]">Also: {[...page.aliases.filter((a) => a !== page.name.toLowerCase()), ...page.emails].join(", ")}</p>}
+      <Section title="Decisions" icon={<CheckCircle2 size={12} />} count={page.facts.filter((f) => f.kind === "decision").length}>
+        {page.facts.filter((f) => f.kind === "decision").map((f) => <FactRow key={f.id} f={f} onOpen={onOpen} />)}
+      </Section>
+      <Section title="To-dos" icon={<ListTodo size={12} />} count={page.facts.filter((f) => f.kind === "todo").length}>
+        {page.facts.filter((f) => f.kind === "todo").map((f) => <FactRow key={f.id} f={f} onOpen={onOpen} />)}
+      </Section>
+      <Section title="Chats" icon={<MessageSquare size={12} />} count={page.chats.length}><Items items={page.chats} onOpen={onOpen} /></Section>
+      <Section title="Boards" icon={<PenLine size={12} />} count={page.boards.length}><Items items={page.boards} onOpen={onOpen} /></Section>
+      <Section title="Emails" icon={<Mail size={12} />} count={page.emailsList.length}><Items items={page.emailsList} onOpen={onOpen} /></Section>
+      <Section title="Notebook lines" icon={<Mic size={12} />} count={page.notebookLines.length}>
+        {page.notebookLines.map((l, i) => (
+          <li key={`${l.notebookId}:${l.start}:${i}`}>
+            <button onClick={() => openBoard(l.boardId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+              <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{l.title}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(l.at)}</span></div>
+              <div className="line-clamp-2 text-xs text-[var(--color-text-muted)]"><b>{l.speaker}:</b> {l.text}</div>
+            </button>
+          </li>
+        ))}
+      </Section>
+      <Section title="Memories and files" icon={<FileText size={12} />} count={page.other.length}><Items items={page.other} onOpen={onOpen} /></Section>
+      {!page.facts.length && !page.chats.length && !page.boards.length && !page.emailsList.length && !page.notebookLines.length && <p className="mt-4 text-xs text-[var(--color-text-muted)]">Nothing is linked to this yet.</p>}
+    </div>
+  );
+}
+
+function FactRow({ f, onOpen }: { f: BrainEntityPage["facts"][number]; onOpen: Open }) {
+  return (
+    <li>
+      <button onClick={() => f.mailId ? openMail(f.mailId) : onOpen("chat", f.chatId, f.messageId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+        <div className="text-sm">{f.text}</div>
+        <div className="text-[11px] text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
+      </button>
+    </li>
+  );
+}
+
+/** Who and what keeps coming up (docs/SECOND_BRAIN.md, phase 4). */
+export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAsk: (e: BrainEntity) => void; extracting: boolean }) {
+  const [kind, setKind] = useState<"person" | "topic">("person");
+  const [hidden, setHidden] = useState(false);
+  const [q, setQ] = useState("");
+  const [list, setList] = useState<BrainEntity[] | null>(null);
+  const [everyone, setEveryone] = useState<BrainEntity[]>([]);
+  const [open, setOpen] = useState("");
+  const load = useCallback(() => {
+    api.brainEntities({ kind, q: q.trim() || undefined, hidden }).then(setList).catch(reportError("Couldn't load them"));
+    api.brainEntities({}).then(setEveryone).catch(() => {});
+  }, [kind, q, hidden]);
+  useEffect(() => { const t = setTimeout(load, q ? 200 : 0); return () => clearTimeout(t); }, [load, q]);
+  if (open) return <EntityPage id={open} all={everyone} onBack={() => setOpen("")} onOpen={onOpen} onAsk={onAsk} onChanged={load} />;
+  return (
+    <div data-testid="people-topics">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {([["person", "People", <User key="p" size={12} />], ["topic", "Topics", <Hash key="t" size={12} />]] as const).map(([k, label, icon]) => (
+          <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}
+            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{icon} {label}</button>
+        ))}
+        <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden</label>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs" />
+      </div>
+      {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
+        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics are found as chats go quiet, in mail you opted in and in notebooks with named speakers.") : "Finding people and topics is off (it goes with finding decisions and to-dos, in the settings below)."}</p>
+        : (
+          <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
+            {list.map((e) => (
+              <li key={e.id}>
+                <button onClick={() => setOpen(e.id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)]">
+                  <span className="min-w-0 truncate text-sm font-medium">{e.name}</span>
+                  {e.emails[0] && <span className="min-w-0 truncate text-[11px] text-[var(--color-text-muted)]">{e.emails[0]}</span>}
+                  <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{e.sources} {e.sources === 1 ? "place" : "places"} · {day(e.lastAt)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+    </div>
+  );
+}
