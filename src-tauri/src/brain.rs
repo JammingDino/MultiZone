@@ -941,7 +941,7 @@ const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions mad
 the people it names and the subjects it keeps coming back to. \
 A decision is something the user settled on (a choice, a rule, a plan). A to-do is a concrete action someone still has to do. \
 Skip anything only discussed, and skip what was later undone. Take decisions and to-dos from what the user said or agreed to: an assistant's suggestions, checklists and examples are not the user's to-dos, and a task the assistant just did (a page opened, a chart drawn) is not a decision. People are other people named in it (not the user, not the assistant), \
-written as in the conversation. Topics are up to 5 recurring subjects, one to three words each. The messages are numbered [n]. \
+written as in the conversation. Topics: at most 2 per conversation, only lasting subjects (a project, a thing, a place) that could come up again in another conversation, never a one-off action or question; one to three words each, singular, lower case. The messages are numbered [n]. \
 Answer with JSON only: {\"facts\": [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
 \"people\": [{\"name\": \"Sam\", \"ref\": n}], \"topics\": [{\"name\": \"shed\", \"ref\": n}]}, \
 where ref is the message it comes from. Use empty lists when there are none. [brain-extract]";
@@ -1044,7 +1044,7 @@ pub fn parse_answer(answer: &str, messages: usize) -> Found {
             (!name.is_empty()).then(|| (name.chars().take(60).collect(), r))
         }).take(max).collect()
     };
-    Found { facts: parse_facts(&v["facts"].to_string(), messages), people: names("people", 20), topics: names("topics", 8) }
+    Found { facts: parse_facts(&v["facts"].to_string(), messages), people: names("people", 20), topics: names("topics", 2) }
 }
 
 /// Read chats that went quiet and changed since last read, within the hourly limit.
@@ -1543,13 +1543,13 @@ mod tests {
         let http = reqwest::Client::new();
         let s = pass(&db, &http).await.unwrap();
         assert!(s.errors.is_empty(), "{s:?}");
-        let people = crate::brain_people::list(&db, Some("person"), None, false).await.unwrap();
+        let people = crate::brain_people::list(&db, Some("person"), None, false, false).await.unwrap();
         assert_eq!(people.len(), 1, "one Sam from the chat, the guest and the notebook: {people:?}");
         assert_eq!((people[0]["name"].as_str(), people[0]["sources"].as_i64()), (Some("Sam Taylor"), Some(3)), "the left-out chat added nothing");
         let page = crate::brain_people::page(&db, &http, people[0]["id"].as_str().unwrap()).await.unwrap();
         assert_eq!(page["notebookLines"][0]["text"], "The shed needs a concrete base");
         assert_eq!(page["notebookLines"].as_array().unwrap().len(), 1, "only Sam's lines");
-        let topics = crate::brain_people::list(&db, Some("topic"), None, false).await.unwrap();
+        let topics = crate::brain_people::list(&db, Some("topic"), None, false, true).await.unwrap();
         let tp = crate::brain_people::page(&db, &http, topics[0]["id"].as_str().unwrap()).await.unwrap();
         assert_eq!(topics[0]["name"], "shed");
         assert_eq!(tp["facts"][0]["text"], "Build the shed in May", "the topic page lists its decision");

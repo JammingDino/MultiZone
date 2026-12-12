@@ -122,13 +122,20 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
   const [list, setList] = useState<BrainEntity[] | null>(null);
   const [everyone, setEveryone] = useState<BrainEntity[]>([]);
   const [open, setOpen] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [extra, setExtra] = useState(0); // topics seen in only one source, left out of the list
   const picked = useRef(false);
   // Only topics found so far: open on them rather than on an empty People list.
   useEffect(() => { if (!picked.current && everyone.length > 0 && everyone.every((e) => e.kind === "topic")) setKind("topic"); }, [everyone]);
   const load = useCallback(() => {
-    api.brainEntities({ kind, q: q.trim() || undefined, hidden }).then(setList).catch(reportError("Couldn't load them"));
-    api.brainEntities({}).then(setEveryone).catch(() => {});
-  }, [kind, q, hidden]);
+    const o = { kind, q: q.trim() || undefined, hidden };
+    api.brainEntities({ ...o, all: showAll }).then((l) => {
+      setList(l);
+      if (kind === "topic" && !showAll) void api.brainEntities({ ...o, all: true }).then((a) => setExtra(a.length - l.length)).catch(() => {});
+      else setExtra(0);
+    }).catch(reportError("Couldn't load them"));
+    api.brainEntities({ all: true }).then(setEveryone).catch(() => {});
+  }, [kind, q, hidden, showAll]);
   useEffect(() => { const t = setTimeout(load, q ? 200 : 0); return () => clearTimeout(t); }, [load, q]);
   if (open) return <EntityPage id={open} all={everyone} onBack={() => setOpen("")} onOpen={onOpen} onAsk={onAsk} onChanged={load} />;
   return (
@@ -138,6 +145,9 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
           <button key={k} aria-pressed={kind === k} onClick={() => { picked.current = true; setKind(k); }}
             className={`flex items-center gap-1 rounded-full border px-2 py-0.5 ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{icon} {label}</button>
         ))}
+        {kind === "topic" && (showAll || extra > 0) && (
+          <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show all{extra > 0 ? ` (${extra} more)` : ""}</label>
+        )}
         <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden</label>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs" />
       </div>

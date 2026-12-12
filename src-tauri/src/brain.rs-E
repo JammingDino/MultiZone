@@ -1,0 +1,1614 @@
+//! Second brain, phase 1 (docs/SECOND_BRAIN.md, docs/designs/second-brain.md).
+//!
+//! One index over chats, boards, memories and files, asked as one thing. It is
+//! the knowledge index, not a second store: chats, boards and memories become
+//! `kb_documents` under the hidden project row [`BRAIN_ID`] (one document per
+//! source, path `<kind>:<id>`), and project folders and the global knowledge
+//! base are searched where they already are. Chunks carry where they start (a
+//! message, a board item) and when, so a hit opens at the right place.
+//!
+//! Kept fresh from the phone-sync change log (`sync_log`, 089/093): every write
+//! to a chat, message, memory or board is logged by trigger, deletes included,
+//! so [`pass`] reads what changed since its cursor and re-indexes just those.
+//!
+//! Privacy rules, all enforced here and again at query time:
+//! - embeddings only from a local model (loopback, LAN, `.local`, Tailscale);
+//!   without one the brain is keyword search only, and file indexes built with
+//!   any model are searched by keyword, so no query goes to a cloud embedder;
+//! - locked chats are never indexed; a chat or a whole project can opt out.
+//!
+//! Decisions and to-dos are pulled out of chats that have gone quiet by the
+//! model the user set (or the chat's own provider on its side model), at most
+//! `perHour` chats an hour, into `brain_facts`.
+
+use crate::commands::{new_id, now_ts};
+use crate::error::{AppError, AppResult};
+use crate::knowledge;
+use crate::llm::client::LlmClient;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+/// The hidden project row the brain's documents live under.
+pub const BRAIN_ID: &str = "__brain__";
+
+/// app_settings `brain`. Every field optional; absent means the default here.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Setting {
+    /// Index at all. On by default (the user agreed every chat is in).
+    pub enabled: bool,
+    /// A local embedding model. None: keyword search only.
+    pub embed_provider_id: Option<String>,
+    pub embed_model: Option<String>,
+    /// Pull decisions and to-dos out of quiet chats.
+    pub extract: bool,
+    /// The model that does it. None: the chat's own provider on its side model.
+    pub extract_provider_id: Option<String>,
+    pub extract_model: Option<String>,
+    /// A chat is read once it has had no new message for this long.
+    pub quiet_minutes: i64,
+    /// At most this many chats read an hour.
+    pub per_hour: i64,
+    /// Read chats not active in the last `RECENT_DAYS` days too ("Read older chats too").
+    pub extract_older: bool,
+}
+
+/// Chats read for decisions by default: those active this recently, and every new one.
+pub const RECENT_DAYS: i64 = 14;
+
+/// Whether a chat last active at `source_at` is read for decisions.
+pub fn reads_for_facts(source_at: i64, now: i64, older: bool) -> bool {
+    older || source_at >= now - RECENT_DAYS * 86_400_000
+}
+
+impl Default for Setting {
+    fn default() -> Self {
+        Setting {
+            enabled: true,
+            embed_provider_id: None,
+            embed_model: None,
+            extract: true,
+            extract_provider_id: None,
+            extract_model: None,
+            quiet_minutes: 10,
+            per_hour: 20,
+            extract_older: false,
+        }
+    }
+}
+
+pub async fn setting(db: &SqlitePool) -> Setting {
+    let v = crate::limit_resume::app_setting(db, "brain").await;
+    serde_json::from_value(v).unwrap_or_default()
+}
+
+fn blank(o: &Option<String>) -> Option<String> {
+    o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// Whether an embedding server's address is on this computer or its own
+/// network: loopback, private and link-local ranges, Tailscale's 100.64/10,
+/// IPv6 unique-local, or a `.local` / `localhost` name.
+pub fn is_local(base_url: &str) -> bool {
+    let Some(host) = reqwest::Url::parse(base_url).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())) else {
+        return false;
+    };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let o = ip.octets();
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        Err(_) => host == "localhost" || host.ends_with(".local") || host.ends_with(".localhost") || host.ends_with(".ts.net"),
+    }
+}
+
+/// The local embedding provider and model the setting names, or why there is none.
+async fn embed_choice(db: &SqlitePool, s: &Setting) -> Result<Option<(String, String)>, String> {
+    let (Some(pid), Some(model)) = (blank(&s.embed_provider_id), blank(&s.embed_model)) else { return Ok(None) };
+    let base: Option<String> = sqlx::query_scalar("SELECT base_url FROM providers WHERE id = ?1")
+        .bind(&pid)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| e.to_string())?;
+    match base {
+        None => Err(format!("the embedding provider {pid} no longer exists; searching by keyword")),
+        Some(b) if !is_local(&b) => Err(format!(
+            "{b} is not on this computer or its network; Everything only embeds with a local model, so it searches by keyword"
+        )),
+        Some(_) => Ok(Some((pid, model))),
+    }
+}
+
+/// Create the hidden row. Idempotent.
+pub async fn ensure_project(db: &SqlitePool) -> AppResult<()> {
+    let now = now_ts();
+    sqlx::query(
+        "INSERT OR IGNORE INTO projects (id, name, default_context_enabled, created_at, updated_at)
+         VALUES (?1, 'Everything', 0, ?2, ?2)",
+    )
+    .bind(BRAIN_ID)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+// ── sources ──────────────────────────────────────────────────────────────────
+
+/// One passage of a source before chunking: where it is, when, and its words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub reference: String,
+    pub at: i64,
+    pub text: String,
+}
+
+/// A source as the index sees it.
+#[derive(Debug)]
+pub struct Doc {
+    pub title: String,
+    pub at: i64,
+    pub project_id: Option<String>,
+    pub pieces: Vec<Piece>,
+}
+
+/// Pieces packed into chunks of about `CHUNK_CHARS`, each chunk keeping the
+/// place and time of its first piece. A piece too long for one chunk is split
+/// the way files are, every part pointing at that piece.
+pub fn chunk_pieces(pieces: &[Piece]) -> Vec<Piece> {
+    let max = knowledge::CHUNK_CHARS;
+    let mut out: Vec<Piece> = Vec::new();
+    let mut cur: Option<Piece> = None;
+    for p in pieces.iter().filter(|p| !p.text.trim().is_empty()) {
+        let len = p.text.chars().count();
+        if len > max {
+            out.extend(cur.take());
+            out.extend(knowledge::chunk_text(&p.text).into_iter().map(|t| Piece { text: t, ..p.clone() }));
+            continue;
+        }
+        match &mut cur {
+            Some(c) if c.text.chars().count() + 1 + len <= max => {
+                c.text.push('\n');
+                c.text.push_str(p.text.trim());
+                // A heading with no place of its own (a board's title) opens at what follows it.
+                if c.reference.is_empty() {
+                    c.reference = p.reference.clone();
+                }
+            }
+            _ => {
+                out.extend(cur.take());
+                cur = Some(Piece { text: p.text.trim().to_string(), ..p.clone() });
+            }
+        }
+    }
+    out.extend(cur);
+    out
+}
+
+async fn opted_out(db: &SqlitePool, kind: &str, id: Option<&str>) -> AppResult<bool> {
+    let Some(id) = id else { return Ok(false) };
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_optout WHERE kind = ?1 AND id = ?2")
+        .bind(kind)
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    Ok(n > 0)
+}
+
+/// Whether a chat may be in the brain: it exists, is top-level, is not under a
+/// lock, and neither it nor its project opted out. Its project id when it may.
+/// shortcut: top-level chats only (branches and sub-agents repeat their parent); index them if they diverge enough to matter.
+pub async fn chat_allowed(db: &SqlitePool, chat_id: &str) -> AppResult<Option<(String, Option<String>, i64)>> {
+    let row: Option<(String, Option<String>, Option<String>, i64)> =
+        sqlx::query_as("SELECT title, project_id, parent_chat_id, updated_at FROM chats WHERE id = ?1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await?;
+    let Some((title, project, parent, updated)) = row else { return Ok(None) };
+    if parent.is_some()
+        || crate::chat_lock::lock_root(db, chat_id).await?.is_some()
+        || opted_out(db, "chat", Some(chat_id)).await?
+        || opted_out(db, "project", project.as_deref()).await?
+    {
+        return Ok(None);
+    }
+    Ok(Some((title, project, updated)))
+}
+
+/// The visible words of a stored message: its `text` parts, not `hidden_text`
+/// (attachment bodies, project rules), the same rule as message search (042).
+fn visible_text(content: &str) -> String {
+    let parts: Vec<Value> = serde_json::from_str(content).unwrap_or_default();
+    parts
+        .iter()
+        .filter(|p| p["type"] == "text")
+        .filter_map(|p| p["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+async fn chat_messages(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<(String, String, String, i64)>> {
+    let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT id, role, content, created_at FROM messages
+          WHERE chat_id = ?1 AND role IN ('user', 'assistant') ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, role, content, at)| (id, role, visible_text(&content), at))
+        .filter(|m| !m.2.trim().is_empty())
+        .collect())
+}
+
+fn speaker(role: &str) -> &'static str {
+    if role == "user" { "You" } else { "Assistant" }
+}
+
+async fn load_chat(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
+    let Some((title, project_id, updated)) = chat_allowed(db, id).await? else { return Ok(None) };
+    let msgs = chat_messages(db, id).await?;
+    let at = msgs.last().map_or(updated, |m| m.3);
+    let pieces = msgs
+        .into_iter()
+        .map(|(mid, role, text, at)| Piece { reference: mid, at, text: format!("{}: {text}", speaker(&role)) })
+        .collect();
+    Ok(Some(Doc { title, at, project_id, pieces }))
+}
+
+async fn load_board(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
+    let row: Option<(String, Option<String>, String, String, i64)> =
+        sqlx::query_as("SELECT title, project_id, items, pages, updated_at FROM boards WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    let Some((title, project_id, items, pages, at)) = row else { return Ok(None) };
+    if opted_out(db, "project", project_id.as_deref()).await? {
+        return Ok(None);
+    }
+    Ok(Some(Doc { pieces: board_pieces(&title, &items, &pages, at), title, at, project_id }))
+}
+
+/// A board's words: its title, page names, every item's text (notes, text,
+/// shape labels, frames, maths) and the text of each PDF placed on it.
+fn board_pieces(title: &str, items: &str, pages: &str, at: i64) -> Vec<Piece> {
+    let items: Vec<Value> = serde_json::from_str(items).unwrap_or_default();
+    let pages: Vec<Value> = serde_json::from_str(pages).unwrap_or_default();
+    let mut out = vec![Piece { reference: String::new(), at, text: format!("Board: {title}") }];
+    let names: Vec<&str> = pages.iter().filter_map(|p| p["name"].as_str()).filter(|n| !n.is_empty()).collect();
+    if !names.is_empty() {
+        out.push(Piece { reference: String::new(), at, text: format!("Pages: {}", names.join(", ")) });
+    }
+    let mut pdfs: Vec<&str> = Vec::new();
+    for it in &items {
+        let id = it["id"].as_str().unwrap_or_default().to_string();
+        if let Some(s) = it["s"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            out.push(Piece { reference: id.clone(), at, text: s.to_string() });
+        }
+        if let Some(p) = it["pdf"].as_str().filter(|p| !pdfs.contains(p)) {
+            pdfs.push(p);
+            let path = std::path::Path::new(p);
+            if std::fs::metadata(path).is_ok_and(|m| m.len() <= 50_000_000) {
+                if let Some(text) = knowledge::read_document_text(path) {
+                    let name = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                    let text: String = text.chars().take(200_000).collect();
+                    out.push(Piece { reference: id, at, text: format!("PDF {name}:\n{text}") });
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn load_memory(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
+    let row: Option<(String, Option<String>, Option<String>, Option<String>, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT scope, scope_id, title, label, content, origin_chat_id, updated_at FROM memories WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some((scope, scope_id, title, label, content, origin, at)) = row else { return Ok(None) };
+    let project_id = (scope == "project").then_some(scope_id).flatten();
+    // A memory saved from a chat says what was in it: it follows that chat's lock and opt-out.
+    if let Some(o) = origin.as_deref() {
+        if chat_allowed(db, o).await?.is_none()
+            && sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM chats WHERE id = ?1").bind(o).fetch_one(db).await? > 0
+        {
+            return Ok(None);
+        }
+    }
+    if opted_out(db, "project", project_id.as_deref()).await? {
+        return Ok(None);
+    }
+    let title = blank(&title).or(blank(&label)).unwrap_or_else(|| content.chars().take(60).collect());
+    Ok(Some(Doc { title, at, project_id, pieces: vec![Piece { reference: id.to_string(), at, text: content }] }))
+}
+
+async fn load(db: &SqlitePool, kind: &str, id: &str) -> AppResult<Option<Doc>> {
+    match kind {
+        "chat" => load_chat(db, id).await,
+        "board" => load_board(db, id).await,
+        "memory" => load_memory(db, id).await,
+        "email" => Ok(crate::brain_mail::indexable(db, id).await?.map(|(title, text, at)| Doc { title, at, project_id: None, pieces: vec![Piece { reference: String::new(), at, text }] })),
+        _ => Ok(None),
+    }
+}
+
+// ── indexing ─────────────────────────────────────────────────────────────────
+
+type Embedder<'a> = Option<(LlmClient<'a>, String)>;
+
+/// Bring one source's document up to date: write it when its text changed,
+/// drop it when the source is gone or no longer allowed. True when it changed.
+/// A document whose vectors could not be made (the local server down) is kept
+/// searchable by keyword with its hash marked `~`, so a later pass embeds it.
+async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) -> AppResult<bool> {
+    let path = format!("{kind}:{id}");
+    let doc = load(db, kind, id).await?;
+    let chunks = doc.as_ref().map(|d| chunk_pieces(&d.pieces)).unwrap_or_default();
+    let Some(doc) = doc.filter(|_| !chunks.is_empty()) else {
+        let r = sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND path = ?2")
+            .bind(BRAIN_ID)
+            .bind(&path)
+            .execute(db)
+            .await?;
+        return Ok(r.rows_affected() > 0);
+    };
+    let mut hash_src = doc.title.clone();
+    for c in &chunks {
+        hash_src.push_str(&format!("\u{1}{}\u{1}{}\u{1}{}", c.reference, c.at, c.text));
+    }
+    let hash = knowledge::content_hash(&hash_src);
+    let existing: Option<(String, String)> =
+        sqlx::query_as("SELECT id, hash FROM kb_documents WHERE project_id = ?1 AND path = ?2")
+            .bind(BRAIN_ID)
+            .bind(&path)
+            .fetch_optional(db)
+            .await?;
+    if existing.as_ref().is_some_and(|(_, h)| *h == hash || (emb.is_none() && h.trim_end_matches('~') == hash)) {
+        return Ok(false);
+    }
+    let vectors = match emb {
+        Some((client, model)) => {
+            let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
+            match knowledge::embed_all(client, model, &texts).await {
+                Ok(v) if v.len() == texts.len() => Some(v),
+                Ok(_) => None,
+                Err(e) => {
+                    tracing::warn!("brain: embedding {path} failed, kept for keyword search: {e}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    if let Some(w) = vectors.as_ref().and_then(|v| v.first()).map(Vec::len) {
+        let dims: Option<i64> = sqlx::query_scalar("SELECT kb_dimensions FROM projects WHERE id = ?1").bind(BRAIN_ID).fetch_one(db).await?;
+        match dims {
+            Some(d) if d as usize != w => {
+                // The model behind the name changed its vector space: start over.
+                reset(db).await?;
+                return Err(AppError::Provider(format!("the embedding model now answers {w} wide, the index {d}; re-indexing everything")));
+            }
+            None => {
+                sqlx::query("UPDATE projects SET kb_dimensions = ?1 WHERE id = ?2").bind(w as i64).bind(BRAIN_ID).execute(db).await?;
+            }
+            _ => {}
+        }
+    }
+    let stored_hash = if emb.is_some() && vectors.is_none() { format!("{hash}~") } else { hash };
+    let doc_id = existing.map(|(id, _)| id).unwrap_or_else(new_id);
+    let now = now_ts();
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1").bind(&doc_id).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at, kind, source_id, source_at, scope_project_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(project_id, path) DO UPDATE SET
+           title = excluded.title, hash = excluded.hash, chunk_count = excluded.chunk_count,
+           indexed_at = excluded.indexed_at, source_at = excluded.source_at, scope_project_id = excluded.scope_project_id",
+    )
+    .bind(&doc_id)
+    .bind(BRAIN_ID)
+    .bind(&path)
+    .bind(&doc.title)
+    .bind(&stored_hash)
+    .bind(chunks.len() as i64)
+    .bind(now)
+    .bind(kind)
+    .bind(id)
+    .bind(doc.at)
+    .bind(&doc.project_id)
+    .execute(&mut *tx)
+    .await?;
+    for (i, c) in chunks.iter().enumerate() {
+        let blob = vectors.as_ref().map(|v| knowledge::vec_to_blob(&v[i])).unwrap_or_default();
+        sqlx::query(
+            "INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at, ref, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )
+        .bind(new_id())
+        .bind(BRAIN_ID)
+        .bind(&doc_id)
+        .bind(i as i64)
+        .bind(&c.text)
+        .bind(blob)
+        .bind(now)
+        .bind(Some(&c.reference).filter(|r| !r.is_empty()))
+        .bind(c.at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Empty the brain's index and read the whole change log again.
+pub async fn reset(db: &SqlitePool) -> AppResult<()> {
+    sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1").bind(BRAIN_ID).execute(db).await?;
+    sqlx::query("UPDATE projects SET kb_dimensions = NULL WHERE id = ?1").bind(BRAIN_ID).execute(db).await?;
+    sqlx::query("UPDATE brain_cursor SET seq = 0 WHERE id = 1").execute(db).await?;
+    Ok(())
+}
+
+/// The table a change-log row is about, as a source kind.
+fn kind_of_log(tbl: &str) -> Option<&'static str> {
+    match tbl {
+        "chats" | "messages" => Some("chat"),
+        "boards" => Some("board"),
+        "memories" => Some("memory"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PassSummary {
+    pub changed: usize,
+    pub extracted: usize,
+    pub seq: i64,
+    pub errors: Vec<String>,
+}
+
+static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Change-log rows read per batch; the cursor moves after each.
+const LOG_BATCH: i64 = 500;
+
+/// Read the change log from the cursor and bring every source it names up to
+/// date, then pull facts out of chats that went quiet. One at a time.
+pub async fn pass(db: &SqlitePool, http: &reqwest::Client) -> AppResult<PassSummary> {
+    let _one = PASS.lock().await;
+    let s = setting(db).await;
+    let mut out = PassSummary::default();
+    if !s.enabled {
+        return Ok(out);
+    }
+    ensure_project(db).await?;
+    // The embedding model is bound to the index: a new one (or none) starts it over.
+    let choice = embed_choice(db, &s).await.unwrap_or_else(|e| {
+        out.errors.push(e);
+        None
+    });
+    let (cur_p, cur_m): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT kb_provider_id, kb_embedding_model FROM projects WHERE id = ?1").bind(BRAIN_ID).fetch_one(db).await?;
+    let want = choice.clone().unzip();
+    if (cur_p, cur_m) != want {
+        reset(db).await?;
+        sqlx::query("UPDATE projects SET kb_provider_id = ?1, kb_embedding_model = ?2 WHERE id = ?3")
+            .bind(&want.0)
+            .bind(&want.1)
+            .bind(BRAIN_ID)
+            .execute(db)
+            .await?;
+    }
+    let provider = match &choice {
+        Some((pid, _)) => Some(knowledge::load_provider(db, pid).await?),
+        None => None,
+    };
+    let emb: Embedder = match (&provider, &choice) {
+        (Some(p), Some((_, m))) => Some((LlmClient::new(http, &p.base_url, p.api_key.as_deref()), m.clone())),
+        _ => None,
+    };
+
+    loop {
+        let seq: i64 = sqlx::query_scalar("SELECT seq FROM brain_cursor WHERE id = 1").fetch_one(db).await?;
+        let rows: Vec<(i64, String, String, Option<String>)> =
+            sqlx::query_as("SELECT seq, tbl, row_id, chat_id FROM sync_log WHERE seq > ?1 ORDER BY seq LIMIT ?2")
+                .bind(seq)
+                .bind(LOG_BATCH)
+                .fetch_all(db)
+                .await?;
+        let Some(last) = rows.last().map(|r| r.0) else {
+            out.seq = seq;
+            break;
+        };
+        let mut seen = std::collections::HashSet::new();
+        for (_, tbl, row_id, chat_id) in &rows {
+            let Some(kind) = kind_of_log(tbl) else { continue };
+            let id = if tbl == "messages" { chat_id.clone().unwrap_or_default() } else { row_id.clone() };
+            if id.is_empty() || !seen.insert((kind, id.clone())) {
+                continue;
+            }
+            match index_one(db, &emb, kind, &id).await {
+                Ok(true) => out.changed += 1,
+                Ok(false) => {}
+                Err(e) => {
+                    out.errors.push(format!("{kind} {id}: {e}"));
+                    if e.to_string().contains("re-indexing everything") {
+                        return Ok(out);
+                    }
+                }
+            }
+        }
+        sqlx::query("UPDATE brain_cursor SET seq = ?1 WHERE id = 1").bind(last).execute(db).await?;
+    }
+
+    // Mail of the mailboxes the user opted in, a batch at a time.
+    let (mail_ids, mail_errors) = crate::brain_mail::fetch(db, http).await;
+    out.errors.extend(mail_errors);
+    for id in &mail_ids {
+        match index_one(db, &emb, "email", id).await {
+            Ok(true) => out.changed += 1,
+            Ok(false) => {}
+            Err(e) => out.errors.push(format!("email {id}: {e}")),
+        }
+    }
+    if s.extract {
+        if let Err(e) = crate::brain_mail::extract_facts(db, http, &s, &mail_ids, 5).await {
+            out.errors.push(format!("email facts: {e}"));
+        }
+    }
+
+    // Documents kept without vectors while the local server was away.
+    if emb.is_some() {
+        let waiting: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kind, source_id FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~' LIMIT 50",
+        )
+        .bind(BRAIN_ID)
+        .fetch_all(db)
+        .await?;
+        for (kind, id) in waiting {
+            if let Ok(true) = index_one(db, &emb, &kind, &id).await {
+                out.changed += 1;
+            }
+        }
+    }
+
+    if s.extract {
+        if let Err(e) = crate::brain_people::scan_mail(db, 200).await {
+            out.errors.push(format!("people in mail: {e}"));
+        }
+        if let Err(e) = crate::brain_people::scan_notebooks(db).await {
+            out.errors.push(format!("people in notebooks: {e}"));
+        }
+        match extract_due(db, http, &s).await {
+            Ok(n) => out.extracted = n,
+            Err(e) => out.errors.push(format!("extraction: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// Re-index a project's sources at once (after its opt-out changed).
+async fn reindex_project(db: &SqlitePool, project_id: &str) -> AppResult<()> {
+    let mut keys: Vec<(&str, String)> = Vec::new();
+    for (kind, sql) in [
+        ("chat", "SELECT id FROM chats WHERE project_id = ?1 AND parent_chat_id IS NULL"),
+        ("board", "SELECT id FROM boards WHERE project_id = ?1"),
+        ("memory", "SELECT id FROM memories WHERE scope = 'project' AND scope_id = ?1"),
+    ] {
+        let ids: Vec<String> = sqlx::query_scalar(sql).bind(project_id).fetch_all(db).await?;
+        keys.extend(ids.into_iter().map(|i| (kind, i)));
+    }
+    for (kind, id) in keys {
+        index_one(db, &None, kind, &id).await?;
+    }
+    Ok(())
+}
+
+/// Leave a chat or a project out of the brain, or let it back in. Leaving out
+/// takes its documents and facts out at once; letting back in indexes it now
+/// (by keyword; the next pass adds vectors).
+pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -> AppResult<()> {
+    if kind != "chat" && kind != "project" {
+        return Err(AppError::Invalid(format!("kind is chat or project, not {kind}")));
+    }
+    if excluded {
+        sqlx::query("INSERT OR IGNORE INTO brain_optout (kind, id) VALUES (?1, ?2)").bind(kind).bind(id).execute(db).await?;
+    } else {
+        sqlx::query("DELETE FROM brain_optout WHERE kind = ?1 AND id = ?2").bind(kind).bind(id).execute(db).await?;
+    }
+    if kind == "chat" {
+        index_one(db, &None, "chat", id).await?;
+        if excluded {
+            sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_extracted WHERE chat_id = ?1").bind(id).execute(db).await?;
+            crate::brain_people::forget_source(db, "chat", id).await?;
+        }
+    } else {
+        reindex_project(db, id).await?;
+        if excluded {
+            sqlx::query("DELETE FROM brain_facts WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_extracted WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_mentions WHERE (src_kind = 'chat' AND src_id IN (SELECT id FROM chats WHERE project_id = ?1)) OR (src_kind = 'notebook' AND src_id IN (SELECT n.id FROM notebooks n JOIN boards b ON b.id = n.board_id WHERE b.project_id = ?1))").bind(id).execute(db).await?;
+        }
+    }
+    // Vectors for what came back in: the next pass sees the hash without them.
+    if !excluded {
+        sqlx::query("UPDATE kb_documents SET hash = hash || '~' WHERE project_id = ?1 AND hash NOT LIKE '%~' AND chunk_count > 0 AND id IN (SELECT document_id FROM kb_chunks WHERE project_id = ?1 AND length(embedding) = 0)")
+            .bind(BRAIN_ID)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Start the background pass: shortly after launch, then every half minute.
+#[cfg_attr(mobile, allow(dead_code))]
+pub fn start(db: SqlitePool, http: reqwest::Client) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        loop {
+            match pass(&db, &http).await {
+                Ok(s) if s.changed > 0 || s.extracted > 0 || !s.errors.is_empty() => {
+                    tracing::info!("brain: {} changed, {} chats read for facts, at {}; {:?}", s.changed, s.extracted, s.seq, s.errors)
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("brain pass failed: {e}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    });
+}
+
+// ── search ───────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Query {
+    pub q: String,
+    /// chat, board, memory, file. Empty: all.
+    pub kinds: Vec<String>,
+    /// Milliseconds since 1970, inclusive / exclusive.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub project_id: Option<String>,
+    /// "relevance" (default) or "date" (newest first).
+    pub sort: Option<String>,
+    pub limit: Option<usize>,
+    /// People and topics (ids or names): only passages in what each is found in, or that name it.
+    pub entities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub kind: String,
+    /// The chat, board or memory id; for a file, its document id.
+    pub source_id: String,
+    pub title: String,
+    /// Where in the source: a message id (chat) or an item id (board).
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+    pub at: i64,
+    pub text: String,
+    pub project_id: Option<String>,
+    /// A file's absolute path, to open it.
+    pub path: Option<String>,
+}
+
+/// Every chunk as one row with its source, minus what may not be shown:
+/// locked or opted-out chats, opted-out projects. ?1 kinds (JSON array), ?2 from,
+/// ?3 to, ?4 project.
+fn src_sql() -> String {
+    format!(
+        "{locked}, src AS (
+           SELECT c.rowid AS rid, COALESCE(d.kind, 'file') AS kind, COALESCE(d.source_id, d.id) AS source_id,
+                  d.title AS title, c.ref AS ref, COALESCE(c.at, d.source_at, d.indexed_at) AS at, c.text AS text,
+                  CASE WHEN c.project_id = '{brain}' THEN d.scope_project_id
+                       WHEN c.project_id = '{global}' THEN NULL ELSE c.project_id END AS project_id,
+                  CASE WHEN d.kind IS NULL THEN COALESCE(p.directory, '') || '/' || d.path END AS path,
+                  c.project_id AS index_id
+             FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+             LEFT JOIN projects p ON p.id = c.project_id
+         ), shown AS (
+           SELECT * FROM src
+            WHERE (?1 = '[]' OR kind IN (SELECT value FROM json_each(?1)))
+              AND (?2 IS NULL OR at >= ?2) AND (?3 IS NULL OR at < ?3)
+              AND (?4 IS NULL OR project_id = ?4)
+              AND NOT (kind = 'chat' AND (source_id IN (SELECT id FROM locked)
+                                          OR source_id IN (SELECT id FROM brain_optout WHERE kind = 'chat')))
+              AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
+         )",
+        locked = crate::chat_lock::LOCKED_CTE,
+        brain = BRAIN_ID,
+        global = knowledge::GLOBAL_KB_ID,
+    )
+}
+
+const DEPTH: i64 = 200;
+
+/// Search everything. With words: keyword ranking over every index, fused with
+/// the cosine ranking over the brain's own vectors when a local model is set.
+/// Without words: the newest passages first (the timeline). `sort: "date"`
+/// orders the best matches newest first.
+pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppResult<Vec<Hit>> {
+    let limit = q.limit.unwrap_or(20).clamp(1, 200);
+    let kinds = serde_json::to_string(&q.kinds).unwrap_or_else(|_| "[]".into());
+    let project = blank(&q.project_id);
+    let cols = "rid, kind, source_id, title, ref, at, text, project_id, path";
+    let words = q.q.trim();
+    let filter = crate::brain_people::EntityFilter::load(db, &q.entities).await?;
+    // A filter drops passages after ranking, so rank deeper and cut to the limit afterwards.
+    let take = if filter.is_empty() { limit } else { DEPTH as usize };
+    let order: Vec<i64> = if words.is_empty() {
+        let sql = format!("{} SELECT rid FROM shown ORDER BY at DESC LIMIT ?5", src_sql());
+        sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(take as i64).fetch_all(db).await?
+    } else {
+        let keyword: Vec<i64> = match stem_query(words) {
+            Some(m) => {
+                let sql = format!(
+                    "{} SELECT shown.rid FROM kb_chunks_fts JOIN shown ON shown.rid = kb_chunks_fts.rowid
+                       WHERE kb_chunks_fts MATCH ?5 ORDER BY bm25(kb_chunks_fts) LIMIT ?6",
+                    src_sql()
+                );
+                sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(m).bind(DEPTH).fetch_all(db).await.unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        let semantic = semantic_order(db, http, words, &kinds, q, &project).await;
+        if semantic.is_empty() { keyword } else { knowledge::fuse(&semantic, &keyword) }
+    };
+    let top: Vec<i64> = order.into_iter().take(take).collect();
+    if top.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!("{} SELECT {cols} FROM shown WHERE rid IN (SELECT value FROM json_each(?5))", src_sql());
+    let rows: Vec<(i64, String, String, String, Option<String>, i64, String, Option<String>, Option<String>)> = sqlx::query_as(&sql)
+        .bind(&kinds)
+        .bind(q.from)
+        .bind(q.to)
+        .bind(&project)
+        .bind(serde_json::to_string(&top).unwrap_or_default())
+        .fetch_all(db)
+        .await?;
+    let mut by_id: std::collections::HashMap<i64, Hit> = rows
+        .into_iter()
+        .filter(|r| filter.is_empty() || filter.passes_source(&r.1, &r.2, &r.6))
+        .map(|(rid, kind, source_id, title, reference, at, text, project_id, path)| {
+            (rid, Hit { kind, source_id, title, reference, at, text: snippet(&text, words), project_id, path })
+        })
+        .collect();
+    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).take(limit).collect();
+    if q.sort.as_deref() == Some("date") {
+        hits.sort_by(|a, b| b.at.cmp(&a.at));
+    }
+    Ok(hits)
+}
+
+/// A question as an FTS5 query that cannot throw and finds other forms of each
+/// word: every word quoted, cut to a rough stem and prefix-matched ("decide" and
+/// "conflicts" find "decided" and "conflict"), OR-ed for bm25 to rank. FTS5's
+/// tokenizer here has no stemmer, and a question rarely uses the passage's form.
+pub fn stem_query(query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.')
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| w.chars().count() > 1 && !STOP.contains(&w.as_str()))
+        .map(|w| {
+            let mut stem = w.as_str();
+            for suffix in ["ing", "ies", "es", "ed", "s", "e", "y"] {
+                if stem.len() > suffix.len() + 3 && stem.ends_with(suffix) {
+                    stem = &stem[..stem.len() - suffix.len()];
+                    break;
+                }
+            }
+            format!("\"{}\"*", stem.replace('"', "\"\""))
+        })
+        .collect();
+    if words.is_empty() { None } else { Some(words.join(" OR ")) }
+}
+
+/// The brain's chunks by cosine to the question, when a local model is set and
+/// answers in the index's width; empty otherwise (keyword search alone).
+async fn semantic_order(db: &SqlitePool, http: &reqwest::Client, words: &str, kinds: &str, q: &Query, project: &Option<String>) -> Vec<i64> {
+    let Ok(p) = knowledge::load_project(db, BRAIN_ID).await else { return Vec::new() };
+    let (Some(pid), Some(model)) = (p.kb_provider_id.clone(), p.kb_embedding_model.clone()) else { return Vec::new() };
+    let Ok(provider) = knowledge::load_provider(db, &pid).await else { return Vec::new() };
+    if !is_local(&provider.base_url) {
+        return Vec::new();
+    }
+    let client = LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
+    let Ok(v) = client.embed(&model, &[words.to_string()]).await else { return Vec::new() };
+    let Some(qv) = v.into_iter().next() else { return Vec::new() };
+    if p.kb_dimensions.is_some_and(|d| d as usize != qv.len()) {
+        return Vec::new();
+    }
+    let sql = format!(
+        "{} SELECT shown.rid, c.embedding FROM shown JOIN kb_chunks c ON c.rowid = shown.rid
+          WHERE shown.index_id = '{BRAIN_ID}' AND length(c.embedding) > 0",
+        src_sql()
+    );
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(&sql).bind(kinds).bind(q.from).bind(q.to).bind(project).fetch_all(db).await.unwrap_or_default();
+    let mut scored: Vec<(i64, f32)> = rows.into_iter().map(|(id, b)| (id, knowledge::cosine(&qv, &knowledge::blob_to_vec(&b)))).collect();
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    // Every chunk has some cosine; keep those near the best, so a query about one thing does not list everything.
+    // shortcut: a relative cut (60% of the best), not a calibrated one per model; tune if real models list too much or too little.
+    let floor = scored.first().map_or(0.0, |b| b.1 * 0.6);
+    scored.into_iter().take_while(|(_, c)| *c > 0.0 && *c >= floor).take(DEPTH as usize).map(|(id, _)| id).collect()
+}
+
+/// About 400 characters of a chunk, starting a little before the first word
+/// of the query it contains.
+pub fn snippet(text: &str, words: &str) -> String {
+    const LEN: usize = 400;
+    let lower = text.to_lowercase();
+    let at = words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .filter_map(|w| lower.find(&w.to_lowercase()))
+        .min()
+        .unwrap_or(0);
+    // Byte offsets in the lowercased text can differ from the original's; go by chars.
+    let start_char = lower[..at.min(lower.len())].chars().count().saturating_sub(80);
+    let chars: Vec<char> = text.chars().collect();
+    let start = start_char.min(chars.len());
+    let end = (start + LEN).min(chars.len());
+    let mut s: String = chars[start..end].iter().collect();
+    if start > 0 {
+        s.insert(0, '…');
+    }
+    if end < chars.len() {
+        s.push('…');
+    }
+    s
+}
+
+// ── facts ────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Fact {
+    pub id: String,
+    pub kind: String,
+    pub text: String,
+    pub chat_id: String,
+    pub chat_title: String,
+    pub message_id: Option<String>,
+    pub at: i64,
+    /// Set for a fact read out of an email (then `chat_id` is empty and `chat_title` the subject).
+    #[sqlx(default)]
+    pub mail_id: Option<String>,
+}
+
+/// Decisions and to-dos, newest first; `kind` narrows, `q` keeps those whose
+/// text has any of its words. Never from a chat that is now locked or left out.
+pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppResult<Vec<Fact>> {
+    let sql = format!(
+        "{} SELECT f.id, f.kind, f.text, f.chat_id, c.title AS chat_title, f.message_id, f.at
+             FROM brain_facts f JOIN chats c ON c.id = f.chat_id
+            WHERE (?1 IS NULL OR f.kind = ?1)
+              AND f.chat_id NOT IN (SELECT id FROM locked)
+              AND f.chat_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'chat')
+              AND (c.project_id IS NULL OR c.project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
+            ORDER BY f.at DESC LIMIT 500",
+        crate::chat_lock::LOCKED_CTE
+    );
+    let mut all: Vec<Fact> = sqlx::query_as(&sql).bind(kind).fetch_all(db).await?;
+    let mail: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.text, m.id, m.subject, f.at FROM brain_mail_facts f
+           JOIN brain_mail m ON m.id = f.mail_id JOIN brain_mail_sources s ON s.id = m.source_id
+          WHERE s.enabled = 1 AND s.facts = 1 AND (?1 IS NULL OR f.kind = ?1) ORDER BY f.at DESC LIMIT 500",
+    )
+    .bind(kind)
+    .fetch_all(db)
+    .await?;
+    all.extend(mail.into_iter().map(|(id, kind, text, mail_id, subject, at)| Fact { id, kind, text, chat_id: String::new(), chat_title: subject, message_id: None, at, mail_id: Some(mail_id) }));
+    all.sort_by(|a, b| b.at.cmp(&a.at));
+    let words: Vec<String> = q
+        .unwrap_or("")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .filter(|w| !STOP.contains(&w.as_str()))
+        .collect();
+    if words.is_empty() {
+        return Ok(all);
+    }
+    // The chat's title counts: "sync conflicts" finds the decisions of the chat named so.
+    Ok(all.into_iter().filter(|f| {
+        let t = format!("{} {}", f.text, f.chat_title).to_lowercase();
+        words.iter().any(|w| t.contains(w.as_str()))
+    }).collect())
+}
+
+/// Words too common to say a decision is about the question.
+const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and", "for", "with", "that", "this", "was", "were", "how", "why", "when", "who", "which", "todo", "todos", "decision", "decisions"];
+
+pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
+    let r = sqlx::query("DELETE FROM brain_facts WHERE id = ?1").bind(id).execute(db).await?;
+    let m = sqlx::query("DELETE FROM brain_mail_facts WHERE id = ?1").bind(id).execute(db).await?;
+    if r.rows_affected() + m.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("fact {id}")));
+    }
+    Ok(())
+}
+
+const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions made in it and the to-dos it left, \
+the people it names and the subjects it keeps coming back to. \
+A decision is something the user settled on (a choice, a rule, a plan). A to-do is a concrete action someone still has to do. \
+Skip anything only discussed, and skip what was later undone. Take decisions and to-dos from what the user said or agreed to: an assistant's suggestions, checklists and examples are not the user's to-dos, and a task the assistant just did (a page opened, a chart drawn) is not a decision. People are other people named in it (not the user, not the assistant), \
+written as in the conversation. Topics: at most 2 per conversation, only lasting subjects (a project, a thing, a place) that could come up again in another conversation, never a one-off action or question; one to three words each, singular, lower case. The messages are numbered [n]. \
+Answer with JSON only: {\"facts\": [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
+\"people\": [{\"name\": \"Sam\", \"ref\": n}], \"topics\": [{\"name\": \"shed\", \"ref\": n}]}, \
+where ref is the message it comes from. Use empty lists when there are none. [brain-extract]";
+
+/// One completion from a provider and model, as plain text.
+pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: impl Into<crate::llm::types::MessageContent>) -> AppResult<String> {
+    use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
+    let provider = knowledge::load_provider(db, provider_id).await?;
+    let msg = |role: &str, content: MessageContent| ChatMessage { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None };
+    let req = ChatRequest {
+        model: model.to_string(),
+        messages: vec![msg("system", MessageContent::Text(system.to_string())), msg("user", user.into())],
+        temperature: Some(0.1),
+        max_tokens: Some(2000),
+        top_p: None,
+        tools: None,
+        tool_choice: None,
+        reasoning_effort: None,
+        chat_template_kwargs: None,
+        thinking_extra: Default::default(),
+        thinking_ask: None,
+        stream_options: None,
+        stream: false,
+    };
+    let client = LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
+    let resp = client.chat_completion(&req).await?;
+    let text = resp
+        .choices
+        .first()
+        .and_then(|c| match &c.message.content {
+            Some(MessageContent::Text(s)) => Some(s.clone()),
+            Some(MessageContent::Parts(parts)) => Some(
+                parts.iter().filter_map(|p| if let ContentPart::Text { text } = p { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("\n"),
+            ),
+            None => None,
+        })
+        .unwrap_or_default();
+    Ok(crate::llm::thinking::strip_thinking_blocks(&text))
+}
+
+/// The provider and model that read a chat for facts: the setting's, else the
+/// chat's own provider on its side model (it has already seen the chat).
+async fn extract_model(db: &SqlitePool, s: &Setting, chat_id: &str) -> AppResult<(String, String)> {
+    if let Some(pid) = blank(&s.extract_provider_id) {
+        let p = knowledge::load_provider(db, &pid).await?;
+        let model = blank(&s.extract_model).or(p.default_model.clone()).ok_or_else(|| AppError::Invalid("the brain's model: choose one".into()))?;
+        return Ok((pid, model));
+    }
+    let (zone, provider) = crate::commands::messages::effective_zone_and_provider(db, chat_id).await?;
+    let model = blank(&s.extract_model).unwrap_or_else(|| crate::llm::cli::side_model(&provider.base_url, &zone.model));
+    Ok((provider.id, model))
+}
+
+#[derive(Debug, Deserialize)]
+struct RawFact {
+    kind: String,
+    text: String,
+    #[serde(default, rename = "ref")]
+    reference: Option<i64>,
+}
+
+/// The facts in a model's answer: the JSON list in it, kinds checked, refs
+/// kept only when they name a message.
+pub fn parse_facts(answer: &str, messages: usize) -> Vec<(String, String, Option<usize>)> {
+    let (Some(a), Some(b)) = (answer.find('['), answer.rfind(']')) else { return Vec::new() };
+    if b < a {
+        return Vec::new();
+    }
+    let raw: Vec<RawFact> = serde_json::from_str(&answer[a..=b]).unwrap_or_default();
+    raw.into_iter()
+        .filter(|f| (f.kind == "decision" || f.kind == "todo") && !f.text.trim().is_empty())
+        .map(|f| {
+            let r = f.reference.filter(|n| *n >= 1 && (*n as usize) <= messages).map(|n| n as usize - 1);
+            (f.kind, f.text.trim().chars().take(400).collect(), r)
+        })
+        .collect()
+}
+
+/// What a model's answer about a chat holds: facts, people and topics, each with the message it came from.
+#[derive(Debug, Default, PartialEq)]
+pub struct Found {
+    pub facts: Vec<(String, String, Option<usize>)>,
+    pub people: Vec<(String, Option<usize>)>,
+    pub topics: Vec<(String, Option<usize>)>,
+}
+
+/// The answer to [`EXTRACT_PROMPT`]: a JSON object; a bare list of facts (the older form) still reads.
+pub fn parse_answer(answer: &str, messages: usize) -> Found {
+    let object = match (answer.find('{'), answer.find('[')) {
+        (Some(o), Some(l)) if o < l => true,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let v: Option<Value> = object.then(|| answer.find('{').zip(answer.rfind('}')).filter(|(a, b)| b > a).and_then(|(a, b)| serde_json::from_str(&answer[a..=b]).ok())).flatten();
+    let Some(v) = v else { return Found { facts: parse_facts(answer, messages), ..Default::default() } };
+    let names = |key: &str, max: usize| -> Vec<(String, Option<usize>)> {
+        v[key].as_array().into_iter().flatten().filter_map(|e| {
+            let name = e["name"].as_str().or_else(|| e.as_str())?.trim();
+            let r = e["ref"].as_i64().filter(|n| *n >= 1 && (*n as usize) <= messages).map(|n| n as usize - 1);
+            (!name.is_empty()).then(|| (name.chars().take(60).collect(), r))
+        }).take(max).collect()
+    };
+    Found { facts: parse_facts(&v["facts"].to_string(), messages), people: names("people", 20), topics: names("topics", 2) }
+}
+
+/// Read chats that went quiet and changed since last read, within the hourly limit.
+async fn extract_due(db: &SqlitePool, http: &reqwest::Client, s: &Setting) -> AppResult<usize> {
+    let now = now_ts();
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_extracted WHERE at > ?1").bind(now - 3_600_000).fetch_one(db).await?;
+    let room = s.per_hour.max(0) - done;
+    if room <= 0 {
+        return Ok(0);
+    }
+    let due: Vec<(String, String)> = sqlx::query_as(
+        "SELECT d.source_id, d.hash FROM kb_documents d LEFT JOIN brain_extracted e ON e.chat_id = d.source_id
+          WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at <= ?2 AND (?4 = 1 OR d.source_at >= ?5)
+            AND (e.hash IS NULL OR e.hash <> d.hash)
+          ORDER BY d.source_at DESC LIMIT ?3",
+    )
+    .bind(BRAIN_ID)
+    .bind(now - s.quiet_minutes.max(0) * 60_000)
+    .bind(room)
+    .bind(s.extract_older)
+    .bind(now - RECENT_DAYS * 86_400_000)
+    .fetch_all(db)
+    .await?;
+    let mut n = 0;
+    for (chat_id, hash) in due {
+        if let Err(e) = extract_chat(db, http, s, &chat_id).await {
+            tracing::warn!("brain: reading {chat_id} for facts failed: {e}");
+        }
+        // Marked read either way: a failing model is not asked again until the chat changes.
+        sqlx::query("INSERT INTO brain_extracted (chat_id, hash, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat_id) DO UPDATE SET hash = excluded.hash, at = excluded.at")
+            .bind(&chat_id)
+            .bind(&hash)
+            .bind(now_ts())
+            .execute(db)
+            .await?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// How much of a chat the fact reader sees: its last messages up to this.
+const EXTRACT_CHARS: usize = 24_000;
+
+pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, chat_id: &str) -> AppResult<usize> {
+    if chat_allowed(db, chat_id).await?.is_none() {
+        return Ok(0);
+    }
+    let msgs = chat_messages(db, chat_id).await?;
+    // The latest messages, whole, up to the budget.
+    let mut start = msgs.len();
+    let mut used = 0;
+    while start > 0 && used + msgs[start - 1].2.len() <= EXTRACT_CHARS {
+        start -= 1;
+        used += msgs[start].2.len();
+    }
+    let shown = &msgs[start..];
+    if shown.is_empty() {
+        return Ok(0);
+    }
+    let transcript = shown.iter().enumerate().map(|(i, m)| format!("[{}] {}: {}", i + 1, speaker(&m.1), m.2)).collect::<Vec<_>>().join("\n\n");
+    let (pid, model) = extract_model(db, s, chat_id).await?;
+    let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
+    let all = parse_answer(&answer, shown.len());
+    let found = all.facts;
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(chat_id).execute(&mut *tx).await?;
+    for (kind, text, r) in &found {
+        let m = r.map(|i| &shown[i]).unwrap_or(&shown[shown.len() - 1]);
+        sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, message_id, at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .bind(new_id())
+            .bind(kind)
+            .bind(text)
+            .bind(chat_id)
+            .bind(&m.0)
+            .bind(m.3)
+            .bind(now_ts())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    // People and topics: the guests of a shared chat, and who and what the model named.
+    let at = |r: Option<usize>| r.map(|i| &shown[i]).map(|m| (m.0.clone(), m.3, m.2.chars().take(200).collect::<String>()));
+    let guests: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT author, id, created_at, content FROM messages WHERE chat_id = ?1 AND author IS NOT NULL AND author <> '' ORDER BY created_at",
+    ).bind(chat_id).fetch_all(db).await?;
+    let mut people: Vec<crate::brain_people::Found> = Vec::new();
+    for (name, id, t, content) in guests {
+        if !people.iter().any(|p| p.0 == name) {
+            people.push((name, Some((id, t, visible_text(&content).chars().take(200).collect()))));
+        }
+    }
+    people.extend(all.people.into_iter().map(|(n, r)| (n, at(r))));
+    let topics: Vec<crate::brain_people::Found> = all.topics.into_iter().map(|(n, r)| (n, at(r))).collect();
+    crate::brain_people::store_chat(db, chat_id, &people, &topics).await?;
+    Ok(found.len())
+}
+
+// ── ask ──────────────────────────────────────────────────────────────────────
+
+const ASK_PROMPT: &str = "Answer the user's question from the numbered sources only: their chats, boards, notes and files, \
+and the decisions and to-dos taken from their chats. Cite every claim with its source number in square brackets, e.g. [2]. \
+If the sources do not answer it, say so in one sentence. Be brief. [brain-ask]";
+
+/// The provider and model that write answers: the brain's model when set,
+/// else the base zone's (or the first zone's) provider on its side model.
+pub(crate) async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, String)> {
+    if let Some(pid) = blank(&s.extract_provider_id) {
+        let p = knowledge::load_provider(db, &pid).await.ok()?;
+        return Some((pid, blank(&s.extract_model).or(p.default_model)?));
+    }
+    let zid = match crate::limit_resume::app_setting(db, "baseZoneId").await.as_str().filter(|z| !z.is_empty()) {
+        Some(z) => z.to_string(),
+        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
+    };
+    let (zone, provider) = crate::commands::messages::load_zone_and_provider(db, &zid).await.ok()?;
+    Some((provider.id.clone(), crate::llm::cli::side_model(&provider.base_url, &zone.model)))
+}
+
+/// Decisions and to-dos for a question: those whose words match, and those of the chats the passages came from.
+async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit], entities: &[String]) -> AppResult<Vec<Fact>> {
+    let filter = crate::brain_people::EntityFilter::load(db, entities).await?;
+    let chats: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "chat").map(|h| h.source_id.as_str()).collect();
+    let matched: std::collections::HashSet<String> = facts(db, None, Some(question)).await?.into_iter().map(|f| f.id).collect();
+    let mut out: Vec<Fact> = facts(db, None, None).await?.into_iter()
+        .filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str()))
+        .filter(|f| filter.is_empty() || filter.passes_fact(f))
+        .collect();
+    out.sort_by_key(|f| (!matched.contains(&f.id), f.kind != "decision"));
+    out.truncate(8);
+    Ok(out)
+}
+
+/// A question asked of everything: the matching decisions and passages as
+/// numbered sources, and an answer citing them when a model is at hand.
+pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entities: &[String]) -> AppResult<Value> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(AppError::Invalid("question is required".into()));
+    }
+    let hits = search(db, http, &Query { q: question.to_string(), limit: Some(8), entities: entities.to_vec(), ..Default::default() }).await?;
+    let facts = related_facts(db, question, &hits, entities).await?;
+    let mut sources: Vec<Value> = Vec::new();
+    for f in &facts {
+        sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": if f.mail_id.is_some() { "email" } else { "chat" }, "sourceId": f.mail_id.clone().unwrap_or_else(|| f.chat_id.clone()), "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
+    }
+    for h in &hits {
+        sources.push(json!({ "n": sources.len() + 1, "kind": h.kind, "sourceKind": h.kind, "sourceId": h.source_id, "ref": h.reference, "title": h.title, "at": h.at, "text": h.text, "path": h.path }));
+    }
+    if sources.is_empty() {
+        return Ok(json!({ "answer": "Nothing in your chats, boards, notes or files matches that.", "sources": [] }));
+    }
+    let s = setting(db).await;
+    let Some((pid, model)) = ask_model(db, &s).await else {
+        return Ok(json!({ "answer": null, "sources": sources, "note": "No model to write an answer; the sources are below." }));
+    };
+    let context = sources
+        .iter()
+        .map(|v| format!("[{}] ({} \"{}\", {}) {}", v["n"], v["kind"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), fmt_day(v["at"].as_i64().unwrap_or(0)), v["text"].as_str().unwrap_or("")))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    match complete(db, http, &pid, &model, ASK_PROMPT, format!("Sources:\n{context}\n\nQuestion: {question}")).await {
+        Ok(answer) => Ok(json!({ "answer": answer.trim(), "sources": sources })),
+        Err(e) => Ok(json!({ "answer": null, "sources": sources, "note": format!("The model could not answer ({e}); the sources are below.") })),
+    }
+}
+
+fn fmt_day(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
+}
+
+// ── the tool ─────────────────────────────────────────────────────────────────
+
+/// `ask_everything`: decisions and passages as numbered sources for the zone's
+/// model to answer from. It writes the answer itself, so no second model call.
+pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> AppResult<String> {
+    let query = args["query"].as_str().unwrap_or("").trim();
+    if query.is_empty() {
+        return Ok(json!({ "error": "query is required" }).to_string());
+    }
+    let kinds: Vec<String> = args["kinds"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default();
+    let with_facts = kinds.is_empty() || kinds.iter().any(|k| k == "chat");
+    let entities: Vec<String> = ["person", "topic"].iter().filter_map(|k| args[*k].as_str()).map(String::from).collect();
+    let hits = match search(db, http, &Query { q: query.into(), kinds, limit: Some(8), entities: entities.clone(), ..Default::default() }).await {
+        Ok(h) => h,
+        Err(AppError::Invalid(e)) => return Ok(json!({ "error": e }).to_string()),
+        Err(e) => return Err(e),
+    };
+    let facts = if with_facts { related_facts(db, query, &hits, &entities).await? } else { Vec::new() };
+    let mut results: Vec<Value> = Vec::new();
+    for f in facts.iter().take(6) {
+        results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("chat \"{}\"", f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "message_id": f.message_id }));
+    }
+    for h in &hits {
+        let source = match h.kind.as_str() { "file" => h.path.clone().unwrap_or_else(|| h.title.clone()), k => format!("{k} \"{}\"", h.title) };
+        results.push(json!({ "ref": results.len() + 1, "kind": h.kind, "text": h.text, "source": source, "date": fmt_day(h.at), "id": h.source_id, "at": h.reference }));
+    }
+    if results.is_empty() {
+        return Ok(json!({ "results": [], "note": "Nothing in the user's chats, boards, memories or files matches." }).to_string());
+    }
+    Ok(json!({ "results": results, "citation_instructions": "Cite what you use inline with its ref in square brackets, e.g. [1]." }).to_string())
+}
+
+// ── status ───────────────────────────────────────────────────────────────────
+
+pub async fn status(db: &SqlitePool) -> AppResult<Value> {
+    let s = setting(db).await;
+    let counts: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT COALESCE(kind, 'file'), COUNT(*), COALESCE(SUM(chunk_count), 0) FROM kb_documents GROUP BY COALESCE(kind, 'file')",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut by_kind = serde_json::Map::new();
+    for (k, docs, chunks) in counts {
+        by_kind.insert(k, json!({ "documents": docs, "chunks": chunks }));
+    }
+    let seq: i64 = sqlx::query_scalar("SELECT seq FROM brain_cursor WHERE id = 1").fetch_one(db).await?;
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_log WHERE seq > ?1 AND tbl IN ('chats','messages','boards','memories')").bind(seq).fetch_one(db).await?;
+    let facts: Vec<(String, i64)> = sqlx::query_as("SELECT kind, COUNT(*) FROM brain_facts GROUP BY kind").fetch_all(db).await?;
+    let optout: Vec<(String, String)> = sqlx::query_as("SELECT kind, id FROM brain_optout").fetch_all(db).await?;
+    let embedding = embed_choice(db, &s).await;
+    let without_vectors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~'").bind(BRAIN_ID).fetch_one(db).await?;
+    let older_unread: i64 = if s.extract_older { 0 } else {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM kb_documents d LEFT JOIN brain_extracted e ON e.chat_id = d.source_id
+              WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at < ?2 AND (e.hash IS NULL OR e.hash <> d.hash)",
+        )
+        .bind(BRAIN_ID)
+        .bind(now_ts() - RECENT_DAYS * 86_400_000)
+        .fetch_one(db)
+        .await?
+    };
+    let (people, topics) = crate::brain_people::counts(db).await;
+    Ok(json!({
+        "enabled": s.enabled,
+        "people": people,
+        "topics": topics,
+        "sources": by_kind,
+        "pendingChanges": pending,
+        "embedding": match &embedding { Ok(Some((p, m))) => json!({ "providerId": p, "model": m }), _ => Value::Null },
+        "embeddingNote": embedding.err(),
+        "search": if matches!(embed_choice(db, &s).await, Ok(Some(_))) { "keyword and meaning" } else { "keyword" },
+        "waitingForVectors": without_vectors,
+        "extract": s.extract,
+        "extractOlder": s.extract_older,
+        "olderChatsUnread": older_unread,
+        "facts": facts.into_iter().collect::<std::collections::HashMap<_, _>>(),
+        "optedOut": {
+            "chats": optout.iter().filter(|o| o.0 == "chat").map(|o| &o.1).collect::<Vec<_>>(),
+            "projects": optout.iter().filter(|o| o.0 == "project").map(|o| &o.1).collect::<Vec<_>>(),
+        },
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(r: &str, at: i64, t: &str) -> Piece {
+        Piece { reference: r.into(), at, text: t.into() }
+    }
+
+    #[test]
+    fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
+        let now = 100 * 86_400_000;
+        assert!(reads_for_facts(now - 13 * 86_400_000, now, false));
+        assert!(reads_for_facts(now, now, false), "a new chat");
+        assert!(!reads_for_facts(now - 15 * 86_400_000, now, false));
+        assert!(reads_for_facts(now - 400 * 86_400_000, now, true));
+    }
+
+    #[test]
+    fn short_pieces_share_a_chunk_that_points_at_the_first() {
+        let c = chunk_pieces(&[p("m1", 1, "You: hello"), p("m2", 2, "Assistant: hi"), p("m3", 3, "  ")]);
+        assert_eq!(c, vec![p("m1", 1, "You: hello\nAssistant: hi")]);
+    }
+
+    #[test]
+    fn a_full_chunk_starts_the_next_and_a_long_piece_is_split_in_place() {
+        let big = "word ".repeat(400); // 2000 chars, over one chunk
+        let mid = "x".repeat(900);
+        let c = chunk_pieces(&[p("a", 1, &mid), p("b", 2, &mid), p("c", 3, &big), p("d", 4, "tail")]);
+        assert_eq!(c[0].reference, "a");
+        assert_eq!(c[1].reference, "b", "two 900-char pieces do not fit one 1200-char chunk");
+        assert!(c[2..c.len() - 1].iter().all(|x| x.reference == "c" && x.at == 3), "every part of the long piece points at it");
+        assert!(c.len() >= 5);
+        assert_eq!(c.last().unwrap(), &p("d", 4, "tail"));
+        assert!(c.iter().all(|x| x.text.chars().count() <= knowledge::CHUNK_CHARS));
+    }
+
+    #[test]
+    fn only_addresses_on_this_computer_or_network_count_as_local() {
+        for u in ["http://127.0.0.1:11434/v1", "http://localhost:1234/v1", "http://192.168.1.3:8000", "http://10.0.0.2", "http://100.67.198.76:8080/v1", "http://mini.local:11434", "http://[::1]:11434", "http://box.tail1234.ts.net"] {
+            assert!(is_local(u), "{u}");
+        }
+        for u in ["https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://8.8.8.8", "http://100.200.1.1", "not a url"] {
+            assert!(!is_local(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn a_models_facts_are_read_from_the_json_in_its_answer() {
+        let a = "Sure:\n[{\"kind\":\"decision\",\"text\":\"Use last-write-wins\",\"ref\":2},{\"kind\":\"todo\",\"text\":\"Write the test\",\"ref\":9},{\"kind\":\"idea\",\"text\":\"x\"}]";
+        assert_eq!(parse_facts(a, 3), vec![("decision".into(), "Use last-write-wins".into(), Some(1)), ("todo".into(), "Write the test".into(), None)]);
+        assert!(parse_facts("none", 3).is_empty());
+        assert!(parse_facts("] [", 3).is_empty());
+    }
+
+    #[test]
+    fn a_question_finds_other_forms_of_its_words() {
+        assert_eq!(stem_query("What did I decide about sync conflicts?").as_deref(), Some("\"sync\"* OR \"conflict\"*"), "the framing words go");
+        assert_eq!(stem_query("planning \"x\" AND decided-ish"), Some("\"plann\"* OR \"decided-ish\"*".to_string()));
+        assert_eq!(stem_query("? a what"), None);
+    }
+
+    #[test]
+    fn a_snippet_starts_near_the_match() {
+        let t = format!("{}the zeolite rule{}", "a ".repeat(300), " b".repeat(300));
+        let s = snippet(&t, "zeolite?");
+        assert!(s.starts_with('…') && s.contains("zeolite") && s.ends_with('…'), "{s}");
+        assert_eq!(snippet("short", "zz"), "short");
+    }
+
+    async fn db() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        db
+    }
+
+    async fn chat(db: &SqlitePool, id: &str, title: &str, project: Option<&str>, msgs: &[(&str, &str)]) {
+        sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, ?2, ?3, 0, 0)").bind(id).bind(title).bind(project).execute(db).await.unwrap();
+        for (i, (role, text)) in msgs.iter().enumerate() {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+                .bind(format!("{id}-m{i}"))
+                .bind(id)
+                .bind(role)
+                .bind(json!([{ "type": "text", "text": text }, { "type": "hidden_text", "text": "secret attachment body" }]).to_string())
+                .bind(1000 + i as i64)
+                .execute(db)
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn find(db: &SqlitePool, q: &str) -> Vec<Hit> {
+        search(db, &reqwest::Client::new(), &Query { q: q.into(), ..Default::default() }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_change_log_feeds_the_index_and_the_opt_outs_and_locks_keep_chats_out() {
+        let db = db().await;
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('pr', 'Private', 0, 0)").execute(&db).await.unwrap();
+        chat(&db, "a", "Sync design", None, &[("user", "Which conflict rule for sync?"), ("assistant", "We decided last-write-wins for the zeolite table.")]).await;
+        chat(&db, "b", "Opted out", None, &[("user", "zeolite shopping list")]).await;
+        chat(&db, "c", "Locked", None, &[("user", "zeolite password notes")]).await;
+        chat(&db, "d", "In a private project", Some("pr"), &[("user", "zeolite budget")]).await;
+        sqlx::query("UPDATE chats SET lock_kind = 'chat' WHERE id = 'c'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_optout (kind, id) VALUES ('chat', 'b'), ('project', 'pr')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('bd', 'Plan', ?1, 0, 5)")
+            .bind(json!([{ "id": "n1", "t": "note", "s": "zeolite supplier: Acme" }, { "id": "s1", "t": "stroke" }]).to_string())
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO memories (id, scope, content, created_at, updated_at) VALUES ('me', 'global', 'Prefers metric units', 0, 7)").execute(&db).await.unwrap();
+
+        let s = pass(&db, &reqwest::Client::new()).await.unwrap();
+        assert_eq!(s.changed, 3, "chat a, the board and the memory: {s:?}");
+        let docs: Vec<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = '__brain__' ORDER BY path").fetch_all(&db).await.unwrap();
+        assert_eq!(docs, ["board:bd", "chat:a", "memory:me"], "the locked, opted-out and private-project chats are never indexed");
+        let hidden: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_chunks WHERE text LIKE '%secret attachment%'").fetch_one(&db).await.unwrap();
+        assert_eq!(hidden, 0, "hidden text stays out");
+
+        let hits = find(&db, "zeolite conflict rule").await;
+        assert_eq!(hits[0].kind, "chat");
+        assert_eq!((hits[0].source_id.as_str(), hits[0].reference.as_deref()), ("a", Some("a-m0")), "the chat whose words match most comes first and opens at its first message");
+        assert!(hits.iter().any(|h| h.kind == "board" && h.reference.as_deref() == Some("n1")));
+        assert!(hits.iter().all(|h| !["b", "c", "d"].contains(&h.source_id.as_str())));
+
+        // An edit is reflected after the next pass; a second pass with nothing new changes nothing.
+        sqlx::query("UPDATE messages SET content = ?1 WHERE id = 'a-m1'").bind(json!([{ "type": "text", "text": "We decided first-write-wins instead." }]).to_string()).execute(&db).await.unwrap();
+        assert_eq!(pass(&db, &reqwest::Client::new()).await.unwrap().changed, 1);
+        assert!(find(&db, "first-write-wins").await.iter().any(|h| h.source_id == "a"));
+        assert!(!find(&db, "last-write-wins").await.iter().any(|h| h.source_id == "a"));
+        assert_eq!(pass(&db, &reqwest::Client::new()).await.unwrap().changed, 0);
+
+        // Locking a chat takes it out on the next pass, and out of results at once.
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = 'a'").execute(&db).await.unwrap();
+        assert!(find(&db, "first-write-wins").await.is_empty(), "hidden before the pass runs");
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE path = 'chat:a'").fetch_one(&db).await.unwrap();
+        assert_eq!(n, 0);
+
+        // Opting a project back in indexes it now; opting a chat out drops it now.
+        set_optout(&db, "project", "pr", false).await.unwrap();
+        assert!(find(&db, "budget").await.iter().any(|h| h.source_id == "d"));
+        set_optout(&db, "chat", "d", true).await.unwrap();
+        assert!(find(&db, "budget").await.is_empty());
+
+        // Deleting a source removes it through its tombstone.
+        sqlx::query("DELETE FROM boards WHERE id = 'bd'").execute(&db).await.unwrap();
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        assert!(!find(&db, "supplier").await.iter().any(|h| h.kind == "board"));
+    }
+
+    #[tokio::test]
+    async fn filters_narrow_by_kind_date_and_project_and_no_words_is_a_timeline() {
+        let db = db().await;
+        chat(&db, "a", "Old", None, &[("user", "printer jam fix")]).await;
+        sqlx::query("UPDATE messages SET created_at = 10 WHERE chat_id = 'a'").execute(&db).await.unwrap();
+        chat(&db, "b", "New", None, &[("user", "printer toner order")]).await;
+        sqlx::query("UPDATE messages SET created_at = 5000 WHERE chat_id = 'b'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO memories (id, scope, content, created_at, updated_at) VALUES ('me', 'global', 'printer is a Brother', 0, 3000)").execute(&db).await.unwrap();
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        let q = |f: fn(&mut Query)| {
+            let db = db.clone();
+            let mut q = Query { q: "printer".into(), ..Default::default() };
+            f(&mut q);
+            async move { search(&db, &reqwest::Client::new(), &q).await.unwrap().into_iter().map(|h| h.source_id).collect::<Vec<_>>() }
+        };
+        assert_eq!(q(|q| q.kinds = vec!["memory".into()]).await, ["me"]);
+        assert_eq!(q(|q| q.from = Some(1000)).await.len(), 2);
+        assert_eq!(q(|q| { q.from = Some(1000); q.to = Some(4000) }).await, ["me"]);
+        assert_eq!(q(|q| q.sort = Some("date".into())).await, ["b", "me", "a"], "newest first");
+        assert_eq!(q(|q| { q.q = String::new(); }).await, ["b", "me", "a"], "no words: the timeline");
+        assert!(q(|q| q.project_id = Some("nope".into())).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn facts_come_out_of_quiet_chats_through_the_model_and_link_back() {
+        let db = db().await;
+        // A model that answers with one decision and one to-do.
+        let app = axum::Router::new().route(
+            "/chat/completions",
+            axum::routing::post(|| async {
+                axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": "[{\"kind\":\"decision\",\"text\":\"Use last-write-wins\",\"ref\":2},{\"kind\":\"todo\",\"text\":\"Write the conflict test\",\"ref\":1}]" }, "finish_reason": "stop" }] }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('m', 'm', ?1, 'cheap', 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)")
+            .bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0, "extractOlder": true } }).to_string())
+            .execute(&db).await.unwrap();
+        chat(&db, "a", "Sync", None, &[("user", "Remember to test conflicts"), ("assistant", "Agreed: last-write-wins.")]).await;
+        let s = pass(&db, &reqwest::Client::new()).await.unwrap();
+        assert_eq!(s.extracted, 1, "{s:?}");
+        let f = facts(&db, Some("decision"), Some("what did I decide about sync?")).await.unwrap();
+        assert_eq!(f.len(), 1, "found by the chat's title, though the decision never says sync");
+        assert!(facts(&db, None, Some("pottery")).await.unwrap().is_empty());
+        assert_eq!((f[0].kind.as_str(), f[0].message_id.as_deref()), ("decision", Some("a-m1")));
+        let todos = facts(&db, Some("todo"), None).await.unwrap();
+        assert_eq!((todos[0].text.as_str(), todos[0].message_id.as_deref()), ("Write the conflict test", Some("a-m0")));
+        assert_eq!(pass(&db, &reqwest::Client::new()).await.unwrap().extracted, 0, "unchanged chats are not read again");
+        let a = ask(&db, &reqwest::Client::new(), "what did I decide about sync?", &[]).await.unwrap();
+        assert_eq!(a["sources"][0]["text"], "Use last-write-wins", "decisions first");
+        assert_eq!(a["sources"][0]["ref"], "a-m1");
+        set_optout(&db, "chat", "a", true).await.unwrap();
+        assert!(facts(&db, None, None).await.unwrap().is_empty(), "leaving a chat out takes its facts with it");
+    }
+
+    #[test]
+    fn an_answer_with_people_and_topics_reads_and_the_old_list_still_does() {
+        let f = parse_answer("Here: {\"facts\":[{\"kind\":\"decision\",\"text\":\"Build it\",\"ref\":1}],\"people\":[{\"name\":\"Sam\",\"ref\":2},\"Ana\"],\"topics\":[{\"name\":\"shed\"},{\"name\":\"\"}]}", 2);
+        assert_eq!(f.facts.len(), 1);
+        assert_eq!(f.people, vec![("Sam".to_string(), Some(1)), ("Ana".to_string(), None)]);
+        assert_eq!(f.topics, vec![("shed".to_string(), None)]);
+        let old = parse_answer("[{\"kind\":\"todo\",\"text\":\"x\",\"ref\":1}]", 1);
+        assert_eq!((old.facts.len(), old.people.len()), (1, 0));
+        assert_eq!(parse_answer("nothing", 1), Found::default());
+    }
+
+    #[tokio::test]
+    async fn sam_is_found_in_a_chat_a_guest_message_and_a_notebook_and_asks_can_be_narrowed_to_him() {
+        let db = db().await;
+        let app = axum::Router::new().route(
+            "/chat/completions",
+            axum::routing::post(|| async {
+                axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": "{\"facts\":[{\"kind\":\"decision\",\"text\":\"Build the shed in May\",\"ref\":2}],\"people\":[{\"name\":\"Sam\",\"ref\":1}],\"topics\":[{\"name\":\"shed\",\"ref\":1}]}" }, "finish_reason": "stop" }] }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('m', 'm', ?1, 'cheap', 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0, "extractOlder": true } }).to_string()).execute(&db).await.unwrap();
+        chat(&db, "a", "Garden", None, &[("user", "Ask Sam about the shed"), ("assistant", "Decided: build the shed in May.")]).await;
+        chat(&db, "b", "Left out", None, &[("user", "Ask Sam about the shed too"), ("assistant", "Decided: paint it.")]).await;
+        chat(&db, "g", "Shared", None, &[("user", "I like the shed")]).await;
+        sqlx::query("UPDATE messages SET author = 'Sam Taylor' WHERE chat_id = 'g'").execute(&db).await.unwrap();
+        set_optout(&db, "chat", "b", true).await.unwrap();
+        // A notebook with Sam as a named speaker.
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('bd', 'Meeting', 0, 5)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, segments, speakers, created_at, updated_at) VALUES ('nb', 'bd', 'Site visit', ?1, ?2, 100, 200)")
+            .bind(json!([{ "start": 0, "end": 5, "speaker": 0, "text": "The shed needs a concrete base" }, { "start": 5, "end": 9, "speaker": 1, "text": "Agreed" }]).to_string())
+            .bind(json!({ "0": "Sam" }).to_string())
+            .execute(&db).await.unwrap();
+        let http = reqwest::Client::new();
+        let s = pass(&db, &http).await.unwrap();
+        assert!(s.errors.is_empty(), "{s:?}");
+        let people = crate::brain_people::list(&db, Some("person"), None, false).await.unwrap();
+        assert_eq!(people.len(), 1, "one Sam from the chat, the guest and the notebook: {people:?}");
+        assert_eq!((people[0]["name"].as_str(), people[0]["sources"].as_i64()), (Some("Sam Taylor"), Some(3)), "the left-out chat added nothing");
+        let page = crate::brain_people::page(&db, &http, people[0]["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(page["notebookLines"][0]["text"], "The shed needs a concrete base");
+        assert_eq!(page["notebookLines"].as_array().unwrap().len(), 1, "only Sam's lines");
+        let topics = crate::brain_people::list(&db, Some("topic"), None, false).await.unwrap();
+        let tp = crate::brain_people::page(&db, &http, topics[0]["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(topics[0]["name"], "shed");
+        assert_eq!(tp["facts"][0]["text"], "Build the shed in May", "the topic page lists its decision");
+        assert_eq!(tp["notebookLines"].as_array().unwrap().len(), 1);
+        // Asking narrowed to Sam and the shed answers with sources that are in both; an unknown name is refused.
+        let a = ask(&db, &http, "what did Sam and I decide about the shed?", &["Sam".into(), "shed".into()]).await.unwrap();
+        let src: Vec<String> = a["sources"].as_array().unwrap().iter().map(|s| s["sourceId"].as_str().unwrap().to_string()).collect();
+        assert!(src.contains(&"a".to_string()) && !src.contains(&"b".to_string()), "{src:?}");
+        assert_eq!(a["sources"][0]["text"], "Build the shed in May");
+        assert!(ask(&db, &http, "x", &["Nobody".into()]).await.is_err());
+        let hits = search(&db, &http, &Query { q: "shed".into(), entities: vec!["Sam".into()], ..Default::default() }).await.unwrap();
+        assert!(hits.iter().all(|h| h.source_id == "a" || h.source_id == "g"), "{hits:?}");
+    }
+
+    #[tokio::test]
+    async fn vectors_come_only_from_a_local_model_and_a_cloud_one_falls_back_to_keywords() {
+        let db = db().await;
+        let app = axum::Router::new().route(
+            "/embeddings",
+            axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+                let n = body["input"].as_array().map_or(1, |a| a.len());
+                axum::Json(json!({ "data": (0..n).map(|i| json!({ "index": i, "embedding": [1.0, 0.5, 0.25] })).collect::<Vec<_>>() }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)")
+            .bind(json!({ "brain": { "embedProviderId": "e", "embedModel": "nomic", "extract": false } }).to_string())
+            .execute(&db).await.unwrap();
+        chat(&db, "a", "Garden", None, &[("user", "tomatoes need staking")]).await;
+        let http = reqwest::Client::new();
+        pass(&db, &http).await.unwrap();
+        let w: i64 = sqlx::query_scalar("SELECT length(embedding) FROM kb_chunks WHERE project_id = '__brain__'").fetch_one(&db).await.unwrap();
+        assert_eq!(w, 12, "three f32s from the local model");
+        let hits = search(&db, &http, &Query { q: "vegetables".into(), ..Default::default() }).await.unwrap();
+        assert_eq!(hits[0].source_id, "a", "found by meaning, with no shared word");
+
+        sqlx::query("UPDATE providers SET base_url = 'https://api.example.com/v1' WHERE id = 'e'").execute(&db).await.unwrap();
+        let s = pass(&db, &http).await.unwrap();
+        assert!(s.errors.iter().any(|e| e.contains("only embeds with a local model")), "{s:?}");
+        let w: i64 = sqlx::query_scalar("SELECT length(embedding) FROM kb_chunks WHERE project_id = '__brain__'").fetch_one(&db).await.unwrap();
+        assert_eq!(w, 0, "re-indexed by keyword only, nothing sent to the cloud model");
+        assert!(search(&db, &http, &Query { q: "vegetables".into(), ..Default::default() }).await.unwrap().is_empty());
+        assert_eq!(search(&db, &http, &Query { q: "tomatoes".into(), ..Default::default() }).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn project_files_are_searched_where_they_are_indexed_and_follow_the_project_opt_out() {
+        let db = db().await;
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'Lab', '/lab', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('d', 'p', 'notes/zeolite.md', 'zeolite.md', 'h', 9)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES ('c', 'p', 'd', 0, 'zeolite calcined at 550 C', x'', 0)").execute(&db).await.unwrap();
+        let hits = find(&db, "zeolite").await;
+        assert_eq!(hits.len(), 1);
+        let h = &hits[0];
+        assert_eq!((h.kind.as_str(), h.project_id.as_deref(), h.path.as_deref(), h.at), ("file", Some("p"), Some("/lab/notes/zeolite.md"), 9));
+        set_optout(&db, "project", "p", true).await.unwrap();
+        assert!(find(&db, "zeolite").await.is_empty());
+    }
+}

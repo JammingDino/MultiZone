@@ -212,7 +212,7 @@ export const brainMailSources = () => invoke<BrainMailSource[]>("brain_mail_sour
 export const brainMailSetSource = (s: { id: string; enabled: boolean; folder?: string | null; fromDate?: number | null; facts?: boolean }) =>
   invoke<void>("brain_mail_set_source", { id: s.id, enabled: s.enabled, folder: s.folder ?? null, fromDate: s.fromDate ?? null, facts: s.facts ?? false });
 export const brainMailGet = (id: string) => invoke<BrainMail>("brain_mail_get", { id });
-export const brainEntities = (opts: { kind?: "person" | "topic"; q?: string; hidden?: boolean } = {}) => invoke<BrainEntity[]>("brain_entities", { kind: opts.kind ?? null, q: opts.q ?? null, hidden: opts.hidden ?? null });
+export const brainEntities = (opts: { kind?: "person" | "topic"; q?: string; hidden?: boolean; all?: boolean } = {}) => invoke<BrainEntity[]>("brain_entities", { kind: opts.kind ?? null, q: opts.q ?? null, hidden: opts.hidden ?? null, all: opts.all ?? null });
 export const brainEntity = (id: string) => invoke<BrainEntityPage>("brain_entity", { id });
 export const brainEntityUpdate = (id: string, patch: { name?: string; hidden?: boolean }) => invoke<void>("brain_entity_update", { id, name: patch.name ?? null, hidden: patch.hidden ?? null });
 export const brainEntityMerge = (id: string, into: string) => invoke<void>("brain_entity_merge", { id, into });
