@@ -801,7 +801,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Google (Gmail and Calendar)",
-    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Google\" in a zone's tools). Read-only: nothing is sent or changed.",
+    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Gmail & Calendar\" in a zone's tools). Read-only: nothing is sent or changed.",
     "keywords": [
       "Your Google OAuth client (paste the downloaded JSON or the client ID)",
       "{\"installed\":{\"client_id\":\"…apps.googleusercontent.com\",\"client_secret\":\"…\"}}",

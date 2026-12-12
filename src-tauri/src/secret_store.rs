@@ -8,7 +8,9 @@
 //! table. shortcut: the fallback is plain text like provider keys; seal it with
 //! the phone-keystore approach when that lands.
 
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
+#[cfg(target_os = "macos")]
+use crate::error::AppError;
 use sqlx::SqlitePool;
 
 fn use_keychain() -> bool {
@@ -88,5 +90,24 @@ mod tests {
         assert_eq!(get(&db, "k").await.unwrap().as_deref(), Some("two"));
         delete(&db, "k").await.unwrap();
         assert_eq!(get(&db, "k").await.unwrap(), None);
+    }
+
+    /// The real keychain, under a throwaway service name. Run alone:
+    /// `cargo test --lib keychain_round_trip -- --ignored` (writes, reads and
+    /// deletes one item in the login keychain).
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore]
+    async fn keychain_round_trip() {
+        std::env::remove_var("MULTIZONE_SECRETS");
+        std::env::set_var("MULTIZONE_PROFILE", "keychain-test");
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        set(&db, "probe", "s3cret").await.unwrap();
+        assert_eq!(get(&db, "probe").await.unwrap().as_deref(), Some("s3cret"));
+        let in_db: Option<String> = sqlx::query_scalar("SELECT value FROM secrets").fetch_optional(&db).await.unwrap();
+        assert_eq!(in_db, None, "nothing in the database");
+        delete(&db, "probe").await.unwrap();
+        assert_eq!(get(&db, "probe").await.unwrap(), None);
     }
 }

@@ -410,7 +410,7 @@ function GoogleSection() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on "Google" in a zone's tools). Read-only: nothing is sent or changed.
+        Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on "Gmail & Calendar" in a zone's tools). Read-only: nothing is sent or changed.
       </p>
       <Field label="Your Google OAuth client (paste the downloaded JSON or the client ID)">
         <textarea className={`${INPUT} min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}

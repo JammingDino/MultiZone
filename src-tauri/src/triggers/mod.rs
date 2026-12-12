@@ -618,13 +618,18 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let sink = StreamSink::tauri(app.clone());
     run_send_entry(&ctx, &sink, &chat.id, parts, TurnOverride { unattended: true, autonomous: true, ..Default::default() }).await?;
     let failed = crate::events::turn_error_since(&state.db, &chat.id, start).await?;
-    let answer: Option<String> = sqlx::query_scalar(
-        "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND content IS NOT NULL AND content != ''
-          ORDER BY created_at DESC LIMIT 1",
+    let texts: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND zone_id IS NULL AND content IS NOT NULL
+          ORDER BY created_at ASC",
     )
     .bind(&chat.id)
-    .fetch_optional(&state.db)
+    .fetch_all(&state.db)
     .await?;
+    let answer = texts
+        .iter()
+        .map(|c| crate::llm::thinking::strip_thinking_blocks(&crate::commands::messages::assistant_text(c)))
+        .filter(|t| !t.trim().is_empty())
+        .last();
     Ok((chat.id, answer.unwrap_or_default(), failed))
 }
 
