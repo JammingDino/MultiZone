@@ -464,7 +464,7 @@ export function AgentsTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Zones with the "Use a browser" tools drive this browser in a throwaway profile with none of your logins,
           deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed.
-          Submitting a form, signing in or paying follows the Submit approval rule.
+          Submitting a form, signing in or paying follows the Submit approval rule. A zone can keep its sign-in profile between runs; wipe it below.
         </p>
         <input
           type="text"
@@ -485,6 +485,9 @@ export function AgentsTab() {
           checked={appSettings.readLineNumbers}
           onChange={(v) => setAppSettings({ readLineNumbers: v })}
         />
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Tools on demand</h3>
         <ToggleRow
           label="Load heavy tools on demand"
           description="The browser, terminals, charts, boards, schedules, Google, app control and site crawling go to the model as one line each until it asks for them, so every request is smaller. Off sends every tool in full. A zone can override it with tools_on_demand in its tool config."

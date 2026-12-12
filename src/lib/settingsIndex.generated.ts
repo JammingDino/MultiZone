@@ -562,7 +562,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Agent browser",
-    "description": "Zones with the \"Use a browser\" tools drive this browser in a throwaway profile with none of your logins, deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed. Submitting a form, signing in or paying follows the Submit approval rule.",
+    "description": "Zones with the \"Use a browser\" tools drive this browser in a throwaway profile with none of your logins, deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed. Submitting a form, signing in or paying follows the Submit approval rule. A zone can keep its sign-in profile between runs; wipe it below.",
     "keywords": [
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "Found automatically"
@@ -575,7 +575,15 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Number the lines the read tool returns",
-      "Each line comes back with its line number, like cat -n. It can help smaller models point at the right place when editing. A zone can override it with file_system.line_numbers in its tool config.",
+      "Each line comes back with its line number, like cat -n. It can help smaller models point at the right place when editing. A zone can override it with file_system.line_numbers in its tool config."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
+    "heading": "Tools on demand",
+    "description": "",
+    "keywords": [
       "Load heavy tools on demand",
       "The browser, terminals, charts, boards, schedules, Google, app control and site crawling go to the model as one line each until it asks for them, so every request is smaller. Off sends every tool in full. A zone can override it with tools_on_demand in its tool config."
     ]
@@ -1257,7 +1265,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "knowledge",
     "tabLabel": "Knowledge",
     "heading": "Everything",
-    "description": "One search over your chats, boards, memories and files, with the decisions and to-dos in your chats. Locked chats are never included.",
+    "description": "One search over your chats, boards, memories and files, with the decisions and to-dos in your chats, the people and topics that keep coming up, and email from each mailbox you tick below. Locked chats are never included.",
     "keywords": [
       "Index chats, boards and memories",
       "Off stops indexing; what is indexed stays searchable.",
@@ -1419,7 +1427,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Live sharing",
-    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.",
+    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.",
     "keywords": [
       "Daily limit per guest, $"
     ]
