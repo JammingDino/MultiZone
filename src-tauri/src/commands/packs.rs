@@ -366,8 +366,12 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
     }
     for z in list("zones") {
         let name = str_of(&z, "name").to_string();
-        let tools = serde_json::from_str::<Vec<String>>(str_of(&z, "toolsEnabled")).map(|v| v.len()).unwrap_or(0);
-        let detail = format!("{tools} tools · {}", short(str_of(&z, "systemPrompt"), 160));
+        let groups = serde_json::from_str::<Vec<String>>(str_of(&z, "toolsEnabled")).unwrap_or_default();
+        // A sign-in or a program a pack can't carry: said up front, not when the first tool call fails.
+        let mut uses = String::new();
+        if groups.iter().any(|g| g == "google") { uses.push_str(" · uses Gmail & Calendar: connect Google in Settings → Automations"); }
+        if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
+        let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
         items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
     }
     for s in list("skills") {
@@ -669,7 +673,7 @@ mod tests {
     fn the_preview_renames_clashes_and_says_what_runs_code() {
         let pack = parse(json!({
             "kind": PACK_KIND, "version": 1, "name": "P",
-            "zones": [{"id": "z1", "name": "Coder", "toolsEnabled": "[\"read_file\"]", "systemPrompt": "hi"}, "junk"],
+            "zones": [{"id": "z1", "name": "Coder", "toolsEnabled": "[\"read_file\",\"google\"]", "systemPrompt": "hi"}, "junk"],
             "skills": [{"name": "lint", "content": "x"}],
             "skillFolders": [{"name": "deploy", "files": {"SKILL.md": "---\nname: deploy\n---\n", "scripts/go.sh": "echo"}}],
             "mcpServers": [{"id": "abcd1234-0000", "name": "Files", "transport": "stdio", "command": "npx srv", "env": "{\"TOKEN\":\"\"}"}],
@@ -681,6 +685,7 @@ mod tests {
         let p = preview_against(&pack, &t);
         let by = |k: &str| p.items.iter().find(|i| i.kind == k).unwrap();
         assert_eq!(by("zone").install_as, "Coder (2)");
+        assert!(by("zone").detail.contains("connect Google"), "a Gmail zone says it needs a sign-in: {}", by("zone").detail);
         assert_eq!(by("skill").install_as, "lint");
         assert_eq!(by("skillFolder").install_as, "deploy-2");
         assert_eq!(by("skillFolder").scripts, vec!["scripts/go.sh"]);
