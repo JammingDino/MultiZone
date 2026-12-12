@@ -6,8 +6,11 @@ import { ChevronLeft, ChevronRight, CornerDownLeft, Minus, Plus, X } from "lucid
 import type { BoardItem, BoardStroke } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke" };
-import type { Units, View } from "@/lib/board";
+import { bounds, type Box, type Units, type View } from "@/lib/board";
 import { paintItem } from "./paint";
+
+const boxes = new WeakMap<BoardItem, Box>();
+const boxOf = (it: BoardItem) => { let b = boxes.get(it); if (!b) boxes.set(it, (b = bounds(it))); return b; };
 
 export interface StripBox { x: number; y: number; w: number; h: number; mag: number; lineX: number; lineEnd: number }
 export interface StripHost {
@@ -42,6 +45,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
   const live = useRef<{ id: number; s: Stroke } | null>(null);
   const slide = useRef<{ id: number; x: number; y: number; bx: number; by: number } | null>(null);
   const [mag, setMag] = useState(box.current?.mag ?? 3);
+  const under = useRef<{ bmp: HTMLCanvasElement; items: BoardItem[]; key: string } | null>(null);
 
   const paint = () => {
     const cv = cvRef.current, b = box.current, ctx = cv?.getContext("2d");
@@ -49,13 +53,27 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     const d = Math.min(devicePixelRatio || 1, 2), W = Math.round(cv.clientWidth * d), H = Math.round(cv.clientHeight * d);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     b.w = cv.clientWidth / b.mag; b.h = cv.clientHeight / b.mag;
+    // shortcut: a picture that finishes loading after the bitmap was made shows once the box or the board changes.
+    // What is on the board under the box is painted once into a bitmap (only the items that reach the box); a stroke being
+    // written is drawn over that, so each pen sample paints one stroke, not the board.
+    const items = host.items(), key = `${b.x}|${b.y}|${b.mag}|${W}x${H}|${host.paper()}|${host.ink()}`;
+    let c = under.current;
+    if (!c || c.items !== items || c.key !== key) {
+      const bmp = c?.bmp ?? document.createElement("canvas"), bc = bmp.getContext("2d")!;
+      bmp.width = W; bmp.height = H;
+      bc.fillStyle = host.paper(); bc.fillRect(0, 0, W, H);
+      bc.strokeStyle = "#4f6bff44"; bc.lineWidth = 1; // a line to write on, two thirds down
+      bc.beginPath(); bc.moveTo(0, Math.round(H * 0.68) + 0.5); bc.lineTo(W, Math.round(H * 0.68) + 0.5); bc.stroke();
+      bc.setTransform(b.mag * d, 0, 0, b.mag * d, -b.x * b.mag * d, -b.y * b.mag * d);
+      bc.lineCap = bc.lineJoin = "round";
+      const [x1, y1] = [b.x + W / d / b.mag, b.y + H / d / b.mag];
+      for (const it of items) { const q = boxOf(it); if (q[2] >= b.x && q[0] <= x1 && q[3] >= b.y && q[1] <= y1) paintItem(bc, it, host.ink(), host.units()); }
+      c = under.current = { bmp, items, key };
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = host.paper(); ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = "#4f6bff44"; ctx.lineWidth = 1; // a line to write on, two thirds down
-    ctx.beginPath(); ctx.moveTo(0, Math.round(H * 0.68) + 0.5); ctx.lineTo(W, Math.round(H * 0.68) + 0.5); ctx.stroke();
+    ctx.drawImage(c.bmp, 0, 0);
     ctx.setTransform(b.mag * d, 0, 0, b.mag * d, -b.x * b.mag * d, -b.y * b.mag * d);
     ctx.lineCap = ctx.lineJoin = "round";
-    for (const it of host.items()) paintItem(ctx, it, host.ink(), host.units()); // shortcut: paints every item, not only those in the box; cull by bounds if a big board drags
     if (live.current?.s.p.length) paintItem(ctx, live.current.s, host.ink(), host.units());
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#4f6bff12"; ctx.fillRect(W * 0.8, 0, W * 0.2, H); // lift here and the box moves on
