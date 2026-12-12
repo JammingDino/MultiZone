@@ -86,7 +86,7 @@ fn board(r: Row, with_items: bool) -> Board {
     }
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id LIMIT 1)";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(

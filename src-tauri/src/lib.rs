@@ -745,6 +745,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         notebook::list_reminders,
         notebook::create_reminder,
         notebook::update_reminder,
+        notebook::schedule_reminder,
+        notebook::run_reminder_automation,
         notebook::delete_reminder,
         commands::boards::set_board_audio,
         commands::boards::delete_board_audio,

@@ -1920,6 +1920,8 @@ export interface AppSettings {
   sttLanguage: string;
   /** Meeting notebook (docs/NOTEBOOK.md): the provider it transcribes with; null = this computer's whisper (the default, so recordings stay here). */
   notebookSttProviderId: string | null;
+  /** When the notebook's provider labels speakers, use its labels instead of telling voices apart on this computer. */
+  notebookProviderSpeakers: boolean;
   /** The notebook's transcription model; "" = dictation's when it uses the same provider, else the first local model downloaded. */
   notebookSttModel: string;
   /** The provider that reads numbers off bench photos (docs/NOTEBOOK.md); null = the base zone's. */
@@ -2209,6 +2211,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   sttModel: "",
   notebookSttProviderId: null,
   notebookSttModel: "",
+  notebookProviderSpeakers: true,
   notebookVisionProviderId: null,
   notebookVisionModel: "",
   sttLanguage: "",
@@ -3411,6 +3414,8 @@ export interface Notebook {
   timeline: ({ kind: "line"; ms: number; end: number; speaker: number; name: string; text: string } | { kind: "entry"; ms: number | null; id: string })[];
   /** When the current recording began (ms since 1970). */
   recStartedAt: number | null;
+  /** Its pages on the board are `nb-summary{pageTag}` and `nb-transcript{pageTag}`: a board's second recording has its own. */
+  pageTag: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -3426,6 +3431,8 @@ export interface Reminder {
   firedAt: number | null;
   createdAt: number;
   updatedAt: number;
+  /** Where it was sent on: a scheduled run or an automation's run. */
+  links: { kind: "schedule" | "automation"; targetId: string; name: string; at: number }[];
 }
 
 /** A chat's live share, as `GET /api/chats/:id/share` answers (docs/LIVE_SHARING.md). */

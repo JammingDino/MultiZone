@@ -111,6 +111,14 @@ export function VoiceTab() {
               className="input"
             />
           )}
+          {appSettings.notebookSttProviderId && (
+            <ToggleRow
+              label="Use the provider's speaker labels"
+              description="When it says who spoke, use that. Otherwise (or when off) voices are told apart on this computer."
+              checked={appSettings.notebookProviderSpeakers !== false}
+              onChange={(notebookProviderSpeakers) => setAppSettings({ notebookProviderSpeakers })}
+            />
+          )}
         </div>
       </section>
 

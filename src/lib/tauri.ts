@@ -434,7 +434,8 @@ export function onBoardPresent(handler: (e: { id: string; on: boolean; page: num
 // Meeting notebooks (docs/NOTEBOOK.md) and the reminders their to-dos become.
 export const listNotebooks = (boardId?: string) => invoke<Notebook[]>("list_notebooks", { boardId });
 export const getNotebook = (notebookId: string) => invoke<Notebook>("get_notebook", { notebookId });
-export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string }) => invoke<Notebook>("create_notebook", opts);
+/** `new`: another recording on the board (pages of its own); without it the board's first is answered. */
+export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string; new?: boolean }) => invoke<Notebook>("create_notebook", opts);
 export const updateNotebook = (notebookId: string, patch: { title?: string; speakers?: Record<string, string> }) => invoke<Notebook>("update_notebook", { notebookId, ...patch });
 export const deleteNotebook = (notebookId: string) => invoke<void>("delete_notebook", { notebookId });
 /** `path` (a file on this computer) or `src` (a data URL) with the file's `name`. */
@@ -455,6 +456,12 @@ export const notebookRecordingLevel = (notebookId: string) => invoke<number>("no
 export const listReminders = (opts: { notebookId?: string; pending?: boolean } = {}) => invoke<Reminder[]>("list_reminders", opts);
 export const updateReminder = (reminderId: string, patch: { title?: string; body?: string; dueAt?: number; done?: boolean }) => invoke<Reminder>("update_reminder", { reminderId, ...patch });
 export const deleteReminder = (reminderId: string) => invoke<void>("delete_reminder", { reminderId });
+/** "Make this a schedule": a scheduled run with the to-do as its prompt (at the to-do's time unless `runAt` or a repeat says). */
+export const scheduleReminder = (reminderId: string, opts: { zoneId?: string; projectId?: string; name?: string; repeat?: "once" | "interval" | "daily" | "weekly"; runAt?: number; intervalMinutes?: number; timeOfDay?: string; weekdays?: number[] } = {}) =>
+  invoke<{ schedule: import("./types").ScheduledRun; reminder: Reminder }>("schedule_reminder", { reminderId, ...opts });
+/** "Run an automation": fire it now with the to-do's text in its event ({{todo}}, {{body}}, {{due}}). */
+export const runReminderAutomation = (reminderId: string, automationId: string) =>
+  invoke<{ runId: string; reminder: Reminder }>("run_reminder_automation", { reminderId, automationId });
 export function onNotebooksChanged(handler: (e: { id: string; boardId: string; status?: string; deleted?: boolean }) => void): Promise<UnlistenFn> {
   return listen<{ id: string; boardId: string; status?: string; deleted?: boolean }>("notebooks-changed", (e) => handler(e.payload));
 }

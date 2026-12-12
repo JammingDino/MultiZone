@@ -30,6 +30,17 @@ pub struct TranscriptSegment {
     pub text: String,
     #[serde(default, alias = "no_speech_prob")]
     pub no_speech_prob: Option<f64>,
+    /// Who spoke, when the provider labels speakers ("A", "SPEAKER_00", a name, or a number).
+    #[serde(default, alias = "speaker_id", alias = "speaker_label", deserialize_with = "speaker_label", skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+fn speaker_label<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match <Option<serde_json::Value> as serde::Deserialize>::deserialize(d)? {
+        Some(serde_json::Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    })
 }
 
 /// A finished transcription. The metadata fields are only populated when the
@@ -299,6 +310,13 @@ mod tests {
         let t = parse_transcription(r#"{"text":"hello there"}"#).unwrap();
         assert_eq!(t.text, "hello there");
         assert!(t.segments.is_empty());
+    }
+
+    #[test]
+    fn keeps_a_speaker_label_when_the_provider_gives_one() {
+        let t = parse_transcription(r#"{"text":"hi","segments":[{"start":0,"end":1,"text":"a","speaker":"A"},{"start":1,"end":2,"text":"b","speaker_id":1},{"start":2,"end":3,"text":"c","speaker":""},{"start":3,"end":4,"text":"d"}]}"#).unwrap();
+        let who: Vec<_> = t.segments.iter().map(|s| s.speaker.as_deref()).collect();
+        assert_eq!(who, [Some("A"), Some("1"), None, None]);
     }
 
     #[test]

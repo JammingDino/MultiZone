@@ -940,7 +940,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "What meeting notebooks transcribe with. This computer keeps recordings here; a provider sends the audio to it.",
     "keywords": [
       "This computer (whisper)",
-      "Model, e.g. whisper-1"
+      "Model, e.g. whisper-1",
+      "Use the provider's speaker labels",
+      "When it says who spoke, use that. Otherwise (or when off) voices are told apart on this computer."
     ]
   },
   {
