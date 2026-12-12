@@ -7,14 +7,19 @@
  * Complex numbers (`i`, `3+4i`, `10∠30°`, re/im/arg/conj) and matrices
  * (`[1, 2; 3, 4]`, det/inv/transpose/trace, `Aᵀ`, `A \ b`) work too; a matrix holds plain numbers.
  *
- * shortcut: no temperatures (°C needs an offset), no calculus; an answer is shown in the unit the sum was
+ * Calculus, worked out numerically, as the original's calc tab: `d/dx(f)` (at the x set above, or `diff(f, x = 3)`),
+ * `int(f, x, a, b)` (∫, infinite ends too), `lim(f, x = a)`, `solve(lhs = rhs, x)` (every real x in −1000…1000, or a
+ * range given after it); and mean, median, std, sum, min, max of a list `[…]`.
+ *
+ * shortcut: no temperatures (°C needs an offset), no symbolic calculus (a derivative is a number at a point, not a
+ * formula: the original has math.js for that); an answer is shown in the unit the sum was
  * written in, else a named SI unit, else base units. Implicit multiplication binds tighter than
  * `/` (`1/2 m` is 1/(2 m)); `in` converts only before a unit name, so write `to` to get inches.
  */
 type Dims = [number, number, number, number, number]; // m, kg, s, A, K
 interface Hint { s: string; f: number } // how the answer is written: a symbol and its size in SI
 /** A quantity: `v` (plus `im`, the imaginary part, for a complex number) in units `d`; or a matrix `m` of plain numbers. */
-export interface Q { v: number; d: Dims; h?: Hint; im?: number; m?: number[][] }
+export interface Q { v: number; d: Dims; h?: Hint; im?: number; m?: number[][]; /** solve's answers when there are several: shown "x = 30, 150"; `v` is the first */ roots?: { name: string; xs: number[]; more: number } }
 
 const Z: Dims = [0, 0, 0, 0, 0];
 const BASE = ["m", "kg", "s", "A", "K"];
@@ -34,7 +39,7 @@ const PREFIX: Record<string, number> = { n: 1e-9, "µ": 1e-6, u: 1e-6, m: 1e-3, 
 const PREFIXABLE = new Set(["m", "g", "s", "A", "K", "N", "J", "W", "Pa", "V", "ohm", "Ω", "F", "H", "C", "Hz", "T", "S", "L", "l", "bar", "Wh"]);
 /** Named SI units an answer with no unit of its own falls back to. */
 const NAMED: [string, Dims][] = [["N", UNITS.N![1]], ["J", UNITS.J![1]], ["W", UNITS.W![1]], ["Pa", UNITS.Pa![1]], ["V", UNITS.V![1]], ["Ω", UNITS.ohm![1]], ["F", UNITS.F![1]], ["H", UNITS.H![1]], ["C", UNITS.C![1]], ["Hz", UNITS.Hz![1]], ["T", UNITS.T![1]]];
-const CONST: Record<string, number> = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI };
+const CONST: Record<string, number> = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI, inf: Infinity };
 const FN: Record<string, (x: number) => number> = { sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, sqrt: Math.sqrt, abs: Math.abs, ln: Math.log, log: Math.log10, log10: Math.log10, exp: Math.exp, floor: Math.floor, ceil: Math.ceil, round: Math.round };
 const TRIG = new Set(["sin", "cos", "tan"]), INVTRIG = new Set(["asin", "acos", "atan"]);
 
@@ -142,7 +147,7 @@ function pow(a: Q, b: Q): Q {
 type Tok = { k: "n" | "id" | "op"; s: string; n?: number };
 function tokens(src: string): Tok[] {
   const out: Tok[] = [];
-  src = src.replace(/÷/g, "/").replace(/−/g, "-").replace(/π/g, " pi ").replace(/√/g, "sqrt").replace(/⁻¹/g, "^-1"); // the keypad's signs
+  src = src.replace(/\bd\/d([A-Za-z]\w*)\s*\(/g, " diff_$1(").replace(/∫/g, " int ").replace(/∞/g, " inf ").replace(/÷/g, "/").replace(/−/g, "-").replace(/π/g, " pi ").replace(/√/g, "sqrt").replace(/⁻¹/g, "^-1"); // the keypad's signs
   const re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-zµΩ°_][A-Za-z0-9_µΩ]*)|(->|[-+*/^(),=·×²³\[\];\\ᵀ∠]))/gy;
   let m: RegExpExecArray | null, i = 0;
   while (i < src.length && src.slice(i).trim() && (m = (re.lastIndex = i, re.exec(src)))) {
@@ -222,6 +227,73 @@ class Parser {
     if (this.eat("^")) { const neg = this.eat("-"), e = this.powArg(); a = pow(a, neg ? { ...e, v: -e.v } : e); }
     return a;
   }
+  /** The arguments of a call as raw token runs, split at its top-level commas; the parser moves past its ")". */
+  private rawArgs(): Tok[][] {
+    this.i++; // (
+    const out: Tok[][] = [[]];
+    for (let depth = 0; ; this.i++) {
+      const t = this.peek();
+      if (!t) throw new Error("missing )");
+      if (t.k === "op" && (t.s === "(" || t.s === "[")) depth++;
+      if (t.k === "op" && (t.s === ")" || t.s === "]")) { if (!depth) { this.i++; return out; } depth--; }
+      if (!depth && t.k === "op" && t.s === ",") { out.push([]); continue; }
+      out[out.length - 1]!.push(t);
+    }
+  }
+  private run(t: Tok[], vars = this.sc.vars): Q {
+    const p = new Parser(t, { vars, deg: this.sc.deg }), [q] = p.conv();
+    if (p.i < t.length) throw new Error(`unexpected ${t[p.i]!.s}`);
+    return q;
+  }
+  /** `x = a` as a name and a value, or null. */
+  private at(t: Tok[] | undefined): [string, Q] | null { return t && t[0]?.k === "id" && t[1]?.k === "op" && t[1].s === "=" ? [t[0].s, this.run(t.slice(2))] : null; }
+  /** f(x) in SI, for x in the units of `u`; and a sample answer, for f's own units. */
+  private fn(body: Tok[], name: string, u: Q): Fx {
+    const vars = new Map(this.sc.vars);
+    return (x) => { vars.set(name, { v: x, d: u.d }); try { const q = this.run(body, vars); return q.m || isC(q) ? NaN : q.v; } catch { return NaN; } };
+  }
+  private unitsOf(body: Tok[], name: string, x: Q): Dims { const vars = new Map(this.sc.vars); vars.set(name, x); return this.run(body, vars).d; }
+  /** diff, int, lim and solve, worked out numerically (the original's calc tab). */
+  calculus(fn: string): Q {
+    const args = this.rawArgs(), body = args[0] ?? [];
+    if (!body.length) throw new Error({ diff: "diff(f, x = 3): the slope of f there", int: "int(f, x, a, b): the area under f from a to b", lim: "lim(f, x = a): what f tends to", solve: "solve(lhs = rhs, x): every x that makes it true" }[fn] ?? "d/dx(f): the slope of f at the x set above");
+    const named = (t: Tok[] | undefined, fallback = "x") => (t?.length === 1 && t[0]!.k === "id" ? t[0]!.s : t?.[0]?.k === "id" ? t[0]!.s : fallback);
+    const dims = (a: Dims, b: Dims, sgn: number) => a.map((x, i) => x + sgn * b[i]!) as Dims;
+    if (fn === "diff" || fn.startsWith("diff_")) {
+      const name = fn.startsWith("diff_") ? fn.slice(5) : named(args[1]), at = this.at(fn.startsWith("diff_") ? undefined : args[1]);
+      const x = at?.[1] ?? (args[2] ? this.run(args[2]) : this.sc.vars.get(name));
+      if (!x) throw new Error(`set ${name} first (${name} = 3 on a line above), or write diff(f, ${name} = 3): the slope is worked out at a point`);
+      if (x.m || isC(x)) throw new Error(`${name} must be a real number`);
+      const f = this.fn(body, name, x), a = x.v, h = 1e-3 * Math.max(1, Math.abs(a));
+      const v = (8 * (f(a + h) - f(a - h)) - (f(a + 2 * h) - f(a - 2 * h))) / (12 * h);
+      if (!isFinite(v)) throw new Error(`no slope at ${name} = ${trim(a)}`);
+      return { v: +v.toPrecision(10), d: dims(this.unitsOf(body, name, x), x.d, -1) };
+    }
+    if (fn === "int") {
+      if (args.length < 4) throw new Error("int(f, x, a, b): the integral of f from x = a to b");
+      const name = named(args[1]), a = this.run(args[2]!), b = this.run(args[3]!), u = isFinite(a.v) ? a : b;
+      if (isFinite(a.v) && isFinite(b.v) && !same(a.d, b.d)) throw new Error("the two ends need the same unit");
+      const f = this.fn(body, name, u), mid = isFinite(a.v) && isFinite(b.v) ? (a.v + b.v) / 2 : isFinite(a.v) ? a.v + 1 : isFinite(b.v) ? b.v - 1 : 0;
+      return { v: integrate(f, a.v, b.v), d: dims(this.unitsOf(body, name, { v: mid, d: u.d }), u.d, 1) };
+    }
+    if (fn === "lim") {
+      const at = this.at(args[1]) ?? (args[2] ? [named(args[1]), this.run(args[2])] as [string, Q] : null);
+      if (!at) throw new Error("lim(f, x = a): where should x go?");
+      const [name, a] = at, f = this.fn(body, name, a), v = round12(limit(f, a.v));
+      return { v, d: isFinite(a.v) ? this.unitsOf(body, name, { v: a.v + 1e-3 * (1 + Math.abs(a.v)), d: a.d }) : Z };
+    }
+    // solve: lhs = rhs (or f, which is f = 0)
+    const eq = body.findIndex((t, i) => t.k === "op" && t.s === "=" && body.slice(0, i).filter((x) => x.s === "(").length === body.slice(0, i).filter((x) => x.s === ")").length);
+    const g = eq < 0 ? body : [{ k: "op", s: "(" } as Tok, ...body.slice(0, eq), { k: "op", s: ")" } as Tok, { k: "op", s: "-" } as Tok, { k: "op", s: "(" } as Tok, ...body.slice(eq + 1), { k: "op", s: ")" } as Tok];
+    const name = named(args[1]), lo = args[2] ? this.run(args[2]) : plain(-1000), hi = args[3] ? this.run(args[3]) : plain(1000);
+    const [a, b] = lo.v <= hi.v ? [lo, hi] : [hi, lo], f = this.fn(g, name, a);
+    this.unitsOf(g, name, { v: a.v + (b.v - a.v) * 0.37, d: a.d }); // an unknown name or a unit that does not fit says so, rather than "no answer"
+    let xs = rootsIn(f, a.v, b.v).map(round12);
+    if (!xs.length) throw new Error(`no real ${name} between ${trim(a.v)} and ${trim(b.v)} makes it true`);
+    let more = 0;
+    if (xs.length > 8) { more = xs.length - 8; xs = [...xs].sort((p, q) => Math.abs(p) - Math.abs(q)).slice(0, 8).sort((p, q) => p - q); }
+    return { v: xs[0]!, d: a.d, ...(xs.length > 1 ? { roots: { name, xs, more } } : {}) };
+  }
   private powArg(): Q { const save = this.i; const a = this.atom(); if (this.is("^")) { this.i = save; return this.pow(); } return a; }
   atom(): Q {
     const t = this.peek();
@@ -242,6 +314,7 @@ class Parser {
       return mat(rows);
     }
     if (t.k !== "id") throw new Error(`unexpected ${t.s}`);
+    if ((CALCULUS.has(t.s) || /^diff_\w+$/.test(t.s)) && this.is("(")) return this.calculus(t.s);
     const f = FN[t.s];
     if (f && this.is("(")) {
       this.i++;
@@ -275,6 +348,112 @@ class Parser {
   }
 }
 
+const CALCULUS = new Set(["diff", "int", "lim", "solve"]);
+/** f as a JS function of x, for the numerics: the value in SI, NaN where it is not a real number. */
+type Fx = (x: number) => number;
+
+/* Adaptive Gauss–Kronrod (7/15 points), as the original's math.js: neither rule evaluates the ends, so 1/sqrt(x) from 0 still integrates. */
+const XGK = [0.991455371120812639, 0.949107912342758525, 0.864864423359769073, 0.741531185599394440, 0.586087235467691130, 0.405845151377397167, 0.207784955007898468, 0];
+const WGK = [0.022935322010529225, 0.063092092629978553, 0.104790010322250184, 0.140653259715525919, 0.169004726639267903, 0.190350578064785410, 0.204432940075298892, 0.209482141084727828];
+const WG = [0.129484966168869693, 0.279705391489276668, 0.381830050505118945, 0.417959183673469388];
+function gk15(f: Fx, a: number, b: number): [number, number] {
+  const c = (a + b) / 2, h = (b - a) / 2, fc = f(c);
+  let k = fc * WGK[7]!, g = fc * WG[3]!;
+  for (let i = 0; i < 7; i++) { const dx = h * XGK[i]!, s = f(c - dx) + f(c + dx); k += WGK[i]! * s; if (i % 2 === 1) g += WG[(i - 1) / 2]! * s; }
+  return [k * h, Math.abs((k - g) * h)];
+}
+export function integrate(f: Fx, a: number, b: number): number {
+  if (a === b) return 0;
+  if (a > b) return -integrate(f, b, a);
+  if (!isFinite(a) && !isFinite(b)) return integrate((t) => { const d = 1 - t * t; return (f(t / d) * (1 + t * t)) / (d * d); }, -1, 1);
+  if (!isFinite(b)) return integrate((t) => f(a + t / (1 - t)) / ((1 - t) * (1 - t)), 0, 1);
+  if (!isFinite(a)) return -integrate((t) => f(b - t / (1 - t)) / ((1 - t) * (1 - t)), 0, 1);
+  let evals = 0;
+  const g: Fx = (x) => { if (++evals > 60000) throw new Error("the integral did not settle: is it finite over that range?"); const y = f(x); if (!isFinite(y)) throw new Error(`the integrand is not finite at ${trim(x)}`); return y; };
+  const rec = (lo: number, hi: number, whole: number, err: number, tol: number, depth: number): number => {
+    if (err <= tol || depth > 40) return whole;
+    const m = (lo + hi) / 2, [l, el] = gk15(g, lo, m), [r, er] = gk15(g, m, hi);
+    return rec(lo, m, l, el, tol / 2, depth + 1) + rec(m, hi, r, er, tol / 2, depth + 1);
+  };
+  const [whole, err] = gk15(g, a, b);
+  return rec(a, b, whole, err, Math.max(1e-13, 1e-11 * Math.abs(whole)), 0);
+}
+/** Brent's method between a and b, where f changes sign. */
+function brent(f: Fx, a: number, b: number, fa: number, fb: number): number {
+  if (fa === 0) return a;
+  if (fb === 0) return b;
+  let c = a, fc = fa, d = b - a, e = d;
+  for (let i = 0; i < 200; i++) {
+    if (fb * fc > 0) { c = a; fc = fa; d = e = b - a; }
+    if (Math.abs(fc) < Math.abs(fb)) { a = b; b = c; c = a; fa = fb; fb = fc; fc = fa; }
+    const tol = 2e-16 * Math.abs(b) + 1e-300, m = (c - b) / 2;
+    if (Math.abs(m) <= tol || fb === 0) return b;
+    if (Math.abs(e) >= tol && Math.abs(fa) > Math.abs(fb)) {
+      const s = fb / fa;
+      let p: number, q: number;
+      if (a === c) { p = 2 * m * s; q = 1 - s; } else { const qq = fa / fc, r = fb / fc; p = s * (2 * m * qq * (qq - r) - (b - a) * (r - 1)); q = (qq - 1) * (r - 1) * (s - 1); }
+      if (p > 0) q = -q; else p = -p;
+      if (2 * p < Math.min(3 * m * q - Math.abs(tol * q), Math.abs(e * q))) { e = d; d = p / q; } else { d = m; e = d; }
+    } else { d = m; e = d; }
+    a = b; fa = fb;
+    b += Math.abs(d) > tol ? d : m > 0 ? tol : -tol;
+    fb = f(b);
+  }
+  return b;
+}
+/** Every real root of f in [lo, hi], as the original's: a linear grid and a logarithmic one about zero, Brent on each sign change; a pole (tan at 90°) is thrown out, a touching root (x−1)² polished with Newton. */
+export function rootsIn(f: Fx, lo: number, hi: number): number[] {
+  const xs: number[] = [];
+  for (let i = 0; i <= 1200; i++) xs.push(lo + ((hi - lo) * i) / 1200);
+  for (const sg of [-1, 1]) for (let k = -8; k <= 7; k += 0.125) { const x = sg * 10 ** k; if (x > lo && x < hi) xs.push(x); }
+  xs.sort((p, q) => p - q);
+  const ys = xs.map((x) => { const y = f(x); return isFinite(y) ? y : NaN; });
+  let scale = 0;
+  for (const y of ys) if (isFinite(y)) scale = Math.max(scale, Math.abs(y));
+  const small = 1e-9 * (scale || 1), out: number[] = [];
+  const keep = (x: number) => {
+    if (!(Math.abs(f(x)) <= Math.max(1e-7 * (scale || 1), 1e-12))) return;
+    if (!out.some((r) => Math.abs(r - x) <= 1e-7 * (1 + Math.abs(x)))) out.push(x);
+  };
+  for (let i = 0; i < xs.length - 1; i++) {
+    const y0 = ys[i]!, y1 = ys[i + 1]!;
+    if (!isFinite(y0) || !isFinite(y1)) continue;
+    if (y0 === 0) { keep(xs[i]!); continue; }
+    if (y0 * y1 < 0) keep(brent(f, xs[i]!, xs[i + 1]!, y0, y1));
+    else if (i > 0 && Math.abs(y0) < small * 1e3 && Math.abs(y0) <= Math.abs(ys[i - 1]!) && Math.abs(y0) <= Math.abs(y1)) {
+      let x = xs[i]!;
+      for (let n = 0; n < 60; n++) {
+        const h = 1e-7 * (1 + Math.abs(x)), fx = f(x), d = (f(x + h) - f(x - h)) / (2 * h);
+        if (!d || !isFinite(d)) break;
+        const nx = x - fx / d;
+        if (Math.abs(nx - x) < 1e-14 * (1 + Math.abs(x))) { x = nx; break; }
+        x = nx;
+      }
+      keep(x);
+    }
+  }
+  if (ys[ys.length - 1] === 0) keep(xs[xs.length - 1]!);
+  return out.sort((p, q) => p - q);
+}
+/** The limit of f at a (±Infinity too), from both sides, with Aitken's Δ² on the tail. */
+export function limit(f: Fx, a: number): number {
+  const settle = (seq: number[]) => {
+    const v = seq.map(f).filter(isFinite);
+    if (v.length < 3) return NaN;
+    const [p, q, r] = v.slice(-3) as [number, number, number], den = r - 2 * q + p, acc = Math.abs(den) > 1e-300 ? r - ((r - q) * (r - q)) / den : r;
+    if (Math.abs(r) > 1e12 && Math.abs(r) > Math.abs(q) * 5) return r > 0 ? Infinity : -Infinity;
+    return isFinite(acc) && Math.abs(acc - r) <= 1e-4 * (1 + Math.abs(r)) ? acc : r;
+  };
+  if (!isFinite(a)) return settle([2, 4, 6, 8, 10, 12].map((k) => (a > 0 ? 1 : -1) * 10 ** k));
+  const hs = [1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7], s = 1 + Math.abs(a);
+  const right = settle(hs.map((h) => a + h * s)), left = settle(hs.map((h) => a - h * s));
+  if (left === right || Math.abs(left - right) <= 1e-5 * (1 + Math.abs(left) + Math.abs(right))) return isFinite(left) ? (left + right) / 2 : left;
+  throw new Error(`the limit differs from each side: ${trim(left)} from below, ${trim(right)} from above`);
+}
+const round12 = (x: number) => { const r = Math.round(x); return Math.abs(x - r) < 1e-10 * (1 + Math.abs(x)) ? r : x; };
+/** A list's numbers: a row or column (or any matrix) flattened. */
+const listOf = (a: Q, fn: string): number[] => { if (!a.m) throw new Error(`${fn} takes a list: ${fn}([1, 2, 3])`); return a.m.flat(); };
+
 function transpose(a: Q): Q { if (!a.m) throw new Error("ᵀ turns a matrix"); return mat(a.m[0]!.map((_, j) => a.m!.map((r) => r[j]!))); }
 /** Functions of a complex number or a matrix. */
 const QFN: Record<string, (a: Q, deg: boolean) => Q> = {
@@ -282,6 +461,10 @@ const QFN: Record<string, (a: Q, deg: boolean) => Q> = {
   arg: (a, deg) => plain(Math.atan2(a.im ?? 0, a.v) * (deg ? 180 / Math.PI : 1)),
   det: (a) => { if (!a.m) throw new Error("det needs a matrix"); return plain(gauss(a.m, a.m.map(() => [])).det); },
   inv: (a) => (a.m ? mat(inv(a.m)) : mul(plain(1), a, true)),
+  mean: (a) => { const l = listOf(a, "mean"); return plain(l.reduce((t, x) => t + x, 0) / l.length); },
+  median: (a) => { const l = listOf(a, "median").sort((p, q) => p - q), n = l.length; return plain(n % 2 ? l[(n - 1) / 2]! : (l[n / 2 - 1]! + l[n / 2]!) / 2); },
+  std: (a) => { const l = listOf(a, "std"), m = l.reduce((t, x) => t + x, 0) / l.length; if (l.length < 2) throw new Error("std needs two numbers or more"); return plain(Math.sqrt(l.reduce((t, x) => t + (x - m) ** 2, 0) / (l.length - 1))); }, // the sample's, as the original's
+  sum: (a) => plain(listOf(a, "sum").reduce((t, x) => t + x, 0)), min: (a) => plain(Math.min(...listOf(a, "min"))), max: (a) => plain(Math.max(...listOf(a, "max"))),
   transpose: transpose, trace: (a) => { if (!a.m) throw new Error("trace needs a matrix"); return plain(a.m.reduce((t, r, i) => t + (r[i] ?? 0), 0)); },
 };
 
@@ -302,6 +485,7 @@ const trim = (v: number) => String(+v.toPrecision(6));
 
 /** An answer as text: in the unit the sum was written in, else a named SI unit, else base units. */
 export function fmtQ(q: Q, target?: string): string {
+  if (q.roots) return `${q.roots.name} = ${q.roots.xs.map((x) => fmtQ({ v: x, d: q.d }, target)).join(", ")}${q.roots.more ? ` (+${q.roots.more} more)` : ""}`;
   if (q.m) return `[${q.m.map((r) => r.map(trim).join(", ")).join("; ")}]`;
   if (isC(q)) { // re + im i, in the sum's unit when it has one
     const f = q.h?.f ?? 1, [re, im] = [q.v / f, q.im! / f], u = same(q.d, Z) ? "" : ` ${target ?? q.h?.s ?? dimStr(q.d)}`;

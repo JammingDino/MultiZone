@@ -44,3 +44,17 @@ test("matrices: literals, products, det, inv, transpose, powers and A \\ b", () 
   assert.deepEqual(run("[2, 1; 1, 3] \\ [3; 5]", "[1, 2; 3, 4]^-1 * [1, 2; 3, 4]", "[1, 2] * [1, 2]", "det([1, 2; 2, 4])", "inv([1, 2; 2, 4])", "[1, 2; 3]", "[1 m, 2]"),
     ["[0.8; 1.4]", "[1, 0; 0, 1]", "can't multiply a 1×2 matrix by a 1×2", "0", "that matrix has no inverse (its determinant is 0)", "each row of a matrix needs as many numbers", "a matrix holds plain numbers"]);
 });
+
+test("calculus, worked out numerically as the original's calc tab; and a list's statistics", () => {
+  assert.deepEqual(run("x = 3", "d/dx(x^2)"), ["3", "6"], "the slope at the x set above");
+  assert.deepEqual(run("diff(x^3, x = 2)"), ["12"]);
+  assert.match(run("d/dx(x^2)")[0], /set x first/);
+  assert.deepEqual(run("int(x^2, x, 0, 3)"), ["9"]);
+  assert.deepEqual(run("∫(exp(-x), x, 0, inf)"), ["1"], "an infinite end");
+  assert.deepEqual(run("int(2 N, x, 0 m, 3 m)"), ["6 J"], "units carry: newtons over metres are joules");
+  assert.deepEqual(run("lim(sin(x)/x, x = 0)"), ["1"]);
+  assert.deepEqual(run("solve(x^2 = 4, x)"), ["x = -2, 2"]);
+  assert.deepEqual(run("solve(2x + 3 = 11, x)"), ["4"]);
+  assert.match(run("solve(x^2 = -1, x)")[0], /no real x/);
+  assert.deepEqual(run("mean([1, 2, 3, 4])", "median([3, 1, 2])", "std([2, 4, 4, 4, 5, 5, 7, 9])", "sum([1, 2, 3])", "max([1, 5, 2])"), ["2.5", "2", "2.13809", "6", "5"]);
+});

@@ -124,6 +124,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const mathLayer = useRef<HTMLDivElement>(null);
   const mathEls = useRef(new Map<string, HTMLElement>());
   const [calc, setCalc] = useState<string | null>(null);
+  const toggleCalc = () => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null));
   const [symbol, setSymbol] = useState("resistor");
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
@@ -2164,6 +2165,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (k === "a") { e.preventDefault(); sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); return; }
       if (k === "r" && sel.current.length) { e.preventDefault(); applyAll((all, ks) => (e.shiftKey ? turnItems(turnItems(turnItems(all, ks), ks), ks) : turnItems(all, ks))); return; }
       if (k === "h" && e.shiftKey) { e.preventDefault(); setPanel((p) => (p ? null : "history")); return; }
+      if (k === "k" && e.shiftKey) { e.preventDefault(); toggleCalc(); return; } // the original's Ctrl+K, with Shift: the app's Ctrl+K is its command palette
       if (k === "0") { e.preventDefault(); zoomMid(1 / view.current.z); return; }
       if (k === "=" || k === "+") { e.preventDefault(); zoomMid(1.25); return; }
       if (k === "-") { e.preventDefault(); zoomMid(0.8); return; }
@@ -2540,7 +2542,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <button type="button" aria-label="Export" title="Export: PDF, PNG or SVG, with a look first" onClick={() => setExportOn(true)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={16} /></button>
         {divider}
-        <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
+        <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={toggleCalc}
           className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={16} /></button>
         {sound.mode === "recording" ? (
           <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded p-1.5 text-[var(--color-danger,#e5484d)]"><Mic size={16} className="animate-pulse" /><span className="text-xs">Recording</span></button>
@@ -2582,7 +2584,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
           paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current }} />;
       })(), wrapRef.current)}
-      {calc !== null && <CalcPanel text={calc} onText={setCalc} onPlace={(s) => {
+      {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
         redraw();
@@ -2812,12 +2814,13 @@ function PartSvg({ part, k }: { part: Part; k: number }) {
 const CALC_KEYS: Record<string, [string, string][]> = {
   Basic: [["π", "π"], ["√", "√(|)"], ["x²", "²"], ["xʸ", "^"], ["7", "7"], ["8", "8"], ["9", "9"], ["÷", "÷"], ["4", "4"], ["5", "5"], ["6", "6"], ["×", "×"], ["1", "1"], ["2", "2"], ["3", "3"], ["−", "−"], ["0", "0"], [".", "."], ["×10ⁿ", "e"], ["+", "+"], ["ans", "ans"], ["( )", "(|)"], ["x =", " = "], [",", ", "]],
   Func: [["sin", "sin(|)"], ["cos", "cos(|)"], ["tan", "tan(|)"], ["ln", "ln(|)"], ["sin⁻¹", "asin(|)"], ["cos⁻¹", "acos(|)"], ["tan⁻¹", "atan(|)"], ["log₁₀", "log10(|)"], ["eˣ", "exp(|)"], ["|x|", "abs(|)"], ["x⁻¹", "⁻¹"], ["°", "°"], ["i", "i"], ["∠", "∠"], ["re", "re(|)"], ["im", "im(|)"], ["arg", "arg(|)"], ["conj", "conj(|)"], ["round", "round(|)"], ["e", "e"]],
+  Calc: [["d/dx", "d/dx(|)"], ["∫", "int(|, x, 0, 1)"], ["lim", "lim(|, x = 0)"], ["solve", "solve(| = 0, x)"], ["=", " = "], ["∞", "inf"], ["x", "x"], ["y", "y"], ["t", "t"], [",", ", "], ["[ ]", "[|]"], ["mean", "mean([|])"], ["std", "std([|])"], ["median", "median([|])"], ["sum", "sum([|])"], ["min", "min([|])"], ["max", "max([|])"], ["π", "π"]],
   Matrix: [["[ ]", "[|]"], [",", ", "], [";", "; "], ["Aᵀ", "ᵀ"], ["det", "det(|)"], ["inv", "inv(|)"], ["A\\b", " \\ "], ["trace", "trace(|)"], ["A", "A"], ["B", "B"], ["b", "b"], ["=", " = "]],
   Units: [["mm", " mm"], ["m", " m"], ["km", " km"], ["in", " in"], ["N", " N"], ["kN", " kN"], ["kg", " kg"], ["Pa", " Pa"], ["kPa", " kPa"], ["MPa", " MPa"], ["J", " J"], ["W", " W"], ["kW", " kW"], ["s", " s"], ["V", " V"], ["A", " A"], ["Ω", " Ω"], ["kΩ", " kΩ"], ["µF", " µF"], ["mH", " mH"], ["Hz", " Hz"], ["to", " to "]],
 };
 
 /** The units calculator: a worksheet whose lines answer as you type, with the original's keypad for a pen; "Put on the board" places them as text. */
-function CalcPanel({ text, onText, onPlace }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void }) {
+function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void; onClose: () => void }) {
   const lines = calcLines(text);
   const ta = useRef<HTMLTextAreaElement>(null);
   const [tab, setTab] = useState<string | null>("Basic");
@@ -2832,17 +2835,25 @@ function CalcPanel({ text, onText, onPlace }: { text: string; onText: (s: string
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at, at); });
   };
   const keyCls = "h-8 rounded border border-[var(--color-border)] bg-[var(--color-bg)] font-mono hover:border-[var(--color-accent)]";
+  const vals = new Map(lines.flatMap((l) => { const m = /^\s*([A-Za-z_]\w*)\s*=(?!=)/.exec(l.src); return m && l.out ? [[m[1]!, l.out] as const] : []; }));
+  const names = [...vals.keys()];
   const placed = lines.filter((l) => l.out).map((l) => { const name = /^\s*([A-Za-z_]\w*)\s*=/.exec(l.src); return `${name ? name[1] : l.src.trim()} = ${l.out}`; }).join("\n");
   return (
     <div role="group" aria-label="Units calculator" className="pointer-events-auto flex w-96 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
       <div className="flex gap-2">
-        <textarea ref={ta} aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => e.stopPropagation()}
+        <textarea ref={ta} autoFocus aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); onClose(); } }}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
-        <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5">
-          {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>{l.err ? "error" : l.out || "\u00a0"}</li>)}
+        <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
+          {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
+            {l.err ? "error" : l.out ? <button type="button" title="Use this answer" onClick={() => key(/^[A-Za-z_]\w* = /.test(l.out) ? l.out.split(" = ")[1]!.split(", ")[0]! : l.out)} className="rounded px-0.5 hover:bg-[var(--color-panel-hover)]">{l.out}</button> : "\u00a0"}</li>)}
         </ol>
       </div>
-      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code> and <code>[1, 2; 3, 4]</code>.</p>
+      {names.length > 0 && ( // the variables set above, as the original's chips: a tap types the name
+        <div role="group" aria-label="Variables" className="flex flex-wrap gap-1" onPointerDown={(e) => e.preventDefault()}>
+          {names.map((n) => <button key={n} type="button" title={`${n} = ${vals.get(n) ?? ""}`} onClick={() => key(n)} className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-0.5 font-mono hover:border-[var(--color-accent)]">{n}</button>)}
+        </div>
+      )}
+      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code>, <code>[1, 2; 3, 4]</code> and <code>int(x^2, x, 0, 3)</code>. Tap an answer to use it. Ctrl+Shift+K opens and closes this.</p>
       <div role="tablist" aria-label="Keypad" className="flex gap-1">
         {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} onClick={() => setTab(t === "Hide" ? null : t)}
           className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}
