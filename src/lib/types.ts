@@ -124,8 +124,12 @@ export interface Chat {
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
 /** A trigger (docs/TRIGGERS.md): a zone run that starts itself. */
-export type TriggerKind = "folder" | "webhook" | "schedule" | "imap" | "gmail" | "calendar";
-export type TriggerStep = { type: "approval"; message?: string } | { type: "run"; zoneId?: string | null; prompt: string };
+export type TriggerKind = "folder" | "webhook" | "schedule" | "imap" | "gmail" | "calendar" | "github";
+/** Only run a step if... (steps count the trigger's own run as 1; `step` defaults to the previous one). */
+export type StepCondition = { type: "contains" | "notContains"; text: string; step?: number } | { type: "model"; question: string; step?: number };
+export type TriggerStep =
+  | { type: "approval"; message?: string; if?: StepCondition | null }
+  | { type: "run"; zoneId?: string | null; prompt: string; retries?: number; if?: StepCondition | null };
 export interface Trigger {
   id: string;
   name: string;
@@ -137,6 +141,10 @@ export interface Trigger {
   steps: TriggerStep[];
   enabled: boolean;
   maxPerHour: number;
+  retries: number;
+  backoffSeconds: number;
+  dailyCapUsd: number | null;
+  spentTodayUsd: number;
   /** Webhooks: the path to POST to, token included. */
   hookPath?: string;
   hasPassword: boolean;
@@ -157,6 +165,9 @@ export interface TriggerInput {
   steps?: TriggerStep[];
   enabled?: boolean;
   maxPerHour?: number;
+  retries?: number;
+  backoffSeconds?: number;
+  dailyCapUsd?: number | null;
   password?: string;
   newToken?: boolean;
 }
@@ -172,7 +183,21 @@ export interface TriggerRun {
   chatId: string | null;
   output: string | null;
   error: string | null;
-  steps: { type: string; status: string; chatId?: string; message?: string; at: number; note?: string }[];
+  costMicros: number;
+  steps: {
+    type: string;
+    status: string;
+    chatId?: string;
+    message?: string;
+    at: number;
+    note?: string;
+    output?: string;
+    error?: string;
+    costMicros?: number;
+    retryAt?: number;
+    attempts?: { chatId: string | null; error: string | null; costMicros: number }[];
+    condition?: { type: string; text?: string; question?: string; step?: number; result: boolean } | null;
+  }[];
   waitingFor?: string;
   finishedAt: number | null;
 }
