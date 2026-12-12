@@ -10,9 +10,10 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
-import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
+import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { PlanTab } from "./PlanTab";
 import { BoardTab } from "@/components/Board/BoardTab";
+import { GoalTab } from "@/components/Goals/GoalTab";
 import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
@@ -315,6 +316,7 @@ export function ChatPanel() {
           // A chat's plan is the chat's: behind the same unlock screen.
           if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
           if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
+          if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
           if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
           return (
             <div className="mz-view-in flex min-h-0 flex-1 flex-col">

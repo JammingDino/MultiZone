@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { GraduationCap, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
+import { Flag, GraduationCap, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
 import { useApp } from "@/store/app";
-import { HOME_TAB, activate, boardOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
+import { HOME_TAB, activate, boardOf, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
 import { phonePane } from "@/lib/mobileLayout";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
@@ -132,6 +132,7 @@ function TabIcon({ tab }: { tab: string }) {
     return <Icon size={13} className="shrink-0" style={{ color: "var(--color-accent)" }} />;
   }
   if (boardOf(tab)) return <PenLine size={13} className="shrink-0" style={{ color: "var(--color-accent)" }} />;
+  if (goalOf(tab)) return <Flag size={13} className="shrink-0" style={{ color: "var(--color-accent)" }} />;
   const { Icon, color } = iconFor(tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1));
   return <Icon size={13} className="shrink-0" style={{ color }} />;
 }

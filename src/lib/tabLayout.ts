@@ -33,6 +33,11 @@ export const planOf = (tab: string | undefined): string | null =>
 export const boardTab = (id: string) => `board:${id}`;
 export const boardOf = (tab: string | undefined): string | null =>
   tab?.startsWith("board:") && tab.length > 6 ? tab.slice(6) : null;
+/** A goal as a tab (docs/GOALS.md): `goal:<goal id>`; `goal:all` is the list and the new-goal form. */
+export const goalTab = (id: string) => `goal:${id}`;
+export const GOALS_TAB = "goal:all";
+export const goalOf = (tab: string | undefined): string | null =>
+  tab?.startsWith("goal:") && tab.length > 5 ? tab.slice(5) : null;
 /** What a study tab shows, or null for any other tab. */
 export function studyOf(tab: string): { kind: "set" | "review"; id: string } | null {
   const m = /^study:(set|review):(.+)$/.exec(tab);
@@ -59,7 +64,7 @@ export const isPanelTab = (tab: string) => tab === SIDEBAR_TAB || tab.startsWith
  */
 export const SETTINGS_TAB = "@settings";
 export const isFileTab = (tab: string) =>
-  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !isPanelTab(tab);
+  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !goalOf(tab) && !isPanelTab(tab);
 /**
  * A tab that is not a chat but belongs to one — a file, a study set. Bringing
  * it forward keeps the chat it was opened from as the active one, so the
@@ -283,7 +288,7 @@ export function isTabId(t: string): boolean {
   // Only these `@` ids are tabs: `@replay:…`, `@projects` and `@settings:<page>` are overlays, and a window
   // built before it knew them stored them as tabs, which then drew as files that do not exist.
   if (t.startsWith("@")) return AT_TABS.includes(t) || WS_SECTIONS.some((s) => t === sectionTab(s));
-  return /^(chat:|study:|plan:|board:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
+  return /^(chat:|study:|plan:|board:|goal:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
 /**

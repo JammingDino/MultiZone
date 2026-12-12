@@ -113,6 +113,18 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
 
+    // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
+    r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
+    r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true)}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
+    r("GET", "/api/goals/:id", "One goal: its fields (status planning|running|paused|done|capped|cancelled, goalBranch, note), items (the plan; each with status pending|working|merged|failed|skipped, branch, workDir, chatId (the worker's chat), attempts, note), cards (newest first) and spentUsd/tokens"),
+    r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record (branches and chats are kept)"),
+    r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
+    r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap)"),
+    r("POST", "/api/goals/:id/cancel", "Cancel: workers stop, worktrees are removed, branches kept"),
+    r("POST", "/api/goals/:id/checkin", "Check in now: the lead reads the board and the user's new card answers, may re-plan or ask, and writes a check-in card"),
+    r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?}]}); finished and working items stay"),
+    r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in"),
+
     // Projects the model sets up, and the icons it draws
     r("POST", "/api/projects/:id/setup", "Name a new project, pick its icon and colour, and make its folder, from its opening message ({chatId, prompt, iconIds, colors})"),
     r("POST", "/api/projects/:id/draw-icon", "Have a model draw the project an SVG icon ({chatId?})"),
@@ -498,6 +510,16 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("goals::list_goals", Route("GET /api/goals")),
+    ("goals::create_goal", Route("POST /api/goals")),
+    ("goals::get_goal", Route("GET /api/goals/:id")),
+    ("goals::delete_goal", Route("DELETE /api/goals/:id")),
+    ("goals::pause_goal", Route("POST /api/goals/:id/pause")),
+    ("goals::resume_goal", Route("POST /api/goals/:id/resume")),
+    ("goals::cancel_goal", Route("POST /api/goals/:id/cancel")),
+    ("goals::check_in_goal", Route("POST /api/goals/:id/checkin")),
+    ("goals::set_goal_items", Route("POST /api/goals/:id/items")),
+    ("goals::answer_goal_card", Route("POST /api/goal-cards/:id")),
     ("projects::setup_new_project", Route("POST /api/projects/:id/setup")),
     ("projects::draw_project_icon", Route("POST /api/projects/:id/draw-icon")),
     ("projects::list_generated_icons", Route("GET /api/icons")),
@@ -1267,6 +1289,54 @@ pub async fn run_scheduled_now(
 ) -> ApiResult<StatusCode> {
     commands::schedules::run_scheduled_now(st.app.clone(), app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_goals(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::list_goals(app_state(&st)).await?).into_response())
+}
+
+pub async fn create_goal(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let goal = serde_json::from_value(body).map_err(|e| ApiError(crate::error::AppError::Invalid(format!("not a goal: {e}"))))?;
+    Ok(Json(commands::goals::create_goal(st.app.clone(), app_state(&st), goal).await?).into_response())
+}
+
+pub async fn get_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::get_goal(app_state(&st), id).await?).into_response())
+}
+
+pub async fn delete_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::goals::delete_goal(st.app.clone(), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::pause_goal(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn resume_goal(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let cap = body.and_then(|Json(b)| b.get("capUsd").and_then(Value::as_f64));
+    Ok(Json(commands::goals::resume_goal(st.app.clone(), id, cap).await?).into_response())
+}
+
+pub async fn cancel_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::cancel_goal(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn check_in_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::goals::check_in_goal(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_goal_items(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    Ok(Json(commands::goals::set_goal_items(st.app.clone(), id, items).await?).into_response())
+}
+
+pub async fn answer_goal_card(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let rating = body.get("rating").and_then(Value::as_i64);
+    let ticked = body.get("ticked").and_then(Value::as_bool);
+    let comment = body.get("comment").and_then(Value::as_str).map(str::to_string);
+    Ok(Json(commands::goals::answer_goal_card(st.app.clone(), id, rating, ticked, comment).await?).into_response())
 }
 
 pub async fn setup_new_project(

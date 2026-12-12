@@ -1,0 +1,73 @@
+//! Goals, as the window and the API see them. The engine is [`crate::goals`].
+
+use crate::error::AppResult;
+use crate::goals::{self, GoalCard, GoalInput, GoalItem};
+use crate::state::AppState;
+use serde_json::Value;
+use tauri::{AppHandle, State};
+
+/// Every goal, newest first, with item and open-card counts and the spend.
+#[tauri::command]
+pub async fn list_goals(state: State<'_, AppState>) -> AppResult<Vec<Value>> {
+    let mut out = Vec::new();
+    for g in goals::list(&state.db).await? {
+        out.push(goals::summary(&state.db, &g).await?);
+    }
+    Ok(out)
+}
+
+/// One goal with its plan (items), its workers (each item's branch, worktree and chat), its cards and its spend.
+#[tauri::command]
+pub async fn get_goal(state: State<'_, AppState>, id: String) -> AppResult<Value> {
+    goals::view(&state.db, &goals::get(&state.db, &id).await?).await
+}
+
+#[tauri::command]
+pub async fn create_goal(app: AppHandle, state: State<'_, AppState>, goal: GoalInput) -> AppResult<Value> {
+    let g = goals::create(&app, goal).await?;
+    goals::view(&state.db, &g).await
+}
+
+#[tauri::command]
+pub async fn pause_goal(app: AppHandle, id: String) -> AppResult<goals::Goal> {
+    goals::pause(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn resume_goal(app: AppHandle, id: String, cap_usd: Option<f64>) -> AppResult<goals::Goal> {
+    goals::resume(&app, &id, cap_usd).await
+}
+
+#[tauri::command]
+pub async fn cancel_goal(app: AppHandle, id: String) -> AppResult<goals::Goal> {
+    goals::cancel(&app, &id).await
+}
+
+#[tauri::command]
+pub async fn delete_goal(app: AppHandle, id: String) -> AppResult<()> {
+    goals::delete(&app, &id).await
+}
+
+/// Check in now, outside the clock. Returns once it has started.
+#[tauri::command]
+pub async fn check_in_goal(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    goals::get(&state.db, &id).await?;
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = goals::check_in(&app, &id).await {
+            tracing::warn!("goal {id} check-in: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// Replace the items not yet started (the user's edit of the plan).
+#[tauri::command]
+pub async fn set_goal_items(app: AppHandle, id: String, items: Vec<Value>) -> AppResult<Vec<GoalItem>> {
+    goals::set_items(&app, &id, &items).await
+}
+
+/// Rate (1-10), tick or comment on a card; it reaches the lead at the next check-in.
+#[tauri::command]
+pub async fn answer_goal_card(app: AppHandle, id: String, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>) -> AppResult<GoalCard> {
+    goals::answer_card(&app, &id, rating, ticked, comment).await
+}

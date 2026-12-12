@@ -7,6 +7,7 @@ import { planIntake, type ShareIntake } from "@/lib/shareIntake";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
+import { notifyWaiting } from "@/lib/notify";
 
 /**
  * Loads the app's lists and settings once, and keeps them current. It lives in
@@ -112,6 +113,16 @@ export function useAppData() {
       }
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
+    });
+    return () => { unlisten.then((fn) => fn()); };
+  }, []);
+
+  // A goal that needs the user, or checked in, says so (docs/GOALS.md): on the desktop and on a paired phone.
+  useEffect(() => {
+    const unlisten = api.onGoalsChanged(({ notify }) => {
+      if (!notify) return;
+      const { notifyWhenWaiting, notifyPreview, notifyFlashTaskbar } = useApp.getState().appSettings;
+      if (notifyWhenWaiting) void notifyWaiting(notify.title, notifyPreview ? notify.body : "", notifyFlashTaskbar);
     });
     return () => { unlisten.then((fn) => fn()); };
   }, []);

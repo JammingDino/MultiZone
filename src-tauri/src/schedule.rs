@@ -407,6 +407,10 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
 /// The chat the run went to, and the turn's error if it failed there.
 async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
+    // A goal's check-in clock: the goal engine reads the board to its lead (docs/GOALS.md).
+    if let Some(goal) = crate::goals::for_schedule(&state.db, &run.id).await {
+        return crate::goals::check_in(app, &goal).await;
+    }
     let start = now_ts();
     let chat_id = if run.target == "chat" {
         let id = run.chat_id.clone().ok_or_else(|| AppError::Invalid("no chat to append to".into()))?;

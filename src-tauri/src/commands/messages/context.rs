@@ -756,6 +756,8 @@ pub(super) async fn turn_toolset(
     // A compete run (0.23.3): the lead hands the writing to its candidates.
     if !is_perspective {
         crate::compete::run::apply(db, chat_id, &mut tools).await;
+        // A goal's lead plans and asks through its two tools (docs/GOALS.md).
+        crate::goals::apply(db, chat_id, &mut tools).await;
     }
     crate::study::apply(db, chat_id, ctx, &mut tools).await;
     // Auto-save off (`memoryAutoSave`): the model can still read and forget,

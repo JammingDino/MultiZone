@@ -3905,6 +3905,7 @@ async fn run_participant_turn_inner(
         }
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
+        policy.autonomous = crate::goals::is_goal_chat(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still

@@ -57,7 +57,7 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-async fn git(dir: &Path, args: &[&str]) -> AppResult<String> {
+pub(crate) async fn git(dir: &Path, args: &[&str]) -> AppResult<String> {
     run(dir, "git", args, &[]).await
 }
 

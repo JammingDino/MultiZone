@@ -1,0 +1,300 @@
+import { useCallback, useEffect, useState } from "react";
+import { open as pickDialog } from "@tauri-apps/plugin-dialog";
+import { Check, Flag, MessageSquare, Pause, Play, RefreshCw, Square, Trash2 } from "lucide-react";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { isRemote } from "@/lib/remote/transport";
+import { plainError } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
+import { GOALS_TAB, goalOf, goalTab, openTab } from "@/lib/tabLayout";
+import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalSummary } from "@/lib/goals";
+import { Markdown } from "@/components/Renderers/Markdown";
+
+/** Open the goals list (with the new-goal form), or one goal, in the focused pane. */
+export const openGoals = (id?: string) => useApp.getState().updateTabLayout((l) => openTab(l, id ? goalTab(id) : GOALS_TAB));
+
+const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+const INPUT = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none";
+const money = (n: number) => `$${n.toFixed(2)}`;
+
+/** A goal tab: `goal:all` lists goals and starts one; `goal:<id>` is one goal's plan and review page. */
+export function GoalTab({ tab }: { tab: string }) {
+  const id = goalOf(tab);
+  return (
+    <div className="mz-view-in flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="mx-auto w-full max-w-3xl px-4 py-4">{id && id !== "all" ? <GoalView id={id} /> : <GoalsHome />}</div>
+    </div>
+  );
+}
+
+/** Re-read whenever the backend says a goal changed. */
+function useGoalsChanged(reload: () => void, id?: string) {
+  useEffect(() => {
+    reload();
+    const off = api.onGoalsChanged((e) => { if (!id || e.id === id) reload(); });
+    return () => { void off.then((f) => f()); };
+  }, [reload, id]);
+}
+
+function GoalsHome() {
+  const [goals, setGoals] = useState<GoalSummary[] | null>(null);
+  const reload = useCallback(() => { api.listGoals().then(setGoals, () => setGoals([])); }, []);
+  useGoalsChanged(reload);
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> Goals</h1>
+        <p className="mt-1 text-sm text-[var(--color-text-muted)]">
+          Give MultiZone a goal that takes days. A lead plans it, workers build each item on its own git branch, and finished items
+          are merged into a goal branch when your tests pass. You rate and comment on the cards here; the lead reads them at each check-in.
+        </p>
+      </div>
+      {goals && goals.length > 0 && (
+        <ul className="space-y-2" aria-label="Goals">
+          {goals.map((g) => (
+            <li key={g.id}>
+              <button type="button" onClick={() => openGoals(g.id)}
+                className="flex w-full items-center gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2 text-left hover:border-[var(--color-accent)]">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{g.title}</span>
+                  <span className="block truncate text-xs text-[var(--color-text-muted)]">
+                    {STATUS_LABEL[g.status]} · {g.itemsMerged}/{g.itemsTotal} merged · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
+                  </span>
+                </span>
+                {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs text-white">{g.openCards} to review</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <NewGoal />
+    </div>
+  );
+}
+
+function NewGoal() {
+  const zones = useApp((s) => s.zones);
+  const [description, setDescription] = useState("");
+  const [folder, setFolder] = useState("");
+  const [testCommand, setTestCommand] = useState("");
+  const [cap, setCap] = useState("10");
+  const [checkin, setCheckin] = useState(60);
+  const [leadZone, setLeadZone] = useState("");
+  const [workerZone, setWorkerZone] = useState("");
+  const [workers, setWorkers] = useState(1);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);
+
+  const choose = async () => {
+    try {
+      const p = await pickDialog({ directory: true, multiple: false });
+      if (typeof p === "string") setFolder(p);
+    } catch { /* no dialog here (a phone or a browser): the field takes a typed path */ }
+  };
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const capUsd = cap.trim() ? Number(cap) : undefined;
+      const g = await api.createGoal({
+        description, folder, testCommand: testCommand || undefined, capUsd, checkinMinutes: checkin,
+        leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: workers,
+      });
+      openGoals(g.id);
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const capBad = cap.trim() !== "" && !(Number(cap) > 0);
+  return (
+    <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
+      <h2 id="new-goal" className="text-sm font-semibold">New goal</h2>
+      <label className="block text-xs text-[var(--color-text-muted)]">What should be true when it's done?
+        <textarea className={`${INPUT} mt-1 min-h-[90px]`} value={description} onChange={(e) => setDescription(e.target.value)}
+          placeholder="Get the phone app to parity with the desktop's settings screens" />
+      </label>
+      <label className="block text-xs text-[var(--color-text-muted)]">Git folder
+        <span className="mt-1 flex gap-1.5">
+          <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
+          {!isRemote() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
+        </span>
+      </label>
+      {recent.length > 0 && (
+        <div className="flex flex-wrap gap-1 text-[11px] text-[var(--color-text-muted)]">
+          {recent.map((f) => (
+            <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2 py-0.5 hover:text-[var(--color-text)]" onClick={() => setFolder(f)}>
+              {f.split(/[\\/]/).pop()}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-xs text-[var(--color-text-muted)]">Test command (the gate for merging)
+          <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
+        </label>
+        <label className="block text-xs text-[var(--color-text-muted)]">Spending cap, $ (suggested; empty = no cap)
+          <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} />
+        </label>
+        <label className="block text-xs text-[var(--color-text-muted)]">Lead zone
+          <select className={`${INPUT} mt-1`} value={leadZone} onChange={(e) => setLeadZone(e.target.value)}>
+            <option value="">First zone</option>
+            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs text-[var(--color-text-muted)]">Worker zone
+          <select className={`${INPUT} mt-1`} value={workerZone} onChange={(e) => setWorkerZone(e.target.value)}>
+            <option value="">Same as the lead</option>
+            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs text-[var(--color-text-muted)]">Check in every
+          <select className={`${INPUT} mt-1`} value={checkin} onChange={(e) => setCheckin(Number(e.target.value))}>
+            {[[30, "30 minutes"], [60, "hour"], [120, "2 hours"], [240, "4 hours"], [1440, "day"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs text-[var(--color-text-muted)]">Workers at a time
+          <select className={`${INPUT} mt-1`} value={workers} onChange={(e) => setWorkers(Number(e.target.value))}>
+            <option value={1}>1</option><option value={2}>2</option>
+          </select>
+        </label>
+      </div>
+      {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
+      <div className="flex items-center gap-2">
+        <button type="button" className={BTN} disabled={busy || !description.trim() || !folder.trim() || capBad} onClick={() => void start()}>
+          <Play size={13} /> {busy ? "Starting…" : "Start goal"}
+        </button>
+        <span className="text-[11px] text-[var(--color-text-muted)]">It runs by itself; it never pushes, and ends with a branch for you to merge.</span>
+      </div>
+    </section>
+  );
+}
+
+const ITEM_BADGE: Record<GoalItem["status"], string> = {
+  pending: "Waiting", working: "Working", merged: "Merged", failed: "Not merged", skipped: "Skipped",
+};
+
+function GoalView({ id }: { id: string }) {
+  const [goal, setGoal] = useState<GoalDetail | null>(null);
+  const [missing, setMissing] = useState(false);
+  const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, () => setMissing(true)); }, [id]);
+  useGoalsChanged(reload, id);
+  // The tab strip's name for this tab (the store's tab-title map).
+  useEffect(() => {
+    if (goal) useApp.setState((s) => (s.studyTabTitles[goalTab(id)] === goal.title ? {} : { studyTabTitles: { ...s.studyTabTitles, [goalTab(id)]: goal.title } }));
+  }, [goal, id]);
+  if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
+  if (!goal) return null;
+  const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
+  const live = goal.status === "planning" || goal.status === "running";
+  const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
+  const open = goal.cards.filter(cardOpen).length;
+  return (
+    <div className="space-y-5">
+      <header className="space-y-2">
+        <button type="button" className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]" onClick={() => openGoals()}>← All goals</button>
+        <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
+        <p className="text-xs text-[var(--color-text-muted)]">
+          <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
+          {" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no cap)"}
+          {" · "}branch <code>{goal.goalBranch}</code>
+          {goal.testCommand && <> · gate <code>{goal.testCommand}</code></>}
+        </p>
+        {goal.note && <p className="text-sm">{goal.note}</p>}
+        <div className="flex flex-wrap gap-1.5">
+          {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
+          {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
+          {(goal.status === "paused" || goal.status === "capped") && (
+            <button type="button" className={BTN} onClick={act(() => {
+              if (goal.status !== "capped") return api.resumeGoal(id);
+              const more = window.prompt("New cap in $ (more than now):", String(Math.ceil((goal.capUsd ?? 0) * 2)));
+              return more ? api.resumeGoal(id, Number(more)) : Promise.resolve();
+            }, "Couldn't resume")}><Play size={13} /> Resume</button>
+          )}
+          {(live || goal.status === "paused" || goal.status === "capped") && (
+            <button type="button" className={BTN} onClick={act(() => (window.confirm("Cancel this goal? Workers stop; branches are kept.") ? api.cancelGoal(id) : Promise.resolve()), "Couldn't cancel")}><Square size={13} /> Cancel</button>
+          )}
+          {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
+          {!live && goal.status !== "paused" && (
+            <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) void api.deleteGoal(id).then(() => openGoals(), reportError("Couldn't delete")); }}><Trash2 size={13} /> Delete</button>
+          )}
+        </div>
+      </header>
+
+      <section aria-labelledby="goal-plan">
+        <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
+        {goal.items.length === 0 ? (
+          <p className="text-sm text-[var(--color-text-muted)]">{goal.status === "planning" ? "The lead is writing the plan." : "No items."}</p>
+        ) : (
+          <ol className="space-y-1.5">
+            {goal.items.map((it) => (
+              <li key={it.id} className="rounded-md border border-[var(--color-border)] px-3 py-2">
+                <div className="flex items-start gap-2">
+                  <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
+                  <span className="min-w-0 flex-1 text-sm">{it.title}</span>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${it.status === "merged" ? "bg-[var(--color-accent)] text-white" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
+                    {ITEM_BADGE[it.status]}
+                  </span>
+                </div>
+                {(it.note || it.chatId) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-[11px] text-[var(--color-text-muted)]">
+                    {it.note && <span className="min-w-0 break-words">{it.note}</span>}
+                    {it.chatId && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section aria-labelledby="goal-review">
+        <h2 id="goal-review" className="mb-2 text-sm font-semibold">Review {open > 0 && <span className="font-normal text-[var(--color-text-muted)]">· {open} waiting for you</span>}</h2>
+        {goal.cards.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Cards appear here as items finish and the lead checks in.</p>}
+        {cardsByDay(goal.cards).map((g) => (
+          <div key={g.label} className="mb-4">
+            <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{g.label}</h3>
+            <div className="space-y-2">{g.cards.map((c) => <CardView key={c.id} card={c} onSaved={reload} />)}</div>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
+  const [comment, setComment] = useState(card.comment ?? "");
+  useEffect(() => setComment(card.comment ?? ""), [card.comment]);
+  const answer = (a: { rating?: number; ticked?: boolean; comment?: string }) => void api.answerGoalCard(card.id, a).then(onSaved, reportError("Couldn't save your answer"));
+  const answerable = card.kind !== "note";
+  return (
+    <article className={`rounded-lg border p-3 ${cardOpen(card) ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
+      <div className="flex items-baseline gap-2">
+        <h4 className="min-w-0 flex-1 text-sm font-medium">{card.title}</h4>
+        <time className="shrink-0 text-[11px] text-[var(--color-text-muted)]">{new Date(card.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+      </div>
+      {card.body && <Markdown source={card.body} className="mt-1 text-sm" />}
+      {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
+      {answerable && (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Rating, 1 to 10">
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <button key={n} type="button" aria-pressed={card.rating === n} onClick={() => answer({ rating: n })}
+                className={`h-7 w-7 rounded-md border text-xs coarse:h-9 coarse:w-9 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
+            ))}
+            <button type="button" aria-pressed={card.ticked} onClick={() => answer({ ticked: !card.ticked })}
+              className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
+          </div>
+          <div className="flex gap-1.5">
+            <textarea className={`${INPUT} min-h-[36px]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
+            <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
+          </div>
+          {card.answeredAt && <p className="text-[11px] text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}
+        </div>
+      )}
+    </article>
+  );
+}

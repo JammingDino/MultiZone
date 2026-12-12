@@ -4,6 +4,9 @@ A zone is a role for a model: a name, a model, instructions and the tools it may
 ## Compete
 Compete runs the same task in several zones at once, each in its own copy of your files, and lets you compare the results. Use it when you want the best of a few tries, then keep the winner. Start one from the chat's menu or with /agents compete.
 
+## Goals
+A goal is work that takes days on a git folder. Open Goals in the sidebar, describe what should be true when it's done, and give a test command and a spending cap. A lead writes the plan, workers build each item on its own branch, and an item is merged into the goal branch only when your tests pass. Rate, tick or comment on the cards; the lead reads them at each check-in. It never pushes: you merge the goal branch when you're happy.
+
 ## Plans
 For a big task, ask the zone to plan first. A plan is a list of steps you can read, edit and approve before anything changes. Steps run one by one and tick off as they finish. Stop pauses the plan; Continue picks it up where it stopped.
 

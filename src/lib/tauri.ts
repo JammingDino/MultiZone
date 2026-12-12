@@ -344,6 +344,23 @@ export const getStudyScratchpad = (projectId: string) =>
 export const writeStudyScratchpad = (projectId: string, content: string, title?: string, replace?: boolean) =>
   invoke<StudySetDetail>("write_study_scratchpad", { projectId, content, title, replace });
 
+// Goals (docs/GOALS.md): multi-day code goals; a lead plans, workers build in git worktrees.
+export const listGoals = () => invoke<import("./goals").GoalSummary[]>("list_goals");
+export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id });
+export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("./goals").GoalDetail>("create_goal", { goal });
+export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });
+export const resumeGoal = (id: string, capUsd?: number) => invoke<import("./goals").Goal>("resume_goal", { id, capUsd });
+export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel_goal", { id });
+export const deleteGoal = (id: string) => goneIsDone(invoke<void>("delete_goal", { id }));
+export const checkInGoal = (id: string) => invoke<void>("check_in_goal", { id });
+export const setGoalItems = (id: string, items: { title: string; detail?: string }[]) => invoke<import("./goals").GoalItem[]>("set_goal_items", { id, items });
+export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string }) =>
+  invoke<import("./goals").GoalCard>("answer_goal_card", { id, ...answer });
+/** A goal changed; `notify` is a notice for the user (something needs them, or a check-in). */
+export function onGoalsChanged(handler: (e: { id: string; notify?: { title: string; body: string } }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; notify?: { title: string; body: string } }>("goals-changed", (e) => handler(e.payload));
+}
+
 // Boards (Workings phase 1): drawing canvases that open as `board:<id>` tabs.
 export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards", { projectId });
 export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
