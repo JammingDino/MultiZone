@@ -495,7 +495,7 @@ fn colour(name: &str) -> String {
     .into()
 }
 
-fn lines_for(text: &str, chars: usize) -> usize {
+pub(crate) fn lines_for(text: &str, chars: usize) -> usize {
     text.split('\n').map(|p| {
         let (mut n, mut cur) = (1, 0usize);
         for w in p.split_whitespace() {

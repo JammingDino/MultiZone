@@ -395,9 +395,10 @@ export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("
 export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });
 export const resumeGoal = (id: string, capUsd?: number) => invoke<import("./goals").Goal>("resume_goal", { id, capUsd });
 export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel_goal", { id });
-export const deleteGoal = (id: string) => goneIsDone(invoke<void>("delete_goal", { id }));
+/** `deleteBoard` also deletes a general goal's results board (default: kept). */
+export const deleteGoal = (id: string, deleteBoard = false) => goneIsDone(invoke<void>("delete_goal", { id, deleteBoard }));
 export const checkInGoal = (id: string) => invoke<void>("check_in_goal", { id });
-export const setGoalItems = (id: string, items: { title: string; detail?: string }[]) => invoke<import("./goals").GoalItem[]>("set_goal_items", { id, items });
+export const setGoalItems = (id: string, items: { title: string; detail?: string; model?: string }[]) => invoke<import("./goals").GoalItem[]>("set_goal_items", { id, items });
 export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string }) =>
   invoke<import("./goals").GoalCard>("answer_goal_card", { id, ...answer });
 /** A goal changed; `notify` is a notice for the user (something needs them, or a check-in). */

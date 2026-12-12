@@ -7,6 +7,8 @@ export type GoalItem = {
   status: "pending" | "working" | "merged" | "done" | "failed" | "skipped";
   branch: string | null; workDir: string | null; chatId: string | null; attempts: number; note: string | null;
   createdAt: number; updatedAt: number; finishedAt: number | null;
+  /** This item's own model; null uses the worker zone's. */
+  model: string | null;
 };
 
 export type GoalCard = {

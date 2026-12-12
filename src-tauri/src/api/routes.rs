@@ -151,12 +151,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
     r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true)}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
     r("GET", "/api/goals/:id", "One goal: its fields (status planning|running|paused|done|capped|cancelled, goalBranch, note), items (the plan; each with status pending|working|merged|failed|skipped, branch, workDir, chatId (the worker's chat), attempts, note), cards (newest first) and spentUsd/tokens"),
-    r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record (branches and chats are kept)"),
+    r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record (branches and chats are kept; a general goal's results board is kept unless ?deleteBoard=true)"),
     r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
     r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap)"),
     r("POST", "/api/goals/:id/cancel", "Cancel: workers stop, worktrees are removed, branches kept"),
     r("POST", "/api/goals/:id/checkin", "Check in now: the lead reads the board and the user's new card answers, may re-plan or ask, and writes a check-in card"),
-    r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?}]}); finished and working items stay"),
+    r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?, model? (this item's own model; default the worker zone's)}]}); finished and working items stay"),
     r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in"),
 
     // Projects the model sets up, and the icons it draws
@@ -1528,8 +1528,8 @@ pub async fn get_goal(State(st): State<ApiState>, Path(id): Path<String>) -> Api
     Ok(Json(commands::goals::get_goal(app_state(&st), id).await?).into_response())
 }
 
-pub async fn delete_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    commands::goals::delete_goal(st.app.clone(), id).await?;
+pub async fn delete_goal(State(st): State<ApiState>, Path(id): Path<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<StatusCode> {
+    commands::goals::delete_goal(st.app.clone(), id, Some(q.get("deleteBoard").is_some_and(|v| v == "true" || v == "1"))).await?;
     Ok(NO_CONTENT)
 }
 
