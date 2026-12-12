@@ -1,6 +1,6 @@
 import { phoneStandalone } from "@/lib/remote/phone";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClipboardCheck, ClipboardList, FolderTree, Gauge, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
+import { ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
@@ -22,6 +22,7 @@ import { ContextPanel } from "./ContextPanel";
 import { FilesPanel } from "./FilesPanel";
 import { ChatSection } from "./ChatSection";
 import { StudyPanel, useStudyDue } from "./StudyPanel";
+import { BrowserPanel } from "./BrowserPanel";
 
 /**
  * The workspace panel (0.17.9): everything that used to pile up between the
@@ -128,6 +129,8 @@ export const TABS: { id: WorkspaceSection; label: string; title: string; icon: R
   { id: "context", label: "Ctx", title: "What is in the context window", icon: <Gauge size={13} /> },
   // Only shown once the chat has researched something; see `PanelBody`.
   { id: "research", label: "Web", title: "Deep research runs: questions, progress, sources", icon: <Telescope size={13} /> },
+  // The agent's browser, live, with Take over (docs/BROWSER.md). Shown while one is open or once chosen.
+  { id: "browser", label: "Browser", title: "The agent's browser, live; take over or hand back", icon: <Globe size={13} /> },
 ];
 
 /** The chat's study project, when it is in one — the Study section's subject. */
@@ -155,10 +158,11 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
   const studyProjectId = useStudyProject(chatId);
   const studyDue = useStudyDue(studyProjectId);
   const researched = useResearchRuns(chatId).runs.length > 0;
+  const browsing = useApp((s) => s.workspaceFocus === "browser");
   // A phone on its own has no folders or terminals: those tabs are not offered.
   const noComputer = (id: string) => phoneStandalone() && (id === "files" || id === "terminals");
   const review = useReviewSection(chatId);
-  const tabs = TABS.filter((t) => !noComputer(t.id) && (t.id !== "review" || review.shown || savedTab === "review") && (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research"));
+  const tabs = TABS.filter((t) => !noComputer(t.id) && (t.id !== "review" || review.shown || savedTab === "review") && (t.id !== "study" || studyProjectId) && (t.id !== "research" || researched || savedTab === "research") && (t.id !== "browser" || browsing || savedTab === "browser"));
   const shown: WorkspaceSection = savedTab === "study" && !studyProjectId ? "files" : savedTab;
   const tab: WorkspaceSection = noComputer(shown) ? "chat" : shown === "review" && !review.shown ? "plan" : shown;
   const focus = useApp((s) => s.workspaceFocus);
@@ -242,6 +246,7 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
       )}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}
+      {section === "browser" && <BrowserPanel key={chatId} chatId={chatId} />}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -376,6 +377,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   // The focused pane's chat is the active one — the one shortcuts, the
   // workspace panel and approvals from elsewhere are about.
   const isActive = useApp((s) => s.activeChatId === chatId);
+  useRevealBrowser(chatId);
   const tabLayout = useApp((s) => s.tabLayout);
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
@@ -940,6 +942,12 @@ function ToolApprovalBanner({
               already the best possible answer to "what will this do"; anything
               else gets the intent visual. Raw JSON stays available, one click
               down, for the times the shaped view is not enough. */}
+          {typeof parsedArgs?.submits === "string" && (
+            // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md).
+            <p className="mb-2 text-sm font-medium text-[var(--color-text)]" data-testid="browser-submit">
+              {parsedArgs.submits}
+            </p>
+          )}
           <div className="mb-2 narrow:max-h-[30vh] narrow:overflow-y-auto">
             {diff ? (
               <>

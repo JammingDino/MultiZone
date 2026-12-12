@@ -916,7 +916,8 @@ export type ApprovalCategory =
   | "web"
   | "mcp"
   | "spawn"
-  | "state";
+  | "state"
+  | "submit";
 
 /**
  * An approval policy, global or per zone. Every field optional-by-omission:
@@ -1431,6 +1432,11 @@ export interface AppSettings {
    * macOS only for now; elsewhere commands run as before and say so.
    */
   shellSandbox: "unattended" | "always" | "off";
+  /**
+   * The agent's browser (docs/BROWSER.md): the Chromium-based browser it drives
+   * in a throwaway profile. Empty finds Chrome, Edge, Chromium or Brave.
+   */
+  browserPath: string;
   /**
    * Repair a malformed tool call against its schema before it runs (0.22.0):
    * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
@@ -1994,6 +2000,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   bashMaxTimeoutSecs: 3600,
   readLineNumbers: true,
   shellSandbox: "unattended",
+  browserPath: "",
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
@@ -2655,6 +2662,7 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "compact",      label: "Condense a long chat", category: "Knowledge", safety: 1, description: "When a conversation grows long, let the assistant shrink what it re-reads: smart compaction trims its old tool output for free, or it can summarize the earlier turns. You still see the whole conversation — only what the model re-reads is condensed." },
   { id: "context_usage", label: "Read its own context meter", category: "Knowledge", safety: 0, description: "Let the assistant read the same figures the workspace panel's Context section shows — what the next request is made of, every tool schema's size, what the chat has spent and how full the model's window is — so it can answer why a conversation is expensive and what to do about it." },
 
+  { id: "browser",      label: "Use a browser",       category: "Web", safety: 1, description: "Drive your installed Chrome or Edge in a throwaway profile with none of your logins: open pages, look, click, type, scroll and read. You watch it live in the Browser pane and can take over. Submitting a form, signing in or paying follows the Submit approval rule (asks unless allowed). The profile is deleted when it closes." },
   { id: "boards",       label: "Drawing boards",      category: "Knowledge", safety: 1, description: "Read your drawing boards as text, and add sticky notes, boxes, arrows or a Mermaid flowchart to one (or a new board) while you watch. Off in most zones: it changes what is on your boards, though you can undo it there." },
 
   // Agents

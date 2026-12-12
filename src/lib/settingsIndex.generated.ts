@@ -530,6 +530,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Agent browser",
+    "description": "Zones with the \"Use a browser\" tools drive this browser in a throwaway profile with none of your logins, deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed. Submitting a form, signing in or paying follows the Submit approval rule.",
+    "keywords": [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "Found automatically"
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Reading files",
     "description": "",
     "keywords": [
