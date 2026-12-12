@@ -1401,4 +1401,18 @@ mod tests {
         assert!(search(&db, &http, &Query { q: "vegetables".into(), ..Default::default() }).await.unwrap().is_empty());
         assert_eq!(search(&db, &http, &Query { q: "tomatoes".into(), ..Default::default() }).await.unwrap().len(), 1);
     }
+
+    #[tokio::test]
+    async fn project_files_are_searched_where_they_are_indexed_and_follow_the_project_opt_out() {
+        let db = db().await;
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'Lab', '/lab', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('d', 'p', 'notes/zeolite.md', 'zeolite.md', 'h', 9)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES ('c', 'p', 'd', 0, 'zeolite calcined at 550 C', x'', 0)").execute(&db).await.unwrap();
+        let hits = find(&db, "zeolite").await;
+        assert_eq!(hits.len(), 1);
+        let h = &hits[0];
+        assert_eq!((h.kind.as_str(), h.project_id.as_deref(), h.path.as_deref(), h.at), ("file", Some("p"), Some("/lab/notes/zeolite.md"), 9));
+        set_optout(&db, "project", "p", true).await.unwrap();
+        assert!(find(&db, "zeolite").await.is_empty());
+    }
 }
