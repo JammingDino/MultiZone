@@ -1,6 +1,32 @@
-# Gmail and Google Calendar connector — design
+# Gmail and Google Calendar connector
 
-Design only; nothing is built. Belongs to [1.2.x in RELEASE_PLAN](RELEASE_PLAN.md#12x--signed-in-connectors) and is route 3 in [CONNECTIVITY.md](CONNECTIVITY.md#the-three-routes-to-google-honestly-sized). The user's asks: Calendar can be granted without Gmail; the user can see and revoke what was granted; refresh tokens are kept safely, not as app data.
+## Built (12 Dec 2026, w2), and the one thing you have to do
+
+**Your one step:** make a Google OAuth client of type "Desktop app" and paste its downloaded JSON into **Settings → Automations → Google**, then press **Connect Google**. About five minutes, once. The steps, also in the app under "How to get one":
+
+1. console.cloud.google.com → create a project (any name).
+2. APIs & Services → Library → enable **Gmail API** and **Google Calendar API**.
+3. OAuth consent screen (Google Auth Platform): User type **External**; app name and your email. Under Audience either add your Gmail address as a test user, or press **Publish app** (recommended: in "Testing" Google expires the sign-in after 7 days). It stays unverified; that is fine for your own use.
+4. Clients (Credentials) → Create OAuth client ID → **Desktop app** → Create → **Download JSON**.
+5. Paste the whole file into the field, press Connect, sign in, and at "Google hasn't verified this app" choose Advanced → Go to (your app).
+
+Everyone you share the app with does the same with their own client (option B below), or you give them yours and add them as test users (up to 100).
+
+What was built, following this design with option B and read-only scopes first:
+
+- Sign-in: system browser, PKCE (S256), `state`, a one-shot loopback listener on `127.0.0.1:<random port>` that closes after two minutes; `access_type=offline`, `prompt=consent`, `include_granted_scopes`. Scopes `openid email gmail.readonly calendar.readonly`; what Google granted is read back from the token answer and shown.
+- Tokens: the refresh token in the macOS keychain (`security-framework`, already in the tree), service "MultiZone"; the access token in memory, refreshed a minute before expiry or after a 401; `invalid_grant` marks "Reconnect" once and forgets the token. Disconnect calls Google's revoke. Elsewhere than macOS the token falls back to the `secrets` table (stated in TRIGGERS.md); the phone-keystore sealing is still to come.
+- The client is one setting, `googleOAuthClient` (the JSON, or just the client ID).
+- Tools for zones (tool group "Gmail & Calendar", id `google`): `gmail_search`, `gmail_read_message` (moderate, results marked untrusted, 30,000-character cap), `calendar_list_events` (safe).
+- Triggers: new Gmail matching a search, an event starting within N minutes, an event added ([TRIGGERS.md](TRIGGERS.md)).
+- Checked against a fake Google (`src-tauri/src/triggers/fakes.rs`): unit test of the whole flow, and live on a test instance. **Not checked against real Google**: the exact console wording, the unverified-app screen, whether Google requires `client_secret` for this client type (we send it when the JSON has one), and the keychain prompt on an unsigned rebuild.
+- Not built: Gmail drafts/send and Calendar writes (section 5's level 1–2 tools), per-service revoke, the standalone phone's own sign-in.
+
+---
+
+*The design below is from before the build and kept for the reasoning.*
+
+Design only at the time; nothing was built then. Belongs to [1.2.x in RELEASE_PLAN](RELEASE_PLAN.md#12x--signed-in-connectors) and is route 3 in [CONNECTIVITY.md](CONNECTIVITY.md#the-three-routes-to-google-honestly-sized). The user's asks: Calendar can be granted without Gmail; the user can see and revoke what was granted; refresh tokens are kept safely, not as app data.
 
 ## 1. OAuth in a desktop app
 
