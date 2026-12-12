@@ -1556,7 +1556,7 @@ function HomeBoards() {
         className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
         <PenLine size={11} /> New board
       </button>
-      <button type="button" onClick={() => openGoals()} title="A goal that takes days: a lead plans, workers build on branches, you review cards"
+      <button type="button" onClick={() => openGoals()} title="A goal that takes days, code or research: a lead plans, workers do the items, you review cards"
         className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
         <Flag size={11} /> New goal
       </button>

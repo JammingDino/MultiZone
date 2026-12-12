@@ -149,7 +149,7 @@ function Palette() {
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
-      { id: "act:goal", label: "New goal…", detail: "A multi-day code goal: a lead plans, workers build on branches, you review cards", group: "Actions", icon: <Flag size={14} />,
+      { id: "act:goal", label: "New goal…", detail: "A multi-day goal, code or research: a lead plans, workers do the items, you review cards", group: "Actions", icon: <Flag size={14} />,
         run: go(() => openGoals()) },
       { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
         run: go(() => void newNotebook().catch(reportError("Couldn't start the notebook"))) },

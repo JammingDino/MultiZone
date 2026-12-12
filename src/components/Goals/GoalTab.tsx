@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { Check, Flag, MessageSquare, Pause, Play, RefreshCw, Square, Trash2 } from "lucide-react";
+import { Check, Flag, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { GOALS_TAB, goalOf, goalTab, openTab } from "@/lib/tabLayout";
-import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalSummary } from "@/lib/goals";
+import { boardTab, GOALS_TAB, goalOf, goalTab, openTab } from "@/lib/tabLayout";
+import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 
 /** Open the goals list (with the new-goal form), or one goal, in the focused pane. */
@@ -45,8 +45,10 @@ function GoalsHome() {
       <div>
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> Goals</h1>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-          Give MultiZone a goal that takes days. A lead plans it, workers build each item on its own git branch, and finished items
-          are merged into a goal branch when your tests pass. You rate and comment on the cards here; the lead reads them at each check-in.
+          Give MultiZone a goal that takes days. A lead plans it and workers do each item. For code, each item is built on its own git
+          branch and merged into a goal branch when your tests pass; for research, writing or planning, each result goes on the goal's
+          board with its sources, and the lead judges the whole against your finish line. You rate and comment on the cards here; the
+          lead reads them at each check-in.
         </p>
       </div>
       {goals && goals.length > 0 && (
@@ -58,7 +60,7 @@ function GoalsHome() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{g.title}</span>
                   <span className="block truncate text-xs text-[var(--color-text-muted)]">
-                    {STATUS_LABEL[g.status]} · {g.itemsMerged}/{g.itemsTotal} merged · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
+                    {STATUS_LABEL[g.status]} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
                 </span>
                 {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-xs text-white">{g.openCards} to review</span>}
@@ -74,6 +76,8 @@ function GoalsHome() {
 
 function NewGoal() {
   const zones = useApp((s) => s.zones);
+  const [kind, setKind] = useState<GoalKind>("code");
+  const [finishLine, setFinishLine] = useState("");
   const [description, setDescription] = useState("");
   const [folder, setFolder] = useState("");
   const [testCommand, setTestCommand] = useState("");
@@ -98,9 +102,11 @@ function NewGoal() {
     setError(null);
     try {
       const capUsd = cap.trim() ? Number(cap) : undefined;
+      const code = kind === "code";
       const g = await api.createGoal({
-        description, folder, testCommand: testCommand || undefined, capUsd, checkinMinutes: checkin,
-        leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: workers,
+        kind, description, folder: code ? folder : "", testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
+        leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : workers,
+        finishLine: (!code && finishLine.trim()) || undefined,
       });
       openGoals(g.id);
     } catch (e) {
@@ -110,13 +116,27 @@ function NewGoal() {
     }
   };
   const capBad = cap.trim() !== "" && !(Number(cap) > 0);
+  const code = kind === "code";
   return (
     <section aria-labelledby="new-goal" className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
       <h2 id="new-goal" className="text-sm font-semibold">New goal</h2>
-      <label className="block text-xs text-[var(--color-text-muted)]">What should be true when it's done?
+      <div role="radiogroup" aria-label="Kind of goal" className="flex flex-wrap gap-1.5">
+        {([["code", "Code (a git folder)"], ["general", "Research, writing or planning"]] as const).map(([k, label]) => (
+          <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)}
+            className={`${BTN} ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}>{label}</button>
+        ))}
+      </div>
+      <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
         <textarea className={`${INPUT} mt-1 min-h-[90px]`} value={description} onChange={(e) => setDescription(e.target.value)}
-          placeholder="Get the phone app to parity with the desktop's settings screens" />
+          placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
+      {!code && (
+        <label className="block text-xs text-[var(--color-text-muted)]">Finish line: how the lead judges it done (empty = the goal above)
+          <input className={`${INPUT} mt-1`} value={finishLine} onChange={(e) => setFinishLine(e.target.value)}
+            placeholder="A shortlist of 3 with prices, weight and one pick, each with sources" />
+        </label>
+      )}
+      {code && <>
       <label className="block text-xs text-[var(--color-text-muted)]">Git folder
         <span className="mt-1 flex gap-1.5">
           <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
@@ -132,10 +152,13 @@ function NewGoal() {
           ))}
         </div>
       )}
+      </>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-[var(--color-text-muted)]">Test command (the gate for merging)
-          <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
-        </label>
+        {code && (
+          <label className="block text-xs text-[var(--color-text-muted)]">Test command (the gate for merging)
+            <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
+          </label>
+        )}
         <label className="block text-xs text-[var(--color-text-muted)]">Spending cap, $ (suggested; empty = no cap)
           <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} />
         </label>
@@ -158,23 +181,25 @@ function NewGoal() {
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Workers at a time
           <select className={`${INPUT} mt-1`} value={workers} onChange={(e) => setWorkers(Number(e.target.value))}>
-            <option value={1}>1</option><option value={2}>2</option>
+            <option value={1}>1</option><option value={2}>2</option>{!code && <option value={3}>3</option>}
           </select>
         </label>
       </div>
       {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
       <div className="flex items-center gap-2">
-        <button type="button" className={BTN} disabled={busy || !description.trim() || !folder.trim() || capBad} onClick={() => void start()}>
+        <button type="button" className={BTN} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
         </button>
-        <span className="text-[11px] text-[var(--color-text-muted)]">It runs by itself; it never pushes, and ends with a branch for you to merge.</span>
+        <span className="text-[11px] text-[var(--color-text-muted)]">{code
+          ? "It runs by itself; it never pushes, and ends with a branch for you to merge."
+          : "It runs by itself with the worker zone's tools; the results and their sources go on a board."}</span>
       </div>
     </section>
   );
 }
 
 const ITEM_BADGE: Record<GoalItem["status"], string> = {
-  pending: "Waiting", working: "Working", merged: "Merged", failed: "Not merged", skipped: "Skipped",
+  pending: "Waiting", working: "Working", merged: "Merged", done: "Done", failed: "Not merged", skipped: "Skipped",
 };
 
 function GoalView({ id }: { id: string }) {
@@ -200,7 +225,7 @@ function GoalView({ id }: { id: string }) {
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
           {" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no cap)"}
-          {" · "}branch <code>{goal.goalBranch}</code>
+          {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
           {goal.testCommand && <> · gate <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <p className="text-sm">{goal.note}</p>}
@@ -217,6 +242,7 @@ function GoalView({ id }: { id: string }) {
           {(live || goal.status === "paused" || goal.status === "capped") && (
             <button type="button" className={BTN} onClick={act(() => (window.confirm("Cancel this goal? Workers stop; branches are kept.") ? api.cancelGoal(id) : Promise.resolve()), "Couldn't cancel")}><Square size={13} /> Cancel</button>
           )}
+          {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           {!live && goal.status !== "paused" && (
             <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) void api.deleteGoal(id).then(() => openGoals(), reportError("Couldn't delete")); }}><Trash2 size={13} /> Delete</button>
@@ -235,7 +261,7 @@ function GoalView({ id }: { id: string }) {
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 w-5 shrink-0 text-xs text-[var(--color-text-muted)]">{it.position}.</span>
                   <span className="min-w-0 flex-1 text-sm">{it.title}</span>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${it.status === "merged" ? "bg-[var(--color-accent)] text-white" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${it.status === "merged" || it.status === "done" ? "bg-[var(--color-accent)] text-white" : it.status === "failed" ? "bg-[var(--color-danger,#c33)] text-white" : "border border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>
                     {ITEM_BADGE[it.status]}
                   </span>
                 </div>
