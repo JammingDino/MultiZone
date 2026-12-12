@@ -24,6 +24,7 @@ import {
   Flag,
   Library,
   Package,
+  Users,
 } from "lucide-react";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { openPacks } from "@/lib/packs";
@@ -164,6 +165,7 @@ function Palette() {
         run: go(() => { useApp.setState({ settingsTab: "automations" }); s.openSettings(); }) }]),
       { id: "act:packs", label: "Share or install a pack…", detail: "Zones, skills, MCP servers, saved runs and boards as one file", group: "Actions", icon: <Package size={14} />,
         run: go(() => openPacks()) },
+      ...(s.activeChatId ? [{ id: "act:share", label: "Share this chat…", detail: "Invite someone on your network or Tailscale; they see it live and can ask the agent", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(s.activeChatId)) }] : []),
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },

@@ -242,6 +242,9 @@ pub struct TurnOverride {
     /// it as unattended. Not `unattended`, which an API caller waiting on the
     /// reply also sets.
     pub autonomous: bool,
+    /// A guest in a shared chat sent this message (docs/LIVE_SHARING.md): it is
+    /// saved under their name and the turn's cost counts against their cap.
+    pub guest: Option<crate::remote::share::GuestRef>,
 }
 
 impl TurnOverride {
@@ -256,7 +259,7 @@ use crate::db::models::ZONE_COLS;
 // then failed to decode a Chat row and the send silently did nothing.
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1243,6 +1246,7 @@ pub async fn send_message(
         continues: false,
         sandbox: None,
         autonomous: false,
+        guest: None,
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
@@ -1326,7 +1330,10 @@ pub async fn run_send_entry(
             .insert(chat_id.to_string(), cancel.clone());
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
+        // Held for this one turn: what it costs is the guest's (`share::charge`).
+        let guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
+        drop(guest_turn);
 
         let stopped = cancel.load(Ordering::SeqCst);
         end_turn(ctx, sink, chat_id, stopped).await;
@@ -1486,14 +1493,15 @@ async fn run_send(
     let user_msg_id = new_id();
     let user_now = now_ts();
     sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked)
-         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5)",
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author)
+         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6)",
     )
     .bind(&user_msg_id)
     .bind(chat_id)
     .bind(&content_json)
     .bind(user_now)
     .bind(agents_asked)
+    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
     .execute(&ctx.db)
     .await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
@@ -2917,6 +2925,7 @@ async fn run_participant_turn_inner(
     // pinned block.
     if api_messages.last().is_some_and(|m| m.role == "user")
         && !sections_off(&ctx.db, &zone.tool_config).await.contains("memory")
+        && !crate::remote::share::is_shared(&ctx.db, chat_id).await
     {
         let query = last_user_text(&api_messages).unwrap_or_default();
         if let Ok(r) = crate::tools::memory::recall(&ctx.db, chat_id, &query).await {
@@ -3209,6 +3218,9 @@ async fn run_participant_turn_inner(
         );
 
         let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).is_some();
+        if cli && crate::remote::share::is_shared(&ctx.db, chat_id).await {
+            return Err(AppError::Invalid(crate::remote::share::CLI_REFUSAL.into()));
+        }
         let (req, parse_inline_think) = step_request(
             &ctx.db,
             &zone,
@@ -5162,6 +5174,7 @@ mod tests {
             edited: false,
             consult_id: None,
             agents_asked: false,
+            author: None,
             created_at: 0,
         }
     }

@@ -120,6 +120,20 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
 
+    // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
+    r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use)}"),
+    r("POST", "/api/chats/:id/share", "Share the chat ({capUsd? per guest per day (app_settings shareGuestDailyCapUsd, default 1), hours? the link works for (24)}); on a shared chat, changes it. While shared, every turn gets only the guest-safe tools (app_settings guestTools or a zone's toolConfig.guestTools, never beyond smart_search, web_search, get_current_datetime, render_chart, plot_function, draw_diagram) and no memories. A locked chat is refused → as GET"),
+    r("PATCH", "/api/chats/:id/share", "Change the share: {capUsd?, hours?, newCode? (true replaces the code: the old link stops working for anyone who hasn't joined)} → as GET"),
+    r("DELETE", "/api/chats/:id/share", "Stop sharing: every guest's token and the link stop working at once"),
+    r("DELETE", "/api/chats/:id/share/guests/:guestId", "Remove a guest: their token stops working and the code changes, so their link is dead → as GET"),
+    r("POST", "/api/chats/:id/share/presence", "The host is in the shared chat ({typing?: bool}), for the guests' who's-here line; a minute without it and the host shows as gone"),
+    open("GET", "/guest", "The guest's page (open the share's link): name yourself, then the one shared chat, live"),
+    open("POST", "/api/guest/join", "A guest joins with an invite code: {code, name} → 201 {token, guestId, name, chatId}. The token works only on /api/guest/… (every other route answers 401)"),
+    r("GET", "/api/guest/me", "Guest token only: {chat: {id, title}, me: {id, name}, spentUsd, capUsd, capped, people}"),
+    r("GET", "/api/guest/messages", "Guest token only: the shared chat's user and assistant messages (author: the guest's name, null for the host)"),
+    r("POST", "/api/guest/messages", "Guest token only: say something in the shared chat ({text}); the agent answers in the room → 202. 402 past the guest's daily cap, 409 while the agent is answering, 400 for a /command"),
+    r("POST", "/api/guest/typing", "Guest token only: {typing: bool}"),
+    r("GET", "/api/guest/events", "Guest token only (or ?token=): SSE of the shared chat's stream, title and share-presence events; `ended` when the guest is removed or sharing stops"),
     // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
     r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
     r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true)}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
@@ -550,6 +564,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("share::get_chat_share", Route("GET /api/chats/:id/share")),
+    ("share::start_chat_share", Route("POST /api/chats/:id/share")),
+    ("share::update_chat_share", Route("PATCH /api/chats/:id/share")),
+    ("share::end_chat_share", Route("DELETE /api/chats/:id/share")),
+    ("share::remove_chat_guest", Route("DELETE /api/chats/:id/share/guests/:guestId")),
+    ("share::chat_share_presence", Route("POST /api/chats/:id/share/presence")),
     ("goals::list_goals", Route("GET /api/goals")),
     ("goals::create_goal", Route("POST /api/goals")),
     ("goals::get_goal", Route("GET /api/goals/:id")),
@@ -1354,6 +1374,39 @@ pub async fn run_scheduled_now(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     commands::schedules::run_scheduled_now(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+fn num(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(Value::as_f64)
+}
+
+pub async fn get_chat_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::share::get_chat_share(app_state(&st), id).await?).into_response())
+}
+
+pub async fn start_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    let hours = b.get("hours").and_then(Value::as_i64);
+    Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours).await?).into_response())
+}
+
+pub async fn update_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    let hours = b.get("hours").and_then(Value::as_i64);
+    let new_code = b.get("newCode").and_then(Value::as_bool);
+    Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, new_code).await?).into_response())
+}
+
+pub async fn end_chat_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::share::end_chat_share(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn remove_chat_guest(State(st): State<ApiState>, Path((id, guest)): Path<(String, String)>) -> ApiResult<Response> {
+    Ok(Json(commands::share::remove_chat_guest(st.app.clone(), app_state(&st), id, guest).await?).into_response())
+}
+
+pub async fn chat_share_presence(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<StatusCode> {
+    commands::share::chat_share_presence(st.app.clone(), app_state(&st), id, b.get("typing").and_then(Value::as_bool)).await?;
     Ok(NO_CONTENT)
 }
 

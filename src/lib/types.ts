@@ -928,6 +928,8 @@ export interface Message {
   consultId?: string | null;
   /** The user asked for sub-agents on this message (`/agents`, taken out of the text, 0.24). */
   agentsAsked?: boolean;
+  /** A guest's name on their message in a shared chat (docs/LIVE_SHARING.md); null is you. */
+  author?: string | null;
 }
 
 export type ContentPart =
@@ -1846,6 +1848,14 @@ export interface AppSettings {
    */
   planAskedSkipsApproval: boolean;
   /**
+   * What a shared chat's turns may use (docs/LIVE_SHARING.md): a subset of the
+   * guest-safe tools (search, the date, charts). A zone's toolConfig.guestTools
+   * beats it; nothing outside the guest-safe set is ever offered.
+   */
+  guestTools: string[];
+  /** Each guest's daily spending cap in a shared chat, in dollars; the host pays. */
+  shareGuestDailyCapUsd: number;
+  /**
    * Tokens of repository map injected at session start (0.14.5), or 0 for none.
    *
    * The map is every source file's definitions, ranked by a PageRank over which
@@ -2153,6 +2163,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   planEntry: "ask",
   planApproveByMessage: true,
   planAskedSkipsApproval: true,
+  guestTools: ["smart_search", "web_search", "get_current_datetime", "render_chart", "plot_function", "draw_diagram"],
+  shareGuestDailyCapUsd: 1,
   repoMapTokens: 1000,
   checkpointMaxMb: 512,
   visionOverrides: {},
@@ -3342,4 +3354,19 @@ export interface Reminder {
   firedAt: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/** A chat's live share, as `GET /api/chats/:id/share` answers (docs/LIVE_SHARING.md). */
+export interface SharePerson { id: string; name: string; kind: "host" | "guest"; typing: boolean }
+export interface ShareGuest { id: string; name: string; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean }
+export interface ChatShare {
+  active: boolean;
+  code?: string;
+  path?: string;
+  link?: string | null;
+  onNetwork?: boolean;
+  capUsd?: number;
+  guests?: ShareGuest[];
+  people: SharePerson[];
+  guestTools?: string[];
 }

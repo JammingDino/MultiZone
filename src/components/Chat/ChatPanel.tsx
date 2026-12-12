@@ -40,6 +40,7 @@ import { ProjectsPanel } from "@/components/Projects/ProjectsPanel";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { AskUserCard } from "@/components/Message/StepBlock";
 import { ReplayView } from "@/components/Chat/ReplayView";
+import { ShareButton, ShareDialogHost } from "@/components/Chat/ShareChat";
 import { resolveBaseModel } from "@/lib/baseZone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { FileDiff, StreamEnvelope } from "@/lib/types";
@@ -335,6 +336,7 @@ export function ChatPanel() {
         </Suspense>
       )}
       {projectsPanelOpen && <ProjectsPanel />}
+      <ShareDialogHost />
     </main>
   );
 }
@@ -355,6 +357,7 @@ function ChatBar({ chatId }: { chatId: string }) {
     <>
       <ConversationIndicator chatId={chatId} />
       <ContextMeter chatId={chatId} />
+      <ShareButton chatId={chatId} />
       <ZonePicker
         chatId={chatId}
         currentZoneId={chat.zoneId}

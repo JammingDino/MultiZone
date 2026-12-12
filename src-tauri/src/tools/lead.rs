@@ -73,7 +73,7 @@ pub async fn check(db: &SqlitePool, tool_config: &str) -> Result<(), String> {
 
 /// What a consult cost from `modelPrices` (dollars per million tokens), when the
 /// provider did not say and the model has a price.
-fn priced(prices: &Value, model: &str, input: i64, cached: i64, (writes, writes_1h): (i64, i64), output: i64) -> Option<f64> {
+pub(crate) fn priced(prices: &Value, model: &str, input: i64, cached: i64, (writes, writes_1h): (i64, i64), output: i64) -> Option<f64> {
     let p = &prices[model];
     let num = |k: &str| p[k].as_f64().filter(|n| *n >= 0.0);
     let (pi, po) = (num("input")?, num("output")?);

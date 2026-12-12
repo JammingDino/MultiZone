@@ -294,12 +294,16 @@ function UserMessageImpl({ message }: { message: Message }) {
       <div className={editorial ? "mz-user-editorial" : "mz-user-row flex justify-end gap-3"}>
         {editorial && (
           <div className="mz-user-rule">
-            <span className="you">{subchatZone?.name ?? "You"}</span>
+            <span className="you">{message.author ? `${message.author} (guest)` : subchatZone?.name ?? "You"}</span>
             <span className="ln" />
             <span>{new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
           </div>
         )}
         <div className={`flex flex-col gap-2 ${editorial ? "items-start" : "max-w-[80%] items-end"}`}>
+          {/* A guest's message in a shared chat (docs/LIVE_SHARING.md). */}
+          {message.author && !editorial && (
+            <span className="text-xs text-[var(--color-text-muted)]" data-author>{message.author} (guest)</span>
+          )}
           {images.length > 0 && (
             <div className={`flex flex-wrap gap-2 ${editorial ? "" : "justify-end"}`}>
               {images.map((img, i) => (

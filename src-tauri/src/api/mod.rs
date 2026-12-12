@@ -42,7 +42,7 @@ pub mod routes;
 
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author";
 
 /// Cheap-to-clone state shared by every request handler.
 #[derive(Clone)]
@@ -64,7 +64,7 @@ pub(crate) struct ApiState {
 }
 
 impl ApiState {
-    fn engine(&self) -> EngineCtx {
+    pub(crate) fn engine(&self) -> EngineCtx {
         EngineCtx {
             db: self.db.clone(),
             http: self.http.clone(),
@@ -376,6 +376,10 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/google", get(h::google_status))
         .route("/api/google/connect", post(h::google_connect))
         .route("/api/google/disconnect", post(h::google_disconnect))
+        // Live sharing (docs/LIVE_SHARING.md): the host's side; guests have `/api/guest/…`.
+        .route("/api/chats/:id/share", get(h::get_chat_share).post(h::start_chat_share).patch(h::update_chat_share).delete(h::end_chat_share))
+        .route("/api/chats/:id/share/guests/:guestId", axum::routing::delete(h::remove_chat_guest))
+        .route("/api/chats/:id/share/presence", post(h::chat_share_presence))
         .route("/api/goals", get(h::list_goals).post(h::create_goal))
         .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))
         .route("/api/goals/:id/pause", post(h::pause_goal))
@@ -615,6 +619,15 @@ fn build_router(state: ApiState) -> Router {
         .route_layer(middleware::from_fn_with_state(state.db.clone(), chat_lock_mw))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth_mw));
 
+    // A guest's few routes, each pinned to their one chat by their own token,
+    // which `auth_mw` never accepts — so every other route answers them 401.
+    let guest = Router::new()
+        .route("/api/guest/me", get(crate::remote::share::me))
+        .route("/api/guest/messages", get(crate::remote::share::messages).post(crate::remote::share::say))
+        .route("/api/guest/typing", post(crate::remote::share::typing))
+        .route("/api/guest/events", get(crate::remote::share::events))
+        .route_layer(middleware::from_fn_with_state(state.clone(), crate::remote::share::guest_mw));
+
     let mut public = Router::new();
     if state.local_port.is_some() {
         public = public
@@ -641,6 +654,9 @@ fn build_router(state: ApiState) -> Router {
         // A webhook carries its own token (docs/TRIGGERS.md), so apps and
         // scripts that can't hold a bearer token can call it.
         .route("/api/hooks/:id", post(h::webhook))
+        .route("/guest", get(crate::remote::share::page))
+        .route("/api/guest/join", post(crate::remote::share::join_route))
+        .merge(guest)
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
         .layer(middleware::from_fn(json_errors_mw))

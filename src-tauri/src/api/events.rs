@@ -77,6 +77,8 @@ pub const FORWARDED: &[&str] = &[
     // Any write that went through the API, by route — what the window reads to
     // decide what to re-fetch.
     "app-data-changed",
+    // Who is in a shared chat and typing, or its guests changed (docs/LIVE_SHARING.md).
+    "share-presence",
     // A device paired or was revoked.
     "devices-changed",
     // Files under a granted folder, MCP servers' status, scheduled runs.
