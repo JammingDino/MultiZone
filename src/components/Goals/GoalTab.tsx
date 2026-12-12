@@ -6,7 +6,7 @@ import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { boardTab, GOALS_TAB, goalOf, goalTab, openTab } from "@/lib/tabLayout";
+import { boardTab, GOALS_TAB, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 
@@ -245,7 +245,7 @@ function GoalView({ id }: { id: string }) {
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) void api.deleteGoal(id, !!goal.boardId && window.confirm("Also delete its results board? OK deletes it; Cancel keeps it.")).then(() => openGoals(), reportError("Couldn't delete")); }}><Trash2 size={13} /> Delete</button>
+            <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) { const board = goal.boardId && window.confirm("Also delete its results board? OK deletes it; Cancel keeps it.") ? goal.boardId : null; void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")); } }}><Trash2 size={13} /> Delete</button>
           )}
         </div>
       </header>
