@@ -610,3 +610,10 @@ test("a polyline's ends are tied to what they touch and follow it", async () => 
   assert.deepEqual([p[0], p[1], p[2], p[3]], [0, 0, 50, 40], "the free end and the corner stay");
   assert.ok(Math.abs(p[4] - 130) < 1 && p[4] === moved[1].x2, "the tied end goes with the box");
 });
+
+test("a note's $…$ is typeset inside its paper", async () => {
+  const { inlineTex } = await import("../src/lib/board.ts");
+  const m = inlineTex({ t: "note", x: 10, y: 20, w: 200, h: 100, s: "so $E = mc^2$", bg: "#fde68a" });
+  assert.deepEqual([m.x, m.y, m.size, m.s], [18, 28, 16, "\\textsf{so }E = mc^2"]);
+  assert.equal(inlineTex({ t: "note", x: 0, y: 0, w: 1, h: 1, s: "$5 and $6", bg: "#fff" }), null);
+});

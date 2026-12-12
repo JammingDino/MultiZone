@@ -1,4 +1,4 @@
-import { PX, angleDeg, connectorPath, isWire, junctions, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
@@ -227,7 +227,7 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.beginPath();
   ctx.rect(it.x, it.y, it.w, it.h);
   ctx.clip();
-  wrap(ctx, it.s, it.w - 2 * NOTE_PAD).forEach((l, i) => ctx.fillText(l, it.x + NOTE_PAD, it.y + NOTE_PAD + i * NOTE_LINE));
+  if (!inlineTex(it)) wrap(ctx, it.s, it.w - 2 * NOTE_PAD).forEach((l, i) => ctx.fillText(l, it.x + NOTE_PAD, it.y + NOTE_PAD + i * NOTE_LINE)); // with $…$ the words are typeset over it
   ctx.restore();
 }
 

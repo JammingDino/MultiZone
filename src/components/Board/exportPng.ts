@@ -39,9 +39,9 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   paintPaper(ctx, paper, { x: -x0 * z, y: -y0 * z, z }, cv.width, cv.height, ink);
   startLabels(true);
   for (const s of items) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, units); // highlighter under the ink
-  for (const s of items) if (!(s.t === "stroke" && s.e) && !maths.has(s)) paintItem(ctx, s, ink, units);
+  for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !maths.has(s))) paintItem(ctx, s, ink, units); // a note's paper still, its maths over it
   paintJunctions(ctx, items, ink);
   startLabels(false);
-  for (const [it, m] of maths) if (it.t === "math" || it.t === "text") ctx.drawImage(m.img, it.x, it.y, m.w, m.h);
+  for (const [it, m] of maths) { const t = it.t === "math" ? it : inlineTex(it); if (t) ctx.drawImage(m.img, t.x, t.y, m.w, m.h); }
   return new Promise((res, rej) => { try { cv.toBlob(res, "image/png"); } catch (e) { rej(e); } });
 }

@@ -74,7 +74,7 @@ const texed = new WeakMap<BoardItem, BoardMath | null>();
  * dollars as TeX, a line of the box a row. Null for plain text (and a calc block). Kept per item, so it is worked out once.
  */
 export function inlineTex(it: BoardItem): BoardMath | null {
-  if (it.t !== "text" || it.calc || !it.s.includes("$")) return null;
+  if ((it.t !== "text" && it.t !== "note") || (it.t === "text" && it.calc) || !it.s.includes("$")) return null;
   let m = texed.get(it);
   if (m !== undefined) return m;
   const esc = (t: string) => t.replace(/[\\{}#$%&_^~]/g, (c) => (c === "\\" ? "\\textbackslash{}" : c === "^" ? "\\^{}" : c === "~" ? "\\~{}" : `\\${c}`));
@@ -94,7 +94,9 @@ export function inlineTex(it: BoardItem): BoardMath | null {
     plain += l.slice(last);
     return out + (plain ? `\\textsf{${esc(plain)}}` : "");
   });
-  m = ok ? { t: "math", c: it.c, x: it.x, y: it.y, size: it.size, s: rows.length > 1 ? `\\begin{array}{${it.al === "c" ? "c" : it.al === "r" ? "r" : "l"}}${rows.join("\\\\")}\\end{array}` : rows[0]! } : null;
+  // a note's words sit inside its paper, as paint.ts sets them (NOTE_PAD 8, NOTE_FONT 16, NOTE_INK); shortcut: a note's maths rows do not wrap, only its own line breaks start a row
+  const [x, y, size, c, al] = it.t === "note" ? [it.x + 8, it.y + 8, 16, "#1f2937", undefined] : [it.x, it.y, it.size, it.c, it.al];
+  m = ok ? { t: "math", c, x, y, size, s: rows.length > 1 ? `\\begin{array}{${al === "c" ? "c" : al === "r" ? "r" : "l"}}${rows.join("\\\\")}\\end{array}` : rows[0]! } : null;
   texed.set(it, m);
   return m;
 }

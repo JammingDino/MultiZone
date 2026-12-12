@@ -121,7 +121,7 @@ export async function boardSvg(items: BoardItem[], background: string | null, in
   const maths = items.flatMap((it) => { const t = it.t === "math" ? it : inlineTex(it); return t ? [[it, t] as const] : []; });
   const typeset = new Set(maths.map(([it]) => it));
   for (const s of items) if (s.t === "stroke" && s.e) paintItem(c, s, ink, units);
-  for (const s of items) if (!(s.t === "stroke" && s.e) && !typeset.has(s)) paintItem(c, s, ink, units);
+  for (const s of items) if (!(s.t === "stroke" && s.e) && (s.t === "note" || !typeset.has(s))) paintItem(c, s, ink, units);
   paintJunctions(c, items, ink);
   startLabels(false);
   for (const [, t] of maths) { const pic = await mathImage(t, ink); if (pic) ctx.drawImage(pic.img, t.x, t.y, pic.w, pic.h); }

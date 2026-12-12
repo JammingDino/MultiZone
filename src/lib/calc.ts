@@ -525,3 +525,111 @@ export function calcLines(text: string): CalcLine[] {
     } catch (e) { return { src, out: "", err: e instanceof Error ? e.message : String(e) }; }
   });
 }
+
+// ---------------------------------------------------------------- as LaTeX
+
+const TEX_FN: Record<string, string> = { sin: "\\sin", cos: "\\cos", tan: "\\tan", asin: "\\arcsin", acos: "\\arccos", atan: "\\arctan", ln: "\\ln", log: "\\log_{10}", log10: "\\log_{10}", exp: "\\exp", det: "\\det" };
+/** A sum as LaTeX, as the original's Copy as LaTeX sets it: fractions, roots, powers, units upright, `names` (the block's variables) italic. */
+export function texOf(src: string, names: Set<string> = new Set()): string {
+  let t: Tok[];
+  try { t = tokens(src); } catch { return `\\text{${src.replace(/[\\{}$&#^_%~]/g, (c) => `\\${c}`)}}`; }
+  let i = 0;
+  const is = (s: string) => t[i]?.k === "op" && t[i]!.s === s;
+  const eat = (s: string) => (is(s) ? (i++, true) : false);
+  const group = (): string => { // ( … ) as its inside
+    const out = conv(); eat(")"); return out;
+  };
+  const args = (): string[] => { const out = [conv()]; while (eat(",")) out.push(conv()); eat(")"); return out; };
+  const id = (s: string): string => {
+    if (s === "pi") return "\\pi";
+    if (s === "inf") return "\\infty";
+    if (s === "deg") return "^{\\circ}";
+    if (names.has(s) || s.length === 1 && !unit(s)) return s.length === 1 ? s : `\\mathit{${s}}`;
+    if (unit(s)) return `\\mathrm{${s.replace(/Ω/g, "\\Omega ").replace(/µ/g, "\\mu ").trim()}}`;
+    return s.length === 1 ? s : `\\mathit{${s}}`;
+  };
+  const atom = (): string => {
+    const x = t[i++];
+    if (!x) return "";
+    if (x.k === "n") { const [m, e] = x.s.toLowerCase().split("e"); return e ? `${m}\\times 10^{${+e}}` : x.s; }
+    if (x.k === "op" && x.s === "(") return `\\left(${group()}\\right)`;
+    if (x.k === "op" && x.s === "[") { // a matrix
+      const rows: string[][] = [[]];
+      while (i < t.length && !eat("]")) { rows[rows.length - 1]!.push(sum()); if (eat(";")) rows.push([]); else eat(","); }
+      return `\\begin{bmatrix}${rows.map((r) => r.join(" & ")).join(" \\\\ ")}\\end{bmatrix}`;
+    }
+    if (x.k !== "id") return x.s;
+    if (is("(")) {
+      i++;
+      if (x.s === "sqrt") return `\\sqrt{${group()}}`;
+      if (x.s === "abs") return `\\left|${group()}\\right|`;
+      if (x.s.startsWith("diff_")) { const v = x.s.slice(5); return `\\frac{d}{d${v}}\\left(${group()}\\right)`; }
+      const a = args();
+      if (x.s === "int" && a.length >= 4) return `\\int_{${a[2]}}^{${a[3]}} ${a[0]}\\,d${a[1]}`;
+      if (x.s === "lim" && a.length >= 2) return `\\lim_{${a[1]!.replace(/ = /, " \\to ")}} ${a[0]}`;
+      if (x.s === "diff" && a.length >= 2) return `\\left.\\frac{d}{d${a[1]!.split(" = ")[0]}}\\left(${a[0]}\\right)\\right|_{${a[1]}}`;
+      return `${TEX_FN[x.s] ?? `\\operatorname{${x.s}}`}\\left(${a.join(", ")}\\right)`;
+    }
+    return id(x.s);
+  };
+  const pow = (): string => {
+    let a = atom();
+    for (;;) {
+      if (eat("²")) a = `{${a}}^{2}`; else if (eat("³")) a = `{${a}}^{3}`; else if (eat("ᵀ")) a = `{${a}}^{\\mathsf{T}}`;
+      else if (eat("^")) { const neg = eat("-"), b = t[i]?.k === "op" && t[i]!.s === "(" ? (i++, group()) : atom(); a = `{${a}}^{${neg ? "-" : ""}${b}}`; }
+      else return a;
+    }
+  };
+  const unary = (): string => (eat("-") ? `-${unary()}` : eat("+") ? unary() : pow());
+  const impl = (): string => {
+    let a = unary();
+    while (t[i] && (t[i]!.k === "n" || (t[i]!.k === "id" && t[i]!.s !== "to") || is("("))) { const b = unary(); a += b.startsWith("^") ? b : b.startsWith("\\mathrm{") ? `\\,${b}` : ` ${b}`; }
+    return a;
+  };
+  /** a bracketed whole without its brackets: a fraction's bar groups it already */
+  const bare = (x: string) => { const m = /^\\left\((.*)\\right\)$/.exec(x); return m && !/\\right\).*\\left\(/.test(m[1]!) ? m[1]! : x; };
+  const prod = (): string => {
+    let a = impl();
+    for (;;) {
+      if (eat("*") || eat("·") || eat("×")) a = `${a} \\cdot ${impl()}`;
+      else if (eat("/")) a = `\\frac{${bare(a)}}{${bare(impl())}}`;
+      else if (eat("\\")) a = `${a} \\backslash ${impl()}`;
+      else if (eat("∠")) a = `${a}\\angle ${impl()}`;
+      else return a;
+    }
+  };
+  const sum = (): string => {
+    let a = prod();
+    for (;;) { if (eat("+")) a = `${a} + ${prod()}`; else if (eat("-")) a = `${a} - ${prod()}`; else return a; }
+  };
+  const conv = (): string => {
+    let a = sum();
+    if (eat("=")) a = `${a} = ${sum()}`;
+    if (t[i]?.k === "id" && t[i]!.s === "to" || is("->")) { i++; a = `${a} \\to ${sum()}`; }
+    return a;
+  };
+  const out = conv();
+  return i < t.length ? out + t.slice(i).map((x) => x.s).join(" ") : out;
+}
+
+/** A calc block as LaTeX: a row a line, `name &= sum = answer`, aligned when there are several (the original's). */
+export function calcLatex(text: string): string {
+  const lines = calcLines(text), DEF = /^\s*([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$/;
+  const names = new Set(lines.flatMap((l) => { const m = DEF.exec(l.src.replace(/#.*$/, "")); return m ? [m[1]!] : []; }));
+  const rows = lines.flatMap((l) => {
+    const src = l.src.replace(/\s+#.*$/, "").trim();
+    if (!src || src.startsWith("#") || src.startsWith("//")) return [];
+    const ans = l.out ? texOf(l.out.replace(/−/g, "-"), names) : null, def = DEF.exec(src);
+    if (def) { const rhs = texOf(def[2]!, names); return [`${texOf(def[1]!, names)} &= ${rhs}${ans && ans !== rhs ? ` = ${ans}` : ""}`]; }
+    return [`${texOf(src, names)}${ans ? ` &= ${ans}` : ""}`];
+  });
+  return rows.length > 1 ? `\\begin{aligned}\n${rows.join(" \\\\\n")}\n\\end{aligned}` : (rows[0] ?? "").replace(" &= ", " = ");
+}
+
+/** What Copy as LaTeX copies for an item, as the original's: a calc block's lines, a graph's functions, a maths item's TeX; null for anything else. */
+export function latexOf(it: { t: string; calc?: boolean; s?: string; fns?: string[] }): string | null {
+  if (it.t === "text" && it.calc && it.s?.trim()) return calcLatex(it.s);
+  if (it.t === "graph" && it.fns?.length) return it.fns.map((f) => `y = ${texOf(f, new Set(["x"]))}`).join(",\\quad ");
+  if (it.t === "math" && it.s?.trim()) return it.s;
+  return null;
+}

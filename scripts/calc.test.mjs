@@ -58,3 +58,13 @@ test("calculus, worked out numerically as the original's calc tab; and a list's 
   assert.match(run("solve(x^2 = -1, x)")[0], /no real x/);
   assert.deepEqual(run("mean([1, 2, 3, 4])", "median([3, 1, 2])", "std([2, 4, 4, 4, 5, 5, 7, 9])", "sum([1, 2, 3])", "max([1, 5, 2])"), ["2.5", "2", "2.13809", "6", "5"]);
 });
+
+test("Copy as LaTeX: a calc block's lines aligned, its names italic, units upright; fractions and roots set", async () => {
+  const { texOf, calcLatex, latexOf } = await import("../src/lib/calc.ts");
+  assert.equal(texOf("sqrt(b^2 - 4*a*c)/(2*a)"), "\\frac{\\sqrt{{b}^{2} - 4 \\cdot a \\cdot c}}{2 \\cdot a}");
+  assert.equal(texOf("5 km + 300 m"), "5\\,\\mathrm{km} + 300\\,\\mathrm{m}");
+  assert.equal(texOf("int(x^2, x, 0, 3)"), "\\int_{0}^{3} {x}^{2}\\,dx");
+  assert.equal(calcLatex("F = 2 kN\nL = 3 m\nM = F*L"), "\\begin{aligned}\nF &= 2\\,\\mathrm{kN} \\\\\nL &= 3\\,\\mathrm{m} \\\\\nM &= F \\cdot L = 6\\,\\mathrm{kN} \\cdot \\mathrm{m}\n\\end{aligned}");
+  assert.equal(latexOf({ t: "graph", fns: ["x^2", "sin(x)"] }), "y = {x}^{2},\\quad y = \\sin\\left(x\\right)");
+  assert.equal(latexOf({ t: "text", s: "plain words" }), null, "only calc blocks, graphs and maths");
+});
