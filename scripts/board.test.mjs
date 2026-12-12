@@ -534,3 +534,16 @@ test("a moment arrow is three quarters of a circle ending at the drag's end; a p
   assert.deepEqual(scaleItem(p, 2, 2, 0, 0).pts, [0, 0, 20, 20, 40, 0]);
   assert.deepEqual(flipItems([p], "y", [0, 0, 20, 10])[0].pts, [0, 10, 10, 0, 20, 10]);
 });
+
+test("junction dots: three wire ends, two wires on a part's terminal, a wire ending on another's middle; and parts are named R1, R2", async () => {
+  const { junctions } = await import("../src/lib/board.ts");
+  const { nextName } = await import("../src/lib/symbols.ts");
+  const w = (x1, y1, x2, y2, more = {}) => ({ t: "shape", k: "line", r: "elbow", c: "ink", w: 2, x1, y1, x2, y2, ...more });
+  assert.deepEqual(junctions([w(0, 0, 100, 0), w(100, 0, 200, 0)]), [], "two wires end to end: no dot");
+  assert.deepEqual(junctions([w(0, 0, 100, 0), w(100, 0, 200, 0), w(100, 0, 100, 100)]), [[100, 0]], "three ends");
+  const part = { t: "symbol", id: "r", kind: "resistor", c: "ink", x: 100, y: -20, w: 80, h: 40 };
+  assert.deepEqual(junctions([part, w(0, 0, 100, 0, { b: "r" }), w(100, 0, 100, 100, { a: "r" })]), [[100, 0]], "two wires on a terminal: the lead is the third");
+  assert.deepEqual(junctions([w(0, 0, 200, 0), w(100, 0, 100, 100)]), [[100, 0]], "a T");
+  assert.equal(nextName([{ t: "symbol", kind: "resistor", s: "R1" }, { t: "symbol", kind: "resistor", s: "R2 = 4.7k" }], "resistor"), "R3");
+  assert.equal(nextName([], "ground"), "");
+});

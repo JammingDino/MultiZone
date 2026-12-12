@@ -529,3 +529,33 @@ export function constrainDrag(from: [number, number], to: [number, number], line
   const end: [number, number] = [from[0] + dx, from[1] + dy];
   return alt && !line ? [[from[0] - dx, from[1] - dy], end] : [from, end];
 }
+
+/** A wire: a plain line with right-angled corners (the symbol tool's Wire). */
+export const isWire = (it: BoardItem): it is BoardShape => it.t === "shape" && it.k === "line" && it.r === "elbow";
+
+/**
+ * Where a junction dot goes, as the original's symbols.js draws them: where three or more conductors meet. A wire end
+ * counts one, a part's terminal that a wire is tied to counts one more (its lead), and a wire ending on the middle of
+ * another counts two (that one runs on both ways).
+ */
+export function junctions(items: BoardItem[]): [number, number][] {
+  const wires = items.filter(isWire);
+  if (wires.length < 2 && !wires.some((w) => w.a || w.b)) return [];
+  const parts = new Set(items.flatMap((it) => { const id = (it as { id?: string }).id; return it.t === "symbol" && id ? [id] : []; }));
+  const at = new Map<string, { x: number; y: number; n: number; lead: boolean }>();
+  const add = (x: number, y: number, n: number, lead = false) => {
+    const k = `${Math.round(x)},${Math.round(y)}`, e = at.get(k) ?? { x, y, n: 0, lead: false };
+    e.n += n + (lead && !e.lead ? 1 : 0); e.lead ||= lead;
+    at.set(k, e);
+  };
+  for (const w of wires) {
+    add(w.x1, w.y1, 1, !!w.a && parts.has(w.a)); add(w.x2, w.y2, 1, !!w.b && parts.has(w.b));
+    for (const [x, y] of [[w.x1, w.y1], [w.x2, w.y2]]) for (const v of wires) {
+      if (v === w || Math.hypot(x - v.x1, y - v.y1) < 1 || Math.hypot(x - v.x2, y - v.y2) < 1) continue;
+      const p = connectorPath(v);
+      for (let i = 0; i + 3 < p.length; i += 2) if (distToSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) < 1) { add(x, y, 2); break; }
+    }
+  }
+  return [...at.values()].filter((e) => e.n >= 3).map((e) => [e.x, e.y]);
+}
+

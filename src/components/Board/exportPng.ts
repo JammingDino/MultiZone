@@ -1,6 +1,6 @@
 import { PX, unionBox, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
-import { paintItem, paintPaper, startLabels } from "./paint";
+import { paintItem, paintJunctions, paintPaper, startLabels } from "./paint";
 import { mathImage } from "./mathImage";
 
 const MAX_SIDE = 1600;
@@ -40,6 +40,7 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   startLabels(true);
   for (const s of items) if (s.t === "stroke" && s.e) paintItem(ctx, s, ink, units); // highlighter under the ink
   for (const s of items) if (!(s.t === "stroke" && s.e) && !maths.has(s)) paintItem(ctx, s, ink, units);
+  paintJunctions(ctx, items, ink);
   startLabels(false);
   for (const [it, m] of maths) if (it.t === "math") ctx.drawImage(m.img, it.x, it.y, m.w, m.h);
   return new Promise((res, rej) => { try { cv.toBlob(res, "image/png"); } catch (e) { rej(e); } });

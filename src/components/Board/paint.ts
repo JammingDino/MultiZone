@@ -1,4 +1,4 @@
-import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { PX, angleDeg, connectorPath, isWire, junctions, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
@@ -488,3 +488,12 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }
+
+/** The dots where three or more wires (and part leads) meet, in each wire's colour. */
+export function paintJunctions(ctx: CanvasRenderingContext2D, items: BoardItem[], ink: string) {
+  const dots = junctions(items);
+  if (!dots.length) return;
+  ctx.fillStyle = colourOf(items.find(isWire)?.c ?? "ink", ink);
+  for (const [x, y] of dots) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill(); }
+}
+

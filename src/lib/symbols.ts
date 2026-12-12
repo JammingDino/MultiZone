@@ -50,3 +50,16 @@ export const SYMBOLS: Record<string, { label: string; parts: Part[] }> = {
   mass: { label: "Mass", parts: [["p", 16, 6, 64, 6, 64, 34, 16, 34], ["l", 0, 20, 16, 20]] },
 };
 export const SYMBOL_KINDS = Object.keys(SYMBOLS);
+
+/** What a part's automatic name starts with (R1, C1…), as the original's; parts with none get no name. */
+const PREFIX: Record<string, string> = { resistor: "R", capacitor: "C", inductor: "L", diode: "D", battery: "B", source: "V", switch: "S", and: "U", or: "U", not: "U", spring: "k", mass: "m" };
+
+/** The next free name for a part of `kind`: R3 when R1 and R2 are on the board; "" for a part that is not named. */
+export function nextName(items: { t: string; kind?: string; s?: string }[], kind: string): string {
+  const pre = PREFIX[kind];
+  if (!pre) return "";
+  const re = new RegExp(`^${pre}(\\d+)`);
+  let n = 0;
+  for (const it of items) { const m = it.t === "symbol" && it.s ? re.exec(it.s) : null; if (m) n = Math.max(n, +m[1]); }
+  return pre + (n + 1);
+}
