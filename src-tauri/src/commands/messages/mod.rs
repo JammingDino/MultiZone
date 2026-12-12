@@ -70,6 +70,17 @@ async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
     raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_u64()
 }
 
+/// A string from `app_settings`, if set.
+async fn app_settings_str(db: &SqlitePool, key: &str) -> Option<String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_str().map(String::from)
+}
+
 /// A boolean from `app_settings`, `default` when unset — the agent loop's
 /// switches (0.22.0: `repairToolCalls`, `correctiveNudge`).
 async fn app_flag(db: &SqlitePool, key: &str, default: bool) -> bool {
@@ -224,6 +235,13 @@ pub struct TurnOverride {
     /// This turn's message carries on the last one (a usage-limit continue),
     /// so it keeps that message's ask for agents.
     pub continues: bool,
+    /// The run's own shell sandbox switch (`sandbox` on an API send), which
+    /// beats the zone's and the app's settings.
+    pub sandbox: Option<bool>,
+    /// A scheduled run (later goals and triggers): the sandbox's default counts
+    /// it as unattended. Not `unattended`, which an API caller waiting on the
+    /// reply also sets.
+    pub autonomous: bool,
 }
 
 impl TurnOverride {
@@ -883,8 +901,12 @@ async fn ocr_language(db: &SqlitePool) -> String {
 ///
 /// Re-applied on a zone switch, because both entries depend on which zone (and
 /// so which model) is now answering.
-async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, model: &str, chat_id: &str) {
+async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, model: &str, chat_id: &str, sandbox: crate::sandbox::Run) {
     inject_grants(zone_config, db, chat_id).await;
+    // The shell sandbox, decided per zone: a zone switch can change it.
+    let app_mode = app_settings_str(db, "shellSandbox").await;
+    let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);
+    crate::sandbox::record(chat_id, on);
     // A PDF read returns page images by default, which is only useful to a model
     // that can see them. For a vision-incapable one the tool extracts text
     // instead — the same call attachments make, and for the same reason:
@@ -897,6 +919,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     obj.entry("file_system".to_string()).or_insert_with(|| Value::Object(Default::default()))
         .as_object_mut().map(|fs| fs.insert("line_numbers".to_string(), Value::Bool(line_numbers)));
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
+    obj.insert(crate::sandbox::ACTIVE_KEY.to_string(), Value::Bool(on));
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {
         obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
@@ -1218,6 +1241,8 @@ pub async fn send_message(
         note: None,
         limit_attempt: 0,
         continues: false,
+        sandbox: None,
+        autonomous: false,
     };
     run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
 }
@@ -2156,6 +2181,8 @@ struct TurnParticipant {
     agent_driven: bool,
     /// Carried from [`TurnOverride::unattended`].
     unattended: bool,
+    /// The run's side of the shell sandbox decision.
+    sandbox: crate::sandbox::Run,
     /// Another zone's `ask_zone` question, when this participant is answering
     /// one in its own lane. Appended to the request, never stored.
     consult_note: Option<String>,
@@ -2206,6 +2233,7 @@ async fn run_agentic_loop(
         allow_zone_switch: !ov.is_active() && is_zone_mode,
         agent_driven: ov.agent_driven,
         unattended: ov.unattended,
+        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous },
         consult_note: ov.note.clone(),
     };
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
@@ -2737,9 +2765,18 @@ async fn run_participant_turn_inner(
         allow_zone_switch,
         agent_driven,
         unattended,
+        mut sandbox,
         consult_note,
     } = participant;
     let persp = persp_zone_id.as_deref();
+    // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
+    if !sandbox.unattended {
+        sandbox.unattended = if agent_driven {
+            crate::sandbox::inherited(&ctx.db, chat_id).await
+        } else {
+            persp.is_some() && crate::sandbox::last_for(chat_id).unwrap_or(false)
+        };
+    }
     // The zone failed over on an earlier turn and its provider has not
     // answered a probe since (0.22, `fallback`): start on the fallback rather
     // than pay the dead provider's failure again. The probe brings it back.
@@ -2845,7 +2882,7 @@ async fn run_participant_turn_inner(
     let mut zone_config: Value =
         serde_json::from_str(&zone.tool_config).unwrap_or(Value::Object(Default::default()));
 
-    inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id).await;
+    inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
 
     // The directory that scopes the filesystem tools. Resolved with the tool
     // context above, so the descriptions the model sees and the roots the tools
@@ -3345,7 +3382,7 @@ async fn run_participant_turn_inner(
                 };
                 zone_config = serde_json::from_str(&zone.tool_config)
                     .unwrap_or(Value::Object(Default::default()));
-                inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id).await;
+                inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
                 client =
                     LlmClient::new(&ctx.http, &provider.base_url, provider.api_key.as_deref())
                         .for_chat(chat_id);
@@ -4589,7 +4626,7 @@ async fn run_participant_turn_inner(
                         };
                         zone_config = serde_json::from_str(&zone.tool_config)
                             .unwrap_or(Value::Object(Default::default()));
-                        inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id).await;
+                        inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
                         client = LlmClient::new(
                             &ctx.http,
                             &provider.base_url,
@@ -4755,6 +4792,7 @@ async fn run_perspective(
         // A perspective zone answers the user's own message, never a leader's.
         agent_driven: false,
         unattended: false,
+        sandbox: Default::default(),
         consult_note: None,
     };
     run_participant_turn(ctx, sink, chat_id, participant, cancel).await
@@ -4781,6 +4819,7 @@ pub fn run_consult<'a>(
             allow_zone_switch: false,
             agent_driven: false,
             unattended: false,
+            sandbox: Default::default(),
             consult_note: Some(note),
         };
         run_participant_turn(ctx, sink, chat_id, participant, cancel).await

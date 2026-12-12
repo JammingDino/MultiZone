@@ -689,7 +689,7 @@ async fn dispatch_inner(
         "smart_search" | "web_search" => smart_search::run(args).await,
         "smart_fetch" | "extract_url" => smart_fetch::run(args).await,
         "smart_crawl" => smart_crawl::run(args).await,
-        "execute_code" => code_exec::run(args, zone_config).await,
+        "execute_code" => code_exec::run(args, zone_config, project_dir).await,
         // `sink` carries the window handle: a PDF's pages are rasterized by the
         // frontend's PDF.js (see `pdf_bridge`).
         "read" => filesystem::read_file(args, zone_config, project_dir, chat_id, sink).await,

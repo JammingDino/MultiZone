@@ -352,6 +352,8 @@ fn send_continue<'a>(
             unattended: true,
             limit_attempt: attempt,
             continues: true,
+            // The continue keeps the stopped turn's sandbox.
+            sandbox: crate::sandbox::last_for(chat_id),
             ..Default::default()
         };
         run_send_entry(&ctx, &sink, chat_id, parts, ov).await

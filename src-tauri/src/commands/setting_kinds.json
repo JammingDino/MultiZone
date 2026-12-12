@@ -198,6 +198,11 @@
   "dialog",
   "tab"
  ],
+ "shellSandbox": [
+  "unattended",
+  "always",
+  "off"
+ ],
  "sidebarChatLimit": "number",
  "skillPackDirs": "array",
  "smartCompact": "object",

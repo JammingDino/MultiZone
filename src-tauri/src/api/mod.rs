@@ -1078,6 +1078,10 @@ struct SendBody {
     /// had it sends the same id again; a repeat within ten minutes is answered, not run twice.
     #[serde(default)]
     client_id: Option<String>,
+    /// This run's shell sandbox switch, beating the zone's and the app's
+    /// `shellSandbox` (docs/SANDBOX.md). Unset: the settings decide.
+    #[serde(default)]
+    sandbox: Option<bool>,
 }
 
 /// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
@@ -1220,6 +1224,7 @@ async fn send_message(
         model: body.override_model.clone(),
         // A caller blocked on `?wait=true` is a script, not someone at the window.
         unattended: q.wait,
+        sandbox: body.sandbox,
         ..TurnOverride::default()
     };
     let board = match &body.board {

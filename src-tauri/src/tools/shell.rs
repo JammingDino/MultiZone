@@ -155,7 +155,16 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     let cap = zone_config.get("bash_max_timeout_secs").and_then(Value::as_u64).unwrap_or(MAX_TIMEOUT_SECS);
     let timeout_secs = resolve_timeout(args.get("timeout").and_then(|v| v.as_u64()), zone_secs, cap);
 
-    let candidates = build_candidates(command, shell);
+    let mut candidates = build_candidates(command, shell);
+    // The shell sandbox (docs/SANDBOX.md): writes fenced to the project, temp and tool caches.
+    let sandboxed = crate::sandbox::active(zone_config);
+    let project = project_dir.map(str::trim).filter(|d| !d.is_empty());
+    if sandboxed && crate::sandbox::AVAILABLE {
+        let profile = crate::sandbox::profile_for(project, zone_config);
+        for c in &mut candidates {
+            (c.prog, c.args) = crate::sandbox::wrap(&c.prog, &c.args, &profile);
+        }
+    }
 
     // `workdir` is a subdirectory of the working directory, never a way out of
     // it: the shell can `cd` anywhere anyway, but the tool's own argument should
@@ -252,6 +261,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
             let _ = timeout_at(deadline, readers).await;
             let mut v = json!({ "exit_code": status.code() });
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
+            crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
         }
         Ok(Err(e)) => Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
@@ -267,6 +277,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
                 },
             });
             put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
+            crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
         }
     };
@@ -499,6 +510,59 @@ mod tests {
         // A call that finishes leaves nothing behind.
         run(&json!({ "command": "echo done" }), &Value::Null, None, Some("shell-done-test")).await.unwrap();
         assert!(take_stopped("shell-done-test").is_none());
+    }
+
+    /// A real sandboxed run (macOS): builds, tests and commits work inside the
+    /// project; a write to home or another project is refused, and says why.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sandboxed_command_writes_only_inside_its_project() {
+        // Under the checkout, so in the home folder: the temp folder is writable on purpose.
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-test-{}", std::process::id()));
+        let (proj, other) = (base.join("proj"), base.join("other"));
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let cfg = json!({ crate::sandbox::ACTIVE_KEY: true });
+        let dir = proj.to_str().unwrap();
+        let sh = |c: String| { let cfg = cfg.clone(); async move {
+            let v: Value = serde_json::from_str(&run(&json!({ "command": c, "timeout": 300 }), &cfg, Some(dir), None).await.unwrap()).unwrap();
+            v
+        }};
+        let ok = sh("echo hi > f.txt && git init -q && git add f.txt && git -c user.name=t -c user.email=t@t commit -qm one && echo done".into()).await;
+        assert_eq!(ok["exit_code"], 0, "{ok}");
+        assert_eq!(ok["sandbox"], "on");
+        assert!(ok.get("sandbox_blocked").is_none(), "{ok}");
+
+        let home_probe = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(format!(".mz-sandbox-probe-{}", std::process::id()));
+        let home = sh(format!("touch '{}'", home_probe.display())).await;
+        let landed = home_probe.exists();
+        let _ = std::fs::remove_file(&home_probe);
+        assert!(!landed, "a write to home got through: {home}");
+        assert!(home["sandbox_blocked"].as_str().unwrap().contains("ask the user"), "{home}");
+        let elsewhere = sh(format!("touch '{}/x'", other.display())).await;
+        assert_ne!(elsewhere["exit_code"], 0, "{elsewhere}");
+        assert!(elsewhere["stderr"].as_str().unwrap().contains("Operation not permitted"), "{elsewhere}");
+
+        let has = |p: &str| std::process::Command::new("which").arg(p).output().map(|o| o.status.success()).unwrap_or(false);
+        if has("cargo") {
+            let b = sh("cargo init -q --name sbxdemo crate1 && cd crate1 && cargo build -q && echo built".into()).await;
+            assert_eq!(b["exit_code"], 0, "cargo build under the sandbox: {b}");
+        }
+        if has("npm") {
+            std::fs::write(proj.join("package.json"), r#"{"name":"d","version":"1.0.0","scripts":{"test":"node -e \"require('fs').writeFileSync('t.out','ok')\""}}"#).unwrap();
+            let t = sh("npm test --silent".into()).await;
+            assert_eq!(t["exit_code"], 0, "npm test under the sandbox: {t}");
+            assert!(proj.join("t.out").exists(), "the test wrote in the project");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Off: no sandbox and no note.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unsandboxed_command_says_nothing_about_it() {
+        let v: Value = serde_json::from_str(&run(&json!({ "command": "true" }), &Value::Null, None, None).await.unwrap()).unwrap();
+        assert!(v.get("sandbox").is_none(), "{v}");
     }
 
     /// Output a shell left parked is not given to another tool's stopped call,
