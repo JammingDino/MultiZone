@@ -672,3 +672,11 @@ test("a line's middle bends it, as the original's handle: the curve runs through
   assert.equal(cleanItems([{ ...b, cv: [1] }]).length, 0, "a bend of the wrong shape does not load");
   assert.equal(cleanItems([b]).length, 1);
 });
+
+test("a pasted copy of a notebook's item is not the notebook's to redraw", () => {
+  const items = [{ t: "note", id: "nb1-0", nb: "nb1", x: 0, y: 0, w: 10, h: 10, s: "pH 7.2", bg: "#fff" }];
+  const [copy] = cloneItems(items, items);
+  assert.equal("nb" in copy, false);
+  assert.notEqual(copy.id, "nb1-0");
+  assert.equal(items[0].nb, "nb1", "the original stays the notebook's");
+});

@@ -672,13 +672,14 @@ export function ensureId(items: BoardItem[], i: number): [BoardItem[], string] {
   return [out, id];
 }
 
-/** Copies of `items` with fresh ids; a connector keeps the ends that are among the copies and lets go of the rest. */
+/** Copies of `items` with fresh ids, no longer owned by a notebook; a connector keeps the ends that are among the copies and lets go of the rest. */
 export function cloneItems(items: BoardItem[], all: BoardItem[]): BoardItem[] {
   const taken = idsOf(all), map = new Map<string, string>(), groups = new Map<string, string>();
   for (const it of items) if ("id" in it && it.id) { const id = newId(taken); taken.add(id); map.set(it.id, id); }
   return items.map((it) => {
     const c = { ...it } as BoardItem & { id?: string };
     if (c.id) c.id = map.get(c.id);
+    delete (c as { nb?: string }).nb; // a copy of a notebook's line or photo is the user's own: the notebook's redraw leaves it be
     if (c.g) { if (!groups.has(c.g)) groups.set(c.g, newId(taken)); c.g = groups.get(c.g); } // a copy of a group is a group of its own
     if (c.t === "shape") {
       if (c.a) { const m = map.get(c.a); if (m) c.a = m; else delete c.a; }
