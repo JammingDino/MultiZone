@@ -64,6 +64,8 @@ import type {
   BrainAnswer,
   BrainStatus,
   BrainFact,
+  BrainEntity,
+  BrainEntityPage,
   ForkScope,
   McpResource,
   SavedRun,
@@ -199,9 +201,9 @@ export const listChats = () => invoke<Chat[]>("list_chats");
 export const searchMessages = (query: string) =>
   invoke<SearchHit[]>("search_messages", { query });
 /** Everything, the second brain (docs/SECOND_BRAIN.md). */
-export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number }) =>
+export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number; entities?: string }) =>
   invoke<BrainHit[]>("brain_search", opts);
-export const brainAsk = (question: string) => invoke<BrainAnswer>("brain_ask", { question });
+export const brainAsk = (question: string, entities?: string[]) => invoke<BrainAnswer>("brain_ask", { question, entities: entities?.length ? entities : null });
 export const brainStatus = () => invoke<BrainStatus>("brain_status");
 export const brainRefresh = (full?: boolean) => invoke<{ changed: number; extracted: number; seq: number; errors: string[] }>("brain_refresh", { full: full ?? null });
 export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null });
@@ -210,6 +212,10 @@ export const brainMailSources = () => invoke<BrainMailSource[]>("brain_mail_sour
 export const brainMailSetSource = (s: { id: string; enabled: boolean; folder?: string | null; fromDate?: number | null; facts?: boolean }) =>
   invoke<void>("brain_mail_set_source", { id: s.id, enabled: s.enabled, folder: s.folder ?? null, fromDate: s.fromDate ?? null, facts: s.facts ?? false });
 export const brainMailGet = (id: string) => invoke<BrainMail>("brain_mail_get", { id });
+export const brainEntities = (opts: { kind?: "person" | "topic"; q?: string; hidden?: boolean } = {}) => invoke<BrainEntity[]>("brain_entities", { kind: opts.kind ?? null, q: opts.q ?? null, hidden: opts.hidden ?? null });
+export const brainEntity = (id: string) => invoke<BrainEntityPage>("brain_entity", { id });
+export const brainEntityUpdate = (id: string, patch: { name?: string; hidden?: boolean }) => invoke<void>("brain_entity_update", { id, name: patch.name ?? null, hidden: patch.hidden ?? null });
+export const brainEntityMerge = (id: string, into: string) => invoke<void>("brain_entity_merge", { id, into });
 export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: boolean) => invoke<void>("brain_set_optout", { kind, id, excluded });
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
   invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });

@@ -97,8 +97,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats", "All chats, most recently updated first"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
     r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}, extractOlder, olderChatsUnread (older chats not yet read)}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model), extractOlder (false: only chats active in the last 14 days and new ones are read; true reads older ones too, at perHour, by each chat's own model or extractModel; older chats stay searchable either way)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
-    r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a snippet), projectId, path (a file's)}"),
-    r("POST", "/api/brain/ask", "Ask Everything a question ({question}): {answer (citing [n]; null with a note when no model can answer), sources: [{n, kind (decision|todo|chat|board|memory|file), sourceKind, sourceId, ref, title, at, text, path?}]}. Decisions and to-dos come first. The answer is written by app_settings brain.extractProviderId/extractModel, else the base zone's (or first zone's) provider on its side model"),
+    r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200&entities=Sam,shed (ids or names of people and topics from /api/brain/entities; each must be in or name the passage; unknown: 400)). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a snippet), projectId, path (a file's)}"),
+    r("POST", "/api/brain/ask", "Ask Everything a question ({question, entities?: [person or topic names or ids] (answers only from what they are in)}): {answer (citing [n]; null with a note when no model can answer), sources: [{n, kind (decision|todo|chat|board|memory|file), sourceKind, sourceId, ref, title, at, text, path?}]}. Decisions and to-dos come first. The answer is written by app_settings brain.extractProviderId/extractModel, else the base zone's (or first zone's) provider on its side model"),
     r("POST", "/api/brain/refresh", "Read the change log now ({full?: true} empties the index and reads everything again): {changed, extracted, seq, errors}. It also runs by itself every 30 s"),
     r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at}]"),
     r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
@@ -106,6 +106,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Automations → Google)"),
     r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
     r("GET", "/api/brain/mail/:id", "One indexed email (a search hit's sourceId): {id, subject, from, to, at, folder, body, attachments: [{name, text}], sourceId}"),
+    r("GET", "/api/brain/entities", "People and topics found in Everything (?kind=person|topic&q=words&hidden=true lists the hidden): [{id, kind, name, hidden, aliases, emails, sources (chats, emails and notebooks they are in), lastAt}], most mentioned first. Found in the same background pass as decisions, so only while app_settings brain.extract is on, by the same model and the same 14-day rule: people named in a chat (by the model), guests of a shared chat, senders and recipients of opted-in mail, named notebook speakers; topics named by the model. The same email is one person; a bare first name joins the one person who has it. Nothing from a locked or left-out chat"),
+    r("GET", "/api/brain/entities/:id", "One person's or topic's page: {id, kind, name, hidden, aliases, emails, facts (their decisions and to-dos, as /api/brain/facts), chats, boards, emailsList, other (memories, files): each [{kind, sourceId, title, ref, at, text}] newest first, notebookLines: [{notebookId, boardId, title, speaker, text, start (ms), at}]}"),
+    r("PATCH", "/api/brain/entities/:id", "Rename ({name}: kept when a longer name is found later; refused if it is another person's or topic's: merge instead) or hide / show ({hidden}) a person or topic"),
+    r("POST", "/api/brain/entities/:id/merge", "Merge this person or topic into another of its kind ({into}): its names, emails and mentions move, and what is found under those names later joins it"),
     r("GET", "/api/runs", "Every saved parameterised run"),
     r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
@@ -578,6 +582,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("brain::brain_mail_sources", Route("GET /api/brain/mail")),
     ("brain::brain_mail_set_source", Route("POST /api/brain/mail/sources")),
     ("brain::brain_mail_get", Route("GET /api/brain/mail/:id")),
+    ("brain::brain_entities", Route("GET /api/brain/entities")),
+    ("brain::brain_entity", Route("GET /api/brain/entities/:id")),
+    ("brain::brain_entity_update", Route("PATCH /api/brain/entities/:id")),
+    ("brain::brain_entity_merge", Route("POST /api/brain/entities/:id/merge")),
     ("runs::list_saved_runs", Route("GET /api/runs")),
     ("runs::upsert_saved_run", Route("POST /api/runs")),
     ("runs::delete_saved_run", Route("DELETE /api/runs/:id")),
@@ -3437,14 +3445,35 @@ pub async fn brain_search(State(st): State<ApiState>, Query(q): Query<std::colle
     let s = |k: &str| q.get(k).filter(|v| !v.is_empty()).cloned();
     let n = |k: &str| q.get(k).and_then(|v| v.parse::<i64>().ok());
     let hits = commands::brain::brain_search(
-        app_state(&st), s("q"), s("kinds"), n("from"), n("to"), s("projectId"), s("sort"), n("limit").map(|l| l.max(0) as usize),
+        app_state(&st), s("q"), s("kinds"), n("from"), n("to"), s("projectId"), s("sort"), n("limit").map(|l| l.max(0) as usize), s("entities"),
     ).await?;
     Ok(Json(hits).into_response())
 }
 
 pub async fn brain_ask(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
     let question = body["question"].as_str().unwrap_or("").to_string();
-    Ok(Json(commands::brain::brain_ask(app_state(&st), question).await?).into_response())
+    let entities = body["entities"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(String::from)).collect());
+    Ok(Json(commands::brain::brain_ask(app_state(&st), question, entities).await?).into_response())
+}
+
+pub async fn brain_entities(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let hidden = q.get("hidden").map(|h| h == "true" || h == "1");
+    Ok(Json(commands::brain::brain_entities(app_state(&st), q.get("kind").cloned(), q.get("q").cloned(), hidden).await?).into_response())
+}
+
+pub async fn brain_entity(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_entity(app_state(&st), id).await?).into_response())
+}
+
+pub async fn brain_entity_update(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    commands::brain::brain_entity_update(app_state(&st), id, body["name"].as_str().map(String::from), body["hidden"].as_bool()).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn brain_entity_merge(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let into = body["into"].as_str().unwrap_or("").to_string();
+    commands::brain::brain_entity_merge(app_state(&st), id, into).await?;
+    Ok(NO_CONTENT)
 }
 
 pub async fn brain_refresh(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {

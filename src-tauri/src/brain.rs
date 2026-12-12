@@ -578,6 +578,12 @@ pub async fn pass(db: &SqlitePool, http: &reqwest::Client) -> AppResult<PassSumm
     }
 
     if s.extract {
+        if let Err(e) = crate::brain_people::scan_mail(db, 200).await {
+            out.errors.push(format!("people in mail: {e}"));
+        }
+        if let Err(e) = crate::brain_people::scan_notebooks(db).await {
+            out.errors.push(format!("people in notebooks: {e}"));
+        }
         match extract_due(db, http, &s).await {
             Ok(n) => out.extracted = n,
             Err(e) => out.errors.push(format!("extraction: {e}")),
@@ -620,12 +626,14 @@ pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -
         if excluded {
             sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(id).execute(db).await?;
             sqlx::query("DELETE FROM brain_extracted WHERE chat_id = ?1").bind(id).execute(db).await?;
+            crate::brain_people::forget_source(db, "chat", id).await?;
         }
     } else {
         reindex_project(db, id).await?;
         if excluded {
             sqlx::query("DELETE FROM brain_facts WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
             sqlx::query("DELETE FROM brain_extracted WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_mentions WHERE (src_kind = 'chat' AND src_id IN (SELECT id FROM chats WHERE project_id = ?1)) OR (src_kind = 'notebook' AND src_id IN (SELECT n.id FROM notebooks n JOIN boards b ON b.id = n.board_id WHERE b.project_id = ?1))").bind(id).execute(db).await?;
         }
     }
     // Vectors for what came back in: the next pass sees the hash without them.
@@ -671,6 +679,8 @@ pub struct Query {
     /// "relevance" (default) or "date" (newest first).
     pub sort: Option<String>,
     pub limit: Option<usize>,
+    /// People and topics (ids or names): only passages in what each is found in, or that name it.
+    pub entities: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -731,9 +741,12 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
     let project = blank(&q.project_id);
     let cols = "rid, kind, source_id, title, ref, at, text, project_id, path";
     let words = q.q.trim();
+    let filter = crate::brain_people::EntityFilter::load(db, &q.entities).await?;
+    // A filter drops passages after ranking, so rank deeper and cut to the limit afterwards.
+    let take = if filter.is_empty() { limit } else { DEPTH as usize };
     let order: Vec<i64> = if words.is_empty() {
         let sql = format!("{} SELECT rid FROM shown ORDER BY at DESC LIMIT ?5", src_sql());
-        sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(limit as i64).fetch_all(db).await?
+        sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(take as i64).fetch_all(db).await?
     } else {
         let keyword: Vec<i64> = match stem_query(words) {
             Some(m) => {
@@ -749,7 +762,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         let semantic = semantic_order(db, http, words, &kinds, q, &project).await;
         if semantic.is_empty() { keyword } else { knowledge::fuse(&semantic, &keyword) }
     };
-    let top: Vec<i64> = order.into_iter().take(limit).collect();
+    let top: Vec<i64> = order.into_iter().take(take).collect();
     if top.is_empty() {
         return Ok(Vec::new());
     }
@@ -764,11 +777,12 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         .await?;
     let mut by_id: std::collections::HashMap<i64, Hit> = rows
         .into_iter()
+        .filter(|r| filter.is_empty() || filter.passes_source(&r.1, &r.2, &r.6))
         .map(|(rid, kind, source_id, title, reference, at, text, project_id, path)| {
             (rid, Hit { kind, source_id, title, reference, at, text: snippet(&text, words), project_id, path })
         })
         .collect();
-    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).collect();
+    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).take(limit).collect();
     if q.sort.as_deref() == Some("date") {
         hits.sort_by(|a, b| b.at.cmp(&a.at));
     }
@@ -923,11 +937,14 @@ pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions made in it and the to-dos it left. \
+const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions made in it and the to-dos it left, \
+the people it names and the subjects it keeps coming back to. \
 A decision is something the user settled on (a choice, a rule, a plan). A to-do is a concrete action someone still has to do. \
-Skip anything only discussed, and skip what was later undone. The messages are numbered [n]. \
-Answer with JSON only: [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
-where ref is the message it comes from. Answer [] when there are none. [brain-extract]";
+Skip anything only discussed, and skip what was later undone. People are other people named in it (not the user, not the assistant), \
+written as in the conversation. Topics are up to 5 recurring subjects, one to three words each. The messages are numbered [n]. \
+Answer with JSON only: {\"facts\": [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
+\"people\": [{\"name\": \"Sam\", \"ref\": n}], \"topics\": [{\"name\": \"shed\", \"ref\": n}]}, \
+where ref is the message it comes from. Use empty lists when there are none. [brain-extract]";
 
 /// One completion from a provider and model, as plain text.
 pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: impl Into<crate::llm::types::MessageContent>) -> AppResult<String> {
@@ -1003,6 +1020,33 @@ pub fn parse_facts(answer: &str, messages: usize) -> Vec<(String, String, Option
         .collect()
 }
 
+/// What a model's answer about a chat holds: facts, people and topics, each with the message it came from.
+#[derive(Debug, Default, PartialEq)]
+pub struct Found {
+    pub facts: Vec<(String, String, Option<usize>)>,
+    pub people: Vec<(String, Option<usize>)>,
+    pub topics: Vec<(String, Option<usize>)>,
+}
+
+/// The answer to [`EXTRACT_PROMPT`]: a JSON object; a bare list of facts (the older form) still reads.
+pub fn parse_answer(answer: &str, messages: usize) -> Found {
+    let object = match (answer.find('{'), answer.find('[')) {
+        (Some(o), Some(l)) if o < l => true,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let v: Option<Value> = object.then(|| answer.find('{').zip(answer.rfind('}')).filter(|(a, b)| b > a).and_then(|(a, b)| serde_json::from_str(&answer[a..=b]).ok())).flatten();
+    let Some(v) = v else { return Found { facts: parse_facts(answer, messages), ..Default::default() } };
+    let names = |key: &str, max: usize| -> Vec<(String, Option<usize>)> {
+        v[key].as_array().into_iter().flatten().filter_map(|e| {
+            let name = e["name"].as_str().or_else(|| e.as_str())?.trim();
+            let r = e["ref"].as_i64().filter(|n| *n >= 1 && (*n as usize) <= messages).map(|n| n as usize - 1);
+            (!name.is_empty()).then(|| (name.chars().take(60).collect(), r))
+        }).take(max).collect()
+    };
+    Found { facts: parse_facts(&v["facts"].to_string(), messages), people: names("people", 20), topics: names("topics", 8) }
+}
+
 /// Read chats that went quiet and changed since last read, within the hourly limit.
 async fn extract_due(db: &SqlitePool, http: &reqwest::Client, s: &Setting) -> AppResult<usize> {
     let now = now_ts();
@@ -1063,7 +1107,8 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     let transcript = shown.iter().enumerate().map(|(i, m)| format!("[{}] {}: {}", i + 1, speaker(&m.1), m.2)).collect::<Vec<_>>().join("\n\n");
     let (pid, model) = extract_model(db, s, chat_id).await?;
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
-    let found = parse_facts(&answer, shown.len());
+    let all = parse_answer(&answer, shown.len());
+    let found = all.facts;
     let mut tx = db.begin().await?;
     sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(chat_id).execute(&mut *tx).await?;
     for (kind, text, r) in &found {
@@ -1080,6 +1125,20 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
             .await?;
     }
     tx.commit().await?;
+    // People and topics: the guests of a shared chat, and who and what the model named.
+    let at = |r: Option<usize>| r.map(|i| &shown[i]).map(|m| (m.0.clone(), m.3, m.2.chars().take(200).collect::<String>()));
+    let guests: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT author, id, created_at, content FROM messages WHERE chat_id = ?1 AND author IS NOT NULL AND author <> '' ORDER BY created_at",
+    ).bind(chat_id).fetch_all(db).await?;
+    let mut people: Vec<crate::brain_people::Found> = Vec::new();
+    for (name, id, t, content) in guests {
+        if !people.iter().any(|p| p.0 == name) {
+            people.push((name, Some((id, t, visible_text(&content).chars().take(200).collect()))));
+        }
+    }
+    people.extend(all.people.into_iter().map(|(n, r)| (n, at(r))));
+    let topics: Vec<crate::brain_people::Found> = all.topics.into_iter().map(|(n, r)| (n, at(r))).collect();
+    crate::brain_people::store_chat(db, chat_id, &people, &topics).await?;
     Ok(found.len())
 }
 
@@ -1105,10 +1164,14 @@ pub(crate) async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, S
 }
 
 /// Decisions and to-dos for a question: those whose words match, and those of the chats the passages came from.
-async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit]) -> AppResult<Vec<Fact>> {
+async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit], entities: &[String]) -> AppResult<Vec<Fact>> {
+    let filter = crate::brain_people::EntityFilter::load(db, entities).await?;
     let chats: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "chat").map(|h| h.source_id.as_str()).collect();
     let matched: std::collections::HashSet<String> = facts(db, None, Some(question)).await?.into_iter().map(|f| f.id).collect();
-    let mut out: Vec<Fact> = facts(db, None, None).await?.into_iter().filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str())).collect();
+    let mut out: Vec<Fact> = facts(db, None, None).await?.into_iter()
+        .filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str()))
+        .filter(|f| filter.is_empty() || filter.passes_fact(f))
+        .collect();
     out.sort_by_key(|f| (!matched.contains(&f.id), f.kind != "decision"));
     out.truncate(8);
     Ok(out)
@@ -1116,13 +1179,13 @@ async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit]) -> AppResu
 
 /// A question asked of everything: the matching decisions and passages as
 /// numbered sources, and an answer citing them when a model is at hand.
-pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str) -> AppResult<Value> {
+pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entities: &[String]) -> AppResult<Value> {
     let question = question.trim();
     if question.is_empty() {
         return Err(AppError::Invalid("question is required".into()));
     }
-    let hits = search(db, http, &Query { q: question.to_string(), limit: Some(8), ..Default::default() }).await?;
-    let facts = related_facts(db, question, &hits).await?;
+    let hits = search(db, http, &Query { q: question.to_string(), limit: Some(8), entities: entities.to_vec(), ..Default::default() }).await?;
+    let facts = related_facts(db, question, &hits, entities).await?;
     let mut sources: Vec<Value> = Vec::new();
     for f in &facts {
         sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": if f.mail_id.is_some() { "email" } else { "chat" }, "sourceId": f.mail_id.clone().unwrap_or_else(|| f.chat_id.clone()), "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
@@ -1163,8 +1226,13 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
     }
     let kinds: Vec<String> = args["kinds"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default();
     let with_facts = kinds.is_empty() || kinds.iter().any(|k| k == "chat");
-    let hits = search(db, http, &Query { q: query.into(), kinds, limit: Some(8), ..Default::default() }).await?;
-    let facts = if with_facts { related_facts(db, query, &hits).await? } else { Vec::new() };
+    let entities: Vec<String> = ["person", "topic"].iter().filter_map(|k| args[*k].as_str()).map(String::from).collect();
+    let hits = match search(db, http, &Query { q: query.into(), kinds, limit: Some(8), entities: entities.clone(), ..Default::default() }).await {
+        Ok(h) => h,
+        Err(AppError::Invalid(e)) => return Ok(json!({ "error": e }).to_string()),
+        Err(e) => return Err(e),
+    };
+    let facts = if with_facts { related_facts(db, query, &hits, &entities).await? } else { Vec::new() };
     let mut results: Vec<Value> = Vec::new();
     for f in facts.iter().take(6) {
         results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("chat \"{}\"", f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "message_id": f.message_id }));
@@ -1208,8 +1276,11 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
         .fetch_one(db)
         .await?
     };
+    let (people, topics) = crate::brain_people::counts(db).await;
     Ok(json!({
         "enabled": s.enabled,
+        "people": people,
+        "topics": topics,
         "sources": by_kind,
         "pendingChanges": pending,
         "embedding": match &embedding { Ok(Some((p, m))) => json!({ "providerId": p, "model": m }), _ => Value::Null },
@@ -1426,11 +1497,71 @@ mod tests {
         let todos = facts(&db, Some("todo"), None).await.unwrap();
         assert_eq!((todos[0].text.as_str(), todos[0].message_id.as_deref()), ("Write the conflict test", Some("a-m0")));
         assert_eq!(pass(&db, &reqwest::Client::new()).await.unwrap().extracted, 0, "unchanged chats are not read again");
-        let a = ask(&db, &reqwest::Client::new(), "what did I decide about sync?").await.unwrap();
+        let a = ask(&db, &reqwest::Client::new(), "what did I decide about sync?", &[]).await.unwrap();
         assert_eq!(a["sources"][0]["text"], "Use last-write-wins", "decisions first");
         assert_eq!(a["sources"][0]["ref"], "a-m1");
         set_optout(&db, "chat", "a", true).await.unwrap();
         assert!(facts(&db, None, None).await.unwrap().is_empty(), "leaving a chat out takes its facts with it");
+    }
+
+    #[test]
+    fn an_answer_with_people_and_topics_reads_and_the_old_list_still_does() {
+        let f = parse_answer("Here: {\"facts\":[{\"kind\":\"decision\",\"text\":\"Build it\",\"ref\":1}],\"people\":[{\"name\":\"Sam\",\"ref\":2},\"Ana\"],\"topics\":[{\"name\":\"shed\"},{\"name\":\"\"}]}", 2);
+        assert_eq!(f.facts.len(), 1);
+        assert_eq!(f.people, vec![("Sam".to_string(), Some(1)), ("Ana".to_string(), None)]);
+        assert_eq!(f.topics, vec![("shed".to_string(), None)]);
+        let old = parse_answer("[{\"kind\":\"todo\",\"text\":\"x\",\"ref\":1}]", 1);
+        assert_eq!((old.facts.len(), old.people.len()), (1, 0));
+        assert_eq!(parse_answer("nothing", 1), Found::default());
+    }
+
+    #[tokio::test]
+    async fn sam_is_found_in_a_chat_a_guest_message_and_a_notebook_and_asks_can_be_narrowed_to_him() {
+        let db = db().await;
+        let app = axum::Router::new().route(
+            "/chat/completions",
+            axum::routing::post(|| async {
+                axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": "{\"facts\":[{\"kind\":\"decision\",\"text\":\"Build the shed in May\",\"ref\":2}],\"people\":[{\"name\":\"Sam\",\"ref\":1}],\"topics\":[{\"name\":\"shed\",\"ref\":1}]}" }, "finish_reason": "stop" }] }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('m', 'm', ?1, 'cheap', 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0, "extractOlder": true } }).to_string()).execute(&db).await.unwrap();
+        chat(&db, "a", "Garden", None, &[("user", "Ask Sam about the shed"), ("assistant", "Decided: build the shed in May.")]).await;
+        chat(&db, "b", "Left out", None, &[("user", "Ask Sam about the shed too"), ("assistant", "Decided: paint it.")]).await;
+        chat(&db, "g", "Shared", None, &[("user", "I like the shed")]).await;
+        sqlx::query("UPDATE messages SET author = 'Sam Taylor' WHERE chat_id = 'g'").execute(&db).await.unwrap();
+        set_optout(&db, "chat", "b", true).await.unwrap();
+        // A notebook with Sam as a named speaker.
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('bd', 'Meeting', 0, 5)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, segments, speakers, created_at, updated_at) VALUES ('nb', 'bd', 'Site visit', ?1, ?2, 100, 200)")
+            .bind(json!([{ "start": 0, "end": 5, "speaker": 0, "text": "The shed needs a concrete base" }, { "start": 5, "end": 9, "speaker": 1, "text": "Agreed" }]).to_string())
+            .bind(json!({ "0": "Sam" }).to_string())
+            .execute(&db).await.unwrap();
+        let http = reqwest::Client::new();
+        let s = pass(&db, &http).await.unwrap();
+        assert!(s.errors.is_empty(), "{s:?}");
+        let people = crate::brain_people::list(&db, Some("person"), None, false).await.unwrap();
+        assert_eq!(people.len(), 1, "one Sam from the chat, the guest and the notebook: {people:?}");
+        assert_eq!((people[0]["name"].as_str(), people[0]["sources"].as_i64()), (Some("Sam Taylor"), Some(3)), "the left-out chat added nothing");
+        let page = crate::brain_people::page(&db, &http, people[0]["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(page["notebookLines"][0]["text"], "The shed needs a concrete base");
+        assert_eq!(page["notebookLines"].as_array().unwrap().len(), 1, "only Sam's lines");
+        let topics = crate::brain_people::list(&db, Some("topic"), None, false).await.unwrap();
+        let tp = crate::brain_people::page(&db, &http, topics[0]["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(topics[0]["name"], "shed");
+        assert_eq!(tp["facts"][0]["text"], "Build the shed in May", "the topic page lists its decision");
+        assert_eq!(tp["notebookLines"].as_array().unwrap().len(), 1);
+        // Asking narrowed to Sam and the shed answers with sources that are in both; an unknown name is refused.
+        let a = ask(&db, &http, "what did Sam and I decide about the shed?", &["Sam".into(), "shed".into()]).await.unwrap();
+        let src: Vec<String> = a["sources"].as_array().unwrap().iter().map(|s| s["sourceId"].as_str().unwrap().to_string()).collect();
+        assert!(src.contains(&"a".to_string()) && !src.contains(&"b".to_string()), "{src:?}");
+        assert_eq!(a["sources"][0]["text"], "Build the shed in May");
+        assert!(ask(&db, &http, "x", &["Nobody".into()]).await.is_err());
+        let hits = search(&db, &http, &Query { q: "shed".into(), entities: vec!["Sam".into()], ..Default::default() }).await.unwrap();
+        assert!(hits.iter().all(|h| h.source_id == "a" || h.source_id == "g"), "{hits:?}");
     }
 
     #[tokio::test]

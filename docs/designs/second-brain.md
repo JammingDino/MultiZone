@@ -28,7 +28,7 @@ New:
 1. **One index over chats, boards, memories and folders** (about 1.5 weeks). The Everything search with citations that jump to the source, `ask_everything`, full-text only when no embedding model is set.
 2. **Decisions and timelines** (about 1 week). The background pass, "what did I decide" answered from it, the timeline view.
 3. **Email and the phone** (about 1 week). Email once triggers can read it (triggers.md, phase 3); a standalone phone asking the computer.
-4. **People and topics** (later). Who and what keeps coming up, linked.
+4. **People and topics** (built 13 Dec 2026, see SECOND_BRAIN.md). Who and what keeps coming up, linked.
 
 ## Risks and costs
 

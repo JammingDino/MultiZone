@@ -2441,6 +2441,44 @@ export interface BrainAnswer {
   note?: string;
 }
 
+/** A person or topic found in Everything (docs/SECOND_BRAIN.md, phase 4). */
+export interface BrainEntity {
+  id: string;
+  kind: "person" | "topic";
+  name: string;
+  hidden: boolean;
+  aliases: string[];
+  emails: string[];
+  /** How many chats, emails and notebooks they are in. */
+  sources: number;
+  lastAt: number;
+}
+
+export interface BrainEntityItem {
+  kind: BrainKind;
+  sourceId: string;
+  title: string;
+  ref: string | null;
+  at: number;
+  text: string;
+}
+
+/** A person's or topic's page: what they are in, over time. */
+export interface BrainEntityPage {
+  id: string;
+  kind: "person" | "topic";
+  name: string;
+  hidden: boolean;
+  aliases: string[];
+  emails: string[];
+  facts: BrainFact[];
+  chats: BrainEntityItem[];
+  boards: BrainEntityItem[];
+  emailsList: BrainEntityItem[];
+  other: BrainEntityItem[];
+  notebookLines: { notebookId: string; boardId: string; title: string; speaker: string; text: string; start: number; at: number }[];
+}
+
 export interface BrainStatus {
   enabled: boolean;
   sources: Partial<Record<BrainKind, { documents: number; chunks: number }>>;
@@ -2451,6 +2489,8 @@ export interface BrainStatus {
   waitingForVectors: number;
   extract: boolean;
   facts: Partial<Record<"decision" | "todo", number>>;
+  people?: number;
+  topics?: number;
   optedOut: { chats: string[]; projects: string[] };
 }
 

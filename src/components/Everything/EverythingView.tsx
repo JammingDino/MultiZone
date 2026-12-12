@@ -7,8 +7,9 @@ import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
 import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import type { BrainAnswer, BrainFact, BrainMail, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
+import type { BrainAnswer, BrainEntity, BrainFact, BrainMail, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
 import { EverythingSettings } from "./EverythingSettings";
+import { PeopleTopics } from "./PeopleTopics";
 
 const KINDS: { id: BrainKind; label: string; icon: React.ReactNode }[] = [
   { id: "chat", label: "Chats", icon: <MessageSquare size={12} /> },
@@ -119,6 +120,10 @@ function EverythingBody() {
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [mailId, setMailId] = useState(() => takePendingMail());
+  const [mode, setMode] = useState<"search" | "people">("search");
+  // People and topics the search and the question are narrowed to.
+  const [who, setWho] = useState<BrainEntity[]>([]);
+  const [choices, setChoices] = useState<BrainEntity[]>([]);
 
   const search = useCallback(async (q: string) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
@@ -129,8 +134,9 @@ function EverythingBody() {
       projectId: projectId || undefined,
       sort,
       limit: 60,
+      entities: who.map((e) => e.id).join(",") || undefined,
     }));
-  }, [kinds, range, sort, projectId]);
+  }, [kinds, range, sort, projectId, who]);
 
   const loadFacts = useCallback(async (q: string) => {
     if (tab !== "results") setFacts(await api.brainFacts(tab, q.trim() || undefined));
@@ -138,6 +144,7 @@ function EverythingBody() {
 
   const loadStatus = () => void api.brainStatus().then(setStatus).catch(() => {});
   useEffect(loadStatus, []);
+  useEffect(() => { void api.brainEntities({}).then(setChoices).catch(() => {}); }, [mode]);
   // Filters apply at once; typing applies after a pause.
   useEffect(() => {
     const t = setTimeout(() => {
@@ -158,7 +165,7 @@ function EverythingBody() {
     if (!query.trim()) return;
     setAsking(true);
     try {
-      setAnswer(await api.brainAsk(query));
+      setAnswer(await api.brainAsk(query, who.map((e) => e.id)));
     } catch (e) {
       reportError("Couldn't ask")(e);
     } finally {
@@ -180,9 +187,24 @@ function EverythingBody() {
   const counts = status ? KINDS.map((k) => `${status.sources[k.id]?.documents ?? 0} ${k.label.toLowerCase()}`).join(", ") : "";
 
   if (mailId) return <MailView id={mailId} onBack={() => setMailId("")} />;
+  const askAbout = (e: BrainEntity) => { setWho([e]); setMode("search"); setAnswer(null); };
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div role="tablist" aria-label="Everything" className="flex gap-3 border-b border-[var(--color-border)] px-3 pt-2 text-xs">
+        {([["search", "Search"], ["people", "People & Topics"]] as const).map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={mode === id} onClick={() => setMode(id)}
+            className={`border-b-2 pb-1 ${mode === id ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
+            {label}{id === "people" && status && (status.people || status.topics) ? ` (${(status.people ?? 0) + (status.topics ?? 0)})` : ""}
+          </button>
+        ))}
+      </div>
+      {mode === "people" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <PeopleTopics onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} />
+          {showSettings && <div className="mt-6 border-t border-[var(--color-border)] pt-4"><EverythingSettings /></div>}
+        </div>
+      ) : (<>
       <div className="border-b border-[var(--color-border)] p-3">
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
           <div className="relative min-w-0 flex-1">
@@ -219,6 +241,17 @@ function EverythingBody() {
             <option value="relevance">Best match</option>
             <option value="date">Newest first</option>
           </select>
+          {who.map((e) => (
+            <button key={e.id} type="button" onClick={() => setWho(who.filter((x) => x.id !== e.id))} title="Stop narrowing to this" aria-label={`Remove ${e.name}`}
+              className="flex items-center gap-1 rounded-full border border-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent)]">{e.name} ×</button>
+          ))}
+          {choices.length > 0 && (
+            <select value="" aria-label="Only about a person or topic" className="input h-6 w-auto py-0 text-xs"
+              onChange={(ev) => { const c = choices.find((x) => x.id === ev.target.value); if (c) setWho([...who, c]); }}>
+              <option value="">Anyone or anything</option>
+              {choices.filter((c) => !who.some((w) => w.id === c.id)).map((c) => <option key={c.id} value={c.id}>{c.kind === "person" ? "Person: " : "Topic: "}{c.name}</option>)}
+            </select>
+          )}
           {projects.length > 0 && (
             <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project" className="input h-6 w-auto py-0 text-xs">
               <option value="">All projects</option>
@@ -301,6 +334,7 @@ function EverythingBody() {
 
         {showSettings && <div className="mt-6 border-t border-[var(--color-border)] pt-4"><EverythingSettings /></div>}
       </div>
+      </>)}
 
       <div className="flex items-center gap-2 border-t border-[var(--color-border)] px-3 py-1.5 text-[11px] text-[var(--color-text-muted)]">
         <span className="min-w-0 truncate" title={status?.embeddingNote ?? undefined}>

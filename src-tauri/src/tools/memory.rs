@@ -118,13 +118,15 @@ pub fn definitions() -> Vec<Tool> {
             function: ToolFunction {
                 name: "ask_everything".into(),
                 description: "Search all the user's chats, boards, memories and files, and decisions and to-dos \
-                     from their chats (\"what did I decide about X\"). Cite results as [n]."
+                     from their chats (\"what did I decide about X\"); person and topic narrow it (\"what did Sam and I decide about the shed\"). Cite results as [n]."
                     .into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "query": { "type": "string" },
-                        "kinds": { "type": "array", "items": { "enum": ["chat", "board", "memory", "file"] } }
+                        "kinds": { "type": "array", "items": { "enum": ["chat", "board", "memory", "file"] } },
+                        "person": { "type": "string", "description": "Only what this person is in (a name from Everything's People & Topics)" },
+                        "topic": { "type": "string", "description": "Only what this topic is in" }
                     },
                     "required": ["query"]
                 }),

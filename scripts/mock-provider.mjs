@@ -144,7 +144,15 @@ export function brainReply(body) {
       if (/\bdecid|\bdecision/i.test(text)) facts.push({ kind: "decision", text: text.trim(), ref: Number(n) });
       if (/\btodo\b|\bto-do\b|remember to/i.test(text)) facts.push({ kind: "todo", text: text.trim(), ref: Number(n) });
     }
-    return JSON.stringify(facts);
+    // People: a capitalised word after with/told/asked/and/from/ask/tell; topics: the word after "about the".
+    const people = [];
+    const topics = [];
+    for (const m of user.matchAll(/^\[(\d+)\] [^:]+: (.*)$/gm)) {
+      const [, n, text] = m;
+      for (const p of text.matchAll(/\b(?:with|told|asked|and|from|ask|tell|call) ([A-Z][a-z]+(?: [A-Z][a-z]+)?)/g)) people.push({ name: p[1], ref: Number(n) });
+      for (const t of text.matchAll(/\babout (?:the )?([a-z]{3,})/gi)) topics.push({ name: t[1].toLowerCase(), ref: Number(n) });
+    }
+    return JSON.stringify({ facts, people, topics });
   }
   if (sys.includes("[brain-ask]")) {
     const first = user.match(/^\[1\] \([^)]*\) (.*)$/m);
