@@ -433,6 +433,13 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
     r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
+    r("GET", "/api/library/source", "The library source (docs/PACKS.md → Library): a GitHub repo URL holding index.json and packs → {url} (empty: only the built-in library shows). Change with PUT {url}; an address that isn't a GitHub repo or http(s) folder is refused with 400"),
+    r("PUT", "/api/library/source", "Set the library source ({url}; empty clears it) → {url}"),
+    r("GET", "/api/library/packs", "Browse the library source → {source, name, packs: [{id, name, description, version, installedVersion (null: not installed), updateAvailable}], error (why it couldn't be read)}"),
+    r("POST", "/api/library/preview", "What installing a library pack would do, written nowhere: {packId} → the same preview as POST /api/packs/preview"),
+    r("POST", "/api/library/install", "Install a library pack ({packId}) as POST /api/packs/install does, and remember its source and version → {installed, renamed, failures}. app_control may not install a pack whose zones carry approval rules"),
+    r("POST", "/api/library/update/preview", "What updating an installed library pack changes ({packId}) → {name, fromVersion, toVersion, upToDate, items: [{kind, packId, name, status: added|removed|changed, lines (plain sentences: prompt changed, tools added or removed, MCP command or variables), edited (you changed it here too: you choose), deletedHere}], runsCode}"),
+    r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"theirs\"}}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\", items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures}. Your provider and model, MCP values you filled in, names and on/off are kept"),
     r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
     r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
     r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
@@ -839,6 +846,13 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings_bundle::export_settings", Route("POST /api/settings/export")),
     ("settings_bundle::plan_settings_import", Route("POST /api/settings/import/plan")),
     ("settings_bundle::import_settings", Route("POST /api/settings/import")),
+    ("library_source::get_library_source", Route("GET /api/library/source -> url")),
+    ("library_source::set_library_source", Route("PUT /api/library/source -> url")),
+    ("library_source::library_packs", Route("GET /api/library/packs")),
+    ("library_source::library_preview", Route("POST /api/library/preview")),
+    ("library_source::library_install", Route("POST /api/library/install")),
+    ("library_source::library_update_preview", Route("POST /api/library/update/preview")),
+    ("library_source::library_update", Route("POST /api/library/update")),
     ("packs::export_pack", Route("POST /api/packs/export")),
     ("packs::preview_pack", Route("POST /api/packs/preview")),
     ("packs::install_pack", Route("POST /api/packs/install")),
@@ -3632,6 +3646,52 @@ pub async fn import_settings(
         }
     }
     Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
+}
+
+pub async fn get_library_source(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(json!({ "url": commands::library_source::get_source(&st.db).await })).into_response())
+}
+
+pub async fn set_library_source(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let url = commands::library_source::set_source(&st.app, s(&body, "url").as_deref().unwrap_or_default()).await?;
+    Ok(Json(json!({ "url": url })).into_response())
+}
+
+pub async fn library_packs(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::library_source::view(&st.app).await?).into_response())
+}
+
+fn pack_id(body: &Value) -> ApiResult<String> {
+    s(body, "packId").ok_or_else(|| ApiError(crate::error::AppError::Invalid("packId is required".into())))
+}
+
+pub async fn library_preview(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(commands::library_source::preview(&st.app, &pack_id(&body)?).await?).into_response())
+}
+
+pub async fn library_install(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::library_source::install(&st.app, &pack_id(&body)?, agent.is_some()).await?).into_response())
+}
+
+pub async fn library_update_preview(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    Ok(Json(commands::library_source::update_preview(&st.app, &pack_id(&body)?, agent.is_some()).await?).into_response())
+}
+
+pub async fn library_update(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let choices = serde_json::from_value(body.get("choices").cloned().unwrap_or_default()).unwrap_or_default();
+    Ok(Json(commands::library_source::update(&st.app, &pack_id(&body)?, &choices, agent.is_some()).await?).into_response())
 }
 
 /// `POST /api/packs/export {selection}` (or the selection itself).
