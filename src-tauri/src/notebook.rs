@@ -19,7 +19,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -60,6 +60,8 @@ struct Row {
     segments: String,
     speakers: String,
     summary: Option<String>,
+    entries: String,
+    rec_started_at: Option<i64>,
     created_at: i64,
     updated_at: i64,
 }
@@ -85,6 +87,13 @@ pub struct Notebook {
     pub lines: Vec<Value>,
     /// How many speakers were heard.
     pub speaker_count: usize,
+    /// Bench mode: photos and readings, in the order added.
+    pub entries: Vec<Entry>,
+    /// The transcript's lines with the photos and readings at their moment:
+    /// `{kind: "line", ms, end, speaker, name, text}` or `{kind: "entry", ms, id}` (`ms` null: no moment in the recording).
+    pub timeline: Vec<Value>,
+    /// When the current recording began (ms since 1970), to stamp what is added during it.
+    pub rec_started_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -93,7 +102,13 @@ fn view(r: Row) -> Notebook {
     let segments: Vec<Seg> = serde_json::from_str(&r.segments).unwrap_or_default();
     let speakers: Value = serde_json::from_str(&r.speakers).unwrap_or_else(|_| json!({}));
     let summary = r.summary.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|s| named_value(&s, &speakers));
-    let lines = lines(&segments).iter().map(|l| json!({ "start": l.start, "end": l.end, "speaker": l.speaker, "name": label(l.speaker, &speakers), "text": l.text })).collect();
+    let read = lines(&segments);
+    let lines = read.iter().map(|l| json!({ "start": l.start, "end": l.end, "speaker": l.speaker, "name": label(l.speaker, &speakers), "text": l.text })).collect();
+    let entries: Vec<Entry> = serde_json::from_str(&r.entries).unwrap_or_default();
+    let timeline = timeline(&read, &entries).into_iter().map(|m| match m {
+        Moment::Line(l) => json!({ "kind": "line", "ms": l.start, "end": l.end, "speaker": l.speaker, "name": label(l.speaker, &speakers), "text": l.text }),
+        Moment::Entry(e) => json!({ "kind": "entry", "ms": e.ms, "id": e.id }),
+    }).collect();
     Notebook {
         id: r.id,
         board_id: r.board_id,
@@ -108,6 +123,9 @@ fn view(r: Row) -> Notebook {
         speakers,
         summary,
         lines,
+        timeline,
+        entries,
+        rec_started_at: r.rec_started_at,
         created_at: r.created_at,
         updated_at: r.updated_at,
     }
@@ -208,6 +226,96 @@ pub fn parse_summary(reply: &str) -> Option<Value> {
     (!summary.is_empty() || !todos.is_empty() || !strs("decisions").is_empty()).then(|| json!({ "summary": summary, "decisions": strs("decisions"), "todos": todos }))
 }
 
+/// A photo or a reading added at the bench (phase 2), stamped when it was added.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub id: String,
+    /// When it was added (ms since 1970).
+    pub at: i64,
+    /// Where it falls in the recording (ms into the audio); none when nothing was recording.
+    #[serde(default)]
+    pub ms: Option<i64>,
+    /// A photo goes with it (GET …/entries/:id/photo).
+    #[serde(default)]
+    pub photo: bool,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub unit: String,
+    /// The words as typed, or as the vision model read the photo.
+    #[serde(default)]
+    pub text: String,
+    /// ok | reading (the vision model is reading the photo) | check (read off the photo, waiting for the user) | failed
+    pub state: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl Entry {
+    /// In the readings table, the chart and the write-up: confirmed, with a number.
+    pub fn is_reading(&self) -> bool { self.state == "ok" && self.value.is_some() }
+    /// "Voltage 12.3 V"
+    pub fn reading(&self) -> String {
+        [self.label.clone(), self.value.map(|v| v.to_string()).unwrap_or_default(), self.unit.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// "pH 7.2", "14.3 V", "Voltage: 14.3V at 14:05", "CH2 3.3V", "1,234.5 rpm" → (label, value, unit).
+/// A time of day is not the reading; a number inside a word (CH2) is part of the label.
+pub fn parse_reading(text: &str) -> Option<(String, f64, String)> {
+    let time = regex::Regex::new(r"(?i)\s*(?:\bat\s+|@\s*)?\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m\b)?").unwrap();
+    let t = time.replace_all(text, " ");
+    let num = regex::Regex::new(r"(?:^|[\s:=(])([-+−]?(?:\d[\d,]*(?:\.\d+)?|\.\d+))(?:\s*([^\s\d][^\s]*))?").unwrap();
+    let c = num.captures(&t)?;
+    let m = c.get(1)?;
+    let raw = m.as_str().replace('−', "-");
+    let raw = raw.trim_end_matches(',');
+    // 1,234.5 is a thousand; 7,2 is seven point two.
+    let digits = if regex::Regex::new(r"^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$").unwrap().is_match(raw) { raw.replace(',', "") } else { raw.replacen(',', ".", 1) };
+    let value: f64 = digits.parse().ok().filter(|v: &f64| v.is_finite())?;
+    let label = t[..m.start()].trim().trim_end_matches([':', '=', '-', '(']).trim().to_string();
+    let unit = c.get(2).map(|u| u.as_str().trim_end_matches(['.', ',', ';', ':', ')']))
+        .filter(|u| !u.is_empty() && !["at", "on", "and", "then", "was", "is", "@"].contains(&u.to_lowercase().as_str()))
+        .unwrap_or("").to_string();
+    Some((label, value, unit))
+}
+
+/// The vision model's answer: JSON `{label, value, unit}` (value a number or "12.3"; null when it could not read
+/// one), else words as `parse_reading` reads them.
+pub fn parse_vision(reply: &str) -> Option<(String, f64, String)> {
+    let reply = crate::project_setup::after_thinking(reply);
+    if let Some(v) = reply.find('{').zip(reply.rfind('}')).and_then(|(a, b)| reply.get(a..=b)).and_then(|j| serde_json::from_str::<Value>(j).ok()) {
+        let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+        let value = v["value"].as_f64().or_else(|| v["value"].as_str().and_then(parse_reading).map(|r| r.1));
+        return value.map(|n| (s("label"), n, s("unit")));
+    }
+    reply.lines().find_map(parse_reading)
+}
+
+/// Where something added at `now` falls in the recording: where the caller says, else, while recording, the
+/// time since it began; none when nothing is recording.
+pub fn stamp(now: i64, rec_started_at: Option<i64>, recording: bool, given: Option<i64>) -> Option<i64> {
+    given.map(|g| g.max(0)).or_else(|| rec_started_at.filter(|_| recording).map(|s| (now - s).max(0)))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Moment<'a> {
+    Line(&'a Seg),
+    Entry(&'a Entry),
+}
+
+/// The transcript's lines with the photos and readings at their moment: by time into the recording, a line before
+/// what was added at the same moment; what has no moment (added with nothing recording) after them, in the order added.
+pub fn timeline<'a>(lines: &'a [Seg], entries: &'a [Entry]) -> Vec<Moment<'a>> {
+    let mut all: Vec<((bool, i64, u8), Moment<'a>)> = lines.iter().map(|l| ((false, l.start, 0), Moment::Line(l))).collect();
+    all.extend(entries.iter().map(|e| (e.ms.map_or((true, e.at, 1), |ms| (false, ms, 1)), Moment::Entry(e))));
+    all.sort_by_key(|(k, _)| *k); // stable: lines keep their order, entries theirs
+    all.into_iter().map(|(_, m)| m).collect()
+}
+
 fn wrap(text: &str, width: usize) -> String {
     let mut out = String::new();
     let mut len = 0;
@@ -220,8 +328,12 @@ fn wrap(text: &str, width: usize) -> String {
 }
 
 /// The notebook's items for its two pages, each marked `nb` with its id so a redraw replaces only them.
-pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary: Option<&Value>, names: &Value) -> Vec<Value> {
+/// `photos`: each photo's data URL, width and height, by entry id.
+#[allow(clippy::too_many_arguments)]
+pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary: Option<&Value>, names: &Value, entries: &[Entry], photos: &HashMap<String, (String, u32, u32)>) -> Vec<Value> {
     let mut items = vec![];
+    let mut extra: Vec<Value> = vec![];
+    let shape = |k: &str, c: &str, w: f64, (x1, y1, x2, y2): (f64, f64, f64, f64)| json!({ "t": "shape", "nb": id, "pg": SUMMARY_PAGE, "k": k, "c": c, "w": w, "x1": x1, "y1": y1, "x2": x2, "y2": y2 });
     let mut text = |pg: &str, x: f64, y: f64, s: String, size: f64| items.push(json!({ "t": "text", "nb": id, "pg": pg, "x": x, "y": y, "s": s, "c": "ink", "size": size }));
     let when = chrono::DateTime::from_timestamp_millis(created_at).map(|t| t.with_timezone(&chrono::Local).format("%a %-d %b %Y, %H:%M").to_string()).unwrap_or_default();
     text(SUMMARY_PAGE, 0.0, 0.0, title.to_string(), 30.0);
@@ -255,24 +367,101 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
             y += row_h + 40.0;
         }
     }
+    // Readings: a table in time order, then a chart for each thing read more than once.
+    let readings: Vec<&Entry> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_reading() => Some(e), _ => None }).collect();
+    if !readings.is_empty() {
+        text(SUMMARY_PAGE, 0.0, y, "Readings".into(), 22.0);
+        y += 40.0;
+        let rows = std::iter::once(["Time".to_string(), "What".into(), "Reading".into()])
+            .chain(readings.iter().map(|e| [when_added(e), if e.label.is_empty() { "-".into() } else { e.label.clone() }, format!("{} {}", e.value.unwrap_or_default(), e.unit).trim().to_string()]));
+        for row in rows {
+            for (x, cell) in [0.0, 110.0, 330.0].into_iter().zip(row) { text(SUMMARY_PAGE, x, y, cell, 16.0); }
+            y += 26.0;
+        }
+        y += 24.0;
+        let mut kinds: Vec<(&str, &str)> = vec![];
+        for e in &readings { if !kinds.contains(&(e.label.as_str(), e.unit.as_str())) { kinds.push((e.label.as_str(), e.unit.as_str())); } }
+        for (lab, unit) in kinds.into_iter().take(6) {
+            let group: Vec<&&Entry> = readings.iter().filter(|e| e.label == lab && e.unit == unit).collect();
+            if group.len() < 2 { continue; }
+            // Along the recording when every point has a moment in it, else along the clock.
+            let by_ms = group.iter().all(|e| e.ms.is_some());
+            let pts: Vec<(f64, f64)> = group.iter().map(|e| ((if by_ms { e.ms.unwrap_or(0) } else { e.at }) as f64, e.value.unwrap_or_default())).collect();
+            let (t0, t1) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+            let (mut v0, mut v1) = pts.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+            if v1 - v0 < 1e-9 { v0 -= 1.0; v1 += 1.0; } else { let pad = (v1 - v0) * 0.1; v0 -= pad; v1 += pad; }
+            let (fx, fy, fw, fh) = (70.0, y + 34.0, 520.0, 200.0);
+            let at = |(t, v): (f64, f64)| (fx + if t1 > t0 { (t - t0) / (t1 - t0) * fw } else { fw / 2.0 }, fy + fh - (v - v0) / (v1 - v0) * fh);
+            let name = if lab.is_empty() { "Readings" } else { lab };
+            text(SUMMARY_PAGE, fx, y, if unit.is_empty() { name.to_string() } else { format!("{name} ({unit})") }, 17.0);
+            extra.push(shape("rect", "ink", 1.5, (fx, fy, fx + fw, fy + fh)));
+            let xy: Vec<(f64, f64)> = pts.iter().map(|p| at(*p)).collect();
+            let mut line = shape("line", "#2563eb", 2.5, (xy[0].0, xy[0].1, xy[xy.len() - 1].0, xy[xy.len() - 1].1));
+            line["pts"] = json!(xy.iter().flat_map(|p| [p.0, p.1]).collect::<Vec<_>>());
+            extra.push(line);
+            for p in &xy {
+                let mut dot = shape("ellipse", "#2563eb", 1.0, (p.0 - 4.0, p.1 - 4.0, p.0 + 4.0, p.1 + 4.0));
+                dot["f"] = json!("#2563eb");
+                extra.push(dot);
+            }
+            let num = |v: f64| format!("{:.3}", v).trim_end_matches('0').trim_end_matches('.').to_string();
+            let tick = |t: f64| if by_ms { clock(t as i64) } else { local_hm(t as i64) };
+            text(SUMMARY_PAGE, 0.0, fy - 8.0, num(v1), 13.0);
+            text(SUMMARY_PAGE, 0.0, fy + fh - 10.0, num(v0), 13.0);
+            text(SUMMARY_PAGE, fx, fy + fh + 6.0, tick(t0), 13.0);
+            text(SUMMARY_PAGE, fx + fw - 40.0, fy + fh + 6.0, tick(t1), 13.0);
+            y = fy + fh + 50.0;
+        }
+    }
     let mut ty = 0.0;
     text(TRANSCRIPT_PAGE, 0.0, ty, format!("Transcript · {title}"), 24.0);
     ty += 50.0;
-    for l in lines(segs) {
-        let s = wrap(&format!("{} {}: {}", clock(l.start), label(l.speaker, names), l.text), 100);
-        let n = s.lines().count() as f64;
-        text(TRANSCRIPT_PAGE, 0.0, ty, s, 16.0);
-        ty += n * 22.0 + 12.0;
+    let read = lines(segs);
+    for m in timeline(&read, entries) {
+        match m {
+            Moment::Line(l) => {
+                let s = wrap(&format!("{} {}: {}", clock(l.start), label(l.speaker, names), l.text), 100);
+                let n = s.lines().count() as f64;
+                text(TRANSCRIPT_PAGE, 0.0, ty, s, 16.0);
+                ty += n * 22.0 + 12.0;
+            }
+            Moment::Entry(e) => {
+                let what = match (e.photo, e.is_reading()) {
+                    (true, true) => format!("Photo: {}", e.reading()),
+                    (false, _) => format!("Reading: {}", e.reading()),
+                    (true, false) => "Photo".into(),
+                };
+                text(TRANSCRIPT_PAGE, 0.0, ty, format!("{} {what}", when_added(e)), 16.0);
+                ty += 30.0;
+                if let Some((src, w, h)) = photos.get(&e.id).filter(|_| e.photo) {
+                    let (iw, ih) = (240.0, 240.0 * *h as f64 / (*w).max(1) as f64);
+                    extra.push(json!({ "t": "image", "nb": id, "pg": TRANSCRIPT_PAGE, "x": 0.0, "y": ty, "w": iw, "h": ih, "src": src }));
+                    ty += ih + 16.0;
+                }
+            }
+        }
     }
     items.extend(notes);
+    items.extend(extra);
     // Ids, so an Everything hit (it cites an item id) opens at the line, not the board's top.
     for (n, it) in items.iter_mut().enumerate() {
         it["id"] = json!(format!("{id}-{n}"));
         // Clear of the board's tool rail and the notebook panel, which sit over the view's top-left corner.
-        it["x"] = json!(it["x"].as_f64().unwrap_or(0.0) + ORIGIN.0);
-        it["y"] = json!(it["y"].as_f64().unwrap_or(0.0) + ORIGIN.1);
+        for (k, d) in [("x", ORIGIN.0), ("x1", ORIGIN.0), ("x2", ORIGIN.0), ("y", ORIGIN.1), ("y1", ORIGIN.1), ("y2", ORIGIN.1)] {
+            if let Some(v) = it.get(k).and_then(Value::as_f64) { it[k] = json!(v + d); }
+        }
+        if let Some(p) = it.get("pts").and_then(Value::as_array) {
+            it["pts"] = json!(p.iter().enumerate().map(|(i, v)| v.as_f64().unwrap_or(0.0) + if i % 2 == 0 { ORIGIN.0 } else { ORIGIN.1 }).collect::<Vec<_>>());
+        }
     }
     items
+}
+
+/// When an entry was added: its moment in the recording, else the clock time.
+fn when_added(e: &Entry) -> String { e.ms.map_or_else(|| local_hm(e.at), clock) }
+
+fn local_hm(at: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at).map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default()
 }
 
 /// Where the write-up and transcript start on their pages (board units = px at 100%).
@@ -280,7 +469,7 @@ const ORIGIN: (f64, f64) = (80.0, 180.0);
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 
-const COLS: &str = "id, board_id, title, status, progress, error, has_audio, audio_ms, segments, speakers, summary, created_at, updated_at";
+const COLS: &str = "id, board_id, title, status, progress, error, has_audio, audio_ms, segments, speakers, summary, entries, rec_started_at, created_at, updated_at";
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Notebook> {
     let r: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE id = ?")).bind(id).fetch_optional(db).await?;
@@ -349,7 +538,9 @@ async fn render(app: &AppHandle, id: &str) -> AppResult<()> {
     let board = boards::get(db, &nb.board_id).await?;
     let mut items: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
     items.retain(|i| i["nb"] != id);
-    items.extend(board_items(id, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers));
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, src FROM notebook_photos WHERE notebook_id = ?").bind(id).fetch_all(db).await?;
+    let photos = rows.into_iter().filter_map(|(e, src)| photo_size(&src).map(|(w, h)| (e, (src, w, h)))).collect();
+    items.extend(board_items(id, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos));
     boards::update(db, &nb.board_id, &json!({ "items": items, "pages": with_pages(&board.pages) })).await?;
     boards::announce(app, &nb.board_id, false, None);
     Ok(())
@@ -433,7 +624,7 @@ async fn keep_audio(app: &AppHandle, id: &str, samples: &[f32]) -> AppResult<Not
     std::fs::write(&path, crate::commands::voice::encode_wav(samples)?)?;
     let ms = (samples.len() * 1000 / RATE) as i64;
     sqlx::query("UPDATE notebooks SET has_audio = 1, audio_ms = ?1, segments = '[]', summary = NULL, updated_at = ?2 WHERE id = ?3").bind(ms).bind(now_ts()).bind(id).execute(&st.db).await?;
-    start_processing(app, id).await
+    start_processing(app, id, false).await
 }
 
 /// `{path}` (a file on this computer) or `{src: a data URL, name?}`. WAV is read here; other
@@ -500,26 +691,208 @@ pub fn sweep(app: &AppHandle) {
     });
 }
 
+// ─── Bench mode: photos and readings ─────────────────────────────────────────
+
+/// The biggest photo taken (as a data URL); the panel sends them at most 1600 px across.
+const MAX_PHOTO_CHARS: usize = 16 * 1024 * 1024;
+const VISION_PROMPT: &str = "You read the number shown on an instrument's display in a photo (a multimeter, a gauge, a scale, a screen). \
+Answer with ONLY a JSON object: {\"label\": \"what it measures, e.g. Voltage, Current, pH, Temperature\", \"value\": the number exactly as shown, \
+\"unit\": \"its unit as shown, e.g. V, mA, °C, or empty\"}. If the display shows no number you can read, answer {\"value\": null}. [notebook-vision]";
+
+/// The confirmed readings for the write-up, one a line, at their moment.
+fn readings_for_prompt(entries: &[Entry]) -> String {
+    let rows: Vec<String> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_reading() => Some(format!("[{}] {}", when_added(e), e.reading())), _ => None }).collect();
+    if rows.is_empty() { String::new() } else { format!("\n\nReadings (time into the recording, or the clock time):\n{}", rows.join("\n")) }
+}
+
+/// A photo's width and height, from its data URL; none when it is not a picture this app reads.
+fn photo_size(src: &str) -> Option<(u32, u32)> {
+    let (head, data) = src.split_once(',')?;
+    if !head.starts_with("data:image/") { return None; }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?;
+    image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Change a notebook's entries in one step (the vision model answers while the user edits).
+async fn edit_entries<R>(db: &SqlitePool, id: &str, f: impl FnOnce(&mut Vec<Entry>) -> AppResult<R>) -> AppResult<R> {
+    let _one = EDITING.lock().await;
+    let raw: Option<String> = sqlx::query_scalar("SELECT entries FROM notebooks WHERE id = ?").bind(id).fetch_optional(db).await?;
+    let mut es: Vec<Entry> = serde_json::from_str(&raw.ok_or_else(|| AppError::NotFound(format!("notebook {id}")))?).unwrap_or_default();
+    let r = f(&mut es)?;
+    sqlx::query("UPDATE notebooks SET entries = ?, updated_at = ? WHERE id = ?").bind(serde_json::to_string(&es)?).bind(now_ts()).bind(id).execute(db).await?;
+    Ok(r)
+}
+
+/// Redraw and tell the windows, answering the notebook.
+async fn changed(app: &AppHandle, id: &str) -> AppResult<Notebook> {
+    render(app, id).await?;
+    let nb = get(&app.state::<AppState>().db, id).await?;
+    announce(app, &nb);
+    Ok(nb)
+}
+
+/// `{text?: "pH 7.2", photo?: a data URL, label?, value?, unit?, ms?, read?}`: a reading, a photo, or both,
+/// stamped now (and with its moment while recording, or at `ms`). A photo without a number is read by the
+/// vision model (unless `read: false`), and the number waits for the user to confirm it.
+pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook> {
+    let db = &app.state::<AppState>().db;
+    let nb = get(db, id).await?;
+    let photo = v["photo"].as_str().filter(|p| !p.is_empty());
+    if let Some(p) = photo {
+        if p.len() > MAX_PHOTO_CHARS { return Err(AppError::Invalid(format!("the photo is over {} MB", MAX_PHOTO_CHARS >> 20))); }
+        if photo_size(p).is_none() { return Err(AppError::Invalid("photo must be a picture as a data URL (data:image/jpeg;base64,…)".into())); }
+    }
+    let text = v["text"].as_str().unwrap_or("").trim().chars().take(200).collect::<String>();
+    if photo.is_none() && text.is_empty() && v["value"].as_f64().is_none() {
+        return Err(AppError::Invalid("give a reading as {text: \"pH 7.2\"}, a photo as {photo: a data URL}, or both".into()));
+    }
+    let now = now_ts();
+    let mut e = Entry { id: new_id(), at: now, ms: stamp(now, nb.rec_started_at, nb.status == "recording", v["ms"].as_i64()), photo: photo.is_some(), label: String::new(), value: None, unit: String::new(), text: text.clone(), state: "ok".into(), note: None };
+    if !text.is_empty() {
+        match parse_reading(&text) {
+            Some((l, n, u)) => { e.label = l; e.value = Some(n); e.unit = u; }
+            None if photo.is_none() && v["value"].as_f64().is_none() => return Err(AppError::Invalid(format!("no number in \"{text}\": write a reading like \"pH 7.2\" or \"14.3 V\""))),
+            None => {}
+        }
+    }
+    set_fields(&mut e, v);
+    let read = photo.is_some() && e.value.is_none() && v["read"].as_bool() != Some(false);
+    if read { e.state = "reading".into(); }
+    if let Some(p) = photo {
+        sqlx::query("INSERT INTO notebook_photos (id, notebook_id, src) VALUES (?, ?, ?)").bind(&e.id).bind(id).bind(p).execute(db).await?;
+    }
+    let eid = e.id.clone();
+    edit_entries(db, id, |es| { es.push(e); Ok(()) }).await?;
+    if read { start_reading(app, id, &eid); }
+    changed(app, id).await
+}
+
+/// `label`, `unit` and `value` (a number, or null) from the request, where given.
+fn set_fields(e: &mut Entry, v: &Value) {
+    if let Some(l) = v["label"].as_str() { e.label = l.trim().chars().take(60).collect(); }
+    if let Some(u) = v["unit"].as_str() { e.unit = u.trim().chars().take(20).collect(); }
+    if v.get("value").is_some() { e.value = v["value"].as_f64().filter(|n| n.is_finite()); }
+}
+
+/// `{text?, label?, value?, unit?, ms?, confirm?, read?}`. Any edit (or `confirm: true`) takes a number read
+/// off the photo into the readings; `read: true` reads the photo again; `ms` (or null) moves it in the recording.
+pub async fn update_entry(app: &AppHandle, id: &str, eid: &str, v: &Value) -> AppResult<Notebook> {
+    let db = &app.state::<AppState>().db;
+    let read = v["read"].as_bool() == Some(true);
+    edit_entries(db, id, |es| {
+        let e = es.iter_mut().find(|e| e.id == eid).ok_or_else(|| AppError::NotFound(format!("entry {eid} in notebook {id}")))?;
+        if read {
+            if !e.photo { return Err(AppError::Invalid("only a photo can be read".into())); }
+            e.state = "reading".into();
+            e.note = None;
+            return Ok(());
+        }
+        if let Some(t) = v["text"].as_str() {
+            let (l, n, u) = parse_reading(t).ok_or_else(|| AppError::Invalid(format!("no number in \"{}\": write a reading like \"pH 7.2\" or \"14.3 V\"", t.trim())))?;
+            (e.text, e.label, e.value, e.unit) = (t.trim().chars().take(200).collect(), l, Some(n), u);
+        }
+        set_fields(e, v);
+        if v.get("ms").is_some() { e.ms = v["ms"].as_i64().map(|m| m.max(0)); }
+        let edited = ["text", "label", "value", "unit"].iter().any(|k| v.get(*k).is_some());
+        if edited || v["confirm"].as_bool() == Some(true) {
+            if e.value.is_none() && !e.photo { return Err(AppError::Invalid("a reading needs a number".into())); }
+            e.state = "ok".into();
+            e.note = None;
+        }
+        Ok(())
+    }).await?;
+    if read { start_reading(app, id, eid); }
+    changed(app, id).await
+}
+
+pub async fn delete_entry(app: &AppHandle, id: &str, eid: &str) -> AppResult<Notebook> {
+    let db = &app.state::<AppState>().db;
+    edit_entries(db, id, |es| {
+        let n = es.len();
+        es.retain(|e| e.id != eid);
+        if es.len() == n { Err(AppError::NotFound(format!("entry {eid} in notebook {id}"))) } else { Ok(()) }
+    }).await?;
+    sqlx::query("DELETE FROM notebook_photos WHERE id = ?").bind(eid).execute(db).await?;
+    changed(app, id).await
+}
+
+/// An entry's photo as `{src (a data URL)}`.
+pub async fn get_photo(db: &SqlitePool, id: &str, eid: &str) -> AppResult<Value> {
+    let src: Option<String> = sqlx::query_scalar("SELECT src FROM notebook_photos WHERE id = ? AND notebook_id = ?").bind(eid).bind(id).fetch_optional(db).await?;
+    Ok(json!({ "src": src.ok_or_else(|| AppError::NotFound(format!("a photo for entry {eid}")))? }))
+}
+
+/// The model that reads photos: `notebookVisionProviderId` with `notebookVisionModel` (or its default), else the base zone's.
+async fn vision_model(st: &AppState) -> AppResult<(String, String)> {
+    let set = |k: &'static str| async move { crate::limit_resume::app_setting(&st.db, k).await.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string) };
+    if let Some(pid) = set("notebookVisionProviderId").await {
+        let p = crate::knowledge::load_provider(&st.db, &pid).await?;
+        let model = set("notebookVisionModel").await.or(p.default_model).ok_or_else(|| AppError::Invalid("pick the model that reads photos (notebookVisionModel)".into()))?;
+        return Ok((pid, model));
+    }
+    let (zone, provider) = crate::commands::messages::base_zone_and_provider(&st.db).await?;
+    Ok((provider.id, zone.model))
+}
+
+/// Read the number off an entry's photo in the background; it waits as `check` for the user.
+fn start_reading(app: &AppHandle, id: &str, eid: &str) {
+    let (app, id, eid) = (app.clone(), id.to_string(), eid.to_string());
+    tauri::async_runtime::spawn(async move {
+        let st = app.state::<AppState>();
+        let got = async {
+            let src = get_photo(&st.db, &id, &eid).await?["src"].as_str().unwrap_or("").to_string();
+            let (pid, model) = vision_model(&st).await?;
+            let parts = crate::llm::types::MessageContent::Parts(vec![
+                crate::llm::types::ContentPart::Text { text: "What does the display read?".into() },
+                crate::llm::types::ContentPart::ImageUrl { image_url: crate::llm::types::ImageUrl { url: src, detail: None } },
+            ]);
+            crate::brain::complete(&st.db, &st.http, &pid, &model, VISION_PROMPT, parts).await
+        }.await;
+        let r = edit_entries(&st.db, &id, |es| {
+            let Some(e) = es.iter_mut().find(|e| e.id == eid && e.state == "reading") else { return Ok(()) }; // deleted or edited meanwhile
+            match got.as_deref().map(parse_vision) {
+                Ok(Some((l, n, u))) => { (e.label, e.value, e.unit, e.state) = (l, Some(n), u, "check".into()); e.text = e.reading(); }
+                Ok(None) => { e.state = "failed".into(); e.note = Some("no number could be read off the photo: type it".into()); }
+                Err(err) => { e.state = "failed".into(); e.note = Some(format!("reading the photo failed: {err}")); }
+            }
+            Ok(())
+        }).await;
+        if let Err(e) = r.and(changed(&app, &id).await.map(|_| ())) { tracing::warn!("notebook {id}: reading a photo: {e}"); }
+    });
+}
+
 // ─── Recording on this computer ──────────────────────────────────────────────
 
 fn rec_key(id: &str) -> String { format!("notebook:{id}") }
 
-/// Record from the computer's microphone (as dictation does) until `record_stop`.
-pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>) -> AppResult<Notebook> {
+/// Record from the computer's microphone (as dictation does) until `record_stop`; or, `in_page`, mark that a
+/// phone or browser page has started recording (it sends the audio with PUT …/audio when it stops), so photos
+/// and readings added meanwhile are stamped with their moment. Earlier entries lose their moment in the old recording.
+pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_page: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     get(&st.db, id).await?;
-    let mut sessions = st.voice_sessions.lock().await;
-    if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
-    let handle = tokio::task::spawn_blocking(move || crate::audio::start_capture(device)).await.map_err(|e| AppError::Other(format!("capture failed to start: {e}")))??;
-    sessions.insert(rec_key(id), handle);
-    drop(sessions);
+    if !in_page {
+        let mut sessions = st.voice_sessions.lock().await;
+        if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
+        let handle = tokio::task::spawn_blocking(move || crate::audio::start_capture(device)).await.map_err(|e| AppError::Other(format!("capture failed to start: {e}")))??;
+        sessions.insert(rec_key(id), handle);
+    }
+    edit_entries(&st.db, id, |es| { for e in es.iter_mut() { e.ms = None; } Ok(()) }).await?;
+    sqlx::query("UPDATE notebooks SET rec_started_at = ? WHERE id = ?").bind(now_ts()).bind(id).execute(&st.db).await?;
     set_status(app, id, "recording", "", None).await
 }
 
 /// Stop recording, keep the audio, and transcribe it.
 pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
-    let handle = st.voice_sessions.lock().await.remove(&rec_key(id)).ok_or_else(|| AppError::NotFound(format!("notebook {id} is not recording")))?;
+    let Some(handle) = st.voice_sessions.lock().await.remove(&rec_key(id)) else {
+        // A page's recording that ended without its audio (the page failed or went away): stop showing it as recording.
+        let nb = get(&st.db, id).await?;
+        if nb.status != "recording" { return Err(AppError::NotFound(format!("notebook {id} is not recording"))); }
+        return set_status(app, id, if nb.segments.is_empty() { "new" } else { "ready" }, "", None).await;
+    };
     let samples = tokio::task::spawn_blocking(move || crate::audio::stop_capture(handle)).await.map_err(|e| AppError::Other(format!("capture failed to stop: {e}")))??;
     keep_audio(app, id, &samples).await
 }
@@ -533,18 +906,23 @@ pub async fn record_level(app: &AppHandle, id: &str) -> f32 {
 
 static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// Transcribe (again) in the background; the notebook's status says how far it is.
-pub async fn start_processing(app: &AppHandle, id: &str) -> AppResult<Notebook> {
+/// Transcribe (again) in the background, or with `write_up_only` only write it up again (after confirming
+/// readings, say); the notebook's status says how far it is.
+pub async fn start_processing(app: &AppHandle, id: &str, write_up_only: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
-    if !nb.has_audio { return Err(AppError::Invalid("there is no audio to transcribe: record or import some first".into())); }
+    if write_up_only && nb.segments.is_empty() && !nb.entries.iter().any(Entry::is_reading) {
+        return Err(AppError::Invalid("there is nothing to write up yet: record, or add a reading".into()));
+    }
+    if !write_up_only && !nb.has_audio { return Err(AppError::Invalid("there is no audio to transcribe: record or import some first".into())); }
     if !RUNNING.lock().unwrap().get_or_insert_with(HashSet::new).insert(id.to_string()) {
         return Ok(nb);
     }
-    let nb = set_status(app, id, "transcribing", "", None).await?;
+    let nb = set_status(app, id, if write_up_only { "summarising" } else { "transcribing" }, "", None).await?;
     let (app, id) = (app.clone(), id.to_string());
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = process(&app, &id).await {
+        let done = if write_up_only { write_up(&app, &id).await } else { process(&app, &id).await };
+        if let Err(e) = done {
             tracing::warn!("notebook {id} failed: {e}");
             let _ = set_status(&app, &id, "failed", "", Some(&e.to_string())).await;
         }
@@ -616,13 +994,21 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
     for (s, who) in segs.iter_mut().zip(diarise::speakers_for(&prints)) { s.speaker = who; }
     save_segments(db, id, &segs).await?;
     render(app, id).await?;
-    if segs.is_empty() {
+    write_up(app, id).await
+}
+
+/// The write-up from the transcript and the readings, onto the board, and its to-dos as reminders.
+async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
+    let st = app.state::<AppState>();
+    let db = &st.db;
+    let nb = get(db, id).await?;
+    let segs = nb.segments.clone();
+    if segs.is_empty() && !nb.entries.iter().any(Entry::is_reading) {
         set_status(app, id, "ready", "", Some("no speech was heard")).await?;
         return Ok(());
     }
     set_status(app, id, "summarising", "writing up", None).await?;
-    let nb = get(db, id).await?;
-    let note = match summarise(&st, &nb.title, &segs).await {
+    let note = match summarise(&st, &nb.title, &segs, &nb.entries).await {
         Ok(s) => {
             sqlx::query("UPDATE notebooks SET summary = ? WHERE id = ?").bind(s.to_string()).bind(id).execute(db).await?;
             let todos: Vec<Value> = named_value(&s, &nb.speakers)["todos"].as_array().cloned().unwrap_or_default();
@@ -637,8 +1023,9 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
 }
 
 /// The write-up, from the base zone's model.
-async fn summarise(st: &AppState, title: &str, segs: &[Seg]) -> AppResult<Value> {
+async fn summarise(st: &AppState, title: &str, segs: &[Seg], entries: &[Entry]) -> AppResult<Value> {
     let mut transcript = lines(segs).iter().map(|l| format!("[{}] Speaker {}: {}", clock(l.start), l.speaker + 1, l.text)).collect::<Vec<_>>().join("\n");
+    let readings = readings_for_prompt(entries);
     if transcript.len() > MAX_PROMPT_CHARS {
         let chars: Vec<char> = transcript.chars().collect();
         let half = MAX_PROMPT_CHARS / 2;
@@ -651,7 +1038,8 @@ with the time and the speaker (\"Speaker 1\", \"Speaker 2\"… unless the transc
 Answer with ONLY a JSON object, no other words:\n\
 {{\"summary\": \"3 to 6 sentences: what it was about and where it ended up\",\n \"decisions\": [\"each thing that was decided, one short sentence each\"],\n \
 \"todos\": [{{\"text\": \"the action, starting with a verb\", \"who\": \"Speaker N or a name, or null\", \"due\": \"YYYY-MM-DD or YYYY-MM-DDTHH:MM if a day or time was said (work out words like Friday from today), else null\"}}]}}\n\
-Use empty lists when there are none. Refer to people as the transcript does.\n\nTranscript:\n{transcript}"
+Use empty lists when there are none. Refer to people as the transcript does.{}\n\nTranscript:\n{transcript}{readings}",
+        if readings.is_empty() { "" } else { " The summary also gives the readings taken (below the transcript): what was read, the values, and how they changed." }
     );
     let reply = crate::project_setup::complete(&st.db, &st.http, None, prompt, 2048).await?;
     parse_summary(&reply).ok_or_else(|| AppError::Other(format!("the model's answer was not the write-up asked for: {}", reply.chars().take(200).collect::<String>())))
@@ -704,13 +1092,36 @@ pub async fn delete_notebook_audio(app: AppHandle, notebook_id: String) -> AppRe
 }
 
 #[tauri::command]
-pub async fn process_notebook(app: AppHandle, notebook_id: String) -> AppResult<Notebook> {
-    start_processing(&app, &notebook_id).await
+pub async fn process_notebook(app: AppHandle, notebook_id: String, write_up: Option<bool>) -> AppResult<Notebook> {
+    start_processing(&app, &notebook_id, write_up.unwrap_or(false)).await
 }
 
 #[tauri::command]
-pub async fn start_notebook_recording(app: AppHandle, notebook_id: String, device_name: Option<String>) -> AppResult<Notebook> {
-    record_start(&app, &notebook_id, device_name).await
+pub async fn start_notebook_recording(app: AppHandle, notebook_id: String, device_name: Option<String>, in_page: Option<bool>) -> AppResult<Notebook> {
+    record_start(&app, &notebook_id, device_name, in_page.unwrap_or(false)).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, text: Option<String>, photo: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, read: Option<bool>) -> AppResult<Notebook> {
+    add_entry(&app, &notebook_id, &obj(&[("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("read", json!(read))])).await
+}
+
+/// shortcut: from the window a null `value` or `ms` reads as not given (the panel never clears them); the HTTP route takes null.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn update_notebook_entry(app: AppHandle, notebook_id: String, entry_id: String, text: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, confirm: Option<bool>, read: Option<bool>) -> AppResult<Notebook> {
+    update_entry(&app, &notebook_id, &entry_id, &obj(&[("text", json!(text)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("confirm", json!(confirm)), ("read", json!(read))])).await
+}
+
+#[tauri::command]
+pub async fn delete_notebook_entry(app: AppHandle, notebook_id: String, entry_id: String) -> AppResult<Notebook> {
+    delete_entry(&app, &notebook_id, &entry_id).await
+}
+
+#[tauri::command]
+pub async fn get_notebook_photo(state: tauri::State<'_, AppState>, notebook_id: String, entry_id: String) -> AppResult<Value> {
+    get_photo(&state.db, &notebook_id, &entry_id).await
 }
 
 #[tauri::command]
@@ -808,7 +1219,7 @@ mod tests {
     fn the_board_shows_names_and_marks_its_own_items() {
         let segs = [seg(0, 2000, 0, "Hi."), seg(65_000, 66_000, 1, "Bye.")];
         let summary = json!({"summary": "Short.", "decisions": ["Go"], "todos": [{"text": "Write it", "who": "Speaker 1", "due": "2026-12-15"}]});
-        let items = board_items("nb1", "Standup", 0, &segs, Some(&summary), &json!({"0": "Ana"}));
+        let items = board_items("nb1", "Standup", 0, &segs, Some(&summary), &json!({"0": "Ana"}), &[], &HashMap::new());
         assert!(items.iter().all(|i| i["nb"] == "nb1"));
         let ids: std::collections::HashSet<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
         assert_eq!(ids.len(), items.len(), "every item has its own id");
@@ -818,5 +1229,83 @@ mod tests {
         assert!(texts.iter().any(|t| t.contains("Write it") && t.contains("Ana, 2026-12-15")));
         assert_eq!(items.iter().filter(|i| i["t"] == "note").count(), 2);
         assert!(items.iter().all(|i| i["x"].as_f64().unwrap() >= 80.0 && i["y"].as_f64().unwrap() >= 180.0), "nothing under the rail or the panel");
+    }
+
+    fn entry(id: &str, at: i64, ms: Option<i64>, text: &str) -> Entry {
+        let (label, value, unit) = parse_reading(text).map_or((String::new(), None, String::new()), |(l, v, u)| (l, Some(v), u));
+        Entry { id: id.into(), at, ms, photo: text.is_empty(), label, value, unit, text: text.into(), state: "ok".into(), note: None }
+    }
+
+    #[test]
+    fn readings_are_read_from_how_people_write_them() {
+        let r = |t: &str| parse_reading(t).map(|(l, v, u)| (l, v, u));
+        let p = |l: &str, v: f64, u: &str| Some((l.to_string(), v, u.to_string()));
+        assert_eq!(r("pH 7.2"), p("pH", 7.2, ""));
+        assert_eq!(r("14.3 V"), p("", 14.3, "V"));
+        assert_eq!(r("Voltage: 14.3V"), p("Voltage", 14.3, "V"));
+        assert_eq!(r("pH 7.2 at 14:05"), p("pH", 7.2, ""));
+        assert_eq!(r("14:05 temp 23.5 °C"), p("temp", 23.5, "°C"));
+        assert_eq!(r("CH2 3.3V"), p("CH2", 3.3, "V"));
+        assert_eq!(r("speed 1,234.5 rpm"), p("speed", 1234.5, "rpm"));
+        assert_eq!(r("pH 7,2"), p("pH", 7.2, ""));
+        assert_eq!(r("Current = −0.5 mA,"), p("Current", -0.5, "mA"));
+        assert_eq!(r("flow 3.2 L/min"), p("flow", 3.2, "L/min"));
+        assert_eq!(r("12"), p("", 12.0, ""));
+        assert_eq!(r("pH is fine"), None);
+        assert_eq!(r("at 14:05"), None);
+    }
+
+    #[test]
+    fn the_vision_models_answer_is_read_as_json_or_words() {
+        assert_eq!(parse_vision("```json\n{\"label\": \"Voltage\", \"value\": 12.31, \"unit\": \"V\"}\n```"), Some(("Voltage".into(), 12.31, "V".into())));
+        assert_eq!(parse_vision("{\"label\": \"pH\", \"value\": \"7.20\", \"unit\": \"\"}"), Some(("pH".into(), 7.2, "".into())));
+        assert_eq!(parse_vision("{\"value\": null}"), None);
+        assert_eq!(parse_vision("<think>hm</think>The display reads 4.98 V"), Some(("The display reads".into(), 4.98, "V".into())));
+        assert_eq!(parse_vision("I can't read it."), None);
+    }
+
+    #[test]
+    fn what_is_added_while_recording_gets_its_moment() {
+        assert_eq!(stamp(10_500, Some(4_000), true, None), Some(6_500));
+        assert_eq!(stamp(10_500, Some(4_000), false, None), None, "nothing recording: no moment");
+        assert_eq!(stamp(10_500, None, false, Some(2_000)), Some(2_000), "the caller's moment wins");
+        assert_eq!(stamp(10_500, Some(4_000), true, Some(-5)), Some(0));
+        assert_eq!(stamp(3_000, Some(4_000), true, None), Some(0), "a clock that went back is the start");
+    }
+
+    #[test]
+    fn photos_and_readings_land_among_the_lines_at_their_moment() {
+        let ls = [seg(0, 4000, 0, "Starting."), seg(5000, 8000, 1, "Reading now."), seg(12_000, 14_000, 0, "Done.")];
+        let es = [entry("late", 900, None, "pH 7"), entry("b", 500, Some(5000), "12.3 V"), entry("a", 400, Some(1000), ""), entry("c", 600, Some(20_000), "12.5 V")];
+        let order: Vec<String> = timeline(&ls, &es).iter().map(|m| match m { Moment::Line(l) => l.text.clone(), Moment::Entry(e) => e.id.clone() }).collect();
+        assert_eq!(order, ["Starting.", "a", "Reading now.", "b", "Done.", "c", "late"], "a line before what was added at its moment; no moment last");
+        // Without a recording, entries in the order added.
+        let es = [entry("y", 2, None, "1 V"), entry("x", 1, None, "2 V")];
+        assert_eq!(timeline(&[], &es).iter().map(|m| match m { Moment::Entry(e) => e.id.as_str(), _ => "" }).collect::<Vec<_>>(), ["x", "y"]);
+    }
+
+    #[test]
+    fn the_board_has_the_readings_table_a_chart_and_the_photos_in_the_transcript() {
+        let segs = [seg(0, 2000, 0, "Measuring."), seg(9000, 10_000, 0, "Higher now.")];
+        let mut check = entry("p2", 3, Some(9500), "");
+        check.state = "check".into();
+        check.value = Some(9.9);
+        let es = [entry("r1", 1, Some(1000), "Voltage 12.3 V"), entry("p1", 2, Some(5000), ""), check, entry("r2", 4, Some(9800), "Voltage 12.6 V"), entry("r3", 5, Some(9900), "pH 7.1")];
+        let mut ph = HashMap::new();
+        ph.insert("p1".to_string(), ("data:image/png;base64,AAAA".to_string(), 400u32, 300u32));
+        let items = board_items("nb1", "Bench", 0, &segs, None, &json!({}), &es, &ph);
+        let texts: Vec<&str> = items.iter().filter_map(|i| i["s"].as_str()).collect();
+        for t in ["Readings", "Time", "0:01", "12.3 V", "12.6 V", "pH", "7.1", "Voltage (V)", "0:05 Photo", "0:01 Reading: Voltage 12.3 V"] {
+            assert!(texts.contains(&t), "{t} on the board: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t.contains("9.9")), "a number not yet confirmed stays off the table");
+        assert!(texts.contains(&"0:09 Photo"), "an unconfirmed photo still shows at its moment");
+        let line = items.iter().find(|i| i["t"] == "shape" && i["k"] == "line").expect("a chart line for Voltage");
+        assert_eq!(line["pts"].as_array().unwrap().len(), 4, "two Voltage points; pH read once has no chart");
+        let img = items.iter().find(|i| i["t"] == "image").unwrap();
+        assert_eq!((img["pg"].as_str(), img["w"].as_f64(), img["h"].as_f64()), (Some(TRANSCRIPT_PAGE), Some(240.0), Some(180.0)));
+        let y = |s: &str| items.iter().find(|i| i["s"] == s).and_then(|i| i["y"].as_f64()).unwrap();
+        assert!(y("0:00 Speaker 1: Measuring.") < y("0:01 Reading: Voltage 12.3 V") && y("0:05 Photo") < img["y"].as_f64().unwrap() && img["y"].as_f64().unwrap() < y("0:09 Speaker 1: Higher now."));
+        assert!(items.iter().all(|i| i.get("x").or(i.get("x1")).and_then(Value::as_f64).unwrap() >= 80.0), "everything clear of the rail");
     }
 }

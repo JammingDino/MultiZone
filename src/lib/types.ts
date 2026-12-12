@@ -1897,6 +1897,10 @@ export interface AppSettings {
   notebookSttProviderId: string | null;
   /** The notebook's transcription model; "" = dictation's when it uses the same provider, else the first local model downloaded. */
   notebookSttModel: string;
+  /** The provider that reads numbers off bench photos (docs/NOTEBOOK.md); null = the base zone's. */
+  notebookVisionProviderId: string | null;
+  /** Its model; "" = the provider's default. */
+  notebookVisionModel: string;
   /** Remembered input device by name; null = system default. */
   sttInputDevice: string | null;
   /** "hold" = push-to-talk (mic button must be held); "toggle" = click to start/stop. */
@@ -2180,6 +2184,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   sttModel: "",
   notebookSttProviderId: null,
   notebookSttModel: "",
+  notebookVisionProviderId: null,
+  notebookVisionModel: "",
   sttLanguage: "",
   sttInputDevice: null,
   sttActivationMode: "toggle",
@@ -3356,6 +3362,8 @@ export interface Board {
 export interface NotebookSeg { start: number; end: number; speaker: number; text: string }
 /** A to-do as the notebook's write-up has it. */
 export interface NotebookTodo { text: string; who: string | null; due: string | null }
+/** A photo or reading at the bench: `at` when added (ms since 1970), `ms` its moment in the recording. Only state ok with a value is a reading; `check` is a number read off the photo waiting for the user. */
+export interface NotebookEntry { id: string; at: number; ms: number | null; photo: boolean; label: string; value: number | null; unit: string; text: string; state: "ok" | "reading" | "check" | "failed"; note: string | null }
 /** A meeting notebook (docs/NOTEBOOK.md): a recording on a board, its transcript with speakers, and a write-up. */
 export interface Notebook {
   id: string;
@@ -3372,6 +3380,12 @@ export interface Notebook {
   lines: (NotebookSeg & { name: string })[];
   speakerCount: number;
   summary: { summary: string; decisions: string[]; todos: NotebookTodo[] } | null;
+  /** Bench mode: photos and readings, in the order added. */
+  entries: NotebookEntry[];
+  /** The lines with the photos and readings at their moment (`ms` null: no moment in the recording, listed last). */
+  timeline: ({ kind: "line"; ms: number; end: number; speaker: number; name: string; text: string } | { kind: "entry"; ms: number | null; id: string })[];
+  /** When the current recording began (ms since 1970). */
+  recStartedAt: number | null;
   createdAt: number;
   updatedAt: number;
 }

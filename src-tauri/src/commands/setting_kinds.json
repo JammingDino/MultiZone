@@ -141,6 +141,8 @@
  "modelPrices": "object",
  "notebookSttModel": "string",
  "notebookSttProviderId": "string",
+ "notebookVisionModel": "string",
+ "notebookVisionProviderId": "string",
  "notifyFlashTaskbar": "boolean",
  "notifyPreview": "boolean",
  "notifyWhenFinished": "boolean",

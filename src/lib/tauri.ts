@@ -441,8 +441,15 @@ export const deleteNotebook = (notebookId: string) => invoke<void>("delete_noteb
 export const setNotebookAudio = (notebookId: string, audio: { path?: string; src?: string; name?: string }) => invoke<Notebook>("set_notebook_audio", { notebookId, ...audio });
 export const getNotebookAudio = (notebookId: string) => invoke<{ mime: string; ms: number; src: string }>("get_notebook_audio", { notebookId });
 export const deleteNotebookAudio = (notebookId: string) => invoke<Notebook>("delete_notebook_audio", { notebookId });
-export const processNotebook = (notebookId: string) => invoke<Notebook>("process_notebook", { notebookId });
-export const startNotebookRecording = (notebookId: string, deviceName?: string | null) => invoke<Notebook>("start_notebook_recording", { notebookId, deviceName });
+/** `writeUp`: only write it up again (transcript and confirmed readings), without transcribing. */
+export const processNotebook = (notebookId: string, writeUp?: boolean) => invoke<Notebook>("process_notebook", { notebookId, writeUp });
+/** `inPage`: this page records (a phone or a browser) and sends the audio when it stops; the notebook only notes the start. */
+export const startNotebookRecording = (notebookId: string, deviceName?: string | null, inPage?: boolean) => invoke<Notebook>("start_notebook_recording", { notebookId, deviceName, inPage });
+/** Bench mode: a reading (`text` "pH 7.2"), a photo (an image data URL), or both, stamped now. */
+export const addNotebookEntry = (notebookId: string, entry: { text?: string; photo?: string; label?: string; value?: number; unit?: string; ms?: number; read?: boolean }) => invoke<Notebook>("add_notebook_entry", { notebookId, ...entry });
+export const updateNotebookEntry = (notebookId: string, entryId: string, patch: { text?: string; label?: string; value?: number; unit?: string; ms?: number; confirm?: boolean; read?: boolean }) => invoke<Notebook>("update_notebook_entry", { notebookId, entryId, ...patch });
+export const deleteNotebookEntry = (notebookId: string, entryId: string) => invoke<Notebook>("delete_notebook_entry", { notebookId, entryId });
+export const getNotebookPhoto = (notebookId: string, entryId: string) => invoke<{ src: string }>("get_notebook_photo", { notebookId, entryId });
 export const stopNotebookRecording = (notebookId: string) => invoke<Notebook>("stop_notebook_recording", { notebookId });
 export const notebookRecordingLevel = (notebookId: string) => invoke<number>("notebook_recording_level", { notebookId });
 export const listReminders = (opts: { notebookId?: string; pending?: boolean } = {}) => invoke<Reminder[]>("list_reminders", opts);
