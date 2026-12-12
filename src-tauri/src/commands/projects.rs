@@ -16,9 +16,10 @@ pub async fn list_projects(state: State<'_, AppState>) -> AppResult<Vec<Project>
     // The reserved global-KB project is hidden — it backs the default-directory
     // knowledge base, not a user-facing project.
     let rows = sqlx::query_as::<_, Project>(
-        &format!("SELECT {PROJECT_COLS} FROM projects WHERE id != ?1 ORDER BY name"),
+        &format!("SELECT {PROJECT_COLS} FROM projects WHERE id != ?1 AND id != ?2 ORDER BY name"),
     )
     .bind(crate::knowledge::GLOBAL_KB_ID)
+    .bind(crate::brain::BRAIN_ID)
     .fetch_all(&state.db)
     .await?;
     Ok(rows)

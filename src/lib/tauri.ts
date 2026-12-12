@@ -56,6 +56,10 @@ import type {
   RewindReport,
   RewindStatus,
   SearchHit,
+  BrainHit,
+  BrainAnswer,
+  BrainStatus,
+  BrainFact,
   ForkScope,
   McpResource,
   SavedRun,
@@ -190,6 +194,15 @@ export const listChats = () => invoke<Chat[]>("list_chats");
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
 export const searchMessages = (query: string) =>
   invoke<SearchHit[]>("search_messages", { query });
+/** Everything, the second brain (docs/SECOND_BRAIN.md). */
+export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number }) =>
+  invoke<BrainHit[]>("brain_search", opts);
+export const brainAsk = (question: string) => invoke<BrainAnswer>("brain_ask", { question });
+export const brainStatus = () => invoke<BrainStatus>("brain_status");
+export const brainRefresh = (full?: boolean) => invoke<{ changed: number; extracted: number; seq: number; errors: string[] }>("brain_refresh", { full: full ?? null });
+export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null });
+export const brainDeleteFact = (id: string) => goneIsDone(invoke<void>("brain_delete_fact", { id }));
+export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: boolean) => invoke<void>("brain_set_optout", { kind, id, excluded });
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
   invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });
 /** `ifUntitled`: only while the chat still has its "New Chat" title (automatic names). */

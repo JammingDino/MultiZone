@@ -55,7 +55,8 @@ fn emit_show(app: &AppHandle, tab: &str, show: &str, window: &str) {
 
 /// What a tab id names, for whoever reads the layout without the source.
 const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@settings` (Settings \
-                    as a tab; one at most, and while it is open, opening Settings goes to it), \
+                    as a tab; one at most, and while it is open, opening Settings goes to it), `@everything` (Everything: \
+                    search, ask and decisions across chats, boards, memories and files, GET /api/brain), \
                     `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research|review>` \
                     (a workspace section), `study:set:<set id>`, \
                     `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), `board:<board id>` (a drawing board, GET /api/boards), or a file's absolute path. Three ids are overlays, \
@@ -155,7 +156,7 @@ pub async fn set_layout(app: AppHandle, layout: Value, window: Option<String>) -
 
 /// The `@` tabs and the workspace sections, as the window's tabLayout.ts lists
 /// them (AT_TABS, WS_SECTIONS); scripts/tab-layout.test.mjs reads these lines.
-const AT_TABS: [&str; 3] = ["home", "sidebar", "settings"];
+const AT_TABS: [&str; 4] = ["home", "sidebar", "settings", "everything"];
 const WS_SECTIONS: [&str; 8] = ["chat", "plan", "study", "terminals", "files", "context", "research", "review"];
 
 /// A tab id as the window names them; anything else would open as a file that

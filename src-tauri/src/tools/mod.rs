@@ -440,6 +440,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         "get_current_datetime" | "ask_user" | "tag_chat"
         | "plot_function" | "draw_diagram" | "render_chart"
         | "save_memory" | "read_memory" | "delete_memory"
+        // Everything (the second brain) is a read of the user's own index.
+        | "ask_everything"
         // Reading a subchat, listing the ones a chat already has, and waiting on
         // background subagents are all reads of work the user already approved
         // when the spawn went through.
@@ -719,6 +721,7 @@ async fn dispatch_inner(
         "save_memory" => memory::save(args, db, chat_id).await,
         "read_memory" => memory::read(args, db, chat_id).await,
         "delete_memory" => memory::delete(args, db, chat_id).await,
+        "ask_everything" => crate::brain::run_tool(args, db, http).await,
         "load_skill" => skills::run(args, db, project_dir.map(std::path::Path::new)).await,
         "create_skill" => skills::create(args, db, caller_zone_id).await,
         "update_skill" => skills::update(args, db).await,
@@ -933,7 +936,8 @@ mod tests {
         // schema (when, how often, where), and list/cancel are one line each.
         // 0.24 adds the picture options to `board_read` (view, items, around, rect): ~600 bytes.
         // Triggers add the `google` group (Gmail and Calendar, read-only): three short functions, ~1,000 bytes.
-        const BUDGET_BYTES: usize = 49_800;
+        // Second brain phase 1 adds `ask_everything` to the memory group: one query, an optional kinds filter, ~330 bytes.
+        const BUDGET_BYTES: usize = 50_200;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),

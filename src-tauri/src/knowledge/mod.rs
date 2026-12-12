@@ -31,7 +31,7 @@ const MAX_FILE_BYTES: u64 = 2_000_000;
 const MAX_PDF_BYTES: u64 = 50_000_000;
 /// Target chunk size in characters, with overlap so a passage split across a
 /// boundary still surfaces from either side.
-const CHUNK_CHARS: usize = 1200;
+pub(crate) const CHUNK_CHARS: usize = 1200;
 const CHUNK_OVERLAP: usize = 200;
 /// Inputs per `/embeddings` request. Keeps payloads reasonable while amortizing
 /// round-trips over many chunks.
@@ -91,7 +91,7 @@ pub struct SearchHit {
 
 // ── vector <-> blob ───────────────────────────────────────────────────────────
 
-fn vec_to_blob(v: &[f32]) -> Vec<u8> {
+pub(crate) fn vec_to_blob(v: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(v.len() * 4);
     for f in v {
         out.extend_from_slice(&f.to_le_bytes());
@@ -99,14 +99,14 @@ fn vec_to_blob(v: &[f32]) -> Vec<u8> {
     out
 }
 
-fn blob_to_vec(b: &[u8]) -> Vec<f32> {
+pub(crate) fn blob_to_vec(b: &[u8]) -> Vec<f32> {
     b.chunks_exact(4)
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
 
 /// Cosine similarity. Returns 0 if either vector is zero-length or all-zero.
-fn cosine(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;
     }
@@ -129,7 +129,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 /// Deterministic content hash for change detection across runs. SipHash with
 /// fixed keys (std's `DefaultHasher`) is stable within and across app launches —
 /// enough to tell "did this file change", which is all we need here.
-fn content_hash(s: &str) -> String {
+pub(crate) fn content_hash(s: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
@@ -168,7 +168,7 @@ fn file_len(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX)
 }
 
-fn read_document_text(path: &Path) -> Option<String> {
+pub(crate) fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if ext == "pdf" {
         return pdf_extract::extract_text(path).ok().filter(|s| !s.trim().is_empty());
@@ -191,7 +191,7 @@ fn read_document_text(path: &Path) -> Option<String> {
 /// Split text into overlapping chunks of roughly `CHUNK_CHARS`, preferring to
 /// break on a paragraph or line boundary near the target so chunks stay
 /// semantically whole. Operates on char boundaries (UTF-8 safe).
-fn chunk_text(text: &str) -> Vec<String> {
+pub(crate) fn chunk_text(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= CHUNK_CHARS {
         let t = text.trim();
@@ -312,7 +312,7 @@ pub async fn default_embedding_config(db: &SqlitePool) -> (Option<String>, Optio
 
 // ── provider/client helpers ──────────────────────────────────────────────────
 
-async fn load_project(db: &SqlitePool, project_id: &str) -> AppResult<Project> {
+pub(crate) async fn load_project(db: &SqlitePool, project_id: &str) -> AppResult<Project> {
     let cols = crate::commands::projects::PROJECT_COLS;
     sqlx::query_as::<_, Project>(&format!("SELECT {cols} FROM projects WHERE id = ?1"))
         .bind(project_id)
@@ -321,7 +321,7 @@ async fn load_project(db: &SqlitePool, project_id: &str) -> AppResult<Project> {
         .ok_or_else(|| AppError::NotFound(format!("project {project_id}")))
 }
 
-async fn load_provider(db: &SqlitePool, provider_id: &str) -> AppResult<Provider> {
+pub(crate) async fn load_provider(db: &SqlitePool, provider_id: &str) -> AppResult<Provider> {
     sqlx::query_as::<_, Provider>(
         "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
     )
@@ -333,7 +333,7 @@ async fn load_provider(db: &SqlitePool, provider_id: &str) -> AppResult<Provider
 
 /// Resolve a project's embedding config into a ready client + model name, or a
 /// descriptive error if it isn't configured.
-async fn embedding_target<'a>(
+pub(crate) async fn embedding_target<'a>(
     db: &SqlitePool,
     http: &'a reqwest::Client,
     project: &Project,
@@ -353,7 +353,7 @@ async fn embedding_target<'a>(
 }
 
 /// Embed inputs in batches, flattening into one vector list in input order.
-async fn embed_all(
+pub(crate) async fn embed_all(
     client: &LlmClient<'_>,
     model: &str,
     inputs: &[String],
@@ -772,7 +772,7 @@ const RRF_K: f32 = 60.0;
 /// Reciprocal rank fusion of the cosine order (every chunk) and the keyword
 /// order (the chunks FTS matched). With no keyword hits the cosine order comes
 /// back unchanged; a tie keeps the cosine order.
-fn fuse(semantic: &[i64], keyword: &[i64]) -> Vec<i64> {
+pub(crate) fn fuse(semantic: &[i64], keyword: &[i64]) -> Vec<i64> {
     if keyword.is_empty() {
         return semantic.to_vec();
     }
@@ -796,7 +796,7 @@ fn fuse(semantic: &[i64], keyword: &[i64]) -> Vec<i64> {
 /// strips FTS5's operators of meaning) and OR-ed, since a natural question
 /// shares few of its words with the passage that answers it; bm25 then ranks
 /// the rare ones first. Words of one character carry nothing and are dropped.
-fn keyword_query(query: &str) -> Option<String> {
+pub(crate) fn keyword_query(query: &str) -> Option<String> {
     let words: Vec<String> = query
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.')
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))

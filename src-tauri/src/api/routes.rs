@@ -95,6 +95,13 @@ pub const ROUTES: &[RouteDef] = &[
     // Chats
     r("GET", "/api/chats", "All chats, most recently updated first"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
+    r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
+    r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a snippet), projectId, path (a file's)}"),
+    r("POST", "/api/brain/ask", "Ask Everything a question ({question}): {answer (citing [n]; null with a note when no model can answer), sources: [{n, kind (decision|todo|chat|board|memory|file), sourceKind, sourceId, ref, title, at, text, path?}]}. Decisions and to-dos come first. The answer is written by app_settings brain.extractProviderId/extractModel, else the base zone's (or first zone's) provider on its side model"),
+    r("POST", "/api/brain/refresh", "Read the change log now ({full?: true} empties the index and reads everything again): {changed, extracted, seq, errors}. It also runs by itself every 30 s"),
+    r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at}]"),
+    r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
+    r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
     r("GET", "/api/runs", "Every saved parameterised run"),
     r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
@@ -493,6 +500,13 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
 
     ("chats::list_chats", Route("GET /api/chats")),
     ("search::search_messages", Route("GET /api/search")),
+    ("brain::brain_status", Route("GET /api/brain")),
+    ("brain::brain_search", Route("GET /api/brain/search")),
+    ("brain::brain_ask", Route("POST /api/brain/ask")),
+    ("brain::brain_refresh", Route("POST /api/brain/refresh")),
+    ("brain::brain_facts", Route("GET /api/brain/facts")),
+    ("brain::brain_delete_fact", Route("DELETE /api/brain/facts/:id")),
+    ("brain::brain_set_optout", Route("POST /api/brain/optout")),
     ("runs::list_saved_runs", Route("GET /api/runs")),
     ("runs::upsert_saved_run", Route("POST /api/runs")),
     ("runs::delete_saved_run", Route("DELETE /api/runs/:id")),
@@ -3063,6 +3077,47 @@ pub struct SearchQuery {
 /// Cross-chat message search (0.15.0). A remote caller wants this at least as
 /// much as the window does: on a phone, scrolling a chat list to find the one
 /// conversation is the whole problem.
+pub async fn brain_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_status(app_state(&st)).await?).into_response())
+}
+
+pub async fn brain_search(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let s = |k: &str| q.get(k).filter(|v| !v.is_empty()).cloned();
+    let n = |k: &str| q.get(k).and_then(|v| v.parse::<i64>().ok());
+    let hits = commands::brain::brain_search(
+        app_state(&st), s("q"), s("kinds"), n("from"), n("to"), s("projectId"), s("sort"), n("limit").map(|l| l.max(0) as usize),
+    ).await?;
+    Ok(Json(hits).into_response())
+}
+
+pub async fn brain_ask(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let question = body["question"].as_str().unwrap_or("").to_string();
+    Ok(Json(commands::brain::brain_ask(app_state(&st), question).await?).into_response())
+}
+
+pub async fn brain_refresh(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let full = body.and_then(|Json(b)| b["full"].as_bool());
+    Ok(Json(commands::brain::brain_refresh(app_state(&st), full).await?).into_response())
+}
+
+pub async fn brain_facts(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_facts(app_state(&st), q.get("kind").cloned(), q.get("q").cloned()).await?).into_response())
+}
+
+pub async fn brain_delete_fact(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::brain::brain_delete_fact(app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn brain_set_optout(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let kind = body["kind"].as_str().unwrap_or("").to_string();
+    let Some(id) = body["id"].as_str().filter(|i| !i.is_empty()).map(String::from) else {
+        return Err(ApiError(crate::error::AppError::Invalid("id is required".into())));
+    };
+    commands::brain::brain_set_optout(app_state(&st), kind, id, body["excluded"].as_bool().unwrap_or(true)).await?;
+    Ok(NO_CONTENT)
+}
+
 pub async fn search_messages(
     State(st): State<ApiState>,
     Query(q): Query<SearchQuery>,

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope, Flag } from "lucide-react";
+import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope, Flag, Library } from "lucide-react";
 import { useApp } from "@/store/app";
 import { reportError } from "@/lib/reportError";
 import * as api from "@/lib/tauri";
@@ -37,6 +37,7 @@ import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
 import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
 import { openGoals } from "@/components/Goals/GoalTab";
+import { openEverything } from "@/lib/everything";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
@@ -1558,6 +1559,11 @@ function HomeBoards() {
       <button type="button" onClick={() => openGoals()} title="A goal that takes days: a lead plans, workers build on branches, you review cards"
         className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
         <Flag size={11} /> New goal
+      </button>
+      <button type="button" onClick={openEverything}
+        title="Search and ask across your chats, boards, memories and files"
+        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
+        <Library size={11} /> Everything
       </button>
       {boards.length > 0 && <span className="ml-1">Recent boards</span>}
       {boards.slice(0, 3).map((b) => (

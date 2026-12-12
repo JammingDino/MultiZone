@@ -1,11 +1,13 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { Flag, GraduationCap, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
+import { Flag, GraduationCap, Library, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
 import { useApp } from "@/store/app";
-import { HOME_TAB, activate, boardOf, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
+import { EVERYTHING_TAB, HOME_TAB, activate, boardOf, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
 import { phonePane } from "@/lib/mobileLayout";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { nameOf } from "./Tiles";
+
+const EverythingView = lazy(() => import("@/components/Everything/EverythingView"));
 
 /**
  * The main column on a phone (0.21): one tab at a time, every open tab in a
@@ -85,7 +87,7 @@ export function MobileTiles({ renderTab, renderBar }: {
       {/* Keyed so a different tab is a different component, not the last
           one's state carried over. */}
       <div key={active} className="flex min-h-0 flex-1 flex-col">
-        {renderTab(active)}
+        {active === EVERYTHING_TAB ? <Suspense fallback={null}><EverythingView /></Suspense> : renderTab(active)}
       </div>
     </div>
   );
@@ -126,6 +128,7 @@ function PhoneTab({ tab, selected, onSelect, onClose }: {
 function TabIcon({ tab }: { tab: string }) {
   if (chatOf(tab)) return <MessageSquare size={13} className="shrink-0" />;
   if (tab === HOME_TAB) return <Plus size={13} className="shrink-0" />;
+  if (tab === EVERYTHING_TAB) return <Library size={13} className="shrink-0" />;
   const study = studyOf(tab);
   if (study) {
     const Icon = study.kind === "review" ? Repeat : GraduationCap;

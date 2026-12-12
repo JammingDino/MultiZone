@@ -1,3 +1,4 @@
+import { openEverything } from "@/lib/everything";
 import { HELP_TOPICS } from "@/lib/help";
 import { phoneNow } from "@/lib/mobileLayout";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -20,6 +21,7 @@ import {
   Download,
   Zap,
   Flag,
+  Library,
 } from "lucide-react";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { inStudyProject, useApp } from "@/store/app";
@@ -146,6 +148,7 @@ function Palette() {
         run: go(() => openGoals()) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
+      { id: "act:everything", label: "Everything", detail: "Search and ask across chats, boards, memories and files; decisions and to-dos", group: "Actions", icon: <Library size={14} />, run: go(openEverything) },
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },

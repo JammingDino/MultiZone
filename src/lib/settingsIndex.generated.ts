@@ -1189,6 +1189,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "knowledge",
+    "tabLabel": "Knowledge",
+    "heading": "Everything",
+    "description": "One search over your chats, boards, memories and files, with the decisions and to-dos in your chats. Locked chats are never included.",
+    "keywords": [
+      "Index chats, boards and memories",
+      "Off stops indexing; what is indexed stays searchable.",
+      "Local embedding provider",
+      "None: search by words",
+      "Embedding model",
+      "e.g. nomic-embed-text",
+      "Only a model on this computer or your network (Ollama, LM Studio) is used, so your chats are never sent to a cloud embedding service. Changing it rebuilds the index.",
+      "Find decisions and to-dos",
+      "Model provider",
+      "Each chat's own (its small model)",
+      "Model",
+      "The provider's default",
+      "Projects included",
+      "A single chat can be left out from its pane menu (Include in Everything)."
+    ]
+  },
+  {
     "tab": "memory",
     "tabLabel": "Memory",
     "heading": "Memory",

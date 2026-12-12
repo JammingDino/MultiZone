@@ -26,6 +26,7 @@ pub mod voice;
 pub mod tool_usage;
 pub mod usage;
 pub mod search;
+pub mod brain;
 pub mod runs;
 pub mod schedules;
 pub mod triggers;
