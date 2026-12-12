@@ -1976,7 +1976,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardZoomPad: "touch",
   boardSnapPoints: true,
   boardTapUndo: true,
-  boardPaper: "plain",
+  boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "draw",
   boardPens: [],

@@ -75,6 +75,8 @@ type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "f
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 /** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
 const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
+/** A straight line or arrow (not a connector's elbow or a polyline): selected, it shows its two ends and no box, as the original's. */
+const bareLine = (it: BoardItem | undefined) => it?.t === "shape" && (it.k === "line" || it.k === "arrow") && !it.r && !it.pts;
 /** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
 const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
 const BOX_TOOLS: string[] = ["rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
@@ -220,6 +222,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
+  const [grabbing, setGrabbing] = useState(false); // a pan under way: the closed hand, as the original's
+  // A board opened with nothing else focused takes the keys, as the original's page does: R, P, V… work before a click.
+  useEffect(() => { const t = window.setTimeout(() => { const a = document.activeElement; if (!a || a === document.body) wrapRef.current?.focus({ preventScroll: true }); }, 0); return () => window.clearTimeout(t); }, [boardId]);
   const graphBase = useRef<BoardItem[] | null>(null); // the items before a 3D graph's view was turned live; one undo step when let go
   const [measured, setMeasured] = useState<[number, number, number, number] | null>(null); // the measure tool's last reading, kept on the board until cleared
   const [exportOn, setExportOn] = useState(false);
@@ -339,15 +344,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.setLineDash([]); ctx.fillStyle = accent; const s = 10 / v.z;
       for (const [x, y] of [[sb[0], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[1]], [sb[2], (sb[1] + sb[3]) / 2], [(sb[0] + sb[2]) / 2, sb[3]]]) ctx.fillRect(x - s / 2, y - s / 2, s, s);
     }
-    if (sb) { // as the original: a thin solid outline a little outside, and eight hollow handles (corners and the middles of the sides)
-      const pad = 3 / v.z, [x0, y0, x1, y1] = [sb[0] - pad, sb[1] - pad, sb[2] + pad, sb[3] + pad], [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], hs = 7 / v.z;
+    const lone = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
+    if (sb && !bareLine(lone)) { // as the original: a thin solid outline a little outside, and eight hollow handles (corners and the middles of the sides)
+      const pad = 5 / v.z, [x0, y0, x1, y1] = [sb[0] - pad, sb[1] - pad, sb[2] + pad, sb[3] + pad], [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], hs = 8 / v.z;
       ctx.setLineDash([]); ctx.lineWidth = 1 / v.z;
       ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
       ctx.fillStyle = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
-      for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [mx, y0], [x1, my], [mx, y1], [x0, my]]) { ctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); ctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs); }
-      const [tx, ty] = turnHandleAt(sb, v.z); // the turn handle on its stalk
-      ctx.beginPath(); ctx.moveTo(mx, y0); ctx.lineTo(tx, ty + 6 / v.z); ctx.stroke();
-      ctx.beginPath(); ctx.arc(tx, ty, 6 / v.z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [mx, y0], [x1, my], [mx, y1], [x0, my]]) { ctx.beginPath(); ctx.roundRect(x - hs / 2, y - hs / 2, hs, hs, 2 / v.z); ctx.fill(); ctx.stroke(); }
+      const [tx, ty] = turnHandleAt(sb, v.z), tr = 10 / v.z; // the turn handle on its stalk: the original's accent disc with a white arrow curling round
+      ctx.beginPath(); ctx.moveTo(mx, y0); ctx.lineTo(tx, ty + tr); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tx, ty, tr, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill(); ctx.lineWidth = 1.5 / v.z; ctx.stroke();
+      const ar = tr * 0.52, a1 = Math.PI * 0.45, [ex, ey] = [tx + Math.cos(a1) * ar, ty + Math.sin(a1) * ar], hd = tr * 0.42;
+      ctx.beginPath(); ctx.arc(tx, ty, ar, -Math.PI * 0.95, a1); ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(1.6 / v.z, tr * 0.17); ctx.lineCap = "round"; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ex - Math.sin(a1) * hd * 0.9, ey + Math.cos(a1) * hd * 0.9); ctx.lineTo(ex + Math.cos(a1) * hd * 0.75, ey + Math.sin(a1) * hd * 0.75); ctx.lineTo(ex - Math.cos(a1) * hd * 0.75, ey - Math.sin(a1) * hd * 0.75); ctx.closePath(); ctx.fillStyle = "#fff"; ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 1 / v.z;
       ctx.fillStyle = accent;
     }
     const zb = stripBox.current;
@@ -358,7 +368,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     stripPaint.current?.();
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
-    if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) for (const [x, y] of [[one.x1, one.y1], [one.x2, one.y2]]) { ctx.beginPath(); ctx.arc(x, y, 5 / v.z, 0, Math.PI * 2); ctx.fill(); } // its ends can be dragged off
+    if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) { // as the original's: a straight line shows its centreline faintly and a round handle at each end, filled when that end is tied
+      ctx.setLineDash([]);
+      if (bareLine(one)) { ctx.save(); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 / v.z; ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.beginPath(); ctx.moveTo(one.x1, one.y1); ctx.lineTo(one.x2, one.y2); ctx.stroke(); ctx.restore(); }
+      const panel = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
+      ctx.lineWidth = 1 / v.z;
+      for (const [x, y, tied] of [[one.x1, one.y1, !!one.a], [one.x2, one.y2, !!one.b]] as const) { ctx.beginPath(); ctx.arc(x, y, 4.6 / v.z, 0, Math.PI * 2); ctx.fillStyle = tied ? accent : panel; ctx.fill(); ctx.stroke(); }
+      ctx.fillStyle = accent;
+    }
     if (gaps.current.length) { // equal gaps, each marked with its size
       ctx.strokeStyle = ctx.fillStyle = "#f0389b"; ctx.lineWidth = 1 / v.z; ctx.setLineDash([]); ctx.font = `${11 / v.z}px sans-serif`; ctx.textAlign = "center";
       for (const g of gaps.current) {
@@ -1439,19 +1456,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
       const main: MenuSection[] = [
         { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
+        { k: "tiles", items: [ // in the original's order (To front, To back, Turn, Flip, Group, Lock), then ours
+          A("To front", BringToFront, () => arrangeSel("front")), A("To back", SendToBack, () => arrangeSel("back")),
+          A("Turn 90°", RotateCw, () => applyAll((all, k) => turnItems(all, k)), { hint: "Shift+R" }),
+          A("Flip ↔", FlipHorizontal2, () => flipSel("x")), A("Flip ↕", FlipVertical2, () => flipSel("y")),
+          A(grp ? "Ungroup" : "Group", grp ? Ungroup : Group, groupSel, { off: !grp && picked.length < 2 }), A("Lock", Lock, () => commit(lockItems(items, ix, true))),
+          A("Smaller", ZoomOut, () => scaleSel(0.8)), A("Bigger", ZoomIn, () => scaleSel(1.25)),
+        ] },
       ];
       if (picked.some(hasInk)) main.push({ k: "swatches", label: "Colour", colours: darkUi ? COLOURS_DARK : COLOURS, value: sharedInk(items, ix), pick: (v) => applyAll((all, k) => recolour(all, k, v)) });
       if (picked.some((i) => i.t === "note")) main.push({ k: "swatches", label: "Paper", colours: NOTE_COLOURS, value: sharedInk(items, ix, true), pick: (v) => applyAll((all, k) => recolour(all, k, v, true)) });
       if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
       main.push(
-        { k: "tiles", items: [
-          A("Smaller", ZoomOut, () => scaleSel(0.8)), A("Bigger", ZoomIn, () => scaleSel(1.25)),
-          A("Flip ↔", FlipHorizontal2, () => flipSel("x")), A("Flip ↕", FlipVertical2, () => flipSel("y")),
-          A("Turn 90°", RotateCw, () => applyAll((all, k) => turnItems(all, k)), { hint: "Shift+R" }),
-          A("To front", BringToFront, () => arrangeSel("front")), A("To back", SendToBack, () => arrangeSel("back")),
-          A(grp ? "Ungroup" : "Group", grp ? Ungroup : Group, groupSel, { off: !grp && picked.length < 2 }), A("Lock", Lock, () => commit(lockItems(items, ix, true))),
-        ] },
-        { k: "rows", items: [
+        { k: "rows", items: [ // the original's first rows, in its order, then ours
+          A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }),
+          A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
+          A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
+          { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
+          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to…", Icon: Link2, sub: "link" } as MenuItem] : []),
           ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => setNote("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
             A("Typeset beside it", Sigma, () => { const b = bounds(one); commit([...strokes.current, { t: "text", x: b[2] + 30, y: b[1], s: `$$${latexOf(one)!.replace(/\n/g, " ")}$$`, c: "ink", size: one.t === "text" ? one.size : 18 }]); sel.current = [strokes.current.length - 1]; setSelN(1); redraw(); })] : []),
           ...(one && one.at !== undefined && sound.ms !== null ? [A("Play from here", Play, () => void sound.play(Math.max(0, one.at! - 2000)))] : []), // as the original's: the sound from a little before this was written
@@ -1459,21 +1481,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
           A("Frame the selection", Frame, frameSel),
-          { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
           ...(picked.some((i) => i.t === "shape" && i.k === "poly") ? [{ label: "Sides…", Icon: Square, sub: "sides" } as MenuItem] : []),
           ...(picked.some((i) => i.t === "shape" && (i.k === "line" || i.k === "arrow")) ? [{ label: "Line ends…", Icon: ArrowUpRight, sub: "ends" } as MenuItem] : []),
           ...(picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") ? [A(picked.some((i) => i.t === "shape" && i.hatch) ? "Remove hatching" : "Hatch", Square, () => applyAll((all, k) => { const on = !picked.some((i) => i.t === "shape" && i.hatch); return all.map((it, i) => (k.includes(i) && it.t === "shape" && it.k !== "line" && it.k !== "arrow" ? { ...it, hatch: on || undefined } : it)); }))] : []),
           ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),
           ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem, { label: "Ruling…", Icon: Frame, sub: "rule" } as MenuItem] : []),
-          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to…", Icon: Link2, sub: "link" } as MenuItem] : []),
           ...(one?.ln ? [A("Follow the link", Link2, () => followLink(one.ln!)), A("Remove the link", Link2Off, () => applyAll((all, k) => all.map((it, i) => { if (!k.includes(i)) return it; const { ln: _l, ...rest } = it; return rest as BoardItem; })))] : []),
-          A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
-          A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
           A("Copy as a picture", ImageDown, () => void copyPicture()),
           A("Save as PNG…", ImageDown, () => void savePicture("png")),
           A("Save as PDF…", ImageDown, () => void savePicture("pdf")),
-          A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }),
           A("Send to chat", MessageSquarePlus, () => void sendToChat()),
         ] },
         redoUndo,
@@ -1553,7 +1570,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), 
+        // the original's rows, in its order, then ours
+        A("Calculator", Calculator, () => { if (calc === null) toggleCalc(); }, { hint: "Ctrl+Shift+K" }),
+        A("Measure from here", Ruler, () => { setTool("measure"); setNote("Drag from here to where to measure"); }),
+        A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)),
+        A("Set drawing scale…", Ruler, () => { setTool("measure"); setNote("Measure a length you know, then type its real length under Calibrate"); }),
+        A("New graph here", Activity, () => { commit([...strokes.current, { t: "graph", c: colour, x: c.bx, y: c.by, w: 320, h: 220, fns: ["sin(x)"], x0: -10, x1: 10 }]); sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw(); }),
+        A("New page here", FileText, () => addPage()),
+        A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
+        A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }),
+        A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), ...unlockAll] },
       redoUndo,
     ] };
   };
@@ -1691,7 +1718,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const sb = unionBox(chosen()), r = 10 / view.current.z, th = sb && turnHandleAt(sb, view.current.z);
       if (sb && ((bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]) || cornerAt(sb, bx, by, r) >= 0 || (th && Math.hypot(bx - th[0], by - th[1]) <= r))) tl = "select";
     }
-    if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) gesture.current = "pan"; // Workings' way: a finger pans, a pen draws
+    if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) { gesture.current = "pan"; setGrabbing(true); } // Workings' way: a finger pans, a pen draws
     else if (tl === "select" && cropRef.current && sel.current.length === 1 && (() => {
       const [x0, y0, x1, y1] = bounds(strokes.current[sel.current[0]]), r = 16 / view.current.z, inY = by >= y0 - r && by <= y1 + r, inX = bx >= x0 - r && bx <= x1 + r;
       const side = inY && Math.abs(bx - x0) <= r ? 0 : inX && Math.abs(by - y0) <= r ? 1 : inY && Math.abs(bx - x1) <= r ? 2 : inX && Math.abs(by - y1) <= r ? 3 : -1;
@@ -1709,8 +1736,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const sb = unionBox(chosen());
       const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
       const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : undefined) : undefined;
-      const th = sb && !end && !cropRef.current ? turnHandleAt(sb, view.current.z) : null;
-      const corner = th && Math.hypot(bx - th[0], by - th[1]) <= r ? 8 : sb && !end ? cornerAt(sb, bx, by, r) : -1; // 8: the turn handle
+      const th = sb && !end && !cropRef.current && !bareLine(only) ? turnHandleAt(sb, view.current.z) : null;
+      const corner = th && Math.hypot(bx - th[0], by - th[1]) <= r ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, r) : -1; // 8: the turn handle; a straight line has only its ends
       if (sb && end) { // a line's end: drag it off its item, or onto another
         gesture.current = "move";
         drag.current = { box: sb, corner: -1, from: [bx, by], moved: false, end };
@@ -1795,7 +1822,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
         if (tl === "symbol") return { ...symbolAt(symbol, [fx, fy], [x, y]), c: colour };
-        return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: link ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" && corners ? { rr: corners } : {}), ...look };
+        // the original's arrow: the shapes' weight and a filled head; its connector 2 wide
+        return { t: "shape", k: link ? "arrow" : (tl as "rect"), ...(link ? { he: "closed" as const } : {}), c: colour, w: link && tl !== "arrow" ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" && corners ? { rr: corners } : {}), ...look };
       };
       shapeDraft.current = makeDraft.current([bx, by]);
       redraw();
@@ -1974,6 +2002,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    setGrabbing(false);
     snapMark.current = null;
     if (palms.current.delete(e.pointerId)) return;
     if (stencilDrag.current?.id === e.pointerId) { stencilDrag.current = null; stencilRead.current = null; redraw(); return; }
@@ -2326,7 +2355,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ref={canvasRef}
         aria-label="Drawing board"
         className="absolute inset-0 h-full w-full"
-        style={{ touchAction: "none", cursor: dropper ? "copy" : present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : space || tool === "pan" ? "grab" : tool === "eraser" ? "none" : tool === "select" || tool === "lasso" ? "default" : tool === "text" ? "text" : "crosshair" }}
+        style={{ touchAction: "none", cursor: dropper ? "copy" : present ? (laserOn ? "none" : "crosshair") : tool === "laser" ? "none" : grabbing ? "grabbing" : space || tool === "pan" ? "grab" : tool === "eraser" ? "none" : "default" }} // the original's plain arrow for every tool; its eraser ring and laser dot are the pointer
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
