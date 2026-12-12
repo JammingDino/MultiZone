@@ -1383,7 +1383,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         sqlx::query("INSERT INTO providers (id, name, base_url, default_model, created_at) VALUES ('m', 'm', ?1, 'cheap', 0)").bind(&base).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)")
-            .bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0 } }).to_string())
+            .bind(json!({ "brain": { "extractProviderId": "m", "quietMinutes": 0, "extractOlder": true } }).to_string())
             .execute(&db).await.unwrap();
         chat(&db, "a", "Sync", None, &[("user", "Remember to test conflicts"), ("assistant", "Agreed: last-write-wins.")]).await;
         let s = pass(&db, &reqwest::Client::new()).await.unwrap();
