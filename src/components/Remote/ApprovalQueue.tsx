@@ -24,6 +24,9 @@ import { adoptQueuedApprovals } from "@/lib/chatMaps";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name. */
+/** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`). */
+const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
+
 const toolName = (t: string) => humanizeTool(parseMcpName(t)?.tool ?? t);
 
 /** How often the queue is re-read when something is waiting.
@@ -163,6 +166,8 @@ function Answer({
   busy: boolean;
   onAnswer: (item: PendingApproval, approved: boolean) => void;
 }) {
+  // A draft, comment or label is approved where its whole text is shown: the chat's card.
+  const outward = OUTWARD.includes(item.tool);
   return (
     <div className="flex shrink-0 gap-1.5">
       <button
@@ -175,14 +180,23 @@ function Answer({
       >
         <X size={14} />
       </button>
-      <button
-        onClick={() => onAnswer(item, true)}
-        disabled={busy}
-        className="rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 p-2 text-[var(--color-accent)] disabled:opacity-50"
-        aria-label={`Approve ${item.tool}`}
-      >
-        <Check size={14} />
-      </button>
+      {outward ? (
+        <button
+          onClick={() => void useApp.getState().setActiveChat(item.chatId)}
+          className="rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 px-2.5 py-1.5 text-xs text-[var(--color-accent)]"
+        >
+          Read it
+        </button>
+      ) : (
+        <button
+          onClick={() => onAnswer(item, true)}
+          disabled={busy}
+          className="rounded border border-[var(--color-accent)] bg-[var(--color-accent)]/15 p-2 text-[var(--color-accent)] disabled:opacity-50"
+          aria-label={`Approve ${item.tool}`}
+        >
+          <Check size={14} />
+        </button>
+      )}
     </div>
   );
 }
