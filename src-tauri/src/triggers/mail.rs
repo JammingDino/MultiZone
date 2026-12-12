@@ -267,6 +267,7 @@ pub fn parse(raw: &[u8]) -> Value {
         "subject": decode_words(header(&hs, "subject")),
         "date": header(&hs, "date"),
         "messageId": header(&hs, "message-id"),
+        "bulk": !header(&hs, "list-unsubscribe").is_empty() || ["bulk", "list", "junk"].contains(&header(&hs, "precedence").trim().to_lowercase().as_str()),
         "body": body,
     })
 }
@@ -282,6 +283,13 @@ mod tests {
         assert_eq!(v["from"], "Bank \u{e9} <bank@example.com>");
         assert_eq!(v["subject"], "Your statement is ready");
         assert_eq!(v["body"], "Hello\r\nthere");
+    }
+
+    #[test]
+    fn a_mailing_is_known_by_its_list_headers() {
+        assert_eq!(parse(b"From: a@x.com\r\nList-Unsubscribe: <mailto:u@x.com>\r\n\r\nhi")["bulk"], true);
+        assert_eq!(parse(b"From: a@x.com\r\nPrecedence: bulk\r\n\r\nhi")["bulk"], true);
+        assert_eq!(parse(b"From: a@x.com\r\n\r\nhi")["bulk"], false);
     }
 
     #[test]

@@ -109,6 +109,12 @@ async fn grow_name(db: &SqlitePool, id: &str, name: &str) -> AppResult<()> {
 /// The person a name and/or email is: the one with that email; else the one with that name; else the
 /// one person who has that first name (a bare "Sam" and "Sam Taylor" are one when no other Sam exists); else a new one.
 pub async fn person_for(db: &SqlitePool, name: Option<&str>, email: Option<&str>) -> AppResult<Option<String>> {
+    person_in(db, name, email, "").await
+}
+
+/// As [`person_for`], with the text the name was found in: a bare first name joins a person who has an email
+/// only when that text also has one of their full names or their email (else it is another person; the user can merge).
+pub async fn person_in(db: &SqlitePool, name: Option<&str>, email: Option<&str>, context: &str) -> AppResult<Option<String>> {
     let name = name.map(str::trim).filter(|n| usable_name(n));
     let email = email.map(|e| e.trim().to_lowercase()).filter(|e| e.contains('@'));
     let nk = name.map(name_key);
@@ -128,7 +134,13 @@ pub async fn person_for(db: &SqlitePool, name: Option<&str>, email: Option<&str>
                 let bare = rows.iter().any(|(key, id)| id == one && key[2..] == *first);
                 // A full name joins a bare first name only if that person has no other full name (Sam Taylor is not Sam Jones).
                 let full = rows.iter().any(|(key, id)| id == one && key[2..].contains(' '));
-                if !k.contains(' ') || (bare && !full) {
+                let has_email = rows_has_email(db, one).await?;
+                let corroborated = !has_email || {
+                    let ctx = context.to_lowercase();
+                    rows.iter().filter(|(_, id)| id == one).any(|(key, _)| key[2..].contains(' ') && has_word(&ctx, &key[2..], false))
+                        || email_aliases(db, one).await?.iter().any(|e| ctx.contains(e.as_str()))
+                };
+                if (!k.contains(' ') && corroborated) || (k.contains(' ') && bare && !full) {
                     break 'found one.to_string();
                 }
             }
@@ -144,6 +156,21 @@ pub async fn person_for(db: &SqlitePool, name: Option<&str>, email: Option<&str>
         alias(db, "person", &format!("e:{e}"), &id).await?;
     }
     Ok(Some(id))
+}
+
+async fn email_aliases(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM brain_entity_aliases WHERE kind = 'person' AND entity_id = ?1 AND key LIKE 'e:%'").bind(id).fetch_all(db).await?;
+    Ok(keys.into_iter().map(|k| k[2..].to_string()).collect())
+}
+
+async fn rows_has_email(db: &SqlitePool, id: &str) -> AppResult<bool> {
+    Ok(!email_aliases(db, id).await?.is_empty())
+}
+
+/// The ~30 most mentioned topic names, to offer a model so it reuses one instead of coining a variant.
+pub async fn top_topic_names(db: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar("SELECT e.name FROM brain_entities e JOIN brain_mentions m ON m.entity_id = e.id WHERE e.kind = 'topic' AND e.hidden = 0 GROUP BY e.id ORDER BY COUNT(*) DESC LIMIT 30")
+        .fetch_all(db).await.unwrap_or_default()
 }
 
 pub async fn topic_for(db: &SqlitePool, name: &str) -> AppResult<Option<String>> {
@@ -179,8 +206,11 @@ pub type Found = (String, Option<(String, i64, String)>);
 /// Replace what one chat names: its people (guests and the model's) and topics.
 pub async fn store_chat(db: &SqlitePool, chat_id: &str, people: &[Found], topics: &[Found]) -> AppResult<()> {
     forget_source(db, "chat", chat_id).await?;
-    for (name, m) in people {
-        if let Some(id) = person_for(db, Some(name), None).await? {
+    let text: String = sqlx::query_scalar("SELECT COALESCE(group_concat(content, ' '), '') FROM messages WHERE chat_id = ?1").bind(chat_id).fetch_one(db).await.unwrap_or_default();
+    // A chat an automation started names logins and senders, not people the user knows.
+    let automation: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE chat_id = ?1)").bind(chat_id).fetch_one(db).await.unwrap_or(false);
+    for (name, m) in people.iter().filter(|_| !automation) {
+        if let Some(id) = person_in(db, Some(name), None, &text).await? {
             let (r, at, t) = m.as_ref().map_or((None, now_ts(), ""), |m| (Some(m.0.as_str()), m.1, m.2.as_str()));
             mention(db, &id, "chat", chat_id, r, at, t).await?;
         }
@@ -200,20 +230,28 @@ async fn own_addresses(db: &SqlitePool) -> HashSet<String> {
     rows.iter().filter_map(|c| serde_json::from_str::<Value>(c).ok()).filter_map(|v| v["username"].as_str().map(|u| u.trim().to_lowercase())).collect()
 }
 
+/// Whether an address is a robot's: no-reply, notifications, mailer-daemon and the like. Simple on purpose:
+/// a newsletter on a personal-looking address still shows up as a person (hide or merge it).
+pub fn automated(email: &str) -> bool {
+    let local = email.split('@').next().unwrap_or("").to_lowercase().replace(['-', '_', '.'], "");
+    ["noreply", "donotreply", "notification", "mailerdaemon", "postmaster", "bounce", "newsletter", "automated", "alerts"].iter().any(|w| local.contains(w))
+}
+
 /// People on mail of opted-in mailboxes that has not been looked at: sender and recipients. Newest first, at most `limit` mails.
 pub async fn scan_mail(db: &SqlitePool, limit: i64) -> AppResult<usize> {
-    let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
-        "SELECT m.id, m.sender, m.recipients, m.subject, m.at FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id
+    let rows: Vec<(String, String, String, String, i64, bool)> = sqlx::query_as(
+        "SELECT m.id, m.sender, m.recipients, m.subject, m.at, m.bulk FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id
           WHERE s.enabled = 1 AND NOT EXISTS (SELECT 1 FROM brain_mentions WHERE src_kind = 'email' AND src_id = m.id)
           ORDER BY m.at DESC LIMIT ?1",
     ).bind(limit).fetch_all(db).await?;
     let own = own_addresses(db).await;
     let mut n = 0;
-    for (id, sender, recipients, subject, at) in rows {
+    for (id, sender, recipients, subject, at, bulk) in rows {
         let mut seen = HashSet::new();
-        for a in std::iter::once(sender).chain(split_addresses(&recipients)) {
+        // A mailing's sender is not a person.
+        for a in (!bulk).then_some(sender).into_iter().chain(split_addresses(&recipients)) {
             let (name, email) = parse_address(&a);
-            if email.as_ref().is_some_and(|e| own.contains(e)) {
+            if email.as_ref().is_some_and(|e| own.contains(e) || automated(e)) {
                 continue;
             }
             if let Some(p) = person_for(db, name.as_deref(), email.as_deref()).await? {
@@ -514,7 +552,16 @@ mod tests {
         let mail = person_for(&db, Some("Sam Taylor"), Some("Sam@example.com")).await.unwrap().unwrap();
         assert_eq!(chat, mail);
         assert_eq!(person_for(&db, None, Some("sam@example.com")).await.unwrap().unwrap(), chat, "the same email, any name");
-        assert_eq!(person_for(&db, Some("Sam"), None).await.unwrap().unwrap(), chat, "a notebook speaker");
+        assert_eq!(person_for(&db, Some("Sam"), None).await.unwrap().unwrap(), chat, "a bare name already theirs");
+        // Mail first, then a bare first name: only joined when the text names them in full.
+        let dana = person_for(&db, Some("Dana Whitfield"), Some("dana@x.com")).await.unwrap().unwrap();
+        assert_eq!(person_in(&db, Some("Dana"), None, "Dana Whitfield wrote").await.unwrap().unwrap(), dana);
+        let priya = person_for(&db, Some("Priya Nair"), Some("priya@sup.com")).await.unwrap().unwrap();
+        let stranger = person_in(&db, Some("Priya"), None, "Priya from the gym").await.unwrap().unwrap();
+        assert_ne!(stranger, priya, "a bare name with no corroboration is not the one who has an email");
+        assert_eq!(person_for(&db, Some("Priya"), None).await.unwrap().unwrap(), stranger);
+        merge(&db, &stranger, &priya).await.unwrap();
+        assert_eq!(person_for(&db, Some("Priya"), None).await.unwrap().unwrap(), priya, "merged by the user: it joins");
         let name: String = sqlx::query_scalar("SELECT name FROM brain_entities WHERE id = ?1").bind(&chat).fetch_one(&db).await.unwrap();
         assert_eq!(name, "Sam Taylor", "the fuller name is shown");
         // A second Sam makes "Sam" ambiguous: Sam Jones is a new person; the old email stays Sam Taylor's.
@@ -526,6 +573,33 @@ mod tests {
         assert!(person_for(&db, Some("Speaker 1"), None).await.unwrap().is_none());
         // Topics: plural and singular are one.
         assert_eq!(topic_for(&db, "Sheds").await.unwrap(), topic_for(&db, "shed").await.unwrap());
+    }
+
+    #[test]
+    fn robot_addresses_are_not_people() {
+        for a in ["no-reply@x.com", "noreply@x.com", "Notifications@github.com", "mailer-daemon@x.com", "do_not_reply@x.com"] {
+            assert!(automated(a), "{a}");
+        }
+        assert!(!automated("priya@supplier.com") && !automated("dana.whitfield@x.com"));
+    }
+
+    #[tokio::test]
+    async fn mailings_and_robots_and_automation_chats_name_no_one_and_topics_are_offered_back() {
+        let db = db().await;
+        sqlx::query("INSERT INTO brain_mail_sources (id, enabled) VALUES ('s', 1)").execute(&db).await.unwrap();
+        for (i, (from, bulk)) in [("Deals Weekly <deals@shop.com>", 1), ("Bot <noreply@shop.com>", 0), ("Priya Nair <priya@sup.com>", 0)].iter().enumerate() {
+            sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body, bulk) VALUES (?1, 's', ?1, 'x', ?2, '', 1, '', ?3)").bind(i.to_string()).bind(from).bind(bulk).execute(&db).await.unwrap();
+        }
+        scan_mail(&db, 10).await.unwrap();
+        let people = list(&db, Some("person"), None, false, false).await.unwrap();
+        assert_eq!(people.iter().map(|p| p["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Priya Nair"]);
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('a', 'A', 0, 0), ('b', 'B', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at) VALUES ('t', 't', 'imap', 'p', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, chat_id) VALUES ('r', 't', 0, 's', '{}', 'done', 0, 'a')").execute(&db).await.unwrap();
+        store_chat(&db, "a", &[("ana".into(), None)], &[("pump project".into(), None)]).await.unwrap();
+        store_chat(&db, "b", &[("Priya".into(), None)], &[]).await.unwrap();
+        assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap().len(), 2, "no 'ana' from the automation chat; the chat's Priya is not the supplier");
+        assert_eq!(top_topic_names(&db).await, vec!["pump project"]);
     }
 
     #[tokio::test]
