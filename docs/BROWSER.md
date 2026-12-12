@@ -22,7 +22,7 @@ Only folders named `run-…` directly inside `browser-profiles` are ever deleted
 
 ## Which browser
 
-The first of Google Chrome, Microsoft Edge, Chromium and Brave that is installed, unless app setting `browserPath` names another Chromium-based browser (Settings → Agents → Agent browser). It runs headless (no window on your screen), 1280×800, with `--remote-debugging-port=0` on 127.0.0.1 and the DevTools socket read from the profile's `DevToolsActivePort`. Paths for Windows (`Program Files`, `LOCALAPPDATA`) and Linux (`/usr/bin/google-chrome`, `chromium`, …) are written but untested.
+The first of Google Chrome, Microsoft Edge, Chromium and Brave that is installed, unless app setting `browserPath` names another Chromium-based browser (Settings → Runs → Agent browser). It runs headless (no window on your screen), 1280×800, with `--remote-debugging-port=0` on 127.0.0.1 and the DevTools socket read from the profile's `DevToolsActivePort`. Paths for Windows (`Program Files`, `LOCALAPPDATA`) and Linux (`/usr/bin/google-chrome`, `chromium`, …) are written but untested.
 
 ## Submit detection
 

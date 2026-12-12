@@ -12,7 +12,7 @@ Phase 1 of [computer use](designs/computer-use.md), on the user's answers in [DE
   
   Everything else in `$HOME` (dotfiles, other projects, Documents) is read-only to it. Children inherit the sandbox, so a compiler a build starts stays inside. `execute_code` runs from the project folder when sandboxed (unsandboxed it runs where it always did).
 - **When it is on.** The run's own switch, else the zone's, else the app's:
-  - app setting `shellSandbox`: `unattended` (default), `always` or `off` (Settings → Chat → Shell sandbox; `PATCH /api/settings/app_settings`);
+  - app setting `shellSandbox`: `unattended` (default), `always` or `off` (Settings → Runs → Shell sandbox; `PATCH /api/settings/app_settings`);
   - zone `toolConfig.shell_sandbox`: the same three values; no key follows the app (Zones → Behaviour → Sandbox shell commands; `POST /api/zones`);
   - `sandbox: true|false` on `POST /api/chats/:id/messages` for that turn.
   
