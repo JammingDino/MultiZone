@@ -35,10 +35,13 @@ export function TerminalVisual({
   const exit = typeof result.exit_code === "number" ? result.exit_code : null;
   // The shell sandbox (docs/SANDBOX.md): "on", or "unavailable" when asked for on another OS.
   const sandbox = result.sandbox === "on" || result.sandbox === "unavailable" ? result.sandbox : null;
+  // A sandboxed terminal_* or wsl_exec reports one stream as `output`.
+  const out = stdout || (sandbox ? str(result.output) : "");
+  const wrapped = Array.isArray(result.sandbox_tools) ? result.sandbox_tools.map(String).join(", ") : "";
 
   // Nothing terminal-shaped came back (terminal_list, for instance) — shape the
   // result rather than showing an empty console.
-  if (!command && !stdout && !stderr && exit === null) {
+  if (!command && !out && !stderr && exit === null) {
     return <Shaped value={result} />;
   }
 
@@ -52,7 +55,7 @@ export function TerminalVisual({
           <span
             data-testid="sandbox-badge"
             title={sandbox === "on"
-              ? "Ran in the shell sandbox: it could write only inside the project, added folders, temp and tool caches."
+              ? `Ran in the shell sandbox: it could write only inside the project, added folders, temp and tool caches.${wrapped ? ` Fenced in this run: ${wrapped}.` : ""}`
               : "The shell sandbox isn't available on this OS yet: this ran with your normal rights."}
             className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium ${
               sandbox === "on" ? "bg-sky-500/10 text-sky-400" : "bg-amber-500/10 text-amber-500"
@@ -80,14 +83,18 @@ export function TerminalVisual({
             <pre className="whitespace-pre-wrap break-words text-[var(--color-text)]">{command}</pre>
           </div>
         )}
-        <Stream text={stdout} />
+        <Stream text={out} />
         <Stream text={stderr} tone="text-[var(--color-danger)]" />
-        {!stdout && !stderr && (
+        {!out && !stderr && (
           <div className="text-[var(--color-text-muted)]">(no output)</div>
         )}
         {typeof result.sandbox_blocked === "string" && (
           <div className="mt-1 font-sans text-sky-400" data-testid="sandbox-blocked">
-            Blocked by the sandbox. To allow it, add the folder to this chat or turn the sandbox off for this zone.
+            Blocked by the sandbox
+            {typeof result.sandbox_blocked_path === "string" ? `: could not write to ${result.sandbox_blocked_path}` : ""}.
+            {typeof result.sandbox_allow_folder === "string"
+              ? ` To allow it, allow ${result.sandbox_allow_folder} for this zone (POST /api/zones/:id/sandbox-allow), add it to this chat, or turn the sandbox off for this zone.`
+              : " To allow it, add the folder to this chat or turn the sandbox off for this zone."}
           </div>
         )}
       </div>

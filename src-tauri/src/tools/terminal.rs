@@ -341,6 +341,9 @@ struct Terminal {
     /// Root chat of the session that owns this terminal (see module docs).
     session: String,
     created_at: u64,
+    /// Started under the shell sandbox (the agent's own terminals in a sandboxed run).
+    sandboxed: bool,
+    project: Option<String>,
     pid: Option<u32>,
     /// Held separately from the output window so a write to one terminal never
     /// waits on a read of another.
@@ -772,6 +775,7 @@ async fn spawn_terminal(
     shell: &str,
     cwd: Option<String>,
     session: String,
+    sandbox: Option<String>,
 ) -> Result<Arc<Terminal>, Value> {
     if let Some(dir) = cwd.as_deref().filter(|d| !std::path::Path::new(d).is_dir()) {
         // Else the spawn fails as "zsh: No such file or directory", as if the shell were missing.
@@ -782,7 +786,11 @@ async fn spawn_terminal(
         }));
     }
     let mut last_err = String::new();
-    for launch in launches(shell, command.as_deref()) {
+    for mut launch in launches(shell, command.as_deref()) {
+        // The shell sandbox (docs/SANDBOX.md): the same profile as `bash`.
+        if let Some(profile) = sandbox.as_deref().filter(|_| crate::sandbox::AVAILABLE) {
+            (launch.prog, launch.args) = crate::sandbox::wrap(&launch.prog, &launch.args, profile);
+        }
         let mut cmd = Command::new(&launch.prog);
         cmd.args(&launch.args)
             .stdin(Stdio::piped())
@@ -862,6 +870,8 @@ async fn spawn_terminal(
             cwd: cwd.clone(),
             session,
             created_at: now_ms(),
+            sandboxed: sandbox.is_some(),
+            project: cwd.clone(),
             pid,
             stdin: Mutex::new(stdin),
             out,
@@ -955,6 +965,7 @@ async fn envelope(t: &Terminal, output: &str, clipped: bool, lost: bool) -> Valu
     if lost {
         v["gap"] = json!("output before this point has scrolled out of the buffer");
     }
+    crate::sandbox::annotate(&mut v, t.sandboxed, t.project.as_deref());
     v
 }
 
@@ -1041,6 +1052,7 @@ pub async fn start(
     db: &SqlitePool,
     chat_id: &str,
     project_dir: Option<&str>,
+    zone_config: &Value,
 ) -> AppResult<String> {
     let session = crate::tools::teamwork::session_root(db, chat_id).await?;
 
@@ -1070,7 +1082,9 @@ pub async fn start(
         .or_else(|| command.as_ref().map(|c| c.chars().take(40).collect()))
         .unwrap_or_else(|| "shell".into());
 
-    let term = match spawn_terminal(name, command, &shell, cwd, session).await {
+    let sandbox = (crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE)
+        .then(|| crate::sandbox::profile_for(project_dir.map(str::trim).filter(|d| !d.is_empty()), zone_config));
+    let term = match spawn_terminal(name, command, &shell, cwd, session, sandbox).await {
         Ok(t) => t,
         Err(e) => return Ok(e.to_string()),
     };
@@ -1465,7 +1479,7 @@ pub async fn ui_start(
         .filter(|n| !n.trim().is_empty())
         .or_else(|| command.as_ref().map(|c| c.chars().take(40).collect()))
         .unwrap_or_else(|| "shell".into());
-    let term = spawn_terminal(name, command, &shell, cwd, session)
+    let term = spawn_terminal(name, command, &shell, cwd, session, None)
         .await
         .map_err(ui_err)?;
     registry().lock().await.insert(term.id.clone(), term.clone());
@@ -1511,7 +1525,7 @@ mod tests {
     #[tokio::test]
     async fn a_deleted_folder_is_named_not_blamed_on_the_shell() {
         let gone = std::env::temp_dir().join("mz-no-such-folder-7f3a").to_string_lossy().into_owned();
-        let Err(e) = spawn_terminal("t".into(), None, "auto", Some(gone), "s".into()).await else {
+        let Err(e) = spawn_terminal("t".into(), None, "auto", Some(gone), "s".into(), None).await else {
             panic!("spawned in a folder that isn't there");
         };
         assert!(e["error"].as_str().unwrap().contains("no longer exists"), "{e}");
@@ -1589,7 +1603,7 @@ mod tests {
     #[ignore = "spawns real shell processes"]
     async fn terminal_lifecycle() {
         let session = "session-a".to_string();
-        let term = spawn_terminal("test".into(), None, "auto", None, session.clone())
+        let term = spawn_terminal("test".into(), None, "auto", None, session.clone(), None)
             .await
             .expect("spawn");
         registry().lock().await.insert(term.id.clone(), term.clone());
@@ -1651,6 +1665,7 @@ mod tests {
             "auto",
             None,
             "session-y".into(),
+            None,
         )
         .await
         .expect("spawn");
@@ -1706,7 +1721,7 @@ mod tests {
             survived.display(),
         );
 
-        let term = spawn_terminal("tree".into(), Some(script), "auto", None, "session-z".into())
+        let term = spawn_terminal("tree".into(), Some(script), "auto", None, "session-z".into(), None)
             .await
             .expect("spawn");
 
@@ -1744,7 +1759,7 @@ mod tests {
         #[cfg(not(windows))]
         let script = "sleep 3; echo done; exit 7";
 
-        let term = spawn_terminal("slow".into(), Some(script.into()), "auto", None, "session-w".into())
+        let term = spawn_terminal("slow".into(), Some(script.into()), "auto", None, "session-w".into(), None)
             .await
             .expect("spawn");
 
@@ -1776,7 +1791,7 @@ mod tests {
         #[cfg(not(windows))]
         let script = "echo booting; sleep 1; echo ready; sleep 30";
 
-        let term = spawn_terminal("server".into(), Some(script.into()), "auto", None, "session-v".into())
+        let term = spawn_terminal("server".into(), Some(script.into()), "auto", None, "session-v".into(), None)
             .await
             .expect("spawn");
 
@@ -1810,6 +1825,7 @@ mod tests {
             "auto",
             None,
             "session-x".into(),
+            None,
         )
         .await
         .expect("spawn");
@@ -1841,4 +1857,46 @@ mod tests {
         assert_eq!(decode(&joined).0, "\u{ef}ve");
     }
 
+
+    /// A sandboxed terminal (macOS): writes in the project and in an allowed
+    /// folder work, a write elsewhere is refused with the clear message; a
+    /// terminal started without the profile is unchanged.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sandboxed_terminal_writes_only_where_allowed() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-term-{}", std::process::id()));
+        let (proj, other, out) = (base.join("proj"), base.join("other"), base.join("outside"));
+        for d in [&proj, &other, &out] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let (proj, other, out) = (proj.canonicalize().unwrap(), other.canonicalize().unwrap(), out.canonicalize().unwrap());
+        let cwd = proj.to_string_lossy().to_string();
+        let run = |profile: Option<String>, script: String| {
+            let cwd = cwd.clone();
+            async move {
+            let t = spawn_terminal("t".into(), Some(script), "bash", Some(cwd), "s-sbx".into(), profile).await.expect("spawn");
+            let (text, _) = t.wait_until(0, None, Goal::Exit, Duration::from_secs(30)).await;
+            envelope(&t, &text, false, false).await
+            }
+        };
+        let cfg = |allow: &[&std::path::Path]| {
+            json!({ crate::sandbox::ACTIVE_KEY: true, crate::sandbox::ALLOW_KEY: allow.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>() })
+        };
+        let proj_s = proj.to_string_lossy().to_string();
+        let prof = |c: &Value| Some(crate::sandbox::profile_for(Some(&proj_s), c));
+        let touch = |d: &std::path::Path| format!("touch {}/f.txt; echo end", d.display());
+
+        let inside = run(prof(&cfg(&[])), touch(&proj)).await;
+        assert!(inside.get("sandbox_blocked").is_none() && proj.join("f.txt").exists(), "{inside}");
+        assert_eq!(inside["sandbox"], "on");
+        let refused = run(prof(&cfg(&[])), touch(&out)).await;
+        assert!(!out.join("f.txt").exists(), "{refused}");
+        let why = refused["sandbox_blocked"].as_str().expect("a clear message");
+        assert!(why.contains("sandbox-allow") && refused["sandbox_allow_folder"] == out.to_string_lossy().as_ref(), "{refused}");
+        let allowed = run(prof(&cfg(&[&out])), touch(&out)).await;
+        assert!(allowed.get("sandbox_blocked").is_none() && out.join("f.txt").exists(), "{allowed}");
+        let free = run(None, touch(&other)).await;
+        assert!(free.get("sandbox").is_none() && other.join("f.txt").exists(), "an unsandboxed terminal is unchanged: {free}");
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

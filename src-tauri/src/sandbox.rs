@@ -24,6 +24,21 @@ pub const AVAILABLE: bool = cfg!(target_os = "macos");
 /// The key `inject_global_tool_config` writes the turn's decision under.
 pub const ACTIVE_KEY: &str = "shell_sandbox_active";
 
+/// The zone's own extra writable folders (`toolConfig.shell_sandbox_allow`, an
+/// array of absolute paths), set over `POST /api/zones/:id/sandbox-allow`.
+pub const ALLOW_KEY: &str = "shell_sandbox_allow";
+
+/// The tools a sandboxed run has fenced on this OS, for the badge and the log.
+pub fn wrapped_tools() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["bash", "execute_code", "terminal_start"]
+    } else if cfg!(windows) {
+        &["wsl_exec"]
+    } else {
+        &[]
+    }
+}
+
 /// What a turn brings to the decision besides the settings.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Run {
@@ -150,8 +165,101 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> String {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default();
+    let allowed = allowed_folders(zone_config);
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
+    let granted: Vec<String> = granted.into_iter().chain(allowed).collect();
     profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()))
+}
+
+/// The zone's allowed folders.
+pub fn allowed_folders(zone_config: &Value) -> Vec<String> {
+    zone_config
+        .get(ALLOW_KEY)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default()
+}
+
+/// Add (or, with `remove`, drop) a folder in a zone's `toolConfig` JSON and
+/// return the new JSON. Refuses a relative path and a folder so wide that the
+/// fence would mean nothing (the root, the home folder).
+pub fn edit_allowed(tool_config: &str, path: &str, remove: bool, home: &Path) -> Result<String, String> {
+    let p = Path::new(path.trim());
+    if !p.is_absolute() {
+        return Err(format!("\"{path}\" is not an absolute folder path"));
+    }
+    let clean: PathBuf = p.components().collect();
+    let wide = clean.parent().is_none() || clean == home || home.starts_with(&clean);
+    if wide && !remove {
+        return Err(format!("{} is too wide to allow: name the project or tool folder instead", clean.display()));
+    }
+    let mut cfg: Value = serde_json::from_str(tool_config).unwrap_or_else(|_| json!({}));
+    let obj = cfg.as_object_mut().ok_or("the zone's toolConfig is not an object")?;
+    let mut list = allowed_folders(&Value::Object(obj.clone()));
+    let s = clean.to_string_lossy().to_string();
+    list.retain(|x| *x != s);
+    if !remove {
+        list.push(s);
+    }
+    if list.is_empty() {
+        obj.remove(ALLOW_KEY);
+    } else {
+        obj.insert(ALLOW_KEY.into(), json!(list));
+    }
+    Ok(cfg.to_string())
+}
+
+/// The first absolute path on a line that says a write was refused.
+pub fn blocked_path(text: &str) -> Option<String> {
+    static PATH: OnceLock<regex::Regex> = OnceLock::new();
+    let re = PATH.get_or_init(|| regex::Regex::new(r#"(/[^\s'"`:,()]+)"#).unwrap());
+    text.lines()
+        .filter(|l| l.to_lowercase().contains("operation not permitted"))
+        .find_map(|l| re.captures(l).map(|c| c[1].to_string()))
+}
+
+/// The folder to allow for a refused write at `path`: the path itself if it is
+/// a folder, else its parent; none when that is the home folder or wider.
+pub fn folder_to_allow(path: &str, home: &Path) -> Option<String> {
+    let p = Path::new(path);
+    let dir = if p.is_dir() { p } else { p.parent()? };
+    let dir: PathBuf = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    (dir.parent().is_some() && dir != home && !home.starts_with(&dir)).then(|| dir.to_string_lossy().to_string())
+}
+
+/// How `wsl.exe` is called for a sandboxed run: as root in a private mount
+/// namespace where every Windows drive is an empty tmpfs except the project
+/// (bound back at the same path) and the interop socket is hidden, then back to
+/// the user with no new privileges. `inner` is what runs after, e.g. `["bash"]`.
+/// Not run anywhere but a Windows machine with WSL2 (see docs/SANDBOX.md).
+pub fn wsl_args(project: Option<&str>, uid: u32, gid: u32, inner: &[&str]) -> Vec<String> {
+    const SCRIPT: &str = r#"set -e
+U=$1; G=$2; P=$3; shift 3
+if [ -n "$P" ]; then mkdir -p /run/mz-proj; mount --bind "$P" /run/mz-proj; fi
+for d in /mnt/?; do [ -d "$d" ] && mount -t tmpfs -o size=1m tmpfs "$d"; done
+[ -d /run/WSL ] && mount -t tmpfs -o size=1m tmpfs /run/WSL
+if [ -n "$P" ]; then mkdir -p "$P"; mount --bind /run/mz-proj "$P"; fi
+for d in /mnt/?; do [ -d "$d" ] && mount -o remount,ro "$d"; done
+H=$(getent passwd "$U" | cut -d: -f6)
+exec setpriv --reuid="$U" --regid="$G" --init-groups --no-new-privs env HOME="$H" "$@""#;
+    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--", "bash", "-c", SCRIPT, "mz"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    a.extend([uid.to_string(), gid.to_string(), project.and_then(wsl_path).unwrap_or_default()]);
+    a.extend(inner.iter().map(|s| s.to_string()));
+    a
+}
+
+/// `C:\Users\me\app` as WSL sees it: `/mnt/c/Users/me/app`. None for anything else.
+pub fn wsl_path(win: &str) -> Option<String> {
+    let b = win.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || !matches!(b[2], b'\\' | b'/') {
+        return None;
+    }
+    let rest = win[3..].replace('\\', "/");
+    let rest = rest.trim_end_matches('/');
+    Some(format!("/mnt/{}/{}", (b[0] as char).to_ascii_lowercase(), rest).trim_end_matches('/').to_string())
 }
 
 /// Is this turn's shell to be sandboxed (the decision `inject_global_tool_config` wrote).
@@ -179,18 +287,37 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
         return;
     }
     v["sandbox"] = json!("on");
+    v["sandbox_tools"] = json!(wrapped_tools());
     // Whatever the exit code: a script's last line can succeed after a refused write.
-    let out = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").contains("Operation not permitted");
-    if out("stderr") || out("stdout") {
+    let refused = ["stderr", "stdout", "output"]
+        .iter()
+        .filter_map(|k| v.get(*k).and_then(Value::as_str))
+        .any(|t| t.to_lowercase().contains("operation not permitted"));
+    if refused {
+        let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let path = blocked_path(&text);
+        let folder = path.as_deref().and_then(|p| folder_to_allow(p, &home));
         let place = project.map(|p| format!(" ({p})")).unwrap_or_default();
+        let what = path.as_deref().map(|p| format!(" to {p}")).unwrap_or_default();
+        let how = match &folder {
+            Some(f) => format!(
+                "If the write is needed, ask the user to allow the folder {f} for this zone: POST /api/zones/<zone id>/sandbox-allow with {{\"path\": \"{f}\"}}, or add it to this chat (drop it on the chat, or Add folder)."
+            ),
+            None => "If the write is needed, ask the user to allow the specific folder for this zone (POST /api/zones/<zone id>/sandbox-allow with {\"path\": ...}) or add it to this chat.".to_string(),
+        };
         v["sandbox_blocked"] = json!(format!(
-            "Blocked by the shell sandbox: \"Operation not permitted\" above is a write outside the folders \
-             this command may write to. It may write only inside the project folder{place}, folders added to \
-             this chat, the temp folder and tool caches (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and \
-             similar); it can read anywhere and use the network. Do not try to get round it. If the write is \
-             needed, ask the user to add that folder to this chat (drop it on the chat, or Add folder), or to \
-             turn the shell sandbox off for this zone (zone settings, Behaviour) or in Settings, Chat."
+            "Blocked by the shell sandbox: a write{what} was refused (\"Operation not permitted\"). A sandboxed command may write only \
+             inside the project folder{place}, folders added to this chat or allowed for this zone, the temp folder and tool caches \
+             (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can read anywhere and use the network. Do not try to get \
+             round it. {how} Or the user can turn the shell sandbox off for this zone (Zones, Behaviour) or in Settings, Chat."
         ));
+        if let Some(p) = path {
+            v["sandbox_blocked_path"] = json!(p);
+        }
+        if let Some(f) = folder {
+            v["sandbox_allow_folder"] = json!(f);
+        }
     }
 }
 
@@ -270,5 +397,60 @@ mod tests {
         let mut quiet = json!({ "exit_code": 0, "stdout": "ok" });
         annotate(&mut quiet, false, None);
         assert!(quiet.get("sandbox").is_none(), "an unsandboxed run says nothing");
+    }
+
+    #[test]
+    fn the_blocked_message_names_the_path_and_the_folder_to_allow() {
+        let dir = std::env::temp_dir().join(format!("mz-sbx-msg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = format!("touch: {}/f.txt: Operation not permitted\n", dir.display());
+        let mut v = json!({ "output": line });
+        annotate(&mut v, true, Some("/Users/x/app"));
+        if AVAILABLE {
+            assert_eq!(v["sandbox_blocked_path"], format!("{}/f.txt", dir.display()));
+            assert_eq!(v["sandbox_allow_folder"], std::fs::canonicalize(&dir).unwrap().to_string_lossy().to_string());
+            let why = v["sandbox_blocked"].as_str().unwrap();
+            assert!(why.contains("sandbox-allow") && why.contains("turn the shell sandbox off"), "{why}");
+            assert!(v["sandbox_tools"].as_array().unwrap().iter().any(|t| t == "terminal_start"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(blocked_path("EPERM: operation not permitted, open '/opt/x/y.js'").as_deref(), Some("/opt/x/y.js"));
+        assert_eq!(blocked_path("all fine"), None);
+        let home = Path::new("/Users/x");
+        assert_eq!(folder_to_allow("/Users/x/.zshrc", home), None, "the home folder is too wide to suggest");
+    }
+
+    #[test]
+    fn a_zone_allows_and_takes_back_a_folder() {
+        let home = Path::new("/Users/x");
+        let a = edit_allowed("{\"shell_sandbox\":\"always\"}", "/Volumes/data/out", false, home).unwrap();
+        let cfg: Value = serde_json::from_str(&a).unwrap();
+        assert_eq!(cfg["shell_sandbox"], "always", "other keys stay");
+        assert_eq!(allowed_folders(&cfg), vec!["/Volumes/data/out"]);
+        assert!(profile_for(None, &cfg).contains("/Volumes/data/out"), "the profile gets it");
+        let twice = edit_allowed(&a, "/Volumes/data/out/", false, home).unwrap();
+        assert_eq!(allowed_folders(&serde_json::from_str(&twice).unwrap()).len(), 1, "no duplicates");
+        let gone = edit_allowed(&a, "/Volumes/data/out", true, home).unwrap();
+        assert!(allowed_folders(&serde_json::from_str(&gone).unwrap()).is_empty());
+        assert!(edit_allowed("{}", "relative/dir", false, home).is_err());
+        assert!(edit_allowed("{}", "/", false, home).is_err());
+        assert!(edit_allowed("{}", "/Users/x", false, home).is_err());
+        assert!(edit_allowed("{}", "/Users", false, home).is_err(), "a parent of home is wider still");
+    }
+
+    #[test]
+    fn wsl_sees_only_the_project_on_the_windows_drives() {
+        assert_eq!(wsl_path(r"C:\Users\me\app").as_deref(), Some("/mnt/c/Users/me/app"));
+        assert_eq!(wsl_path(r"D:\").as_deref(), Some("/mnt/d"));
+        assert_eq!(wsl_path("/home/me"), None);
+        let a = wsl_args(Some(r"C:\Users\me\app"), 1000, 1001, &["bash", "-c", "ls"]);
+        assert_eq!(&a[..4], ["-u", "root", "-e", "unshare"]);
+        let n = a.len();
+        assert_eq!(&a[n - 6..], ["1000", "1001", "/mnt/c/Users/me/app", "bash", "-c", "ls"]);
+        let script = &a[10];
+        assert!(script.contains("mount -t tmpfs") && script.contains("remount,ro") && script.contains("--no-new-privs"), "{script}");
+        assert!(script.contains("/run/WSL"), "interop hidden: {script}");
+        let none = wsl_args(None, 1, 2, &["bash"]);
+        assert_eq!(none[none.len() - 2], "", "no project: no drive is mounted back");
     }
 }
