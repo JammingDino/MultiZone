@@ -1296,7 +1296,7 @@ mod tests {
         // Nothing listed: every guest-safe tool, and still no shell or files.
         let all = guest_tool_set(&json!({}), "{}");
         assert_eq!(all.len(), GUEST_SAFE.len());
-        for bad in ["run_command", "execute_code", "read", "write", "edit", "glob", "grep", "save_memory", "read_memory", "board_read", "app_read", "app_control", "browser_open", "smart_fetch"] {
+        for bad in ["run_command", "execute_code", "read", "write", "edit", "glob", "grep", "save_memory", "read_memory", "board_read", "app_read", "app_control", "browser_open", "smart_fetch", "gmail_create_draft", "github_comment", "github_add_label", "gmail_read_message"] {
             assert!(!all.contains(bad), "{bad} must not reach a guest");
         }
     }

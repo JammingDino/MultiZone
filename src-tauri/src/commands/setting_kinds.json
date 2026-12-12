@@ -125,6 +125,7 @@
  "fontFamily": "string",
  "fontSize": "number",
  "fontSizeLinked": "boolean",
+ "googleDrafts": "boolean",
  "googleOAuthClient": "string",
  "guestTools": "array",
  "knowledgeDefaultEnabled": "boolean",

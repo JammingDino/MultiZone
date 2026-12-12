@@ -180,8 +180,10 @@ pub enum ToolId {
     Schedule,
     /// 0.21 — read and write the user's drawing boards (docs/WORKINGS.md).
     Boards,
-    /// Gmail and Google Calendar, read-only (docs/GOOGLE.md).
+    /// Gmail and Google Calendar: reads, and Gmail drafts the user approves (docs/GOOGLE.md).
     Google,
+    /// Comment on or label a GitHub issue, each one approved (docs/TRIGGERS.md).
+    GitHub,
     /// The agent's own browser in a throwaway profile (docs/BROWSER.md).
     Browser,
 }
@@ -226,6 +228,7 @@ impl ToolId {
             "schedule" => Some(Self::Schedule),
             "boards" => Some(Self::Boards),
             "google" => Some(Self::Google),
+            "github" => Some(Self::GitHub),
             "browser" => Some(Self::Browser),
             // `save_output` is the legacy id for this group (briefly shipped as a
             // write+present tool); it now maps to the present-only tool.
@@ -264,6 +267,7 @@ impl ToolId {
             Self::Schedule => "schedule",
             Self::Boards => "boards",
             Self::Google => "google",
+            Self::GitHub => "github",
             Self::Browser => "browser",
         }
     }
@@ -309,6 +313,7 @@ impl ToolId {
             Self::Schedule => schedule::definitions(),
             Self::Boards => boards::definitions(),
             Self::Google => crate::google::definitions(),
+            Self::GitHub => crate::triggers::github::definitions(),
             Self::Browser => browser::definitions(ctx.vision_capable),
         }
     }
@@ -363,7 +368,9 @@ impl ToolId {
             // Schedule starts turns later with nobody at the keyboard; every
             // `schedule_run` prompts, listing is a read.
             Self::CodeExec | Self::Shell | Self::FileManage | Self::HttpRequest | Self::Wsl
-            | Self::Terminal | Self::AppControl | Self::Schedule => 2,
+            | Self::Terminal | Self::AppControl | Self::Schedule
+            // Writes on GitHub in the user's name; every call asks (`ALWAYS_ASK`).
+            | Self::GitHub => 2,
         }
     }
 }
@@ -371,7 +378,7 @@ impl ToolId {
 /// Every built-in tool group. The single source of truth for enumerating tools
 /// (e.g. `list_tool_functions`, which flattens each group into the functions the
 /// model actually sees). Keep in step with the `ToolId` variants.
-pub const ALL_TOOL_IDS: [ToolId; 28] = [
+pub const ALL_TOOL_IDS: [ToolId; 29] = [
     ToolId::DateTime,
     ToolId::SmartSearch,
     ToolId::SmartFetch,
@@ -399,8 +406,58 @@ pub const ALL_TOOL_IDS: [ToolId; 28] = [
     ToolId::Schedule,
     ToolId::Boards,
     ToolId::Google,
+    ToolId::GitHub,
     ToolId::Browser,
 ];
+
+/// Tools that act outside the app in the user's name (docs/TRIGGERS.md, "Approved
+/// actions"). Every call asks, whatever the categories, a trusted automation or a
+/// goal's autonomy say, and the call runs only with the user's approval of exactly
+/// those arguments (`approve_call`). There is deliberately no send-email tool.
+pub const ALWAYS_ASK: &[&str] = &["gmail_create_draft", "github_comment", "github_add_label"];
+
+pub fn always_asks(name: &str) -> bool {
+    ALWAYS_ASK.contains(&name)
+}
+
+fn approved_calls() -> &'static std::sync::Mutex<Vec<(String, String, Value)>> {
+    static A: std::sync::Mutex<Vec<(String, String, Value)>> = std::sync::Mutex::new(Vec::new());
+    &A
+}
+
+/// The user approved this call: it may run once, with exactly these arguments.
+pub fn approve_call(chat_id: &str, name: &str, arguments: &str) {
+    let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    if let Ok(mut a) = approved_calls().lock() {
+        a.push((chat_id.to_string(), name.to_string(), args));
+    }
+}
+
+fn take_approval(chat_id: &str, name: &str, args: &Value) -> bool {
+    let Ok(mut a) = approved_calls().lock() else { return false };
+    match a.iter().position(|(c, n, v)| c == chat_id && n == name && v == args) {
+        Some(i) => {
+            a.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Run an always-asked tool, refusing unless the user approved this very call.
+pub async fn run_outward(name: &str, args: &Value, chat_id: &str, db: &SqlitePool, http: &reqwest::Client) -> String {
+    if !take_approval(chat_id, name, args) {
+        return serde_json::json!({ "error": format!("`{name}` needs the user's approval of this exact call, and it has none. Nothing was sent."), "error_kind": "denied" }).to_string();
+    }
+    let out = match name {
+        "gmail_create_draft" => crate::google::create_draft(db, http, args).await,
+        _ => crate::triggers::github::act(db, http, name, args).await,
+    };
+    match out {
+        Ok(v) => v.to_string(),
+        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+    }
+}
 
 /// Tool ids classified as "safe" (safety level 0). Used as the default toolset
 /// for quick/simple chats so the default model is useful out of the box without
@@ -515,7 +572,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         "execute_code" | "bash" | "delete_file" | "http_request"
         | "app_control"
         | "terminal_start" | "terminal_write"
-        | "schedule_run" => 2,
+        | "schedule_run"
+        | "gmail_create_draft" | "github_comment" | "github_add_label" => 2,
         _ => 1,
     }
 }
@@ -805,6 +863,7 @@ async fn dispatch_inner(
         "board_read" if args["view"] == true => boards::view(args, db, sink.app(), zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true)).await,
         "board_read" => boards::read(args, db).await,
         "gmail_search" | "gmail_read_message" | "calendar_list_events" => crate::google::run_tool(name, args, db, http).await,
+        n if always_asks(n) => Ok(run_outward(n, args, chat_id, db, http).await),
         "board_write" => {
             // In a shared board's room the agent draws on that board only, and never makes another.
             let mut a = args.clone();
@@ -961,6 +1020,7 @@ mod tests {
         // schema (when, how often, where), and list/cancel are one line each.
         // 0.24 adds the picture options to `board_read` (view, items, around, rect): ~600 bytes.
         // Triggers add the `google` group (Gmail and Calendar, read-only): three short functions, ~1,000 bytes.
+        // Approved actions add `gmail_create_draft` to it and the `github` group (comment, label), both on demand.
         // Second brain phase 1 adds `ask_everything` to the memory group: one query, an optional kinds filter, ~330 bytes.
         // The browser group (docs/BROWSER.md) adds ten small functions, ~3 KB,
         // sent only to zones that enable it.

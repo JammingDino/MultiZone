@@ -20,7 +20,8 @@ pub fn summary(id: ToolId) -> Option<&'static str> {
         ToolId::Boards => "read and draw on the user's drawing boards",
         ToolId::AppControl => "read and change MultiZone itself (zones, settings, providers)",
         ToolId::Schedule => "run a prompt later or on a repeating schedule",
-        ToolId::Google => "search Gmail, read mail, list Calendar events (read-only)",
+        ToolId::Google => "search Gmail, read mail, list Calendar events; draft an email (you approve)",
+        ToolId::GitHub => "comment on or label a GitHub issue (the user approves each)",
         ToolId::SmartCrawl => "crawl several pages of one site",
         _ => return None,
     })
