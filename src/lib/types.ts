@@ -3286,7 +3286,7 @@ export interface BoardMath { t: "math"; c: string; x: number; y: number; s: stri
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
 export interface BoardFrame { t: "frame"; id?: string; /** the sheet's own ruling, drawn inside it */ rule?: "lined" | "grid" | "dots"; x: number; y: number; w: number; h: number; s?: string }
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string };
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
 /** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
 export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; pressure?: boolean; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";
@@ -3358,7 +3358,7 @@ export interface Reminder {
 
 /** A chat's live share, as `GET /api/chats/:id/share` answers (docs/LIVE_SHARING.md). */
 export interface SharePerson { id: string; name: string; kind: "host" | "guest"; typing: boolean }
-export interface ShareGuest { id: string; name: string; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean }
+export interface ShareGuest { id: string; name: string; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
 export interface ChatShare {
   active: boolean;
   code?: string;
@@ -3369,4 +3369,10 @@ export interface ChatShare {
   guests?: ShareGuest[];
   people: SharePerson[];
   guestTools?: string[];
+  /** The chat the share is of: a shared board's room chat. */
+  chatId?: string;
+  /** Set when this is a board's share (phase 2). */
+  boardId?: string | null;
 }
+/** Where someone on a shared board is pointing (board units), on which page, and the `u` of what they have selected. */
+export interface BoardCursor { chatId: string; boardId: string; id: string; name: string; kind: "host" | "guest"; x: number; y: number; pg: string | null; sel: string[] }

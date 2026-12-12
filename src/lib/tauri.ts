@@ -367,6 +367,17 @@ export const updateChatShare = (chatId: string, change: { capUsd?: number; hours
 export const endChatShare = (chatId: string) => invoke<void>("end_chat_share", { chatId });
 export const removeChatGuest = (chatId: string, guestId: string) => invoke<ChatShare>("remove_chat_guest", { chatId, guestId });
 export const chatSharePresence = (chatId: string, typing?: boolean) => invoke<void>("chat_share_presence", { chatId, typing });
+// Live shared boards (phase 2): a board's share is the share of its room chat (`chatId` in the status).
+export const getBoardShare = (boardId: string) => invoke<ChatShare>("get_board_share", { boardId });
+export const startBoardShare = (boardId: string, capUsd?: number, hours?: number) => invoke<ChatShare>("start_board_share", { boardId, capUsd, hours });
+export const endBoardShare = (boardId: string) => invoke<void>("end_board_share", { boardId });
+/** `canEdit: false` makes a guest view-only. */
+export const setChatGuestAccess = (chatId: string, guestId: string, canEdit: boolean) => invoke<ChatShare>("set_chat_guest_access", { chatId, guestId, canEdit });
+/** The host's cursor (board units) and the `u` of each selected item, for the guests. */
+export const boardShareCursor = (boardId: string, x: number, y: number, pg?: string, sel?: string[]) => invoke<void>("board_share_cursor", { boardId, x, y, pg, sel });
+export function onBoardCursor(handler: (e: import("./types").BoardCursor) => void): Promise<UnlistenFn> {
+  return listen<import("./types").BoardCursor>("board-cursor", (e) => handler(e.payload));
+}
 export function onSharePresence(handler: (e: { chatId: string; people: import("./types").SharePerson[] }) => void): Promise<UnlistenFn> {
   return listen<{ chatId: string; people: import("./types").SharePerson[] }>("share-presence", (e) => handler(e.payload));
 }
@@ -393,7 +404,7 @@ export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards",
 export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
-export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[] }, source?: string) =>
+export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[]; /** the updatedAt this was made from: refused as "stale:" if the board changed since */ baseRev?: number }, source?: string) =>
   invoke<Board>("update_board", { boardId, ...patch, source });
 export const deleteBoard = (boardId: string) => goneIsDone(invoke<void>("delete_board", { boardId }));
 export const layoutTree = (boardId: string, root: string) => invoke<{ board: Board; moved: number }>("layout_board_tree", { boardId, root });
