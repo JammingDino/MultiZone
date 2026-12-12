@@ -131,7 +131,6 @@ export const BODY_IS_ARGUMENT: Record<string, string> = {
   install_connector: "input",
   import_connectors: "input",
   patch_setting: "patch",
-  update_notebook_entry: "patch",
 };
 
 /** Everything the caller passed that the path did not consume, after any
