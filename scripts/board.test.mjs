@@ -505,3 +505,11 @@ test("stencils: hits, following an edge or the protractor's curve, and the knob'
   assert.ok(Math.abs(snapTurn(-(14 * Math.PI) / 180) + (15 * Math.PI) / 180) < 1e-9, "within 2 degrees of 15: 15");
   assert.equal(Math.round((-snapTurn(-(22.4 * Math.PI) / 180) * 180) / Math.PI), 22);
 });
+
+test("an arrow tied to a turned box meets its turned edge", () => {
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: -100, y1: -20, x2: 100, y2: 20, rot: Math.PI / 2 }; // a tall box now
+  const [x, y] = edgePoint(box, 0, -500); // straight up: the turned box reaches 100 up, not 20
+  assert.ok(Math.abs(x) < 1e-6 && Math.abs(y + 100) < 1e-6, `${x}, ${y}`);
+  const [x2, y2] = edgePoint(box, 500, 0); // across: only 20 wide now
+  assert.ok(Math.abs(x2 - 20) < 1e-6 && Math.abs(y2) < 1e-6, `${x2}, ${y2}`);
+});

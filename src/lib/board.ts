@@ -387,8 +387,17 @@ export const bindable = (it: BoardItem): boolean =>
 const geom = (it: BoardItem): Box => it.t === "shape" ? [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] : bounds(it);
 const centre = (b: Box): [number, number] => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
 
-/** Where a line from the middle of `it` toward (tx, ty) leaves it: its outline for an ellipse or diamond, its box otherwise. */
-export function edgePoint(it: BoardItem, tx: number, ty: number): [number, number] {
+/** `f` worked in a turned shape's own (unturned) box: the target turned back about its middle, the answer turned forward. */
+function unturned(it: BoardItem, tx: number, ty: number, f: (tx: number, ty: number) => [number, number]): [number, number] {
+  if (it.t !== "shape" || !it.rot) return f(tx, ty);
+  const [cx, cy] = centre(geom(it)), [c, s] = [Math.cos(it.rot), Math.sin(it.rot)];
+  const [lx, ly] = f(cx + (tx - cx) * c + (ty - cy) * s, cy - (tx - cx) * s + (ty - cy) * c);
+  return [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c];
+}
+
+/** Where a line from the middle of `it` toward (tx, ty) leaves it: its outline for an ellipse or diamond, its box otherwise (turned with the shape). */
+export const edgePoint = (it: BoardItem, tx: number, ty: number) => unturned(it, tx, ty, (x, y) => edgeOfBox(it, x, y));
+function edgeOfBox(it: BoardItem, tx: number, ty: number): [number, number] {
   const b = geom(it), [cx, cy] = centre(b), [hw, hh] = [Math.max((b[2] - b[0]) / 2, 0.01), Math.max((b[3] - b[1]) / 2, 0.01)];
   const [dx, dy] = [tx - cx, ty - cy];
   if (!dx && !dy) return [cx, cy];
@@ -407,10 +416,10 @@ export function connectorPath(s: BoardShape): number[] {
 }
 
 /** Where an elbow leaves `it` toward the other end: the middle of the side that faces it. */
-function sidePoint(it: BoardItem, tx: number, ty: number): [number, number] {
+const sidePoint = (it: BoardItem, tx: number, ty: number) => unturned(it, tx, ty, (tx, ty) => {
   const b = geom(it), [cx, cy] = centre(b);
   return Math.abs(tx - cx) >= Math.abs(ty - cy) ? [tx > cx ? b[2] : b[0], cy] : [cx, ty > cy ? b[3] : b[1]];
-}
+});
 
 /**
  * Every attached connector with its ends back on the items they follow. A
