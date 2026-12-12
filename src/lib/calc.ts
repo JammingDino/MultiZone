@@ -4,14 +4,17 @@
  * then `M = F*3 m` is `6 kN·m`, `1 h to min` is `60 min`. The same evaluator
  * draws a graph's curves (`sin(x)`, `x^2/4 - 3`, x in a scope).
  *
- * shortcut: no temperatures (°C needs an offset), no complex numbers, matrices
- * or calculus; an answer is shown in the unit the sum was written in, else a
- * named SI unit, else base units. Implicit multiplication binds tighter than
+ * Complex numbers (`i`, `3+4i`, `10∠30°`, re/im/arg/conj) and matrices
+ * (`[1, 2; 3, 4]`, det/inv/transpose/trace, `Aᵀ`, `A \ b`) work too; a matrix holds plain numbers.
+ *
+ * shortcut: no temperatures (°C needs an offset), no calculus; an answer is shown in the unit the sum was
+ * written in, else a named SI unit, else base units. Implicit multiplication binds tighter than
  * `/` (`1/2 m` is 1/(2 m)); `in` converts only before a unit name, so write `to` to get inches.
  */
 type Dims = [number, number, number, number, number]; // m, kg, s, A, K
 interface Hint { s: string; f: number } // how the answer is written: a symbol and its size in SI
-export interface Q { v: number; d: Dims; h?: Hint }
+/** A quantity: `v` (plus `im`, the imaginary part, for a complex number) in units `d`; or a matrix `m` of plain numbers. */
+export interface Q { v: number; d: Dims; h?: Hint; im?: number; m?: number[][] }
 
 const Z: Dims = [0, 0, 0, 0, 0];
 const BASE = ["m", "kg", "s", "A", "K"];
@@ -47,18 +50,90 @@ function unit(name: string): Q | null {
 
 const join = (a: string, op: "·" | "/", b: string) => (op === "/" && /[·/]/.test(b) ? `${a}/(${b})` : `${a}${op}${b}`);
 
+const isC = (q: Q) => !!q.im;
+const cplx = (v: number, im: number, d: Dims = Z, h?: Hint): Q => (Math.abs(im) > 1e-12 * Math.max(1, Math.abs(v)) ? { v, d, h, im } : { v, d, h });
+const mat = (m: number[][]): Q => ({ v: NaN, d: Z, m });
+/** A matrix entry, or the scalar a matrix is multiplied by: a plain real number. */
+const real = (q: Q, what = "a matrix holds plain numbers"): number => { if (q.m || isC(q) || !same(q.d, Z)) throw new Error(what); return q.v; };
+const shape = (m: number[][]) => `${m.length}×${m[0]?.length ?? 0}`;
+function matMul(a: number[][], b: number[][]): number[][] {
+  if (a[0]!.length !== b.length) throw new Error(`can't multiply a ${shape(a)} matrix by a ${shape(b)}`);
+  return a.map((r) => b[0]!.map((_, j) => r.reduce((t, x, k) => t + x * b[k]![j]!, 0)));
+}
+/** Gauss-Jordan on [A | B]: A⁻¹B (B the identity for the inverse), and det A along the way. */
+function gauss(a: number[][], b: number[][]): { x: number[][]; det: number } {
+  const n = a.length;
+  if (a.some((r) => r.length !== n)) throw new Error(`a ${shape(a)} matrix is not square`);
+  const A = a.map((r) => [...r]), B = b.map((r) => [...r]);
+  let det = 1;
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[p]![c]!)) p = r;
+    if (Math.abs(A[p]![c]!) < 1e-12) return { x: [], det: 0 };
+    if (p !== c) { [A[p], A[c]] = [A[c]!, A[p]!]; [B[p], B[c]] = [B[c]!, B[p]!]; det = -det; }
+    const k = A[c]![c]!; det *= k;
+    A[c] = A[c]!.map((x) => x / k); B[c] = B[c]!.map((x) => x / k);
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r]![c]!; A[r] = A[r]!.map((x, j) => x - f * A[c]![j]!); B[r] = B[r]!.map((x, j) => x - f * B[c]![j]!); }
+  }
+  return { x: B, det };
+}
+const eye = (n: number) => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+function inv(m: number[][]): number[][] { const g = gauss(m, eye(m.length)); if (!g.x.length) throw new Error("that matrix has no inverse (its determinant is 0)"); return g.x; }
+/** A \ b: the x that makes A x = b. */
+function solve(a: Q, b: Q): Q {
+  if (!a.m || !b.m) throw new Error("\\ solves A x = b for matrices A and b");
+  if (b.m.length !== a.m.length) throw new Error(`can't solve a ${shape(a.m)} system for a ${shape(b.m)} right-hand side`);
+  const g = gauss(a.m, b.m);
+  if (!g.x.length) throw new Error("no single answer (the matrix's determinant is 0)");
+  return mat(g.x);
+}
+/** z^n for a whole n, by repeated multiplying (so units carry); a matrix's -1 power is its inverse. */
+function powInt(a: Q, n: number): Q {
+  if (a.m && n < 0) return powInt(mat(inv(a.m)), -n);
+  let out: Q = a.m ? mat(eye(a.m.length)) : { v: 1, d: Z }, base = a, k = Math.abs(n);
+  while (k) { if (k & 1) out = mul(out, base); base = mul(base, base); k >>= 1; }
+  return n < 0 ? mul({ v: 1, d: Z }, out, true) : out;
+}
+
 function mul(a: Q, b: Q, div = false): Q {
+  if (a.m || b.m) {
+    if (a.m && b.m) { if (div) throw new Error("divide by a matrix: use inv(B), or A \\ b"); return mat(matMul(a.m, b.m)); }
+    if (b.m && div) throw new Error("divide by a matrix: use inv(B)");
+    const k = real(a.m ? b : a, "a matrix is multiplied by a plain number"), m = (a.m ?? b.m)!;
+    return mat(m.map((r) => r.map((x) => (div ? x / k : x * k))));
+  }
+  if (isC(a) || isC(b)) {
+    const [x, y, u, w] = [a.v, a.im ?? 0, b.v, b.im ?? 0], q = mul({ ...a, im: undefined, v: 1 }, { ...b, im: undefined, v: 1 }, div), n = u * u + w * w;
+    return div ? cplx((x * u + y * w) / n, (y * u - x * w) / n, q.d, q.h) : cplx(x * u - y * w, x * w + y * u, q.d, q.h);
+  }
   const d = a.d.map((x, i) => x + (div ? -1 : 1) * b.d[i]!) as Dims;
   const h = a.h && b.h ? { s: join(a.h.s, div ? "/" : "·", b.h.s), f: div ? a.h.f / b.h.f : a.h.f * b.h.f }
     : a.h ?? (b.h ? (div ? { s: join("1", "/", b.h.s), f: 1 / b.h.f } : b.h) : undefined);
   return { v: div ? a.v / b.v : a.v * b.v, d, h: same(d, Z) ? undefined : h };
 }
 function add(a: Q, b: Q, sub: boolean): Q {
+  if (a.m || b.m) {
+    if (!a.m || !b.m) throw new Error(`can't ${sub ? "subtract" : "add"} a number and a matrix`);
+    if (shape(a.m) !== shape(b.m)) throw new Error(`can't ${sub ? "subtract" : "add"} a ${shape(b.m)} matrix ${sub ? "from" : "to"} a ${shape(a.m)}`);
+    return mat(a.m.map((r, i) => r.map((x, j) => x + (sub ? -1 : 1) * b.m![i]![j]!)));
+  }
   if (!same(a.d, b.d)) throw new Error(`can't ${sub ? "subtract" : "add"} ${dimStr(b.d)} ${sub ? "from" : "to"} ${dimStr(a.d)}`);
-  return { v: sub ? a.v - b.v : a.v + b.v, d: a.d, h: a.h ?? b.h };
+  return cplx(sub ? a.v - b.v : a.v + b.v, (a.im ?? 0) + (sub ? -1 : 1) * (b.im ?? 0), a.d, a.h ?? b.h);
 }
+const neg = (a: Q): Q => (a.m ? mat(a.m.map((r) => r.map((x) => -x))) : { ...a, v: -a.v, ...(a.im ? { im: -a.im } : {}) });
+/** e^z and ln z for a complex z (a plain number). */
+const cexp = (z: Q): Q => { const r = Math.exp(z.v); return cplx(r * Math.cos(z.im ?? 0), r * Math.sin(z.im ?? 0)); };
+const cln = (z: Q): Q => cplx(Math.log(Math.hypot(z.v, z.im ?? 0)), Math.atan2(z.im ?? 0, z.v));
 function pow(a: Q, b: Q): Q {
-  if (!same(b.d, Z)) throw new Error("an exponent has no unit");
+  if (!same(b.d, Z) || b.m) throw new Error("an exponent has no unit");
+  if (!isC(b) && Number.isInteger(b.v) && (a.m || isC(a))) return powInt(a, b.v);
+  if (a.m) throw new Error("a matrix's power is a whole number");
+  if (isC(a) || isC(b) || (a.v < 0 && !Number.isInteger(b.v))) { // complex, or a root of a negative number: through e^(b ln a)
+    if (!same(a.d, Z)) throw new Error("a complex power of a unit is not a unit");
+    if (!a.v && !a.im) return { v: 0, d: Z };
+    const l = cln(a), e = mul(b, l);
+    return cexp(e);
+  }
   const d = a.d.map((x) => x * b.v) as Dims;
   if (d.some((x) => Math.abs(x * 2 - Math.round(x * 2)) > 1e-9)) throw new Error("that power of a unit is not a unit");
   return { v: a.v ** b.v, d, h: a.h && Number.isInteger(b.v) && !same(d, Z) ? { s: `${/[·/]/.test(a.h.s) ? `(${a.h.s})` : a.h.s}^${b.v}`, f: a.h.f ** b.v } : undefined };
@@ -67,7 +142,8 @@ function pow(a: Q, b: Q): Q {
 type Tok = { k: "n" | "id" | "op"; s: string; n?: number };
 function tokens(src: string): Tok[] {
   const out: Tok[] = [];
-  const re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-zµΩ°_][A-Za-z0-9_µΩ]*)|(->|[-+*/^(),=·×²³]))/gy;
+  src = src.replace(/÷/g, "/").replace(/−/g, "-").replace(/π/g, " pi ").replace(/√/g, "sqrt").replace(/⁻¹/g, "^-1"); // the keypad's signs
+  const re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-zµΩ°_][A-Za-z0-9_µΩ]*)|(->|[-+*/^(),=·×²³\[\];\\ᵀ∠]))/gy;
   let m: RegExpExecArray | null, i = 0;
   while (i < src.length && src.slice(i).trim() && (m = (re.lastIndex = i, re.exec(src)))) {
     i = re.lastIndex;
@@ -116,6 +192,8 @@ class Parser {
     for (;;) {
       if (this.eat("*") || this.eat("·") || this.eat("×")) a = mul(a, this.impl());
       else if (this.eat("/")) a = mul(a, this.impl(), true);
+      else if (this.eat("\\")) a = solve(a, this.impl());
+      else if (this.eat("∠")) { const t = this.impl(); const ang = real(t, "an angle is a plain number") * (this.sc.deg && !t.h ? Math.PI / 180 : 1); const r = real(a, "a phasor's size is a plain number"); a = cplx(r * Math.cos(ang), r * Math.sin(ang)); } // 10∠30°
       else return a;
     }
   }
@@ -130,13 +208,17 @@ class Parser {
     }
   }
   unary(): Q {
-    if (this.eat("-")) { const a = this.unary(); return { ...a, v: -a.v }; }
+    if (this.eat("-")) return neg(this.unary());
     if (this.eat("+")) return this.unary();
     return this.pow();
   }
   pow(): Q {
     let a = this.atom();
-    for (const sup of ["²", "³"]) while (this.eat(sup)) a = pow(a, plain(sup === "²" ? 2 : 3));
+    for (;;) { // ², ³ and ᵀ after it
+      if (this.eat("²") || this.eat("³")) a = pow(a, plain(this.t[this.i - 1]!.s === "²" ? 2 : 3));
+      else if (this.eat("ᵀ")) a = transpose(a);
+      else break;
+    }
     if (this.eat("^")) { const neg = this.eat("-"), e = this.powArg(); a = pow(a, neg ? { ...e, v: -e.v } : e); }
     return a;
   }
@@ -147,6 +229,18 @@ class Parser {
     this.i++;
     if (t.k === "n") return plain(t.n!);
     if (t.k === "op" && t.s === "(") { const [v] = this.conv(); if (!this.eat(")")) throw new Error("missing )"); return v; }
+    if (t.k === "op" && t.s === "[") { // a matrix: [1, 2; 3, 4]
+      const rows: number[][] = [[]];
+      if (!this.eat("]")) for (;;) {
+        rows[rows.length - 1]!.push(real(this.sum()));
+        if (this.eat(",")) continue;
+        if (this.eat(";")) { rows.push([]); continue; }
+        if (this.eat("]")) break;
+        throw new Error("missing ]");
+      }
+      if (rows.some((r) => r.length !== rows[0]!.length) || !rows[0]!.length) throw new Error("each row of a matrix needs as many numbers");
+      return mat(rows);
+    }
     if (t.k !== "id") throw new Error(`unexpected ${t.s}`);
     const f = FN[t.s];
     if (f && this.is("(")) {
@@ -154,19 +248,42 @@ class Parser {
       const [a] = this.conv();
       if (!this.eat(")")) throw new Error("missing )");
       if (t.s === "sqrt") return pow(a, plain(0.5));
+      if (t.s === "abs" && isC(a)) return { v: Math.hypot(a.v, a.im!), d: a.d, h: a.h };
+      if (a.m) throw new Error(`${t.s} works on numbers, not a matrix`);
+      if ((t.s === "exp" || t.s === "ln") && isC(a)) return t.s === "exp" ? cexp(a) : cln(a);
+      if (t.s === "ln" && a.v < 0 && same(a.d, Z)) return cln(a);
+      if (isC(a)) throw new Error(`${t.s} needs a real number`);
       if (t.s === "abs" || t.s === "floor" || t.s === "ceil" || t.s === "round") return { ...a, v: f(a.v) };
       if (!same(a.d, Z)) throw new Error(`${t.s} needs a plain number, not ${dimStr(a.d)}`);
       const deg = this.sc.deg;
       return plain(TRIG.has(t.s) && deg ? f((a.v * Math.PI) / 180) : INVTRIG.has(t.s) && deg ? (f(a.v) * 180) / Math.PI : f(a.v));
     }
+    const g = QFN[t.s];
+    if (g && this.is("(")) {
+      this.i++;
+      const [a] = this.conv();
+      if (!this.eat(")")) throw new Error("missing )");
+      return g(a, !!this.sc.deg);
+    }
     const v = this.sc.vars.get(t.s);
     if (v) return v;
+    if (t.s === "i" || t.s === "j") return { v: 0, d: Z, im: 1 }; // the imaginary unit, unless a variable is called that
     if (t.s in CONST) return plain(CONST[t.s]!);
     const u = unit(t.s);
     if (u) return u;
     throw new Error(`I don't know "${t.s}"`);
   }
 }
+
+function transpose(a: Q): Q { if (!a.m) throw new Error("ᵀ turns a matrix"); return mat(a.m[0]!.map((_, j) => a.m!.map((r) => r[j]!))); }
+/** Functions of a complex number or a matrix. */
+const QFN: Record<string, (a: Q, deg: boolean) => Q> = {
+  re: (a) => ({ v: a.v, d: a.d, h: a.h }), im: (a) => ({ v: a.im ?? 0, d: a.d, h: a.h }), conj: (a) => cplx(a.v, -(a.im ?? 0), a.d, a.h),
+  arg: (a, deg) => plain(Math.atan2(a.im ?? 0, a.v) * (deg ? 180 / Math.PI : 1)),
+  det: (a) => { if (!a.m) throw new Error("det needs a matrix"); return plain(gauss(a.m, a.m.map(() => [])).det); },
+  inv: (a) => (a.m ? mat(inv(a.m)) : mul(plain(1), a, true)),
+  transpose: transpose, trace: (a) => { if (!a.m) throw new Error("trace needs a matrix"); return plain(a.m.reduce((t, r, i) => t + (r[i] ?? 0), 0)); },
+};
 
 /** The number a plain sum comes to, or NaN: for plotting. */
 export function compile(src: string, deg = false): (vars?: Record<string, number>) => number {
@@ -176,7 +293,7 @@ export function compile(src: string, deg = false): (vars?: Record<string, number
     try {
       const p = new Parser(t, { vars: new Map(Object.entries(vars).map(([k, v]) => [k, plain(v)])), deg });
       const [q] = p.conv();
-      return p.i === t.length && same(q.d, Z) ? q.v : NaN;
+      return p.i === t.length && same(q.d, Z) && !q.im && !q.m ? q.v : NaN;
     } catch { return NaN; }
   };
 }
@@ -185,6 +302,12 @@ const trim = (v: number) => String(+v.toPrecision(6));
 
 /** An answer as text: in the unit the sum was written in, else a named SI unit, else base units. */
 export function fmtQ(q: Q, target?: string): string {
+  if (q.m) return `[${q.m.map((r) => r.map(trim).join(", ")).join("; ")}]`;
+  if (isC(q)) { // re + im i, in the sum's unit when it has one
+    const f = q.h?.f ?? 1, [re, im] = [q.v / f, q.im! / f], u = same(q.d, Z) ? "" : ` ${target ?? q.h?.s ?? dimStr(q.d)}`;
+    const body = Math.abs(re) < 1e-12 * Math.abs(im) ? `${trim(im)}i` : `${trim(re)} ${im < 0 ? "−" : "+"} ${trim(Math.abs(im))}i`;
+    return u ? `(${body})${u}` : body;
+  }
   if (same(q.d, Z) && !target) return trim(q.v);
   if (q.h) return `${trim(q.v / q.h.f)} ${target ?? q.h.s}`.replace(/ 1\/\(/, " 1/(");
   const named = NAMED.find(([, d]) => same(d, q.d));

@@ -30,3 +30,17 @@ test("a negative exponent works (2^-2, x^-1 in a graph)", () => {
   assert.deepEqual(run("2^-2"), ["0.25"]);
   assert.equal(compile("x^-1")({ x: 4 }), 0.25);
 });
+
+test("complex numbers: i, roots of negatives, polar form, re/im/arg/conj, with units", () => {
+  assert.deepEqual(run("sqrt(-4)", "(3+4i)*(1-2i)", "abs(3+4i)", "1/(1+i)", "i^2", "conj(2+3i)", "re(2+3i)", "arg(i)"),
+    ["2i", "11 − 2i", "5", "0.5 − 0.5i", "-1", "2 − 3i", "2", "1.5708"]);
+  assert.deepEqual(run("10∠90°", "Z = 4 ohm + 3i ohm", "abs(Z)", "e^(i*pi)"), ["10i", "(4 + 3i) ohm", "5 ohm", "-1"]);
+  assert.ok(Number.isNaN(compile("sqrt(x)")({ x: -1 })), "a graph plots only real values");
+});
+
+test("matrices: literals, products, det, inv, transpose, powers and A \\ b", () => {
+  assert.deepEqual(run("A = [1, 2; 3, 4]", "det(A)", "inv(A)", "Aᵀ", "A*A", "A^2", "2A", "A + [1, 0; 0, 1]", "trace(A)"),
+    ["[1, 2; 3, 4]", "-2", "[-2, 1; 1.5, -0.5]", "[1, 3; 2, 4]", "[7, 10; 15, 22]", "[7, 10; 15, 22]", "[2, 4; 6, 8]", "[2, 2; 3, 5]", "5"]);
+  assert.deepEqual(run("[2, 1; 1, 3] \\ [3; 5]", "[1, 2; 3, 4]^-1 * [1, 2; 3, 4]", "[1, 2] * [1, 2]", "det([1, 2; 2, 4])", "inv([1, 2; 2, 4])", "[1, 2; 3]", "[1 m, 2]"),
+    ["[0.8; 1.4]", "[1, 0; 0, 1]", "can't multiply a 1×2 matrix by a 1×2", "0", "that matrix has no inverse (its determinant is 0)", "each row of a matrix needs as many numbers", "a matrix holds plain numbers"]);
+});

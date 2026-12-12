@@ -2745,20 +2745,51 @@ function PartSvg({ part: [k, ...v] }: { part: Part }) {
   return <path d={`M${pt(a!)} A${r},${r} 0 ${Math.abs(b! - a!) > 180 ? 1 : 0} 1 ${pt(b!)}`} />;
 }
 
-/** The units calculator: a worksheet whose lines answer as you type; "Put on the board" places them as text. */
+/** The original's keypad, a tab at a time: each key's text goes in at the caret, `|` is where the caret lands (a selection goes there). */
+const CALC_KEYS: Record<string, [string, string][]> = {
+  Basic: [["π", "π"], ["√", "√(|)"], ["x²", "²"], ["xʸ", "^"], ["7", "7"], ["8", "8"], ["9", "9"], ["÷", "÷"], ["4", "4"], ["5", "5"], ["6", "6"], ["×", "×"], ["1", "1"], ["2", "2"], ["3", "3"], ["−", "−"], ["0", "0"], [".", "."], ["×10ⁿ", "e"], ["+", "+"], ["ans", "ans"], ["( )", "(|)"], ["x =", " = "], [",", ", "]],
+  Func: [["sin", "sin(|)"], ["cos", "cos(|)"], ["tan", "tan(|)"], ["ln", "ln(|)"], ["sin⁻¹", "asin(|)"], ["cos⁻¹", "acos(|)"], ["tan⁻¹", "atan(|)"], ["log₁₀", "log10(|)"], ["eˣ", "exp(|)"], ["|x|", "abs(|)"], ["x⁻¹", "⁻¹"], ["°", "°"], ["i", "i"], ["∠", "∠"], ["re", "re(|)"], ["im", "im(|)"], ["arg", "arg(|)"], ["conj", "conj(|)"], ["round", "round(|)"], ["e", "e"]],
+  Matrix: [["[ ]", "[|]"], [",", ", "], [";", "; "], ["Aᵀ", "ᵀ"], ["det", "det(|)"], ["inv", "inv(|)"], ["A\\b", " \\ "], ["trace", "trace(|)"], ["A", "A"], ["B", "B"], ["b", "b"], ["=", " = "]],
+  Units: [["mm", " mm"], ["m", " m"], ["km", " km"], ["in", " in"], ["N", " N"], ["kN", " kN"], ["kg", " kg"], ["Pa", " Pa"], ["kPa", " kPa"], ["MPa", " MPa"], ["J", " J"], ["W", " W"], ["kW", " kW"], ["s", " s"], ["V", " V"], ["A", " A"], ["Ω", " Ω"], ["kΩ", " kΩ"], ["µF", " µF"], ["mH", " mH"], ["Hz", " Hz"], ["to", " to "]],
+};
+
+/** The units calculator: a worksheet whose lines answer as you type, with the original's keypad for a pen; "Put on the board" places them as text. */
 function CalcPanel({ text, onText, onPlace }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void }) {
   const lines = calcLines(text);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const [tab, setTab] = useState<string | null>("Basic");
+  /** Type `ins` at the caret (wrapping a selection where it has `|`), or work the caret: back, left, right, a new line. */
+  const key = (ins: string) => {
+    const el = ta.current; if (!el) return;
+    let [a, b] = [el.selectionStart, el.selectionEnd], next = text, at = a;
+    if (ins === "⌫") { if (a === b && a > 0) a--; next = text.slice(0, a) + text.slice(b); at = a; }
+    else if (ins === "←" || ins === "→") at = Math.max(0, Math.min(text.length, (ins === "←" ? a - 1 : b + 1)));
+    else { const [pre, post = ""] = ins.split("|"), sel = text.slice(a, b); next = text.slice(0, a) + pre + sel + post + text.slice(b); at = a + pre.length + sel.length + (ins.includes("|") && !sel ? 0 : post.length); }
+    onText(next);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at, at); });
+  };
+  const keyCls = "h-8 rounded border border-[var(--color-border)] bg-[var(--color-bg)] font-mono hover:border-[var(--color-accent)]";
   const placed = lines.filter((l) => l.out).map((l) => { const name = /^\s*([A-Za-z_]\w*)\s*=/.exec(l.src); return `${name ? name[1] : l.src.trim()} = ${l.out}`; }).join("\n");
   return (
     <div role="group" aria-label="Units calculator" className="pointer-events-auto flex w-96 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
       <div className="flex gap-2">
-        <textarea aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => e.stopPropagation()}
+        <textarea ref={ta} aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => e.stopPropagation()}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
         <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5">
           {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>{l.err ? "error" : l.out || "\u00a0"}</li>)}
         </ol>
       </div>
-      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>.</p>
+      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code> and <code>[1, 2; 3, 4]</code>.</p>
+      <div role="tablist" aria-label="Keypad" className="flex gap-1">
+        {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} onClick={() => setTab(t === "Hide" ? null : t)}
+          className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}
+      </div>
+      {tab && (
+        <div aria-label={`${tab} keys`} className="grid grid-cols-6 gap-1" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
+          {CALC_KEYS[tab]!.map(([label, ins]) => <button key={label + ins} type="button" aria-label={label} onClick={() => key(ins)} className={keyCls}>{label}</button>)}
+          {[["⌫", "Delete"], ["←", "Caret left"], ["→", "Caret right"], ["↵", "New line"]].map(([k, name]) => <button key={k} type="button" aria-label={name} title={name} onClick={() => key(k === "↵" ? "\n" : k!)} className={keyCls}>{k}</button>)}
+        </div>
+      )}
       <button type="button" disabled={!placed} onClick={() => onPlace(placed)} className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50">Put on the board</button>
     </div>
   );
