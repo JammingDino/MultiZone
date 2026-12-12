@@ -674,6 +674,7 @@ fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, S
                         "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress" => "study mode".to_string(),
                         "research_note" => "research".to_string(),
                         "ask_zone" => "zones".to_string(),
+                        crate::tools::load_tools::NAME => "tools on demand".to_string(),
                         _ => "plan mode".to_string(),
                     })
             });
@@ -736,7 +737,7 @@ pub(super) async fn turn_toolset(
     extras: &TurnExtras,
     is_perspective: bool,
 ) -> (Vec<Tool>, bool) {
-    let mut tools = build_tools_for_zone(db, zone, ctx).await;
+    let mut tools = build_tools_for_zone(db, chat_id, zone, ctx).await;
     if extras.knowledge {
         tools.push(crate::tools::knowledge::definition());
     }
@@ -778,6 +779,9 @@ pub(super) async fn turn_toolset(
     }
     // A shared chat offers only the guest-safe tools, whoever sent the message.
     crate::remote::share::apply_guest_tools(db, chat_id, &zone.tool_config, &mut tools).await;
+    if tools.iter().any(|t| t.function.name == crate::tools::load_tools::NAME) {
+        crate::tools::load_tools::move_loaded_last(&mut tools, &crate::tools::load_tools::loaded(db, chat_id).await);
+    }
     (tools, planning)
 }
 
@@ -1832,16 +1836,37 @@ pub(super) async fn apply_plan_mode(
     planning
 }
 
-pub(super) async fn build_tools_for_zone(db: &SqlitePool, zone: &Zone, ctx: &ToolContext) -> Vec<Tool> {
+pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &Zone, ctx: &ToolContext) -> Vec<Tool> {
+    use crate::tools::load_tools;
     let ids: Vec<String> = serde_json::from_str(&zone.tools_enabled).unwrap_or_default();
+    // Tools on demand (docs/TOOLS_ON_DEMAND.md). A CLI zone keeps every tool:
+    // its MCP tool list is fixed when the CLI session starts.
+    let on_demand = load_tools::on_demand(&zone.tool_config, super::app_flag(db, "toolsOnDemand", true).await)
+        && !zone_is_cli(db, zone).await;
     let mut tools = Vec::new();
+    let mut deferred: Vec<ToolId> = Vec::new();
     for id in &ids {
         if let Some(tid) = ToolId::from_str(id) {
-            tools.extend(tid.definitions(ctx));
+            if on_demand && load_tools::summary(tid).is_some() {
+                if !deferred.contains(&tid) {
+                    deferred.push(tid);
+                }
+            } else {
+                tools.extend(tid.definitions(ctx));
+            }
         }
     }
     // MCP tools enabled on this zone (qualified ids `mcp__<server>__<tool>`).
     tools.extend(crate::mcp::tool_defs_for_ids(db, &ids).await);
+    // Loaded groups go last, in load order, so a load only appends.
+    if !deferred.is_empty() {
+        tools.push(load_tools::definition(&deferred));
+        for g in load_tools::loaded(db, chat_id).await {
+            if let Some(tid) = deferred.iter().find(|t| t.as_str() == g) {
+                tools.extend(tid.definitions(ctx));
+            }
+        }
+    }
     // A read-only zone (0.20.0) is offered only what cannot change anything;
     // the executor refuses the rest if a model names one anyway.
     if crate::tools::presets::is_read_only(&zone.tool_config) {
@@ -1886,6 +1911,17 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, zone: &Zone, ctx: &Too
     }
 
     tools
+}
+
+async fn zone_is_cli(db: &SqlitePool, zone: &Zone) -> bool {
+    let Some(pid) = zone.provider_id.as_deref() else { return false };
+    sqlx::query_scalar::<_, String>("SELECT base_url FROM providers WHERE id = ?1")
+        .bind(pid)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|u| crate::llm::cli::Cli::from_base_url(&u).is_some())
 }
 
 #[cfg(test)]
@@ -1978,6 +2014,41 @@ mod section_tests {
         }
         let want = std::fs::read_to_string(&golden).unwrap().replace("\r\n", "\n");
         assert_eq!(got, want);
+    }
+
+    /// Tools on demand: the held-back groups are one `load_tools` index; a load
+    /// appends the group's schemas and moves nothing before them; the chat keeps
+    /// it; "send everything" (app or zone) is the old list.
+    #[tokio::test]
+    async fn held_back_groups_load_by_appending_and_send_everything_restores_them() {
+        let pool = pool().await;
+        let mut z = zone();
+        z.tools_enabled = r#"["read","browser","plan","schedule"]"#.into();
+        let ctx = ToolContext::default();
+        let names = |t: &[Tool]| t.iter().map(|t| t.function.name.clone()).collect::<Vec<_>>();
+        let before = build_tools_for_zone(&pool, "c1", &z, &ctx).await;
+        assert_eq!(names(&before).last().map(String::as_str), Some("load_tools"));
+        assert!(!names(&before).iter().any(|n| n.starts_with("browser_") || n == "schedule_run"));
+        crate::tools::load_tools::run(&serde_json::json!({"group": "browser"}), &pool, "c1", None).await;
+        let after = build_tools_for_zone(&pool, "c1", &z, &ctx).await;
+        let json = |t: &[Tool]| serde_json::to_string(t).unwrap();
+        assert!(json(&after).starts_with(json(&before).trim_end_matches(']')), "a load only appends");
+        assert_eq!(after.len(), before.len() + ctx_browser_count());
+        assert!(!names(&after).contains(&"schedule_run".to_string()));
+        // Another chat has loaded nothing.
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c2','t',0,0)").execute(&pool).await.unwrap();
+        assert_eq!(build_tools_for_zone(&pool, "c2", &z, &ctx).await.len(), before.len());
+        // Send everything: the zone's switch, then the app's.
+        let all = |t: &[Tool]| { let n = names(t); assert!(!n.contains(&"load_tools".to_string())); assert!(n.contains(&"schedule_run".to_string()) && n.contains(&"browser_open".to_string())); n };
+        let mut full = z.clone();
+        full.tool_config = r#"{"tools_on_demand": false}"#.into();
+        let zone_full = all(&build_tools_for_zone(&pool, "c2", &full, &ctx).await);
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"toolsOnDemand\": false}')").execute(&pool).await.unwrap();
+        assert_eq!(all(&build_tools_for_zone(&pool, "c2", &z, &ctx).await), zone_full);
+    }
+
+    fn ctx_browser_count() -> usize {
+        ToolId::Browser.definitions(&ToolContext::default()).len()
     }
 
     fn with_switches(mut z: Zone, switches: &str) -> Zone {
