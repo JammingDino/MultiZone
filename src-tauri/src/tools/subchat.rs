@@ -100,6 +100,11 @@ fn agent_turn() -> TurnOverride {
 /// send to it queued for good and vacuum refused. Dropped, the wait instead
 /// stops the sub-agent as Stop stops a chat, and its task ends the turn itself.
 pub(crate) async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>) -> AppResult<()> {
+    run_turn_boxed_as(ctx, sink, chat_id, parts, agent_turn()).await
+}
+
+/// [`run_turn_boxed`] with the caller's own override (a goal's worker: autonomous, its sandbox switch).
+pub(crate) async fn run_turn_boxed_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>, ov: TurnOverride) -> AppResult<()> {
     struct StopOnDrop(Option<(EngineCtx, tauri::AppHandle, String)>);
     impl Drop for StopOnDrop {
         fn drop(&mut self) {
@@ -111,7 +116,7 @@ pub(crate) async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: 
         }
     }
     let mut stop = StopOnDrop(Some((ctx.clone(), sink.app().clone(), chat_id.to_string())));
-    let run = tokio::spawn(run_turn_owned(ctx.clone(), sink.clone(), chat_id.to_string(), parts)).await;
+    let run = tokio::spawn(run_turn_owned_as(ctx.clone(), sink.clone(), chat_id.to_string(), parts, ov)).await;
     stop.0 = None;
     run.map_err(|e| crate::error::AppError::Other(format!("the sub-agent's turn failed unexpectedly: {e}")))?
 }
@@ -125,10 +130,20 @@ pub(crate) fn run_turn_owned(
     chat_id: String,
     parts: Vec<InputPart>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'static>> {
+    run_turn_owned_as(ctx, sink, chat_id, parts, agent_turn())
+}
+
+pub(crate) fn run_turn_owned_as(
+    ctx: EngineCtx,
+    sink: StreamSink,
+    chat_id: String,
+    parts: Vec<InputPart>,
+    ov: TurnOverride,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'static>> {
     // Built inside the leader's turn and spawned: it runs as whoever runs that
     // turn, so a sub-agent of a chat a phone unlocked is open to it too.
     Box::pin(crate::chat_lock::carry(async move {
-        run_send_entry(&ctx, &sink, &chat_id, parts, agent_turn()).await
+        run_send_entry(&ctx, &sink, &chat_id, parts, ov).await
     }))
 }
 

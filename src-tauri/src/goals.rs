@@ -17,8 +17,9 @@
 //!   optional deadline ([`pace`]). No new worker starts above the line; at the cap the goal stops.
 //!
 //! Every goal runs autonomously (the user's call, 12 Dec): its chats' approval prompts are answered
-//! yes, deny rules still refuse (`approvals::Policy::autonomous`). Workers' chats carry
-//! `"sandboxed"` in their agent spec for the shell sandbox to pick up (computer-use.md phase 1).
+//! yes, deny rules still refuse (`approvals::Policy::autonomous`). Its turns are autonomous for the
+//! shell sandbox too (`TurnOverride::autonomous`, docs/SANDBOX.md): the zone's or app's setting
+//! decides, on by default; `goals.sandboxed = false` turns it off for that goal.
 
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
@@ -857,7 +858,7 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
         InputPart::Text { text: format!("{PLAN_PROMPT}\n\nThe goal:\n{}", goal.description) },
     ];
     let start = now_ts();
-    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, TurnOverride { unattended: true, ..Default::default() }).await?;
+    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
     if items(&db, &goal.id).await?.is_empty() {
         let failed = crate::events::turn_error_since(&db, &lead, start).await.ok().flatten();
         let why = failed.map_or_else(|| "The lead wrote no plan.".to_string(), |e| format!("The lead's turn failed: {e}"));
@@ -915,7 +916,7 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         "name": format!("Worker: {}", clip(&it.title, 40)),
         "instructions": worker_brief(goal, &dir, &branch),
         "tools": tools,
-        // The shell sandbox's hook (computer-use.md phase 1): unattended runs are sandboxed by default.
+        // A record only: the switch rides each turn (`goal_turn`).
         "sandboxed": goal.sandboxed,
     });
     if let Some(m) = &goal.worker_model {
@@ -963,16 +964,24 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         // The detail last: what the worker acts on (and where a mock's script= rides).
         it.detail.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default()
     );
-    spawn_worker_turn(app, &goal.id, &it.id, &chat, text);
+    spawn_worker_turn(app, goal, &it.id, &chat, text);
     Ok(())
 }
 
-fn spawn_worker_turn(app: &AppHandle, goal_id: &str, item_id: &str, chat: &str, text: String) {
-    let (app, goal_id, item_id, chat) = (app.clone(), goal_id.to_string(), item_id.to_string(), chat.to_string());
+/// A goal's lead turn: nobody is watching, and the shell sandbox counts it as unattended
+/// (the zone's or app's setting decides; on by default), unless the goal turned it off.
+fn goal_turn(goal: &Goal) -> TurnOverride {
+    TurnOverride { unattended: true, autonomous: true, sandbox: (!goal.sandboxed).then_some(false), ..Default::default() }
+}
+
+fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, text: String) {
+    // A worker is a sub-agent the goal drives (no `ask_user`), sandboxed as the goal's turns are.
+    let ov = TurnOverride { agent_driven: true, ..goal_turn(goal) };
+    let (app, goal_id, item_id, chat) = (app.clone(), goal.id.clone(), item_id.to_string(), chat.to_string());
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
-        let turn = crate::tools::subchat::run_turn_boxed(&ctx, &sink, &chat, vec![InputPart::Text { text }]).await;
+        let turn = crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await;
         if let Err(e) = finish_item(&app, &goal_id, &item_id, turn.err().map(|e| e.to_string())).await {
             tracing::warn!("goal {goal_id} item {item_id}: {e}");
             set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
@@ -1040,7 +1049,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
             .execute(&db)
             .await?;
         changed(app, goal_id, None);
-        spawn_worker_turn(app, goal_id, &it.id, &chat, back);
+        spawn_worker_turn(app, &goal, &it.id, &chat, back);
         return Ok(());
     }
     sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
@@ -1114,7 +1123,7 @@ pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<St
     let note = board_note(&goal, &items(&db, id).await?, &feedback, spent);
     let start = now_ts();
     let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: CHECKIN_PROMPT.into() }];
-    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, TurnOverride { unattended: true, ..Default::default() }).await?;
+    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
     let now = now_ts();
     for c in &feedback {
         sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(&db).await?;
@@ -1306,6 +1315,16 @@ mod tests {
             test_command: None, cap_usd: Some(5.0), deadline_at: None, checkin_minutes: 60, schedule_id: None, max_workers: 1,
             sandboxed: true, status: "running".into(), note: None, last_checkin_at: None, created_at: 0, updated_at: 0,
         }
+    }
+
+    #[test]
+    fn goal_turns_are_autonomous_for_the_sandbox() {
+        let on = goal_turn(&goal());
+        assert!(on.autonomous && on.sandbox.is_none(), "the zone's or app's setting decides");
+        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous }));
+        let off = goal_turn(&Goal { sandboxed: false, ..goal() });
+        assert_eq!(off.sandbox, Some(false), "a goal that turned it off beats \"always\"");
+        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true }));
     }
 
     #[test]
