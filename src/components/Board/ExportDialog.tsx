@@ -1,14 +1,16 @@
 // The original's export dialog (exportdlg.js): a look at the export first, with what goes in and the format beside it,
 // then Save, which asks where. PDF (vector: a sheet for each page, or one for the area, at its size or fitted to paper), PNG,
-// or SVG (vector, from the same painting). Margin, theme and paper are kept while the app is open, as the original keeps them;
-// a region is a box dragged out on the board with the dialog out of the way.
+// or SVG (vector, from the same painting). The choices (margin, theme, paper, PNG scale, PDF dpi, background) are app
+// settings (`boardExport…`), kept as the original keeps them in Settings → Export; a region is a box dragged out on the
+// board with the dialog out of the way, remembered while the app is open.
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { unionBox, type Box, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { saveBytesFile } from "@/lib/saveFile";
+import { useApp } from "@/store/app";
 import { plainError } from "@/lib/errors";
-import { boardPng } from "./exportPng";
+import { boardPng, pngZoom } from "./exportPng";
 import { boardSvg } from "./svgCtx";
 import { boardPdf, PAPER_PT } from "./pdfCtx";
 
@@ -24,10 +26,11 @@ export interface ExportHost {
 }
 const MARGINS: [number, string][] = [[0, "None"], [24, "S"], [48, "M"], [96, "L"]];
 const PAPERS: [Paper, string][] = [["actual", "Actual size"], ["a4", "A4"], ["a3", "A3"], ["letter", "Letter"]];
+const SCALES: [number, string][] = [[1, "1×"], [2, "2×"], [3, "3×"], [4, "4×"]];
+const DPIS: [number, string][] = [[150, "150 dpi"], [200, "200 dpi"], [300, "300 dpi"]];
 const LOOKS = { light: { background: "#ffffff", ink: "#111827" }, dark: { background: "#16181d", ink: "#e5e7eb" } }; // the board's own light and dark ink
 const MM = 25.4 / 96; // mm in a board unit
-// shortcut: kept for this run of the app only, not in Settings; move to settings if people ask for them to stick
-const kept = { margin: 24, theme: "auto" as Theme, paper: "actual" as Paper, region: null as Box | null };
+const kept = { region: null as Box | null }; // the region, for this run of the app, as the original's
 const grown = (b: Box, m: number): Box => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
 const touches = (it: BoardItem, r: Box) => { const b = unionBox([it]); return !!b && b[2] >= r[0] && b[0] <= r[2] && b[3] >= r[1] && b[1] <= r[3]; };
 
@@ -48,13 +51,21 @@ export function paperFor(box: Box, paper: Paper): [number, number] | undefined {
   return box[2] - box[0] > box[3] - box[1] ? [p[1], p[0]] : p;
 }
 
+/** A PNG's size in pixels at `scale`, as the original's line under the choices. */
+function pngInfo(b: Box | undefined, scale: number) {
+  if (!b) return "A picture";
+  const [w, h] = [b[2] - b[0], b[3] - b[1]], z = pngZoom(w, h, 0, scale);
+  return `${Math.round(w * z).toLocaleString()} × ${Math.round(h * z).toLocaleString()} px, ${scale}×, ${scale * 96} dpi at the board's size${z < scale - 1e-6 ? " (as big as a picture can be here)" : ""}`;
+}
+
 export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose: () => void; say: (m: string) => void }) {
   const [format, setFormat] = useState<Format>("pdf");
   const [area, setArea] = useState<Area>(host.selection.length ? "selection" : host.pages.length > 1 ? "board" : "page");
-  const [clear, setClear] = useState(false);
-  const [margin, setMargin] = useState(kept.margin);
-  const [theme, setTheme] = useState(kept.theme);
-  const [paper, setPaper] = useState(kept.paper);
+  const st = useApp((x) => x.appSettings), setSettings = useApp((x) => x.setAppSettings);
+  const clear = st.boardExportClear ?? true, margin = st.boardExportMargin ?? 48, theme: Theme = st.boardExportTheme ?? "auto", paper: Paper = st.boardExportPaper ?? "actual";
+  const scale = st.boardExportScale || 2, dpi = st.boardExportDpi || 200;
+  const setClear = (boardExportClear: boolean) => setSettings({ boardExportClear }), setMargin = (boardExportMargin: number) => setSettings({ boardExportMargin });
+  const setTheme = (boardExportTheme: Theme) => setSettings({ boardExportTheme }), setPaper = (boardExportPaper: Paper) => setSettings({ boardExportPaper });
   const [region, setRegion] = useState(kept.region);
   const [picking, setPicking] = useState(false);
   const [name, setName] = useState(host.title.replace(/[^\w\- ]+/g, "").trim() || "board");
@@ -65,7 +76,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
   // a PDF's pages are light, as they print; a picture takes the theme chosen
   const look = format === "pdf" ? LOOKS.light : theme === "auto" ? { background: host.background, ink: host.ink } : LOOKS[theme];
   const bg = clear && format !== "pdf" ? "transparent" : look.background;
-  useEffect(() => { Object.assign(kept, { margin, theme, paper, region }); }, [margin, theme, paper, region]);
+  useEffect(() => { kept.region = region; }, [region]);
   const pick = async () => {
     if (!host.pickRegion) return;
     setPicking(true);
@@ -94,10 +105,10 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
         const s = sheets[0]!, svg = await boardSvg(s.items, clear ? null : look.background, look.ink, host.units, s.box);
         ok = !!svg && (await saveBytesFile(`${name}.svg`, new TextEncoder().encode(svg), [{ name: "SVG", extensions: ["svg"] }]));
       } else if (format === "png") {
-        const s = sheets[0]!, png = await boardPng(s.items, host.paper, bg, look.ink, host.units, { box: s.box, maxSide: 3200 });
+        const s = sheets[0]!, png = await boardPng(s.items, host.paper, bg, look.ink, host.units, { box: s.box, maxSide: 0, scale });
         ok = !!png && (await saveBytesFile(`${name}.png`, new Uint8Array(await png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }]));
       } else {
-        const pdf = await boardPdf(sheets.map((s) => ({ ...s, paper: usable === "board" ? undefined : paperFor(s.box, paper) })), { paper: host.paper, ...look, units: host.units });
+        const pdf = await boardPdf(sheets.map((s) => ({ ...s, paper: usable === "board" ? undefined : paperFor(s.box, paper) })), { paper: host.paper, ...look, units: host.units, dpi });
         ok = await saveBytesFile(`${name}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }]);
       }
       if (ok) { say("Saved"); onClose(); }
@@ -123,9 +134,11 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
           {usable === "region" && region && <div className="flex items-center gap-2 text-[var(--color-text-muted)]">{Math.round((region[2] - region[0]) * MM)} × {Math.round((region[3] - region[1]) * MM)} mm of the board<button type="button" onClick={() => void pick()} className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[var(--color-text)]">Draw again</button></div>}
           {(usable === "board" || usable === "page" || usable === "selection") && row("Margin", MARGINS, margin, setMargin)}
           {format === "pdf" && usable !== "board" && row("Paper", PAPERS, paper, setPaper)}
+          {format === "pdf" && row("Pictures and text boxes, painted at", DPIS, dpi, (boardExportDpi) => setSettings({ boardExportDpi }))}
+          {format === "png" && row("Scale", SCALES, scale, (boardExportScale) => setSettings({ boardExportScale }))}
           {format !== "pdf" && row("Theme", [["auto", "Match the app"], ["light", "Light"], ["dark", "Dark"]], theme, setTheme)}
-          {format !== "pdf" && <label className="flex items-center gap-1.5"><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /> Transparent background</label>}
-          <p className="text-[var(--color-text-muted)]">{format === "pdf" ? (usable !== "board" && paper !== "actual" ? `One page, ${PAPERS.find((p) => p[0] === paper)![1]} ${sheets[0] && sheets[0].box[2] - sheets[0].box[0] > sheets[0].box[3] - sheets[0].box[1] ? "landscape" : "portrait"}, the area scaled to fit. Light pages, as they print.` : sheets.length === 1 ? `One page, ${Math.round((sheets[0]!.box[2] - sheets[0]!.box[0]) * MM)} × ${Math.round((sheets[0]!.box[3] - sheets[0]!.box[1]) * MM)} mm, the board at its actual size. Light pages, as they print; lines and words stay sharp.` : `${sheets.length} pages, each the size of its drawing. Light pages, as they print; lines and words stay sharp.`) : format === "svg" ? "Vector: lines and words stay sharp at any size" : "A picture, up to 3200 px a side"}</p>
+          {format !== "pdf" && row("Background", [["clear", "Transparent"], ["paper", "Paper colour"]], clear ? "clear" : "paper", (v) => setClear(v === "clear"))}
+          <p className="text-[var(--color-text-muted)]">{format === "pdf" ? (usable !== "board" && paper !== "actual" ? `One page, ${PAPERS.find((p) => p[0] === paper)![1]} ${sheets[0] && sheets[0].box[2] - sheets[0].box[0] > sheets[0].box[3] - sheets[0].box[1] ? "landscape" : "portrait"}, the area scaled to fit. Light pages, as they print.` : sheets.length === 1 ? `One page, ${Math.round((sheets[0]!.box[2] - sheets[0]!.box[0]) * MM)} × ${Math.round((sheets[0]!.box[3] - sheets[0]!.box[1]) * MM)} mm, the board at its actual size. Light pages, as they print; lines and words stay sharp.` : `${sheets.length} pages, each the size of its drawing. Light pages, as they print; lines and words stay sharp.`) : format === "svg" ? "Vector: lines and words stay sharp at any size" : pngInfo(sheets[0]?.box, scale)}</p>
           <label className="flex flex-col gap-0.5">File name
             <input aria-label="File name" value={name} onChange={(e) => setName(e.target.value)} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
           </label>

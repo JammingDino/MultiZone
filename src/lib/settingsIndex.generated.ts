@@ -443,6 +443,37 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "boards",
     "tabLabel": "Boards",
+    "heading": "Export",
+    "description": "What a board's Export dialog starts with. Changing a choice there changes it here too.",
+    "keywords": [
+      "Match the app",
+      "Ink and paper of a PNG or SVG as the app shows them now.",
+      "Light",
+      "Dark",
+      "Transparent background",
+      "Only what is on the board, ready for a slide of any colour.",
+      "Paper colour",
+      "PNG 1×",
+      "PNG 2×",
+      "192 dpi at the board's size: sharp on most screens.",
+      "PNG 3×",
+      "PNG 4×",
+      "No margin",
+      "Margin S",
+      "Margin M",
+      "Margin L",
+      "PDF at actual size",
+      "Fitted to A4",
+      "Fitted to A3",
+      "Fitted to Letter",
+      "PDF pictures 150 dpi",
+      "200 dpi",
+      "300 dpi"
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
     "heading": "Moving around",
     "description": "Ctrl with the wheel, or a pinch, always zooms.",
     "keywords": [

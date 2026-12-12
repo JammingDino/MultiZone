@@ -1371,6 +1371,18 @@ export interface AppSettings {
   boardStickyTools: boolean;
   /** The nib a board opens with: round, or a flat chisel that draws thick and thin like a calligraphy pen. */
   boardNib: "round" | "chisel";
+  /** Export (the board's Export dialog, kept as the original's Settings → Export): PNG and SVG theme. */
+  boardExportTheme: "auto" | "light" | "dark";
+  /** PNG pixels for each board unit: 2 is 192 dpi at the board's size. */
+  boardExportScale: number;
+  /** Margin round the whole board or a selection, in board units (0, 24, 48, 96). */
+  boardExportMargin: number;
+  /** A PDF's paper for an area: the area at its actual size, or fitted to A4, A3 or Letter. */
+  boardExportPaper: "actual" | "a4" | "a3" | "letter";
+  /** Pictures, maths and other painted parts of a PDF, in dots per inch. */
+  boardExportDpi: number;
+  /** A PNG or SVG has a transparent background (the original's default) rather than the paper colour. */
+  boardExportClear: boolean;
   /**
    * How streamed text arrives (0.18.3) — see lib/streamReveal.ts. Smoothing
    * trails the model by about this many ms to even out bursty tokens; 0 shows
@@ -1973,6 +1985,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardHoldDelay: 500,
   boardStickyTools: true,
   boardNib: "round",
+  boardExportTheme: "auto",
+  boardExportScale: 2,
+  boardExportMargin: 48,
+  boardExportPaper: "actual",
+  boardExportDpi: 200,
+  boardExportClear: true,
   streamSmoothingMs: 250,
   streamUnit: "adaptive",
   streamAnimation: "fade",

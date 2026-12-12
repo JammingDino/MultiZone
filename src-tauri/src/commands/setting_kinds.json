@@ -33,6 +33,21 @@
   "object",
   "partial"
  ],
+ "boardExportClear": "boolean",
+ "boardExportDpi": "number",
+ "boardExportMargin": "number",
+ "boardExportPaper": [
+  "actual",
+  "a4",
+  "a3",
+  "letter"
+ ],
+ "boardExportScale": "number",
+ "boardExportTheme": [
+  "auto",
+  "light",
+  "dark"
+ ],
  "boardGuides": "boolean",
  "boardHoldDelay": "number",
  "boardHoldMenu": "boolean",

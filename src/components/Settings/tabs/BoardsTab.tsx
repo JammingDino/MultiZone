@@ -103,6 +103,18 @@ export function BoardsTab() {
         </div>
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Export</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">What a board&apos;s Export dialog starts with. Changing a choice there changes it here too.</p>
+        <div className="flex flex-col gap-3">
+          <OptionCards value={s.boardExportTheme} onChange={(boardExportTheme) => set({ boardExportTheme })} options={[["auto", "Match the app", "Ink and paper of a PNG or SVG as the app shows them now."], ["light", "Light"], ["dark", "Dark"]]} />
+          <OptionCards value={s.boardExportClear ? 1 : 0} onChange={(v) => set({ boardExportClear: v === 1 })} options={[[1, "Transparent background", "Only what is on the board, ready for a slide of any colour."], [0, "Paper colour"]]} />
+          <OptionCards value={s.boardExportScale} onChange={(boardExportScale) => set({ boardExportScale })} options={[[1, "PNG 1×"], [2, "PNG 2×", "192 dpi at the board's size: sharp on most screens."], [3, "PNG 3×"], [4, "PNG 4×"]]} />
+          <OptionCards value={s.boardExportMargin} onChange={(boardExportMargin) => set({ boardExportMargin })} options={[[0, "No margin"], [24, "Margin S"], [48, "Margin M"], [96, "Margin L"]]} />
+          <OptionCards value={s.boardExportPaper} onChange={(boardExportPaper) => set({ boardExportPaper })} options={[["actual", "PDF at actual size"], ["a4", "Fitted to A4"], ["a3", "Fitted to A3"], ["letter", "Fitted to Letter"]]} />
+          <OptionCards value={s.boardExportDpi} onChange={(boardExportDpi) => set({ boardExportDpi })} options={[[150, "PDF pictures 150 dpi"], [200, "200 dpi"], [300, "300 dpi"]]} />
+        </div>
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Moving around</h3>
         <div className="mb-3"><OptionCards value={s.boardZoomPad} onChange={(boardZoomPad) => set({ boardZoomPad })} options={[["touch", "Zoom pad on touch", "A round pad in the corner: drag up to zoom in, down to zoom out."], ["always", "Zoom pad always"], ["off", "No zoom pad"]]} /></div>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Ctrl with the wheel, or a pinch, always zooms.</p>
