@@ -31,7 +31,7 @@ Research, writing, planning, a trip, a purchase decision (`kind: "general"`). Th
 - **Open Goals** from the sidebar (above Zones), the command palette ("New goal…"), the home screen ("New goal") or a pane's menu ("Goals").
 - **Start one:** pick "Code (a git folder)" or "Research, writing or planning". For code: what should be true when it's done, the git folder, a test command (the merge gate; strongly suggested), a cap in dollars (suggested at $10; empty means no cap), the lead and worker zones, the check-in interval and one or two workers. It starts from the folder's current branch. For the other kind: the goal, an optional finish line, the cap, the zones (the worker zone's tools are what the workers use), the interval and up to three workers.
 - **Watch it:** the goal page shows the status, spend against the cap, the goal branch (or the finish line and a "Results board" button), the plan with each item's state and a link to its worker's chat, and the cards. "Lead's chat" opens the lead's conversation.
-- **Steer it:** answer cards; press "Check in now" to have the lead read them at once; Pause (workers finish the item in hand; nothing new starts; check-ins stop), Resume (a goal stopped at its cap asks for a new cap), Cancel (workers stop, worktrees are removed, branches kept), Delete (the record only).
+- **Steer it:** answer cards; press "Check in now" to have the lead read them at once; Pause (workers finish the item in hand; nothing new starts; check-ins stop), Resume (a goal stopped at its cap asks for a new cap), Cancel (workers stop, worktrees are removed, branches kept), Delete (the record only; a general goal's results board is kept unless you say to delete it too).
 - **Finish it:** `git merge goal/<name>-<id>` in your folder when you're happy.
 
 Where things live: worktrees under the app's data folder, `goals/<goal id>/goal` (the goal branch) and `goals/<goal id>/item-<n>`. An item's worktree is removed when it is merged or fails; its branch stays.
@@ -51,7 +51,7 @@ All routes take the session token like every other route. Changes emit `goals-ch
 | `POST /api/goals/:id/checkin` | Check in now (204; the turn runs on) |
 | `POST /api/goals/:id/items` | Replace the items not yet started: `{items: [{title or step, detail?, acceptance?}]}`; merged, failed and working ones stay, and one named again is not added twice |
 | `POST /api/goal-cards/:id` | Answer a card: `{rating? 1-10, ticked?, comment?}` (an empty comment clears it) |
-| `DELETE /api/goals/:id` | Cancel if live, then delete the record (branches and chats stay) |
+| `DELETE /api/goals/:id` | Cancel if live, then delete the record (branches and chats stay; `?deleteBoard=true` also deletes the results board, default keep) |
 
 The workers' and the lead's chats are ordinary chats: read them with `GET /api/chats/:id/messages`. The check-in clock is `GET /api/schedules` (the run named "Goal check-in: ..."); `POST /api/schedules/:id/run` checks in now, as the clock does.
 
@@ -78,3 +78,5 @@ Tests: `goals::tests` (pacing, plan parsing and replacement, the finish-line ver
 ## Not built yet
 
 Folder copies with a review-and-apply step (a general goal has no folder of the user's), more than three workers, a model per item, a disk-space floor before a worker starts, the lead reviewing a diff before the merge (the tests are the gate), goals in phone sync (a standalone phone), time estimates.
+
+**Per-item model, downloads, automations.** An item may carry its own `model` (in `POST /api/goals/:id/items`, or the "Model" field on a waiting item on the goal page); empty uses the goal's `workerModel`, then the worker zone's, and a re-plan by the lead keeps it for items it names again. What a worker's browser downloaded (kept in its chat's files) is listed by name and path under its result on the board and on its card. A result note on the board is sized from its words (the board's own wrapping rule), so a long one no longer runs past its note. An automation step can't start a goal (`POST /api/goals` through `app_control` is refused there): a goal's spend would sit outside the automation's daily cap.

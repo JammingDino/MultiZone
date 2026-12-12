@@ -134,6 +134,8 @@ pub struct GoalItem {
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
+    /// This item's own model; none uses the goal's `worker_model`, then the worker zone's.
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -241,6 +243,17 @@ pub fn plan_items(raw: &[Value]) -> Vec<(String, Option<String>)> {
         .map(|s| {
             let detail = [s.detail, s.acceptance.map(|a| format!("Done when: {a}"))].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
             (s.step, (!detail.is_empty()).then_some(detail))
+        })
+        .collect()
+}
+
+/// The model each plan item names (`model`), by lowercase title; blank means none.
+pub fn plan_models(raw: &[Value]) -> HashMap<String, String> {
+    raw.iter()
+        .filter_map(|v| {
+            let title = v.get("step").or_else(|| v.get("title"))?.as_str()?.trim().to_lowercase();
+            let model = v.get("model")?.as_str()?.trim().to_string();
+            (!title.is_empty() && !model.is_empty()).then_some((title, model))
         })
         .collect()
 }
@@ -368,7 +381,7 @@ const GOAL_COLS: &str = "id, title, description, folder, base_branch, goal_branc
     worker_model, lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, \
     sandboxed, status, note, last_checkin_at, created_at, updated_at, kind, finish_line, board_id, finish_checks";
 const ITEM_COLS: &str = "id, goal_id, position, title, detail, status, branch, work_dir, chat_id, attempts, note, \
-    created_at, updated_at, finished_at";
+    created_at, updated_at, finished_at, model";
 const CARD_COLS: &str = "id, goal_id, item_id, kind, title, body, question, rating, ticked, comment, answered_at, \
     fed_back_at, created_at";
 
@@ -490,7 +503,13 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
     if steps.is_empty() {
         return Err(AppError::Invalid("give at least one item, each with a `step` (its title)".into()));
     }
+    let mut models = plan_models(raw);
     let mut tx = db.begin().await?;
+    // A re-plan by the lead (which doesn't know models) keeps the ones the user set on items it names again.
+    let old: Vec<(String, String)> = sqlx::query_as("SELECT lower(title), model FROM goal_items WHERE goal_id = ?1 AND status = 'pending' AND model IS NOT NULL").bind(goal_id).fetch_all(&mut *tx).await?;
+    for (t, m) in old {
+        models.entry(t).or_insert(m);
+    }
     sqlx::query("DELETE FROM goal_items WHERE goal_id = ?1 AND status = 'pending'").bind(goal_id).execute(&mut *tx).await?;
     let kept: Vec<(String,)> = sqlx::query_as("SELECT lower(title) FROM goal_items WHERE goal_id = ?1").bind(goal_id).fetch_all(&mut *tx).await?;
     let kept: HashSet<String> = kept.into_iter().map(|(t,)| t).collect();
@@ -501,13 +520,14 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
     let now = now_ts();
     for (title, detail) in steps.iter().filter(|(t, _)| !kept.contains(&t.to_lowercase())) {
         pos += 1;
-        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, detail, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)")
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, detail, created_at, updated_at, model) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)")
             .bind(new_id())
             .bind(goal_id)
             .bind(pos)
             .bind(title)
             .bind(detail)
             .bind(now)
+            .bind(models.get(&title.to_lowercase()))
             .execute(&mut *tx)
             .await?;
     }
@@ -1121,7 +1141,7 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         // A record only: the switch rides each turn (`goal_turn`).
         "sandboxed": goal.sandboxed,
     });
-    if let Some(m) = &goal.worker_model {
+    if let Some(m) = it.model.as_ref().or(goal.worker_model.as_ref()) {
         spec["model"] = json!(m);
     }
     let reuse = match &it.chat_id {
@@ -1226,7 +1246,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
                 .bind(now)
                 .execute(&db)
                 .await?;
-            let body = format!("{}\n\n{} · merged into {}", reply.trim(), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
+            let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
             add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
             remove_worktree(Path::new(&goal.folder), &dir).await;
             changed(app, goal_id, None);
@@ -1293,6 +1313,7 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
         announce(app, &db, goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
         return Ok(());
     }
+    let files = files_note(&downloads(&db, &chat).await);
     let links = sources(reply);
     let note = match links.len() {
         0 => "No sources given".to_string(),
@@ -1302,11 +1323,35 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
     let now = now_ts();
     sqlx::query("UPDATE goal_items SET status = 'done', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(&note).bind(now).execute(&db).await?;
     if let Some(board) = &goal.board_id {
-        add_to_board(app, &db, board, &format!("{}. {}\n\n{}", it.position, it.title, reply), "#bfdbfe").await;
+        add_to_board(app, &db, board, &format!("{}. {}\n\n{}{}", it.position, it.title, reply, files), "#bfdbfe").await;
     }
-    add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}\n\n{note} · on the goal's board"), None).await?;
+    add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}{files}\n\n{note} · on the goal's board"), None).await?;
     changed(app, &goal.id, None);
     Ok(())
+}
+
+/// A note's height from its words, as the board's own notes are sized (`tools::boards`): the canvas
+/// wraps at the note's width less its 8 px padding, ~9 px a letter (conservative), 20 px a line.
+pub fn note_height(text: &str, w: f64) -> f64 {
+    let chars = ((w - 16.0) / 9.0) as usize;
+    (16.0 + crate::tools::boards::lines_for(text, chars) as f64 * 20.0).max(90.0)
+}
+
+/// What the worker's browser downloaded (kept in its chat's files, no message): `(name, path)`.
+async fn downloads(db: &SqlitePool, chat: &str) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT file_name, storage_path FROM attachments WHERE chat_id = ?1 AND message_id IS NULL AND file_type = 'other' ORDER BY created_at")
+        .bind(chat)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default()
+}
+
+/// The lines that make a worker's downloads findable from the goal: a "Files:" line per file, path last.
+pub fn files_note(files: &[(String, String)]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    format!("\n\nFiles downloaded by the worker:\n{}", files.iter().map(|(n, p)| format!("- {n}: {p}")).collect::<Vec<_>>().join("\n"))
 }
 
 /// Put a note on the goal's board: three columns, each new note under the last in its column.
@@ -1323,9 +1368,7 @@ async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &s
         .map(|i| if i["t"] == "note" { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 })
         .fold(40.0f64, f64::max)
         + 30.0;
-    // shortcut: the height is a guess from the line count at ~44 characters a line; the board grows a note that overflows.
-    let lines: usize = text.lines().map(|l| l.chars().count() / 44 + 1).sum();
-    let h = (24.0 + lines as f64 * 20.0).max(90.0);
+    let h = note_height(text, W);
     let mut all = items;
     all.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": h, "s": text, "bg": colour }));
     if crate::commands::boards::update(db, board_id, &json!({ "items": all })).await.is_ok() {
@@ -1557,11 +1600,18 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     get(&db, id).await
 }
 
-/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept.
-pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
+/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless `with_board`.
+pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
+    let board = get(&db, id).await?.board_id;
     cancel(app, id).await?;
     sqlx::query("DELETE FROM goals WHERE id = ?1").bind(id).execute(&db).await?;
+    // The results board only on request: it holds the user's work, and they may have drawn on it.
+    if let Some(b) = board.filter(|_| with_board) {
+        if crate::commands::boards::delete(&db, &b).await.is_ok() {
+            crate::commands::boards::announce(app, &b, true, None);
+        }
+    }
     changed(app, id, None);
     Ok(())
 }
@@ -1645,6 +1695,24 @@ mod tests {
         assert_eq!(pace(0.0, Some(10.0), 0, Some(100), 0), Pace::Go, "nothing spent at the start");
         assert_eq!(pace(9.0, Some(10.0), 0, Some(100), 500), Pace::Go, "past the deadline the line is the cap");
         assert_eq!(pace(1.0, Some(0.0), 0, None, 5), Pace::Go, "a zero cap reads as none");
+    }
+
+    #[test]
+    fn a_long_result_note_is_as_tall_as_its_words() {
+        assert_eq!(note_height("short", 360.0), 90.0);
+        // 3,000 characters of words wrap to ~80 lines of 38; the old guess gave ~70 lines of 44 with no word waste.
+        let long = "word ".repeat(600);
+        let h = note_height(&long, 360.0);
+        assert!(h >= 16.0 + 75.0 * 20.0 && h <= 16.0 + 90.0 * 20.0, "{h}");
+        // Blank lines and a long unbroken paragraph count too.
+        assert!(note_height("a\n\nb\n\nc", 360.0) >= 16.0 + 5.0 * 20.0);
+    }
+
+    #[test]
+    fn downloads_are_listed_with_their_paths() {
+        assert_eq!(files_note(&[]), "");
+        let t = files_note(&[("a.pdf".into(), "/x/1.pdf".into()), ("b.csv".into(), "/x/2.csv".into())]);
+        assert!(t.contains("- a.pdf: /x/1.pdf") && t.contains("- b.csv: /x/2.csv"));
     }
 
     #[test]
@@ -1749,6 +1817,11 @@ mod tests {
         assert_eq!(got, [(1, "Add", "merged"), (2, "Tests", "pending"), (3, "Lint", "pending")]);
         assert_eq!(next[2].detail.as_deref(), Some("Done when: clean"));
         assert!(apply_plan(&db, "g", &[]).await.is_err(), "an empty plan is refused");
+        // An item's own model is kept, and survives the lead naming the item again without one.
+        let m = apply_plan(&db, "g", &[json!({"step": "Tests", "model": " small-model "}), json!("Lint")]).await.unwrap();
+        assert_eq!(m.iter().map(|i| (i.title.as_str(), i.model.as_deref())).collect::<Vec<_>>(), [("Add", None), ("Tests", Some("small-model")), ("Lint", None)]);
+        let m = apply_plan(&db, "g", &[json!("Tests"), json!("Lint")]).await.unwrap();
+        assert_eq!(m[1].model.as_deref(), Some("small-model"));
     }
 
     #[tokio::test]

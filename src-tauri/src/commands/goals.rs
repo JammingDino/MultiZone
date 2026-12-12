@@ -44,8 +44,8 @@ pub async fn cancel_goal(app: AppHandle, id: String) -> AppResult<goals::Goal> {
 }
 
 #[tauri::command]
-pub async fn delete_goal(app: AppHandle, id: String) -> AppResult<()> {
-    goals::delete(&app, &id).await
+pub async fn delete_goal(app: AppHandle, id: String, delete_board: Option<bool>) -> AppResult<()> {
+    goals::delete(&app, &id, delete_board.unwrap_or(false)).await
 }
 
 /// Check in now, outside the clock. Returns once it has started.

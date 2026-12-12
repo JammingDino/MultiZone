@@ -596,9 +596,9 @@ async fn render(app: &AppHandle, id: &str) -> AppResult<()> {
     let summary = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let board = boards::get(db, &nb.board_id).await?;
     let mut items: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
-    items.retain(|i| i["nb"] != id);
+    items.retain(|i| !drawn_by(i, id));
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, src FROM notebook_photos WHERE notebook_id = ?").bind(id).fetch_all(db).await?;
-    let photos = rows.into_iter().filter_map(|(e, src)| photo_size(&src).map(|(w, h)| (e, (src, w, h)))).collect();
+    let photos = rows.into_iter().filter_map(|(e, src)| photo_size(&src).map(|(w, h)| (e, (board_picture(&src), w, h)))).collect();
     let mut recs: Vec<Recording> = list(db, Some(&nb.board_id)).await?.into_iter().map(|n| Recording { id: n.id, title: n.title, created_at: n.created_at, audio_ms: n.audio_ms }).collect();
     recs.sort_by_key(|r| r.created_at);
     items.extend(board_items(id, &nb.page_tag, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos, &recs));
@@ -782,6 +782,34 @@ fn photo_size(src: &str) -> Option<(u32, u32)> {
     if !head.starts_with("data:image/") { return None; }
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?;
     image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+/// A picture over this many characters is shrunk for the board (the original stays in `notebook_photos`,
+/// served by `GET …/entries/:id/photo`): two 16 MB photos would push a board past the 32 MB a browser or guest page saves.
+const BOARD_PICTURE_CHARS: usize = 600 * 1024;
+const BOARD_PICTURE_PX: u32 = 1200;
+
+/// The picture as the board holds it: as it is when small, else at most 1200 px across as a JPEG; as it
+/// is also when it can't be read or the shrunk one isn't smaller.
+fn board_picture(src: &str) -> String {
+    if src.len() <= BOARD_PICTURE_CHARS {
+        return src.to_string();
+    }
+    let shrunk = || -> Option<String> {
+        let (_, data) = src.split_once(',')?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?;
+        let img = image::load_from_memory(&bytes).ok()?.thumbnail(BOARD_PICTURE_PX, BOARD_PICTURE_PX).to_rgb8();
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 78).encode_image(&img).ok()?;
+        Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out)))
+    };
+    shrunk().filter(|s| s.len() < src.len()).unwrap_or_else(|| src.to_string())
+}
+
+/// Whether a board item is what the notebook's redraw wrote (`nb` and an id `{notebook}-{n}`); a copy a
+/// user pasted keeps `nb` in an older page but has an id of its own, and stays.
+fn drawn_by(item: &Value, id: &str) -> bool {
+    item["nb"] == id && item["id"].as_str().is_none_or(|x| x.starts_with(&format!("{id}-")))
 }
 
 static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1397,6 +1425,30 @@ mod tests {
         assert_eq!(stamp(10_500, None, false, Some(2_000)), Some(2_000), "the caller's moment wins");
         assert_eq!(stamp(10_500, Some(4_000), true, Some(-5)), Some(0));
         assert_eq!(stamp(3_000, Some(4_000), true, None), Some(0), "a clock that went back is the start");
+    }
+
+    #[test]
+    fn a_pasted_copy_of_a_notebook_item_survives_the_redraw() {
+        assert!(drawn_by(&json!({ "nb": "n1", "id": "n1-4" }), "n1"));
+        assert!(!drawn_by(&json!({ "nb": "n1", "id": "k3x9" }), "n1"), "a copy with its own id stays");
+        assert!(!drawn_by(&json!({ "nb": "n2", "id": "n2-0" }), "n1"));
+        assert!(!drawn_by(&json!({ "t": "note" }), "n1"));
+    }
+
+    #[test]
+    fn a_big_photo_is_shrunk_for_the_board_and_a_small_one_is_not() {
+        use base64::Engine;
+        // A noisy 3000x2000 PNG is several MB; the board gets a 1200 px JPEG far under it.
+        let img = image::RgbImage::from_fn(3000, 2000, |x, y| image::Rgb([(x * 7 ^ y * 13) as u8, (x ^ y) as u8, (x * y) as u8]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let big = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+        assert!(big.len() > BOARD_PICTURE_CHARS);
+        let small = board_picture(&big);
+        assert!(small.starts_with("data:image/jpeg;base64,") && small.len() < big.len() / 3, "{} vs {}", small.len(), big.len());
+        assert_eq!(photo_size(&small), Some((1200, 800)));
+        let tiny = "data:image/png;base64,AAAA";
+        assert_eq!(board_picture(tiny), tiny);
     }
 
     #[test]

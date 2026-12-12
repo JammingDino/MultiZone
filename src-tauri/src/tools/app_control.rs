@@ -159,7 +159,7 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     call(ctx, sink, "GET", &normalize(path), None).await
 }
 
-pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult<String> {
+pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<String> {
     let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("").trim().to_uppercase();
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
     if path.is_empty() {
@@ -172,7 +172,28 @@ pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppRes
         return Ok(json!({ "error": "use app_read for GET requests" }).to_string());
     }
     let body = args.get("body").filter(|b| b.is_object()).cloned();
-    call(ctx, sink, &method, &normalize(path), body).await
+    let path = normalize(path);
+    // A goal runs for days on its own chats, outside the automation's daily cap, so an automation
+    // step may not start one (counting it would mean linking the goal's chats to the run).
+    if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, chat_id).await {
+        return Ok(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
+    }
+    call(ctx, sink, &method, &path, body).await
+}
+
+/// Whether this chat is an automation step's chat, or a sub-agent under one. The run row learns its chat only
+/// when the step ends, so this reads the note every step's chat opens with (`triggers::run_step`).
+// shortcut: matches that note's wording; give chats an origin column if more things need to ask this.
+async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)
+         SELECT COUNT(*) FROM messages WHERE role = 'user' AND chat_id IN (SELECT id FROM up)
+            AND content LIKE '%\"hidden_text\"%This message was sent by the trigger %'",
+    )
+    .bind(chat_id)
+    .fetch_one(db)
+    .await
+    .is_ok_and(|n| n > 0)
 }
 
 async fn call(
@@ -253,5 +274,20 @@ mod tests {
         assert!(refusal("PUT", "/api/fs/file").is_some());
         assert!(refusal("PUT", "/api/fs/file?x=1").is_some());
         assert!(refusal("GET", "/api/fs/file?path=/tmp/a").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_automations_chat_and_its_sub_agents_are_found() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('run', 't', 0, 0), ('sub', 't', 0, 0), ('other', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("UPDATE chats SET parent_chat_id = 'run' WHERE id = 'sub'").execute(&db).await.unwrap();
+        let note = r#"[{"type":"hidden_text","text":"This message was sent by the trigger \"Nightly\" (webhook) at 2026-12-13 07:55"}]"#;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'run', 'user', ?1, 0)").bind(note).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m2', 'other', 'user', 'This message was sent by the trigger \"x\"', 0)").execute(&db).await.unwrap();
+        assert!(in_automation(&db, "run").await);
+        assert!(in_automation(&db, "sub").await, "a sub-agent of the step counts");
+        assert!(!in_automation(&db, "other").await);
     }
 }

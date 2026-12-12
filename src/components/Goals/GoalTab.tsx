@@ -245,7 +245,7 @@ function GoalView({ id }: { id: string }) {
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) void api.deleteGoal(id).then(() => openGoals(), reportError("Couldn't delete")); }}><Trash2 size={13} /> Delete</button>
+            <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) void api.deleteGoal(id, !!goal.boardId && window.confirm("Also delete its results board? OK deletes it; Cancel keeps it.")).then(() => openGoals(), reportError("Couldn't delete")); }}><Trash2 size={13} /> Delete</button>
           )}
         </div>
       </header>
@@ -265,6 +265,18 @@ function GoalView({ id }: { id: string }) {
                     {ITEM_BADGE[it.status]}
                   </span>
                 </div>
+                {it.status === "pending" && (
+                  <label className="mt-1 flex items-center gap-2 pl-7 text-[11px] text-[var(--color-text-muted)]">Model
+                    <input key={`${it.id}:${it.model ?? ""}`} className={`${INPUT} max-w-[16rem] !py-0.5 text-xs`} defaultValue={it.model ?? ""} placeholder="the worker zone's"
+                      aria-label={`Model for item ${it.position}`}
+                      onBlur={(e) => {
+                        const v = e.target.value.trim();
+                        if (v === (it.model ?? "")) return;
+                        const next = goal.items.filter((x) => x.status === "pending").map((x) => ({ title: x.title, detail: x.detail ?? undefined, model: (x.id === it.id ? v : x.model ?? "") || undefined }));
+                        void api.setGoalItems(id, next).then(reload, reportError("Couldn't set the model"));
+                      }} />
+                  </label>
+                )}
                 {(it.note || it.chatId) && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-[11px] text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
