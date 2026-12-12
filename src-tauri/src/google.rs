@@ -388,13 +388,22 @@ pub async fn calendar_events(db: &SqlitePool, http: &reqwest::Client, calendar: 
 }
 
 fn slim_event(e: Value) -> Value {
-    let when = |k: &str| e[k]["dateTime"].as_str().or(e[k]["date"].as_str()).unwrap_or("").to_string();
+    let when = |k: &str| match e[k]["dateTime"].as_str() {
+        Some(t) => local_time(t),
+        None => e[k]["date"].as_str().unwrap_or("").to_string(),
+    };
     json!({
         "id": e["id"], "summary": e["summary"], "start": when("start"), "end": when("end"),
         "location": e["location"], "description": e["description"], "link": e["htmlLink"],
         "attendees": e["attendees"].as_array().map(|a| a.iter().filter_map(|x| x["email"].as_str()).collect::<Vec<_>>()),
         "created": e["created"], "status": e["status"],
     })
+}
+
+/// A timestamp Google gave in UTC, in this computer's zone ("...T15:45:00+13:00"): a model reading
+/// "02:45Z" as the local time put a meeting at the wrong hour. Anything unparseable is kept as is.
+fn local_time(t: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(t).map(|d| d.with_timezone(&chrono::Local).to_rfc3339_opts(chrono::SecondsFormat::Secs, false)).unwrap_or_else(|_| t.to_string())
 }
 
 fn rfc3339(ms: i64) -> String {
@@ -539,6 +548,14 @@ mod tests {
     fn pkce_challenge_is_rfc7636() {
         // RFC 7636 appendix B.
         assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[test]
+    fn event_times_are_given_in_local_time() {
+        let local = local_time("2026-12-13T02:45:54+00:00");
+        assert_eq!(chrono::DateTime::parse_from_rfc3339(&local).unwrap().timestamp(), 1797129954);
+        assert!(!local.ends_with('Z') && !local.ends_with("+00:00") || chrono::Local::now().offset().local_minus_utc() == 0, "{local}");
+        assert_eq!(local_time("not a time"), "not a time");
     }
 
     #[test]
