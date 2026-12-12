@@ -145,6 +145,12 @@ export function isLocalBrowser(): boolean {
   return localBrowser;
 }
 
+/** False in a browser on another device (the web app, a phone): a native file
+ *  or folder picker would open on the computer's screen, so it is hidden there. */
+export function onComputer(): boolean {
+  return !isRemote() || localBrowser;
+}
+
 let localEnded = false;
 
 let unpaired = false;

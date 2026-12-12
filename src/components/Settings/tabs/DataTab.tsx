@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { onComputer } from "@/lib/remote/transport";
 import { X, Trash2, Database, AlertTriangle, Loader2, Folder, FolderOpen, FileUp, FileDown, ChevronDown, ChevronRight } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -260,12 +261,14 @@ export function DataTab() {
         />
 
         <div className="mt-2 flex items-center gap-2">
-          <button
+          {onComputer() && (
+<button
             onClick={pickMirrorDir}
             className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             <FolderOpen size={13} /> Choose folder…
           </button>
+)}
           {mirrorDir ? (
             <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5">
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
@@ -318,7 +321,8 @@ export function DataTab() {
             {mirrorBusy ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
             Mirror all chats now
           </button>
-          <button
+          {onComputer() && (
+<button
             onClick={importMarkdown}
             disabled={importBusy}
             className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -326,6 +330,7 @@ export function DataTab() {
             {importBusy ? <Loader2 size={13} className="animate-spin" /> : <FileUp size={13} />}
             Import from markdown…
           </button>
+)}
           {(mirrorMsg || importMsg) && (
             <span className="text-xs text-[var(--color-text-muted)]">{mirrorMsg ?? importMsg}</span>
           )}
@@ -676,7 +681,8 @@ function SettingsTransferSection() {
           {busy ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
           Export settings…
         </button>
-        <button
+        {onComputer() && (
+<button
           onClick={pickImport}
           disabled={busy}
           className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -684,6 +690,7 @@ function SettingsTransferSection() {
           {busy ? <Loader2 size={13} className="animate-spin" /> : <FileUp size={13} />}
           Import settings…
         </button>
+)}
         {msg && <span className="text-xs text-[var(--color-text-muted)]">{msg}</span>}
       </div>
     </section>

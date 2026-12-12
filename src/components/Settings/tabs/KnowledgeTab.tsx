@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -171,9 +172,11 @@ export function KnowledgeTab() {
           ) : (
             <span className="flex-1 text-xs text-[var(--color-text-muted)]">No default directory set.</span>
           )}
-          <button onClick={pickDir} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+          {onComputer() && (
+<button onClick={pickDir} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
             <Folder size={12} /> {dir ? "Change" : "Choose"}
           </button>
+)}
         </div>
 
         <div className="flex items-center gap-2">

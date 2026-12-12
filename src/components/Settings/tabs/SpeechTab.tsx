@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { onComputer } from "@/lib/remote/transport";
 import { Plus, Trash2, Loader2, FileUp, Mic, AudioLines } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -281,12 +282,14 @@ function VoiceCloningSettings() {
           <div>
             <p className="mb-1 text-xs text-[var(--color-text-muted)]">Reference sample</p>
             <div className="flex items-center gap-2">
-              <button
+              {onComputer() && (
+<button
                 onClick={pickAudio}
                 className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
               >
                 <FileUp size={12} /> Choose audio…
               </button>
+)}
               {fileName && <span className="truncate text-xs text-[var(--color-text-muted)]">{fileName}</span>}
             </div>
             <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
