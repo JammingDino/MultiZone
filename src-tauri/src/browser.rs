@@ -107,10 +107,19 @@ struct Cdp {
     next: AtomicU64,
     /// The last alert/confirm/prompt the page raised; accepted so the page goes on.
     dialog: Arc<std::sync::Mutex<Option<String>>>,
+    /// Iframes that run in another process (cross-site), as `(sessionId, frameId)`.
+    attached: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+impl Drop for Cdp {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Message::Close(None)); // lets the old tab's socket tasks end
+    }
 }
 
 impl Cdp {
-    async fn connect(ws_url: &str) -> Result<Self, String> {
+    /// `downloads` counts the downloads the page began (see [`Session::dl`]).
+    async fn connect(ws_url: &str, downloads: Arc<AtomicU64>) -> Result<Self, String> {
         let (ws, _) = tokio_tungstenite::connect_async(ws_url)
             .await
             .map_err(|e| format!("could not connect to the browser: {e}"))?;
@@ -125,7 +134,8 @@ impl Cdp {
         });
         let pending: Pending = Default::default();
         let dialog: Arc<std::sync::Mutex<Option<String>>> = Default::default();
-        let (p, d, t) = (pending.clone(), dialog.clone(), tx.clone());
+        let attached: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
+        let (p, d, t, at) = (pending.clone(), dialog.clone(), tx.clone(), attached.clone());
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
                 let Message::Text(text) = msg else { continue };
@@ -138,21 +148,41 @@ impl Cdp {
                     let kind = v["params"]["type"].as_str().unwrap_or("dialog");
                     let text = v["params"]["message"].as_str().unwrap_or("");
                     *d.lock().unwrap() = Some(format!("{kind}: {text}"));
-                    let msg = json!({ "id": 0, "method": "Page.handleJavaScriptDialog", "params": { "accept": true } });
+                    let mut msg = json!({ "id": 0, "method": "Page.handleJavaScriptDialog", "params": { "accept": true } });
+                    if let Some(sid) = v["sessionId"].as_str() {
+                        msg["sessionId"] = json!(sid);
+                    }
                     let _ = t.send(Message::text(msg.to_string()));
+                } else if v["method"] == "Target.attachedToTarget" && v["params"]["targetInfo"]["type"] == "iframe" {
+                    let (sid, fid) = (v["params"]["sessionId"].as_str().unwrap_or(""), v["params"]["targetInfo"]["targetId"].as_str().unwrap_or(""));
+                    at.lock().unwrap().push((sid.to_string(), fid.to_string()));
+                } else if v["method"] == "Target.detachedFromTarget" {
+                    let sid = v["params"]["sessionId"].as_str().unwrap_or("");
+                    at.lock().unwrap().retain(|(s, _)| s != sid);
+                } else if v["method"] == "Page.downloadWillBegin" {
+                    downloads.fetch_add(1, Ordering::Relaxed);
                 }
             }
             // Dropping the senders wakes every waiting call with "closed".
             p.lock().unwrap().clear();
         });
-        Ok(Self { tx, pending, next: AtomicU64::new(1), dialog })
+        Ok(Self { tx, pending, next: AtomicU64::new(1), dialog, attached })
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_in(None, method, params).await
+    }
+
+    /// `call` inside a child session (an iframe in its own process).
+    async fn call_in(&self, session: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (s, r) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, s);
-        let msg = json!({ "id": id, "method": method, "params": params }).to_string();
+        let mut msg = json!({ "id": id, "method": method, "params": params });
+        if let Some(sid) = session {
+            msg["sessionId"] = json!(sid);
+        }
+        let msg = msg.to_string();
         self.tx.send(Message::text(msg)).map_err(|_| "the browser has closed".to_string())?;
         let v = tokio::time::timeout(Duration::from_secs(30), r)
             .await
@@ -165,9 +195,16 @@ impl Cdp {
     }
 
     async fn eval(&self, expr: &str) -> Result<Value, String> {
-        let r = self
-            .call("Runtime.evaluate", json!({ "expression": expr, "returnByValue": true, "awaitPromise": true }))
-            .await?;
+        self.eval_in(None, None, expr).await
+    }
+
+    /// Evaluate in an iframe's session and/or its execution context.
+    async fn eval_in(&self, session: Option<&str>, ctx: Option<i64>, expr: &str) -> Result<Value, String> {
+        let mut p = json!({ "expression": expr, "returnByValue": true, "awaitPromise": true });
+        if let Some(c) = ctx {
+            p["contextId"] = json!(c);
+        }
+        let r = self.call_in(session, "Runtime.evaluate", p).await?;
         if let Some(ex) = r.get("exceptionDetails") {
             let why = ex["exception"]["description"].as_str().or(ex["text"].as_str()).unwrap_or("error");
             return Err(format!("the page script failed: {why}"));
@@ -184,12 +221,25 @@ pub struct Session {
     cdp: Cdp,
     pub browser: String,
     last_used: Instant,
+    port: u16,
+    /// The tab the agent and the pane are on, and every tab seen so far.
+    target_id: String,
+    known: Vec<String>,
+    /// Where the browser saves downloads until we take them into the chat's files.
+    dl_dir: PathBuf,
+    /// Downloads the browser has begun (all tabs).
+    dl: Arc<AtomicU64>,
+    /// The frame the last click landed in: where typing goes.
+    focus: Option<String>,
 }
 
 pub struct Handle {
     pub inner: Mutex<Session>,
     /// The user has the controls; the agent's next step waits for Hand back.
     pub taken_over: AtomicBool,
+    pub profile: PathBuf,
+    /// A zone's kept profile: closing the browser leaves its folder.
+    pub persist: bool,
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Arc<Handle>>> {
@@ -219,7 +269,8 @@ const ARGS: &[&str] = &[
 ];
 
 /// The chat's browser, started on a fresh profile if it has none.
-pub async fn ensure(db: &SqlitePool, chat_id: &str) -> Result<Arc<Handle>, String> {
+/// `keep_for_zone`: the zone whose kept profile to use (its folder survives closing); `None` is a throwaway.
+pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>) -> Result<Arc<Handle>, String> {
     if let Some(h) = get(chat_id).await {
         return Ok(h);
     }
@@ -228,7 +279,14 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str) -> Result<Arc<Handle>, Strin
         Some(p) if !p.trim().is_empty() => format!("app setting browserPath points at `{p}`, which does not exist"),
         _ => "No Chrome or Edge was found on this computer. Install one, or set app setting browserPath (Settings → Agents → Agent browser) to a Chromium-based browser".to_string(),
     })?;
-    let profile = root().join(format!("run-{}", uuid::Uuid::new_v4().simple()));
+    let persist = keep_for_zone.is_some();
+    let profile = match keep_for_zone {
+        Some(z) => named_dir(&root(), z),
+        None => root().join(format!("run-{}", uuid::Uuid::new_v4().simple())),
+    };
+    if persist && sessions().lock().await.values().any(|h| h.profile == profile) {
+        return Err("This zone's kept browser profile is open in another chat; close that browser first.".into());
+    }
     std::fs::create_dir_all(&profile).map_err(|e| format!("could not make a browser profile: {e}"))?;
     let mut cmd = tokio::process::Command::new(&exe);
     cmd.args(ARGS)
@@ -242,23 +300,32 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str) -> Result<Arc<Handle>, Strin
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            remove_profile(&profile);
+            if !persist {
+                remove_profile(&profile);
+            }
             return Err(format!("could not start {}: {e}", exe.display()));
         }
     };
-    let cdp = match connect(&mut child, &profile).await {
+    let dl_dir = profile.join("mz-downloads");
+    let _ = std::fs::create_dir_all(&dl_dir);
+    let dl: Arc<AtomicU64> = Default::default();
+    let (cdp, port, target_id) = match connect(&mut child, &profile, &dl_dir, &dl).await {
         Ok(c) => c,
         Err(e) => {
             let _ = child.kill().await;
-            let p = profile.clone();
-            let _ = tokio::task::spawn_blocking(move || remove_profile(&p)).await;
+            if !persist {
+                let p = profile.clone();
+                let _ = tokio::task::spawn_blocking(move || remove_profile(&p)).await;
+            }
             return Err(e);
         }
     };
     let browser = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let h = Arc::new(Handle {
-        inner: Mutex::new(Session { child, profile, cdp, browser, last_used: Instant::now() }),
+        inner: Mutex::new(Session { child, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None }),
         taken_over: AtomicBool::new(false),
+        profile,
+        persist,
     });
     sessions().lock().await.insert(chat_id.to_string(), h.clone());
     start_reaper();
@@ -266,8 +333,10 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str) -> Result<Arc<Handle>, Strin
     Ok(h)
 }
 
-async fn connect(child: &mut tokio::process::Child, profile: &Path) -> Result<Cdp, String> {
+async fn connect(child: &mut tokio::process::Child, profile: &Path, dl_dir: &Path, dl: &Arc<AtomicU64>) -> Result<(Cdp, u16, String), String> {
     let port_file = profile.join("DevToolsActivePort");
+    // A kept profile may hold the last run's port file; the new browser rewrites it.
+    let _ = std::fs::remove_file(&port_file);
     let start = Instant::now();
     let port = loop {
         if let Some(p) = std::fs::read_to_string(&port_file).ok().and_then(|s| s.lines().next()?.trim().parse::<u16>().ok()) {
@@ -281,25 +350,55 @@ async fn connect(child: &mut tokio::process::Child, profile: &Path) -> Result<Cd
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    // No proxy: a system proxy must never see the browser's control socket.
-    let http = reqwest::Client::builder().no_proxy().build().map_err(|e| e.to_string())?;
-    let mut ws = None;
+    let (cdp, id) = attach(port, None, dl_dir, dl).await?;
+    Ok((cdp, port, id))
+}
+
+/// A DevTools connection to one tab (the first, or `want`).
+async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<AtomicU64>) -> Result<(Cdp, String), String> {
+    let mut found = None;
     for _ in 0..50 {
-        if let Ok(list) = http.get(format!("http://127.0.0.1:{port}/json/list")).send().await {
-            if let Ok(v) = list.json::<Value>().await {
-                ws = v.as_array().into_iter().flatten()
-                    .find(|t| t["type"] == "page")
-                    .and_then(|t| t["webSocketDebuggerUrl"].as_str().map(String::from));
-            }
-        }
-        if ws.is_some() {
+        found = page_targets(port).await.into_iter().find(|t| want.is_none_or(|w| t.id == w));
+        if found.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let cdp = Cdp::connect(&ws.ok_or("the browser opened no page")?).await?;
+    let t = found.ok_or("the browser opened no page")?;
+    let cdp = Cdp::connect(&t.ws, dl.clone()).await?;
     cdp.call("Page.enable", json!({})).await?;
-    Ok(cdp)
+    // Cross-site iframes get their own session so the agent can look inside them.
+    let _ = cdp.call("Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true })).await;
+    // Downloads land in a folder of ours, to be taken into the chat's files.
+    let _ = cdp.call("Page.setDownloadBehavior", json!({ "behavior": "allow", "downloadPath": dl_dir.display().to_string() })).await;
+    Ok((cdp, t.id))
+}
+
+struct Tab {
+    id: String,
+    url: String,
+    title: String,
+    ws: String,
+}
+
+async fn page_targets(port: u16) -> Vec<Tab> {
+    // No proxy: a system proxy must never see the browser's control socket.
+    let Ok(http) = reqwest::Client::builder().no_proxy().build() else { return vec![] };
+    let Ok(list) = http.get(format!("http://127.0.0.1:{port}/json/list")).send().await else { return vec![] };
+    let Ok(v) = list.json::<Value>().await else { return vec![] };
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["type"] == "page")
+        .filter_map(|t| {
+            Some(Tab {
+                id: t["id"].as_str()?.to_string(),
+                url: t["url"].as_str().unwrap_or("").to_string(),
+                title: t["title"].as_str().unwrap_or("").to_string(),
+                ws: t["webSocketDebuggerUrl"].as_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// Close the chat's browser and delete its profile. `Some(deleted)` when there
@@ -312,7 +411,8 @@ pub async fn close(chat_id: &str) -> Option<bool> {
         let _ = s.child.kill().await;
     }
     let p = s.profile.clone();
-    let gone = tokio::task::spawn_blocking(move || remove_profile(&p)).await.unwrap_or(false);
+    // A zone's kept profile stays; a throwaway goes.
+    let gone = !h.persist && tokio::task::spawn_blocking(move || remove_profile(&p)).await.unwrap_or(false);
     changed(chat_id);
     Some(gone)
 }
@@ -354,6 +454,62 @@ fn is_ours(dir: &Path, root: &Path) -> bool {
     dir.parent() == Some(root) && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("run-"))
 }
 
+/// A zone's kept profile: `zone-<id>` directly inside the profiles root (never the user's own).
+fn is_named(dir: &Path, root: &Path) -> bool {
+    dir.parent() == Some(root) && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("zone-"))
+}
+
+fn named_dir(root: &Path, zone_id: &str) -> PathBuf {
+    let safe: String = zone_id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    root.join(format!("zone-{safe}"))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptProfile {
+    pub zone_id: String,
+    pub path: String,
+    pub bytes: u64,
+    pub in_use: bool,
+}
+
+fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| match e.metadata() {
+        Ok(m) if m.is_dir() => dir_bytes(&e.path()),
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    }).sum()
+}
+
+/// The zones' kept profiles on disk (Settings lists them, with a wipe button).
+pub async fn kept_profiles() -> Vec<KeptProfile> {
+    let root = root();
+    let open: Vec<PathBuf> = sessions().lock().await.values().map(|h| h.profile.clone()).collect();
+    let mut out: Vec<KeptProfile> = std::fs::read_dir(&root).into_iter().flatten().flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && is_named(p, &root))
+        .map(|p| KeptProfile {
+            zone_id: p.file_name().unwrap().to_string_lossy().trim_start_matches("zone-").to_string(),
+            bytes: dir_bytes(&p),
+            in_use: open.contains(&p),
+            path: p.display().to_string(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.zone_id.cmp(&b.zone_id));
+    out
+}
+
+/// Close the zone's browser if it is open, then delete its kept profile. `true` when nothing is left.
+pub async fn wipe_kept(zone_id: &str) -> bool {
+    let dir = named_dir(&root(), zone_id);
+    let using: Vec<String> = sessions().lock().await.iter().filter(|(_, h)| h.profile == dir).map(|(c, _)| c.clone()).collect();
+    for c in using {
+        close(&c).await;
+    }
+    let root = root();
+    tokio::task::spawn_blocking(move || is_named(&dir, &root) && rm_retry(&dir)).await.unwrap_or(false)
+}
+
 /// Delete a throwaway profile, retrying while the browser lets go of its files.
 pub fn remove_profile(dir: &Path) -> bool {
     remove_profile_in(dir, &root())
@@ -364,6 +520,10 @@ fn remove_profile_in(dir: &Path, root: &Path) -> bool {
         tracing::warn!("not deleting {}: not a throwaway browser profile", dir.display());
         return false;
     }
+    rm_retry(dir)
+}
+
+fn rm_retry(dir: &Path) -> bool {
     for _ in 0..20 {
         match std::fs::remove_dir_all(dir) {
             Ok(()) => return true,
@@ -382,6 +542,10 @@ pub fn sweep(root: &Path) -> usize {
     let mut n = 0;
     for e in entries.flatten() {
         let dir = e.path();
+        if dir.is_dir() && is_named(&dir, root) {
+            stop_orphan(&dir); // a kept profile stays, but not with a browser still on it
+            continue;
+        }
         if !is_ours(&dir, root) || !dir.is_dir() {
             continue;
         }
@@ -483,6 +647,13 @@ pub fn classify(act: Act, f: &Facts) -> Option<&'static str> {
 /// `None` when it submits nothing (or there is no browser to ask).
 pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<String> {
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    if tool == "browser_upload" {
+        let names: Vec<&str> = args["files"].as_array()?.iter().filter_map(Value::as_str).collect();
+        let h = get(chat_id).await?;
+        let url = h.inner.lock().await.where_().await.0;
+        let on = url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://").to_string();
+        return Some(format!("Uploads {} on {on}", names.join(", ")));
+    }
     let act = match tool {
         "browser_click" => Act::Click,
         "browser_key" if args["key"].as_str().is_some_and(|k| k.eq_ignore_ascii_case("enter")) => Act::Enter,
@@ -491,14 +662,19 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
     };
     let h = get(chat_id).await?;
     let s = h.inner.lock().await;
-    let target = match tool {
-        "browser_key" => "document.activeElement".to_string(),
-        // Typing goes to the named field, else the focused one; never to an element labelled with the text.
-        "browser_type" if args.get("ref").is_none() && args.get("field").is_none() => "document.activeElement".to_string(),
-        "browser_type" => finder(&json!({ "ref": args.get("ref"), "field": args.get("field") })),
-        _ => finder(&args),
+    let frames = s.frames().await;
+    let active = matches!(tool, "browser_key") || (tool == "browser_type" && args.get("ref").is_none() && args.get("field").is_none());
+    let v = if active {
+        // Keys and typing go to the focused element of the frame last clicked in.
+        let ff = s.focus_frame().await;
+        s.eval_frame(&ff, &script("return facts(document.activeElement);")).await.ok()?
+    } else {
+        let target = if tool == "browser_type" { finder(&json!({ "ref": args.get("ref"), "field": args.get("field") })) } else { finder(&args) };
+        // A click at x/y lands in the top page.
+        let scope = if target.starts_with("byPoint") { &frames[..frames.len().min(1)] } else { &frames[..] };
+        s.find(scope, &format!("return facts({target});")).await?.0
     };
-    let facts: Facts = serde_json::from_value(s.cdp.eval(&script(&format!("return facts({target});"))).await.ok()?).ok()?;
+    let facts: Facts = serde_json::from_value(v).ok()?;
     let kind = classify(act, &facts)?;
     let what = match kind {
         "pay" => "Pays",
@@ -514,7 +690,7 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
 
 const PRELUDE: &str = r#"
 const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true],[onclick]';
-const vis = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none'; };
+const vis = (el) => { if (el.tagName === 'INPUT' && el.type === 'file') return true; const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none'; };
 const label = (el) => { const t = el.tagName.toLowerCase(); const l = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || (t !== 'select' && t !== 'textarea' && t !== 'input' ? el.innerText : '') || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name') || (t === 'input' && /^(submit|button)$/.test(el.type) ? el.value : '') || ''; return String(l).trim().replace(/\s+/g, ' ').slice(0, 80); };
 const byText = (text) => { const q = String(text).toLowerCase(); let best = null; for (const el of document.querySelectorAll(SEL)) { if (!vis(el)) continue; const l = label(el).toLowerCase(); if (l === q) return el; if (!best && l.includes(q)) best = el; } return best; };
 const byPoint = (x, y) => { const el = document.elementFromPoint(x, y); return el && (el.closest(SEL) || el); };
@@ -544,7 +720,7 @@ fn finder(args: &Value) -> String {
 
 const LOOK: &str = r#"
 document.querySelectorAll('[data-mz-ref]').forEach(e => e.removeAttribute('data-mz-ref'));
-const out = []; let n = 0;
+const out = []; let n = __START__;
 for (const el of document.querySelectorAll(SEL)) {
   if (!vis(el)) continue;
   if (++n > 200) break;
@@ -565,6 +741,17 @@ return { url: location.href, title: document.title, elements: out, scrolled: Mat
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 
+/// One frame of the page (see [`Session::frames`]).
+#[derive(Clone)]
+struct Frame {
+    id: String,
+    sess: Option<String>,
+    ctx: Option<i64>,
+    /// Where its top-left corner is in the top page's viewport.
+    off: (f64, f64),
+    url: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct View {
     pub open: bool,
@@ -574,11 +761,106 @@ pub struct View {
     pub taken_over: bool,
     pub browser: String,
     pub profile: String,
+    /// Tabs open (the pane follows the current one).
+    pub tabs: usize,
     /// A JPEG as a data URL.
     pub image: Option<String>,
 }
 
 impl Session {
+    /// The page's frames (the top one first) with where each sits on the screen
+    /// and how to run script in it: same-process frames through an isolated
+    /// world that may touch their document even across origins, cross-site
+    /// frames through their own session. Frames that are hidden or have no box are left out.
+    async fn frames(&self) -> Vec<Frame> {
+        let Ok(t) = self.cdp.call("Page.getFrameTree", json!({})).await else { return vec![] };
+        let attached = self.cdp.attached.lock().unwrap().clone();
+        let mut out = vec![Frame { id: t["frameTree"]["frame"]["id"].as_str().unwrap_or("").into(), sess: None, ctx: None, off: (0.0, 0.0), url: t["frameTree"]["frame"]["url"].as_str().unwrap_or("").into() }];
+        let mut todo: Vec<(&Value, usize)> = vec![(&t["frameTree"], 0)];
+        while let Some((node, pi)) = todo.pop() {
+            let parent = out[pi].clone();
+            for child in node["childFrames"].as_array().into_iter().flatten().take(20) {
+                let id = child["frame"]["id"].as_str().unwrap_or("");
+                let psess = parent.sess.as_deref();
+                let Ok(owner) = self.cdp.call_in(psess, "DOM.getFrameOwner", json!({ "frameId": id })).await else { continue };
+                let Ok(bm) = self.cdp.call_in(psess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await else { continue };
+                let c = &bm["model"]["content"];
+                let off = (parent.off.0 + c[0].as_f64().unwrap_or(0.0), parent.off.1 + c[1].as_f64().unwrap_or(0.0));
+                let own = attached.iter().find(|(_, f)| f == id).map(|(sid, _)| sid.clone());
+                let (sess, ctx) = match own {
+                    Some(sid) => (Some(sid), None),
+                    None => {
+                        let Ok(w) = self.cdp.call_in(psess, "Page.createIsolatedWorld", json!({ "frameId": id, "worldName": "mz", "grantUniveralAccess": true })).await else { continue };
+                        (parent.sess.clone(), w["executionContextId"].as_i64())
+                    }
+                };
+                out.push(Frame { id: id.into(), sess, ctx, off, url: child["frame"]["url"].as_str().unwrap_or("").into() });
+                todo.push((child, out.len() - 1));
+            }
+        }
+        out
+    }
+
+    async fn eval_frame(&self, f: &Frame, expr: &str) -> Result<Value, String> {
+        self.cdp.eval_in(f.sess.as_deref(), f.ctx, expr).await
+    }
+
+    /// Run `body` (with the page helpers) in each frame in turn; the first that answers non-null wins.
+    async fn find(&self, frames: &[Frame], body: &str) -> Option<(Value, Frame)> {
+        let js = script(body);
+        for f in frames {
+            if let Ok(v) = self.eval_frame(f, &js).await {
+                if !v.is_null() {
+                    return Some((v, f.clone()));
+                }
+            }
+        }
+        None
+    }
+
+    /// The frame typing goes to: the one last clicked in, else the top.
+    async fn focus_frame(&self) -> Frame {
+        let frames = self.frames().await;
+        let top = frames.first().cloned().unwrap_or(Frame { id: String::new(), sess: None, ctx: None, off: (0.0, 0.0), url: String::new() });
+        frames.into_iter().find(|f| Some(&f.id) == self.focus.as_ref()).unwrap_or(top)
+    }
+
+    /// Open tabs in the order they were first seen (so a number keeps meaning the same tab).
+    async fn tabs(&self) -> Vec<Tab> {
+        let mut t = page_targets(self.port).await;
+        t.sort_by_key(|t| self.known.iter().position(|k| *k == t.id).unwrap_or(usize::MAX));
+        t
+    }
+
+    /// Move to another tab: the agent and the pane follow it.
+    async fn switch_to(&mut self, id: &str) -> Result<(), String> {
+        let (cdp, id) = attach(self.port, Some(id), &self.dl_dir, &self.dl).await?;
+        self.cdp = cdp;
+        self.target_id = id;
+        self.focus = None;
+        let _ = self.cdp.call("Page.bringToFront", json!({})).await;
+        self.wait_settled().await;
+        Ok(())
+    }
+
+    /// A page opened a tab (or closed the one we were on): follow it. `Some(url)` of the new tab.
+    async fn follow_tabs(&mut self) -> Option<String> {
+        let tabs = self.tabs().await;
+        if tabs.is_empty() {
+            return None;
+        }
+        self.known.retain(|k| tabs.iter().any(|t| t.id == *k));
+        let new: Vec<String> = tabs.iter().filter(|t| !self.known.contains(&t.id)).map(|t| t.id.clone()).collect();
+        self.known.extend(new.clone());
+        let to = match new.last() {
+            Some(t) => t.clone(),
+            None if tabs.iter().all(|t| t.id != self.target_id) => tabs.last()?.id.clone(),
+            None => return None,
+        };
+        self.switch_to(&to).await.ok()?;
+        Some(self.where_().await.0)
+    }
+
     async fn wait_settled(&self) {
         tokio::time::sleep(Duration::from_millis(350)).await;
         let start = Instant::now();
@@ -652,27 +934,41 @@ impl Session {
         self.cdp.eval(&format!("window.scrollBy(0, {dy})")).await.map(|_| ())
     }
 
-    /// The centre of the element `args` names, scrolled into view.
-    async fn locate(&self, args: &Value) -> Result<(f64, f64, String), String> {
+    /// The centre of the element `args` names (in the top page's pixels, whichever frame it is in), scrolled into view.
+    async fn locate(&mut self, args: &Value) -> Result<(f64, f64, String), String> {
         let body = format!(
             "const el = {}; if (!el) return null; el.scrollIntoView({{block: 'center', inline: 'center'}}); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, label(el)];",
             finder(args)
         );
-        let v = self.cdp.eval(&script(&body)).await?;
+        let frames = self.frames().await;
+        let Some((v, f)) = self.find(&frames, &body).await else {
+            return Err("No such element on the page now. Call browser_look for fresh [ref] numbers (they change when the page changes), or name it by its visible text.".into());
+        };
+        // Scrolling can have moved a frame inside its parent: measure again.
+        let off = self.frames().await.into_iter().find(|g| g.id == f.id).map_or(f.off, |g| g.off);
+        self.focus = Some(f.id);
         match (v[0].as_f64(), v[1].as_f64()) {
-            (Some(x), Some(y)) => Ok((x, y, v[2].as_str().unwrap_or("").to_string())),
-            _ => Err("No such element on the page now. Call browser_look for fresh [ref] numbers (they change when the page changes), or name it by its visible text.".into()),
+            (Some(x), Some(y)) => Ok((x + off.0, y + off.1, v[2].as_str().unwrap_or("").to_string())),
+            _ => Err("The element has no position on the page.".into()),
         }
     }
 }
 
 /// One agent step. Returns the result JSON (and a screenshot for a look).
-pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, vision: bool) -> Result<(Value, Option<Vec<u8>>), String> {
+/// What a step needs to know about the chat it runs for.
+pub struct Env<'a> {
+    pub vision: bool,
+    pub project_dir: Option<&'a str>,
+    /// The zone whose kept profile to use, when the zone keeps one.
+    pub keep_zone: Option<&'a str>,
+}
+
+pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: &Env<'_>) -> Result<(Value, Option<Vec<u8>>), String> {
     if tool == "browser_close" {
         let deleted = close(chat_id).await;
         return Ok((json!({ "closed": deleted.is_some(), "profile_deleted": deleted.unwrap_or(false) }), None));
     }
-    let h = if tool == "browser_open" { ensure(db, chat_id).await? } else {
+    let h = if tool == "browser_open" { ensure(db, chat_id, env.keep_zone).await? } else {
         get(chat_id).await.ok_or("No browser is open in this chat. Start with browser_open and a URL.")?
     };
     let mut took_over = false;
@@ -688,6 +984,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, visio
     s.last_used = Instant::now();
     let mut out = json!({});
     let mut image = None;
+    let begun0 = s.dl.load(Ordering::Relaxed);
     match tool {
         "browser_open" => {
             let url = args["url"].as_str().unwrap_or("").trim();
@@ -702,22 +999,43 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, visio
             s.wait_settled().await;
         }
         "browser_look" => {
-            let v = s.cdp.eval(&script(LOOK)).await?;
-            out = v;
-            if vision && args["screenshot"] != false {
+            let frames = s.frames().await;
+            let top = s.eval_frame(frames.first().ok_or("the page has no frame")?, &script(&LOOK.replace("__START__", "0"))).await?;
+            out = top;
+            // Frames inside the page follow, numbered on from the top page's.
+            for f in frames.iter().skip(1) {
+                let n = out["elements"].as_array().map_or(0, Vec::len);
+                if let Ok(v) = s.eval_frame(f, &script(&LOOK.replace("__START__", &n.to_string()))).await {
+                    let els = out["elements"].as_array_mut().expect("elements");
+                    els.push(json!(format!("--- inside a frame: {} ---", f.url.chars().take(80).collect::<String>())));
+                    els.extend(v["elements"].as_array().cloned().unwrap_or_default());
+                }
+            }
+            if env.vision && args["screenshot"] != false {
                 image = Some(s.screenshot(70).await?);
             }
         }
         "browser_read" => {
             let max = args["max_chars"].as_u64().unwrap_or(8000).clamp(500, 40_000);
-            let text = s.cdp.eval("document.body ? document.body.innerText : ''").await?;
-            let text = text.as_str().unwrap_or("");
+            let mut text = String::new();
+            for (i, f) in s.frames().await.iter().enumerate() {
+                if let Ok(Value::String(t)) = s.eval_frame(f, "document.body ? document.body.innerText : ''").await {
+                    if i > 0 {
+                        text.push_str(&format!("\n--- inside a frame: {} ---\n", f.url));
+                    }
+                    text.push_str(&t);
+                }
+            }
+            let text = text.as_str();
             let cut: String = text.chars().take(max as usize).collect();
             out = json!({ "text": cut, "truncated": text.chars().count() > max as usize });
         }
         "browser_click" => {
             let (x, y, label) = match (args["x"].as_f64(), args["y"].as_f64(), args.get("ref").or(args.get("text"))) {
-                (Some(x), Some(y), None) => (x, y, String::new()),
+                (Some(x), Some(y), None) => {
+                    s.focus = None;
+                    (x, y, String::new())
+                }
                 _ => s.locate(args).await?,
             };
             s.click_at(x, y).await?;
@@ -734,15 +1052,16 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, visio
                 let (x, y, _) = s.locate(&target).await?;
                 s.click_at(x, y).await?;
             }
+            let ff = s.focus_frame().await;
             if args["clear"] != false {
-                s.cdp.eval("(() => { const el = document.activeElement; if (el && 'value' in el) { el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); } else if (el && el.isContentEditable) { el.textContent = ''; } })()").await?;
+                s.eval_frame(&ff, "(() => { const el = document.activeElement; if (el && 'value' in el) { el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); } else if (el && el.isContentEditable) { el.textContent = ''; } })()").await?;
             }
             s.insert_text(text).await?;
             if args["enter"] == true {
                 s.key("Enter").await?;
                 s.wait_settled().await;
             }
-            out = json!({ "typed": if s.cdp.eval("document.activeElement && document.activeElement.type === 'password'").await.ok() == Some(Value::Bool(true)) { "(a password)".to_string() } else { text.chars().take(80).collect() } });
+            out = json!({ "typed": if s.eval_frame(&ff, "document.activeElement && document.activeElement.type === 'password'").await.ok() == Some(Value::Bool(true)) { "(a password)".to_string() } else { text.chars().take(80).collect() } });
         }
         "browser_key" => {
             let key = args["key"].as_str().ok_or("browser_key needs `key`")?;
@@ -780,11 +1099,59 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, visio
                 None => tokio::time::sleep(Duration::from_secs_f64(secs)).await,
             }
         }
+        "browser_tabs" => {
+            if let Some(n) = args["switch"].as_u64() {
+                let tabs = s.tabs().await;
+                let id = tabs.get((n as usize).wrapping_sub(1)).ok_or_else(|| format!("There is no tab {n}; browser_tabs lists them."))?.id.clone();
+                s.switch_to(&id).await?;
+            }
+            let tabs = s.tabs().await;
+            let list: Vec<Value> = tabs.iter().enumerate().map(|(i, t)| json!({ "n": i + 1, "title": t.title, "url": t.url, "current": t.id == s.target_id })).collect();
+            out = json!({ "tabs": list });
+        }
+        "browser_upload" => {
+            let names: Vec<String> = args["files"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+            if names.is_empty() || names.len() > 10 {
+                return Err("browser_upload needs `files`: one to ten names".into());
+            }
+            let rows: Vec<(String, String)> = sqlx::query_as("SELECT file_name, storage_path FROM attachments WHERE chat_id = ?1 ORDER BY created_at")
+                .bind(chat_id)
+                .fetch_all(db)
+                .await
+                .map_err(|e| e.to_string())?;
+            let paths = names.iter().map(|n| upload_path(n, &rows, env.project_dir.map(Path::new))).collect::<Result<Vec<_>, _>>()?;
+            let frames = s.frames().await;
+            let pick = format!("const el = {}; return el && el.tagName === 'INPUT' && el.type === 'file' ? el : null;", finder(args));
+            let (_, f) = s.find(&frames, &format!("const el = {}; return el && el.tagName === 'INPUT' && el.type === 'file' ? true : null;", finder(args))).await
+                .ok_or("That is not a file field. Use browser_look and pass the ref of an input[file].")?;
+            let mut p = json!({ "expression": script(&format!("{pick}")), "returnByValue": false });
+            if let Some(c) = f.ctx {
+                p["contextId"] = json!(c);
+            }
+            let obj = s.cdp.call_in(f.sess.as_deref(), "Runtime.evaluate", p).await?;
+            let oid = obj["result"]["objectId"].as_str().ok_or("could not reach the file field")?.to_string();
+            let files: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            s.cdp.call_in(f.sess.as_deref(), "DOM.setFileInputFiles", json!({ "objectId": oid, "files": files })).await?;
+            out = json!({ "uploaded": names });
+        }
         "browser_back" => {
             s.cdp.eval("history.back()").await?;
             s.wait_settled().await;
         }
         other => return Err(format!("unknown browser tool `{other}`")),
+    }
+    // A page may have opened a tab (or closed ours): the agent and the pane go there.
+    if tool != "browser_tabs" {
+        if let Some(url) = s.follow_tabs().await {
+            out["new_tab"] = json!(format!("A new tab opened and is now the current one: {url}"));
+        }
+    }
+    let (saved, refused) = take_downloads(db, chat_id, &s, begun0).await;
+    if !saved.is_empty() {
+        out["downloads"] = json!(saved);
+    }
+    if !refused.is_empty() {
+        out["downloads_refused"] = json!(refused);
     }
     // Every step is on record with what the page looked like after it.
     let (url, title) = s.where_().await;
@@ -811,17 +1178,19 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, visio
 /// The live view for the pane (a fresh screenshot) and the API.
 pub async fn view(chat_id: &str, with_image: bool) -> View {
     let Some(h) = get(chat_id).await else {
-        return View { open: false, url: String::new(), title: String::new(), taken_over: false, browser: String::new(), profile: String::new(), image: None };
+        return View { open: false, url: String::new(), title: String::new(), taken_over: false, browser: String::new(), profile: String::new(), tabs: 0, image: None };
     };
-    let s = h.inner.lock().await;
+    let mut s = h.inner.lock().await;
+    s.follow_tabs().await;
     let (url, title) = s.where_().await;
+    let tabs = s.tabs().await.len();
     let image = if with_image {
         use base64::Engine;
         s.screenshot(60).await.ok().map(|b| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
     } else {
         None
     };
-    View { open: true, url, title, taken_over: h.taken_over.load(Ordering::Relaxed), browser: s.browser.clone(), profile: s.profile.display().to_string(), image }
+    View { open: true, url, title, taken_over: h.taken_over.load(Ordering::Relaxed), browser: s.browser.clone(), profile: s.profile.display().to_string(), tabs, image }
 }
 
 /// Take over or hand back.
@@ -843,7 +1212,10 @@ pub async fn user_input(chat_id: &str, input: &Value) -> Result<(), String> {
     let mut s = h.inner.lock().await;
     s.last_used = Instant::now();
     match input["kind"].as_str().unwrap_or("") {
-        "click" => s.click_at(input["x"].as_f64().ok_or("click needs x")?, input["y"].as_f64().ok_or("click needs y")?).await?,
+        "click" => {
+            s.focus = None;
+            s.click_at(input["x"].as_f64().ok_or("click needs x")?, input["y"].as_f64().ok_or("click needs y")?).await?
+        }
         "type" => s.insert_text(input["text"].as_str().ok_or("type needs text")?).await?,
         "key" => s.key(input["key"].as_str().ok_or("key needs key")?).await?,
         "scroll" => s.scroll_by(input["dy"].as_f64().unwrap_or(400.0)).await?,
@@ -855,9 +1227,110 @@ pub async fn user_input(chat_id: &str, input: &Value) -> Result<(), String> {
         }
         k => return Err(format!("unknown input kind `{k}`: use click, type, key, scroll, open or back")),
     }
+    s.follow_tabs().await;
     drop(s);
     changed(chat_id);
     Ok(())
+}
+
+// ── Uploads and downloads ────────────────────────────────────────────────────
+
+/// Downloads bigger than this are deleted, not kept.
+pub const DOWNLOAD_CAP: u64 = 50 * 1024 * 1024;
+
+/// A file the agent may put in a page's file field: one of this chat's
+/// attachments (by file name), or a file inside the project folder (relative or
+/// absolute, symlinks resolved). Anything else is refused.
+pub fn upload_path(name: &str, attachments: &[(String, String)], project: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some((_, p)) = attachments.iter().rev().find(|(n, _)| n == name) {
+        let p = PathBuf::from(p);
+        return if p.is_file() { Ok(p) } else { Err(format!("the attachment `{name}` is gone from disk")) };
+    }
+    let project = project
+        .and_then(|p| p.canonicalize().ok())
+        .ok_or_else(|| format!("`{name}` is not one of this chat's attachments, and this chat has no project folder to take it from"))?;
+    let want = Path::new(name);
+    let real = (if want.is_absolute() { want.to_path_buf() } else { project.join(want) })
+        .canonicalize()
+        .map_err(|_| format!("`{name}` is not one of this chat's attachments and is not a file in the project folder"))?;
+    if !real.starts_with(&project) || !real.is_file() {
+        return Err(format!("`{name}` is outside the chat's attachments and the project folder: only those can be uploaded"));
+    }
+    Ok(real)
+}
+
+#[derive(Debug, Default)]
+struct Scan {
+    kept: Vec<(PathBuf, u64)>,
+    /// Deleted for being over the cap.
+    too_big: Vec<(String, u64)>,
+    /// A download is still being written.
+    busy: bool,
+}
+
+/// What is in the browser's download folder: finished files, the ones over `cap`
+/// (deleted, even half-written) and whether any is still coming.
+fn scan_downloads(dir: &Path, cap: u64) -> Scan {
+    let mut sc = Scan::default();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        let temp = name.starts_with('.') || name.ends_with(".crdownload") || name.ends_with(".tmp");
+        if m.len() > cap {
+            let _ = std::fs::remove_file(e.path());
+            sc.too_big.push((name.trim_end_matches(".crdownload").to_string(), m.len()));
+        } else if temp {
+            sc.busy = true;
+        } else {
+            sc.kept.push((e.path(), m.len()));
+        }
+    }
+    sc
+}
+
+/// Take what the step downloaded into the chat's files (an attachment row, never opened or run).
+/// Returns `(saved, refused)` as JSON for the step card.
+async fn take_downloads(db: &SqlitePool, chat_id: &str, s: &Session, begun0: u64) -> (Vec<Value>, Vec<Value>) {
+    let (mut saved, mut refused) = (vec![], vec![]);
+    let start = Instant::now();
+    loop {
+        let sc = scan_downloads(&s.dl_dir, DOWNLOAD_CAP);
+        let started = s.dl.load(Ordering::Relaxed) > begun0;
+        let got = !sc.kept.is_empty() || !sc.too_big.is_empty();
+        for (name, size) in sc.too_big {
+            refused.push(json!({ "name": name, "size": size, "why": format!("over the {} MB limit; deleted", DOWNLOAD_CAP / 1024 / 1024) }));
+        }
+        for (path, size) in sc.kept {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let ext: String = path.extension().map(|e| e.to_string_lossy().chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect()).unwrap_or_default();
+            let id = crate::commands::new_id();
+            let dest = root().with_file_name("attachments").join(format!("{id}.{}", if ext.is_empty() { "bin" } else { &ext }));
+            let moved = std::fs::create_dir_all(dest.parent().unwrap()).is_ok() && (std::fs::rename(&path, &dest).is_ok() || (std::fs::copy(&path, &dest).is_ok() && std::fs::remove_file(&path).is_ok()));
+            if !moved {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o644)); // never executable
+            }
+            let r = sqlx::query("INSERT INTO attachments (id, message_id, chat_id, file_name, file_type, storage_path, content, page_count, created_at) VALUES (?1, NULL, ?2, ?3, 'other', ?4, NULL, NULL, ?5)")
+                .bind(&id).bind(chat_id).bind(&name).bind(dest.display().to_string()).bind(crate::commands::now_ts())
+                .execute(db).await;
+            if r.is_ok() {
+                saved.push(json!({ "name": name, "size": size, "id": id }));
+            }
+        }
+        // Wait for a download that has begun (or is half-written) to finish, up to 10 s.
+        if !(sc.busy || (started && !got && saved.is_empty() && refused.is_empty())) || start.elapsed() > Duration::from_secs(10) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    (saved, refused)
 }
 
 // ── Step screenshots ─────────────────────────────────────────────────────────
@@ -1004,5 +1477,66 @@ mod tests {
         assert!(r.join("notes").exists(), "other folders stay");
         assert!(r.join("run-file").exists(), "files are not profiles");
         assert_eq!(sweep(&r.join("missing")), 0);
+    }
+
+    #[test]
+    fn the_sweep_leaves_a_kept_profile_and_a_throwaway_wipe_cannot_touch_it() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        let kept = named_dir(r, "z/../1");
+        assert_eq!(kept, r.join("zone-z1"), "the zone id cannot climb out of the folder");
+        std::fs::create_dir_all(kept.join("Default")).unwrap();
+        std::fs::create_dir_all(r.join("run-1")).unwrap();
+        assert_eq!(sweep(r), 1);
+        assert!(kept.exists(), "a zone's kept profile survives the sweep");
+        assert!(!remove_profile_in(&kept, r), "closing a throwaway never deletes a kept one");
+        assert!(is_named(&kept, r) && rm_retry(&kept) && !kept.exists(), "the wipe deletes it");
+    }
+
+    #[test]
+    fn uploads_come_only_from_the_chats_attachments_or_the_project_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("proj");
+        std::fs::create_dir_all(project.join("sub")).unwrap();
+        std::fs::write(project.join("sub/cv.txt"), b"cv").unwrap();
+        let secret = tmp.path().join("secret.txt");
+        std::fs::write(&secret, b"s").unwrap();
+        let att = tmp.path().join("abc.txt");
+        std::fs::write(&att, b"a").unwrap();
+        let rows = vec![("notes.txt".to_string(), att.display().to_string())];
+        let p = Some(project.as_path());
+
+        assert_eq!(upload_path("notes.txt", &rows, p).unwrap(), att, "an attachment by its name");
+        assert_eq!(upload_path("notes.txt", &rows, None).unwrap(), att, "no project needed for an attachment");
+        assert!(upload_path("sub/cv.txt", &rows, p).unwrap().ends_with("sub/cv.txt"), "a project file by relative path");
+        let abs = project.canonicalize().unwrap().join("sub/cv.txt");
+        assert_eq!(upload_path(&abs.display().to_string(), &rows, p).unwrap(), abs, "or absolute");
+        assert!(upload_path(&secret.display().to_string(), &rows, p).is_err(), "a file outside both is refused");
+        assert!(upload_path("../secret.txt", &rows, p).is_err(), "so is a climb out of the project");
+        assert!(upload_path("sub/cv.txt", &rows, None).is_err(), "no project, no project files");
+        assert!(upload_path("sub", &rows, p).is_err(), "a folder is not a file");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&secret, project.join("link.txt")).unwrap();
+            assert!(upload_path("link.txt", &rows, p).is_err(), "a symlink out of the project is followed and refused");
+        }
+    }
+
+    #[test]
+    fn downloads_over_the_cap_are_deleted_and_partial_ones_wait() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("small.csv"), vec![0u8; 10]).unwrap();
+        std::fs::write(d.path().join("big.bin"), vec![0u8; 101]).unwrap();
+        std::fs::write(d.path().join("growing.zip.crdownload"), vec![0u8; 5]).unwrap();
+        std::fs::write(d.path().join("huge.iso.crdownload"), vec![0u8; 500]).unwrap();
+        let sc = scan_downloads(d.path(), 100);
+        assert_eq!(sc.kept.len(), 1);
+        assert!(sc.kept[0].0.ends_with("small.csv") && sc.kept[0].1 == 10);
+        assert!(sc.busy, "a partial file under the cap means a download is still coming");
+        let mut big: Vec<_> = sc.too_big.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+        big.sort();
+        assert_eq!(big, vec![("big.bin", 101), ("huge.iso", 500)]);
+        assert!(!d.path().join("big.bin").exists() && !d.path().join("huge.iso.crdownload").exists(), "over the cap is deleted, even half written");
+        assert!(d.path().join("small.csv").exists());
     }
 }

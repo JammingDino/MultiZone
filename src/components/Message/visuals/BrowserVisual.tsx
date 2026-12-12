@@ -33,6 +33,8 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
     name === "browser_scroll" ? `Scrolled ${args?.direction ?? "down"}` :
     name === "browser_wait" ? (result.found ? `Saw ${quote(result.found)}` : "Waited") :
     name === "browser_back" ? "Went back" :
+    name === "browser_tabs" ? `${Array.isArray(result.tabs) ? result.tabs.length : 0} tab(s)` :
+    name === "browser_upload" ? `Uploaded ${Array.isArray(result.uploaded) ? result.uploaded.join(", ") : "files"}` :
     name === "browser_close" ? (result.profile_deleted ? "Closed; the profile was deleted" : "Closed") :
     "Opened";
 
@@ -53,9 +55,27 @@ export function BrowserVisual({ name, args, result }: { name: string; args: any;
         )}
       </div>
       {src && <img src={src} alt={`The page after this step: ${title || url}`} className="block w-full max-w-md" />}
+      {typeof result.new_tab === "string" && <p className="px-2 py-1 text-[var(--color-text-muted)]">{result.new_tab}</p>}
+      {Array.isArray(result.tabs) && (
+        <ul className="px-2 py-1 text-[var(--color-text-muted)]">
+          {(result.tabs as { n: number; title: string; url: string; current: boolean }[]).map((t) => (
+            <li key={t.n} className={t.current ? "font-medium text-[var(--color-text)]" : ""}>{t.n}. {t.title || t.url}{t.current ? " (current)" : ""}</li>
+          ))}
+        </ul>
+      )}
+      {Array.isArray(result.downloads) && (result.downloads as { name: string; size: number }[]).map((d) => (
+        <p key={d.name} className="px-2 py-1" data-testid="browser-download">Downloaded {d.name} ({fmtBytes(d.size)}), saved in this chat's files</p>
+      ))}
+      {Array.isArray(result.downloads_refused) && (result.downloads_refused as { name: string; why: string }[]).map((d) => (
+        <p key={d.name} className="px-2 py-1 text-[var(--color-text-muted)]">Did not keep {d.name}: {d.why}</p>
+      ))}
       {typeof result.dialog === "string" && <p className="px-2 py-1 text-[var(--color-text-muted)]">{result.dialog}</p>}
     </div>
   );
+}
+
+function fmtBytes(n: number): string {
+  return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
 
 function quote(v: unknown): string {

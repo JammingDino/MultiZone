@@ -804,7 +804,7 @@ async fn dispatch_inner(
         "board_write" => boards::write(args, db, chat_id, sink.app()).await,
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
-        n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id).await,
+        n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id, project_dir, caller_zone_id).await,
         "team_status" => teamwork::status(db, chat_id).await,
         "claim_files" | "release_files" => Ok(teamwork::retired_claim()),
         "post_note" => teamwork::note(args, db, chat_id, caller_zone_id).await,

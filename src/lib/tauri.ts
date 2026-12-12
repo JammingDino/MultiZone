@@ -924,6 +924,8 @@ export interface BrowserView {
   takenOver: boolean;
   browser: string;
   profile: string;
+  /** Tabs open; the pane follows the current one. */
+  tabs: number;
   /** The page now, a JPEG data URL. */
   image: string | null;
 }
@@ -939,6 +941,9 @@ export const browserShot = (id: string) => invoke<string>("browser_shot", { id }
 export const browserTakeOver = (chatId: string, on: boolean) => invoke<void>("browser_take_over", { chatId, on });
 export const browserInput = (chatId: string, input: BrowserInput) => invoke<void>("browser_input", { chatId, input });
 export const browserClose = (chatId: string) => invoke<{ closed: boolean; profileDeleted: boolean }>("browser_close", { chatId });
+export interface KeptBrowserProfile { zoneId: string; zoneName: string | null; path: string; bytes: number; inUse: boolean }
+export const browserProfiles = () => invoke<KeptBrowserProfile[]>("browser_profiles");
+export const browserWipeProfile = (zoneId: string) => invoke<{ wiped: boolean }>("browser_wipe_profile", { zoneId });
 export function onBrowserChanged(handler: (chatId: string) => void): Promise<UnlistenFn> {
   return listen<{ chatId: string }>("browser-changed", (e) => handler(e.payload.chatId));
 }

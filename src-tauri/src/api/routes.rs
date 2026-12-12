@@ -775,6 +775,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("browser::browser_take_over", Route("POST /api/chats/:id/browser/take-over")),
     ("browser::browser_input", Route("POST /api/chats/:id/browser/input")),
     ("browser::browser_close", Route("DELETE /api/chats/:id/browser")),
+    ("browser::browser_profiles", Route("GET /api/browser/profiles")),
+    ("browser::browser_wipe_profile", Route("DELETE /api/browser/profiles/:zoneId")),
     ("workspace::chat_working_dir", Route("GET /api/chats/:id/working-dir -> directory")),
     ("workspace::list_chat_paths", Route("GET /api/chats/:id/paths")),
     ("workspace::grant_chat_path", Route("POST /api/chats/:id/paths")),
@@ -2222,6 +2224,14 @@ pub async fn browser_input(Path(id): Path<String>, Json(body): Json<Value>) -> A
 
 pub async fn browser_close(Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(commands::browser::browser_close(id).await?).into_response())
+}
+
+pub async fn browser_profiles(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_profiles(app_state(&st)).await?).into_response())
+}
+
+pub async fn browser_wipe_profile(Path(zone_id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_wipe_profile(zone_id).await?).into_response())
 }
 
 pub async fn chat_working_dir(

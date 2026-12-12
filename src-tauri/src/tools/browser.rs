@@ -6,9 +6,9 @@ use crate::llm::types::{Tool, ToolFunction};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 12] = [
     "browser_open", "browser_look", "browser_read", "browser_click", "browser_type",
-    "browser_key", "browser_scroll", "browser_wait", "browser_back", "browser_close",
+    "browser_key", "browser_scroll", "browser_wait", "browser_back", "browser_tabs", "browser_upload", "browser_close",
 ];
 
 fn tool(name: &str, description: &str, parameters: Value) -> Tool {
@@ -21,7 +21,7 @@ fn tool(name: &str, description: &str, parameters: Value) -> Tool {
 fn target(extra: Value) -> Value {
     let mut p = json!({
         "ref": { "type": "integer" },
-        "text": { "type": "string", "description": "Visible label" }
+        "text": { "type": "string" }
     });
     if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
         p.extend(e.clone());
@@ -31,14 +31,14 @@ fn target(extra: Value) -> Value {
 
 pub fn definitions(vision: bool) -> Vec<Tool> {
     let look = if vision {
-        "The page's links, buttons and fields as numbered [ref]s, with a screenshot. Refs change with the page."
+        "The page's links, buttons and fields as numbered [ref]s, with a screenshot."
     } else {
-        "The page's links, buttons and fields as numbered [ref]s. Refs change with the page."
+        "The page's links, buttons and fields as numbered [ref]s. Refs change."
     };
     vec![
         tool(
             "browser_open",
-            "Open a URL in your own browser (a throwaway profile, none of the user's logins; they can watch and take over). For pages that need clicking, typing or JavaScript; smart_fetch just reads.",
+            "Open a URL in your own browser (throwaway profile; the user can watch). For pages needing clicks or JavaScript; smart_fetch just reads.",
             json!({ "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }),
         ),
         tool(
@@ -48,17 +48,17 @@ pub fn definitions(vision: bool) -> Vec<Tool> {
         ),
         tool(
             "browser_read",
-            "The page's visible text (cheaper than a screenshot).",
+            "The page's visible text.",
             json!({ "type": "object", "properties": { "max_chars": { "type": "integer" } } }),
         ),
         tool(
             "browser_click",
-            "Click by ref, label or x/y. Submitting, signing in or paying may need the user's approval.",
+            "Click by ref, label or x/y. Submit, sign-in and pay may need approval.",
             target(json!({ "x": { "type": "number" }, "y": { "type": "number" } })),
         ),
         tool(
             "browser_type",
-            "Type into a field (ref, `field` label, or the focused one); clears it unless clear is false; enter presses Enter after.",
+            "Type into a field (ref, `field` label, or focused); clear:false keeps text; enter presses Enter.",
             json!({ "type": "object", "properties": {
                 "ref": { "type": "integer" },
                 "field": { "type": "string" },
@@ -69,31 +69,44 @@ pub fn definitions(vision: bool) -> Vec<Tool> {
         ),
         tool(
             "browser_key",
-            "Press a key: Enter, Tab, Escape, Backspace, ArrowDown, PageDown, …",
+            "Press a key: Enter, Tab, Escape, arrows, PageDown…",
             json!({ "type": "object", "properties": { "key": { "type": "string" } }, "required": ["key"] }),
         ),
         tool(
             "browser_scroll",
-            "Scroll the page by pages, or to an element by ref or label.",
+            "Scroll by pages, or to a ref or label.",
             target(json!({ "direction": { "type": "string", "enum": ["down", "up"] }, "pages": { "type": "number" } })),
         ),
         tool(
             "browser_wait",
-            "Wait for text to appear, or some seconds.",
+            "Wait for text, or seconds.",
             json!({ "type": "object", "properties": { "text": { "type": "string" }, "seconds": { "type": "number" } } }),
         ),
-        tool("browser_back", "Go back one page.", json!({ "type": "object", "properties": {} })),
+        tool("browser_back", "Go back.", json!({ "type": "object", "properties": {} })),
+        tool(
+            "browser_tabs",
+            "List tabs, or `switch` to tab n. New tabs become current.",
+            json!({ "type": "object", "properties": { "switch": { "type": "integer" } } }),
+        ),
+        tool(
+            "browser_upload",
+            "Fill a file field (ref) with attachments by name or project files. May need approval.",
+            json!({ "type": "object", "properties": { "ref": { "type": "integer" }, "files": { "type": "array", "items": { "type": "string" } } }, "required": ["files", "ref"] }),
+        ),
         tool(
             "browser_close",
-            "Close the browser when done; its profile is deleted.",
+            "Close when done.",
             json!({ "type": "object", "properties": {} }),
         ),
     ]
 }
 
-pub async fn run(name: &str, args: &Value, zone_config: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+pub async fn run(name: &str, args: &Value, zone_config: &Value, db: &SqlitePool, chat_id: &str, project_dir: Option<&str>, zone_id: Option<&str>) -> AppResult<String> {
     let vision = zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true);
-    Ok(match crate::browser::act(db, chat_id, name, args, vision).await {
+    // The zone keeps its browser profile between runs only when it says so (tool_config `browser_profile`).
+    let keep_zone = zone_id.filter(|_| zone_config.get("browser_profile").and_then(Value::as_bool) == Some(true));
+    let env = crate::browser::Env { vision, project_dir, keep_zone };
+    Ok(match crate::browser::act(db, chat_id, name, args, &env).await {
         Ok((out, None)) => out.to_string(),
         Ok((out, Some(jpeg))) => {
             use base64::Engine;

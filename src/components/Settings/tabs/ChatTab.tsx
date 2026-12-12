@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { browserProfiles, browserWipeProfile, type KeptBrowserProfile } from "@/lib/tauri";
 import { HelpLink } from "@/components/common/HelpModal";
 import { onComputer } from "@/lib/remote/transport";
 import { X, Folder, FolderOpen } from "lucide-react";
@@ -473,6 +475,7 @@ export function AgentsTab() {
           onChange={(e) => setAppSettings({ browserPath: e.target.value })}
           className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
         />
+        <KeptBrowserProfiles />
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Reading files</h3>
@@ -755,6 +758,35 @@ export function AgentsTab() {
           />
         </div>
       </section>
+    </div>
+  );
+}
+
+/** The zones' kept browser profiles (docs/BROWSER.md): where each is, how big, and a wipe button. */
+function KeptBrowserProfiles() {
+  const [list, setList] = useState<KeptBrowserProfile[]>([]);
+  const load = () => browserProfiles().then(setList).catch(() => setList([]));
+  useEffect(() => { void load(); }, []);
+  if (list.length === 0) return null;
+  return (
+    <div className="mt-3" data-testid="kept-browser-profiles">
+      <h4 className="mb-1 text-xs font-medium">Kept profiles (a zone that stays signed in)</h4>
+      <ul className="space-y-1">
+        {list.map((p) => (
+          <li key={p.zoneId} className="flex items-center gap-2 text-xs">
+            <span className="min-w-0 flex-1 truncate" title={p.path}>
+              {p.zoneName ?? "A deleted zone"} · {(p.bytes / 1048576).toFixed(1)} MB · <span className="font-mono text-[var(--color-text-muted)]">{p.path}</span>
+              {p.inUse ? " · open now" : ""}
+            </span>
+            <button
+              onClick={() => { void browserWipeProfile(p.zoneId).then(load); }}
+              className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:bg-[var(--color-panel-hover)]"
+            >
+              Wipe
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

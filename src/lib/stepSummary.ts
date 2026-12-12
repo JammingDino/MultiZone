@@ -41,6 +41,8 @@ const TOOL_LABELS: Record<string, string> = {
   browser_scroll: "Scrolling",
   browser_wait: "Waiting for the page",
   browser_back: "Going back",
+  browser_tabs: "Checking the tabs",
+  browser_upload: "Uploading a file",
   browser_close: "Closing the browser",
   ask_user: "Asking a question",
   make_flashcards: "Making flashcards",

@@ -456,6 +456,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/browser/take-over", post(h::browser_take_over))
         .route("/api/chats/:id/browser/input", post(h::browser_input))
         .route("/api/browser/shots/:id", get(h::browser_shot))
+        .route("/api/browser/profiles", get(h::browser_profiles))
+        .route("/api/browser/profiles/:zoneId", axum::routing::delete(h::browser_wipe_profile))
         .route("/api/chats/:id/working-dir", get(h::chat_working_dir))
         .route(
             "/api/chats/:id/paths",
