@@ -199,3 +199,13 @@ test("pen setups: never more than eight, the oldest goes, a repeat id replaces",
   assert.equal(savePen(pens, { ...pens[3], name: "renamed" })[3].name, "renamed");
   assert.equal(savePen(pens, { ...pens[3], name: "renamed" }).length, MAX_PENS);
 });
+
+import { restyle as restyle2 } from "../src/lib/boardStyle.ts";
+test("hatching goes on closed shapes and head size on lines; the defaults take them off", () => {
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 10 }, arrow = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 0 };
+  const [b, a] = restyle2([box, arrow], [0, 1], { hatch: "cross", hz: 1.4 });
+  assert.equal(b.hatch, "cross"); assert.equal(b.hz, undefined);
+  assert.equal(a.hz, 1.4); assert.equal(a.hatch, undefined);
+  const [b2, a2] = restyle2([b, a], [0, 1], { hatch: false, hz: 1 });
+  assert.ok(!("hatch" in b2) && !("hz" in a2));
+});

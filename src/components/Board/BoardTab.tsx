@@ -2387,6 +2387,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.length > 0 && firstShape && firstShape.k !== "line" && firstShape.k !== "arrow" && (<>
+            {head("Hatching")}
+            <div role="radiogroup" aria-label="Hatching" className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[false, "No hatching", ""], [true, "Hatched", "M4 12l8-8M4 20L20 4M12 20l8-8"], ["back", "Hatched the other way", "M12 4l8 8M4 4l16 16M4 12l8 8"], ["cross", "Cross-hatched", "M4 12l8-8M4 20L20 4M12 20l8-8M12 4l8 8M4 4l16 16M4 12l8 8"]] as const).map(([v, label, d]) => (
+                <button key={String(v)} type="button" role="radio" aria-label={label} title={label} aria-checked={(firstShape.hatch ?? false) === v} onClick={() => onLook({ hatch: v })} className={segCls((firstShape.hatch ?? false) === v)}>
+                  <svg viewBox="0 0 24 24" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" aria-hidden><rect x="4" y="4" width="16" height="16" rx="1.5" strokeWidth="1.6" />{d && <path d={d} strokeWidth="1.3" />}</svg>
+                </button>
+              ))}
+            </div>
+          </>)}
+          {picked.length > 0 && firstShape && (firstShape.k === "line" || firstShape.k === "arrow") && (firstShape.k === "arrow" ? firstShape.he !== "none" || (firstShape.hs ?? "none") !== "none" : (firstShape.he ?? "none") !== "none" || (firstShape.hs ?? "none") !== "none") && (<>
+            {head("Head size")}
+            <div role="radiogroup" aria-label="Head size" className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[0.7, "S"], [1, "M"], [1.4, "L"], [2, "XL"]] as const).map(([v, label]) => (
+                <button key={v} type="button" role="radio" aria-label={`Head size ${label}`} aria-checked={(firstShape.hz ?? 1) === v} onClick={() => onLook({ hz: v })} className={segCls((firstShape.hz ?? 1) === v)}>{label}</button>
+              ))}
+            </div>
+          </>)}
           {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
             <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
               <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>

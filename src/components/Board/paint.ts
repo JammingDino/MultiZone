@@ -32,7 +32,7 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     const p = connectorPath(s);
     ctx.moveTo(p[0], p[1]);
     for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
-    const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
+    const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3 * Math.max(1, s.hz ?? 1), (12 + s.w * 3) * (s.hz ?? 1)), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
   if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = s.f === "ink" ? ink : s.f; ctx.fill(); }
@@ -46,9 +46,10 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     for (const d of [-0.5, 0.5]) { ctx.moveTo(x, y); ctx.lineTo(x - h * Math.cos(a + d), y - h * Math.sin(a + d)); }
     ctx.stroke();
   }
-  if (s.hatch && s.k !== "line" && s.k !== "arrow") { // diagonal hatching, clipped to the outline just stroked
+  if (s.hatch && s.k !== "line" && s.k !== "arrow") { // diagonal hatching, clipped to the outline just stroked; `back` the other way, `cross` both
     ctx.save(); ctx.clip(); ctx.beginPath(); ctx.lineWidth = Math.max(0.8, s.w * 0.5); ctx.globalAlpha = 0.6;
-    for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
+    if (s.hatch !== "back") for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
+    if (s.hatch === "back" || s.hatch === "cross") for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y0); ctx.lineTo(k + (y1 - y0), y1); }
     ctx.stroke(); ctx.restore();
   }
   if (s.s) {

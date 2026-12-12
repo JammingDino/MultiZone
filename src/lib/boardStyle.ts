@@ -97,9 +97,9 @@ export function alignItems(items: BoardItem[], ix: number[], how: Align): BoardI
 }
 
 /** A look to copy from one item to others: colour, width, font size, a note's paper. */
-export interface Look { c?: string; w?: number; size?: number; bg?: string; f?: string; dash?: number; o?: number; rr?: number }
-/** The parts of a shape's or stroke's look beyond colour and weight: fill, line style, opacity, corners. */
-const EXTRA = ["f", "dash", "o", "rr"] as const;
+export interface Look { c?: string; w?: number; size?: number; bg?: string; f?: string; dash?: number; o?: number; rr?: number; hatch?: boolean | "back" | "cross"; hz?: number }
+/** The parts of a shape's or stroke's look beyond colour and weight: fill, line style, opacity, corners, hatching, head size. */
+const EXTRA = ["f", "dash", "o", "rr", "hatch", "hz"] as const;
 const extraOf = (it: BoardItem): Look => {
   const out: Look = {};
   if (it.t !== "shape" && it.t !== "stroke") return out;
@@ -123,7 +123,7 @@ export function paintLook(items: BoardItem[], ix: number[], look: Look): BoardIt
     return restyleOne(n as unknown as BoardItem, extraOf({ t: "shape", ...look } as BoardItem));
   });
 }
-/** Set a fill, line style, opacity or corner radius where it means something: fill and corners on closed shapes (corners on boxes), line style on shapes, opacity on shapes and pen strokes. A fill of "" or a style of 0 takes it off; opacity 1 is none. */
+/** Set a fill, line style, opacity, corner radius, hatching or head size where it means something: fill and hatching on closed shapes, corners on boxes, head size on lines, line style on shapes, opacity on shapes and pen strokes. A fill of "", a style of 0, hatching false or a head size of 1 takes it off; opacity 1 is none. */
 function restyleOne(it: BoardItem, p: Look): BoardItem {
   if (it.t !== "shape" && !(it.t === "stroke" && !it.e)) return it;
   const n = { ...it } as Record<string, unknown>, closed = it.t === "shape" && it.k !== "line" && it.k !== "arrow";
@@ -132,6 +132,8 @@ function restyleOne(it: BoardItem, p: Look): BoardItem {
   put("dash", p.dash, it.t === "shape", 0);
   put("o", p.o === undefined ? undefined : clamp(p.o, 0.1, 1), true, 1);
   put("rr", p.rr, it.t === "shape" && it.k === "rect", 0);
+  put("hatch", p.hatch, closed, false);
+  put("hz", p.hz, it.t === "shape" && !closed, 1);
   return n as unknown as BoardItem;
 }
 export const restyle = (items: BoardItem[], ix: number[], p: Look): BoardItem[] => some(items, ix, (it) => restyleOne(it, p));

@@ -3034,8 +3034,10 @@ export interface BoardShape {
   a?: string; b?: string;
   /** A wire's ends tied to a part: which of its terminals (a key of the symbol's pins). */
   ap?: string; bp?: string;
-  /** A closed shape filled with diagonal hatching. */
-  hatch?: boolean;
+  /** A closed shape's section hatching: up to the right (true), down to the right (`back`), or both (`cross`). */
+  hatch?: boolean | "back" | "cross";
+  /** A line's heads, scaled: 0.7 (S), 1 (M, the default), 1.4 (L) or 2 (XL), as the original's head size. */
+  hz?: number;
   /** A connector's route: straight (the default) or with right angles. */
   r?: "elbow";
   /** A rectangle's corner radius (the original draws new ones at 10). */
