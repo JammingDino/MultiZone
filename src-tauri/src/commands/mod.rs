@@ -40,6 +40,7 @@ pub mod research;
 pub mod compete;
 pub mod reviews;
 pub mod goals;
+pub mod share;
 pub mod boards;
 pub mod dpo_import;
 pub mod settings_bundle;

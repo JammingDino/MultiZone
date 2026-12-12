@@ -126,6 +126,7 @@
  "fontSize": "number",
  "fontSizeLinked": "boolean",
  "googleOAuthClient": "string",
+ "guestTools": "array",
  "knowledgeDefaultEnabled": "boolean",
  "libraryCuratedVersion": "number",
  "markdownMirrorDir": "string",
@@ -218,6 +219,7 @@
   "dialog",
   "tab"
  ],
+ "shareGuestDailyCapUsd": "number",
  "shellSandbox": [
   "unattended",
   "always",

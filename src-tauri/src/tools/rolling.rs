@@ -375,6 +375,7 @@ mod tests {
             edited: false,
             consult_id: None,
             agents_asked: false,
+            author: None,
             created_at: at,
         }
     }

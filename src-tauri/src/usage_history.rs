@@ -31,7 +31,7 @@ async fn retention_days(db: &SqlitePool) -> i64 {
     crate::limit_resume::app_setting(db, "usageRetentionDays").await.as_i64().filter(|d| *d > 0).unwrap_or(90)
 }
 
-fn local_day(ms: i64) -> String {
+pub(crate) fn local_day(ms: i64) -> String {
     Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now).format("%Y-%m-%d").to_string()
 }
 

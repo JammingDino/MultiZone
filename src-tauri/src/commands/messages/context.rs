@@ -566,7 +566,11 @@ pub async fn build_system_snippets(
     // Switched-off sections (0.21.0) are dropped after the build rather than
     // skipped inside it, so the default — nothing off — is the same code path
     // it always was.
-    let off = sections_off(db, &zone.tool_config).await;
+    let mut off = sections_off(db, &zone.tool_config).await;
+    // A guest never hears the host's memories (docs/LIVE_SHARING.md).
+    if crate::remote::share::is_shared(db, chat_id).await {
+        off.insert("memory".into());
+    }
     if !off.is_empty() {
         snippets.retain(|(k, _)| !off.contains(&k.id()));
     }
@@ -772,6 +776,8 @@ pub(super) async fn turn_toolset(
     if cfg!(mobile) {
         tools.retain(|t| !crate::tools::needs_computer(&t.function.name));
     }
+    // A shared chat offers only the guest-safe tools, whoever sent the message.
+    crate::remote::share::apply_guest_tools(db, chat_id, &zone.tool_config, &mut tools).await;
     (tools, planning)
 }
 
@@ -1106,6 +1112,12 @@ pub(crate) async fn build_message_history(
     // than next to any single cause.
     drop_orphan_tool_messages(&mut rows);
     answer_unfinished_tool_calls(&mut rows);
+    // A shared chat's model is told who said what.
+    for m in rows.iter_mut().filter(|m| m.role == "user") {
+        if let Some(name) = m.author.as_deref() {
+            m.content = crate::remote::share::with_author(&m.content, name);
+        }
+    }
 
     // Images are sent at full detail for the whole conversation.
     //

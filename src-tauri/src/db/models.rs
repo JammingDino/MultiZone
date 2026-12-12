@@ -390,6 +390,10 @@ pub struct Message {
     /// 0.24); regenerating it asks again.
     #[sqlx(default)]
     pub agents_asked: bool,
+    /// A guest's name on their message in a shared chat (docs/LIVE_SHARING.md);
+    /// `None` is the host.
+    #[sqlx(default)]
+    pub author: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
