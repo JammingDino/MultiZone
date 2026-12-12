@@ -47,6 +47,7 @@ mod remote;
 mod repomap;
 mod runs;
 mod schedule;
+mod goals;
 mod limit_resume;
 mod sync;
 mod wake;
@@ -328,6 +329,7 @@ pub fn run() {
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
+                goals::start(handle.clone());
                 // Continues chats that stopped at a usage limit, at its reset (0.23.0).
                 limit_resume::start(handle.clone());
                 // Encrypts locked chats nobody has open (0.21), first of all
@@ -647,6 +649,16 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::reviews::list_reviews,
         commands::reviews::get_review,
         commands::reviews::dismiss_review,
+        commands::goals::list_goals,
+        commands::goals::get_goal,
+        commands::goals::create_goal,
+        commands::goals::pause_goal,
+        commands::goals::resume_goal,
+        commands::goals::cancel_goal,
+        commands::goals::delete_goal,
+        commands::goals::check_in_goal,
+        commands::goals::set_goal_items,
+        commands::goals::answer_goal_card,
         commands::boards::list_boards,
         commands::boards::get_board,
         commands::boards::create_board,

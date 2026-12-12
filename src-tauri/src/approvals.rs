@@ -154,7 +154,7 @@ pub fn category_for(tool: &str) -> Category {
         "app_control" | "save_memory" | "delete_memory" | "tag_chat" | "change_zone"
         | "create_skill" | "update_skill" | "update_plan" | "enter_plan_mode"
         | "exit_plan_mode" | "compact_context" | "claim_files" | "release_files"
-        | "post_note" => Category::State,
+        | "post_note" | "goal_plan" | "goal_card" => Category::State,
 
         // An unknown tool is treated as state rather than read: a tool this
         // build does not recognise is the last thing to wave through.
@@ -213,6 +213,9 @@ pub struct Policy {
     /// without asking. App setting `competeAutoPick`, a project's or zone's
     /// `approvals.competeAutoPick` over it; off by default. A deny list still asks.
     pub(crate) compete_auto_pick: bool,
+    /// A goal's chat (docs/GOALS.md): goals run unattended by the user's choice, so what would be
+    /// asked is answered yes. Deny rules and the `.git` guard still refuse. Set by the caller.
+    pub(crate) autonomous: bool,
 }
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
@@ -376,13 +379,22 @@ impl Policy {
                 .or(project.compete_auto_pick)
                 .or_else(|| settings.get("competeAutoPick").and_then(Value::as_bool))
                 .unwrap_or(false),
+            autonomous: false,
+        }
+    }
+
+    /// Decide one call, as [`Self::decide_asked`] does, except that an autonomous chat is not asked.
+    pub fn decide(&self, tool: &str, arguments: &str, danger: u8, project_dir: Option<&str>) -> Decision {
+        match self.decide_asked(tool, arguments, danger, project_dir) {
+            Decision::Ask if self.autonomous => Decision::Auto,
+            d => d,
         }
     }
 
     /// Decide one call. `danger` is the tool's danger level (MCP tools carry the
     /// user's own); `project_dir` is the chat's working directory, which the
     /// path rules resolve relative entries and `{project}` against.
-    pub fn decide(
+    fn decide_asked(
         &self,
         tool: &str,
         arguments: &str,
@@ -1299,6 +1311,7 @@ mod tests {
             granted: Vec::new(),
             scratch: None,
             compete_auto_pick: false,
+            autonomous: false,
         }
     }
 
@@ -1320,6 +1333,18 @@ mod tests {
         p.edit_deny = vec!["{project}/secrets".into()];
         assert!(matches!(p.decide("write", &write("secrets/k"), 1, Some(copy)), Decision::Deny { .. }));
         assert_eq!(p.decide("bash", &json!({ "command": "rm -rf x" }).to_string(), 2, Some(copy)), Decision::Ask, "shell keeps its policy");
+    }
+
+    #[test]
+    fn an_autonomous_chat_is_not_asked_but_deny_rules_hold() {
+        let mut p = policy(&[("shell", false), ("edit", false)], &[], &["git push"]);
+        p.protect_git = true;
+        let bash = |c: &str| json!({ "command": c }).to_string();
+        assert_eq!(p.decide("bash", &bash("make test"), 2, None), Decision::Ask);
+        p.autonomous = true;
+        assert_eq!(p.decide("bash", &bash("make test"), 2, None), Decision::Auto);
+        assert!(matches!(p.decide("bash", &bash("git push"), 2, None), Decision::Deny { .. }));
+        assert!(matches!(p.decide("write", &json!({ "path": "/r/.git/config", "content": "x" }).to_string(), 1, Some("/r")), Decision::Deny { .. }));
     }
 
     /// A compete pick writes into the project: under a `{project}` boundary it runs like any

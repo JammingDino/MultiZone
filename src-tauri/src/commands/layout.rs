@@ -167,7 +167,7 @@ fn is_tab_id(tab: &str) -> bool {
         return AT_TABS.contains(&at) || at.strip_prefix("ws:").is_some_and(|s| WS_SECTIONS.contains(&s));
     }
     // `/…` as the window takes it: on Windows `Path::is_absolute` wants a drive.
-    ["chat:", "study:", "plan:", "board:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
+    ["chat:", "study:", "plan:", "board:", "goal:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
         || t.starts_with('/')
         || std::path::Path::new(t).is_absolute()
 }
