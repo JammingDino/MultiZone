@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
+import { Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { openPacks } from "@/lib/packs";
@@ -31,6 +31,10 @@ import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
+import { LiveSync, merge3, withIds } from "@/lib/boardLive";
+import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
+import { BoardShareButton } from "@/components/Chat/ShareChat";
+import type { ChatShare } from "@/lib/types";
 import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, paperFill, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
@@ -117,8 +121,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const strokes = useRef<BoardItem[]>([]);
   const draft = useRef<Stroke | null>(null);
   const view = useRef<View>({ x: 0, y: 0, z: 1 });
-  const undo = useRef<BoardItem[][]>([]);
-  const redo = useRef<BoardItem[][]>([]);
+  /** Each change as the page was before (`b`) and after (`a`) it: on a shared board undo merges, so it takes back only your own edit. */
+  const undo = useRef<{ b: BoardItem[]; a: BoardItem[] }[]>([]);
+  const redo = useRef<{ b: BoardItem[]; a: BoardItem[] }[]>([]);
+  /** Shared live (docs/LIVE_SHARING.md, phase 2): saves merge with the guests' (`LiveSync`), and their cursors show. */
+  const live = useRef<LiveSync | null>(null);
+  const cursors = useRef(new Map<string, SeenCursor>());
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<"crop" | "draw" | "erase" | "pan" | "pinch" | "move" | "resize" | "marquee" | "place" | "shape" | null>(null);
   const shapeDraft = useRef<BoardItem | null>(null); // the box, connector, dimension… being dragged out
@@ -434,6 +442,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const m = metaRef.current;
       paintStencil(ctx, stencil.current, v, isLight(ink) === true, (m.scale ?? 1) / v.z, m.unit && m.unit !== "px" ? m.unit : "", stencilRead.current ?? undefined);
     }
+    if (cursors.current.size) paintCursors(ctx, dpr, v, cursors.current.values(), shown, cur.current ? pagesRef.current[cur.current]?.id ?? null : null);
     syncMath(ink, shown);
     const w = window as unknown as { __boardDrawMs?: number[] };
     (w as { __boardView?: View }).__boardView = v; // read by the test scripts
@@ -582,6 +591,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const save = useCallback(() => {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = 0;
+    if (live.current) { live.current.save(); return Promise.resolve(); }
     return api.updateBoard(boardId, { items: allItems(), pages: pagesRef.current }, SOURCE).catch((e) => setState(plainError(e)));
   }, [boardId]);
   /** Take a whole board's items and pages (a load, or a server change): the page in front stays in front when it still exists. */
@@ -601,13 +611,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const commit = useCallback((to: BoardItem[]) => {
     let next = relink(to); // a connector follows what it is attached to, and lets go of what was deleted
     if (next === strokes.current) return;
+    if (live.current) next = withIds(next); // every item its own u, which the guests' edits merge by
     if (recAt.current !== null && next.length > strokes.current.length) {
       const t = Math.round(performance.now() - recAt.current), n = strokes.current.length; // what was added is at the end
       next = next.map((it, i) => (i >= n && it.at === undefined ? { ...it, at: t } : it));
     }
     sel.current = [];
     setSelN(0);
-    undo.current = [...undo.current.slice(-99), strokes.current];
+    undo.current = [...undo.current.slice(-99), { b: strokes.current, a: next }];
     redo.current = [];
     strokes.current = next;
     setHist({ u: undo.current.length, r: 0 });
@@ -618,10 +629,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   const step = useCallback((back: boolean) => {
     const [from, to] = back ? [undo, redo] : [redo, undo];
-    const prev = from.current.pop();
-    if (!prev) return;
-    to.current.push(strokes.current);
-    strokes.current = prev;
+    const ch = from.current.pop();
+    if (!ch) return;
+    to.current.push(ch);
+    // Shared: merge the step onto the board as it is now, so others' edits since stay.
+    strokes.current = live.current ? (back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current)) : back ? ch.b : ch.a;
     sel.current = [];
     setSelN(0);
     setHist({ u: undo.current.length, r: redo.current.length });
@@ -636,10 +648,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
   useEffect(() => {
-    let live = true;
+    let alive = true;
     const load = () =>
       api.getBoard(boardId).then((b) => {
-        if (!live) return;
+        if (!alive) return;
         titleRef.current = b.title;
         setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
         if (!viewRestored.current) { // the first load: each page's view as it was left last time
@@ -657,19 +669,72 @@ export function BoardTab({ boardId }: { boardId: string }) {
         undo.current = [];
         redo.current = [];
         setHist({ u: 0, r: 0 });
+        live.current?.reset(allItems(), pagesRef.current, b.updatedAt);
         setState("ready");
         redraw();
-      }).catch((e) => live && setState(plainError(e)));
+      }).catch((e) => alive && setState(plainError(e)));
     void load();
+    loadRef.current = load;
     const un = api.onBoardsChanged(({ id, deleted, source }) => {
-      if (id === boardId && !deleted && source !== SOURCE && !saveTimer.current) void load();
+      if (id !== boardId || deleted || source === SOURCE) return;
+      if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
+      else if (!saveTimer.current) void load();
     });
     return () => {
-      live = false;
+      alive = false;
       void un.then((f) => f());
       if (saveTimer.current) save();
     };
   }, [boardId, redraw, save]);
+
+  const loadRef = useRef<() => Promise<unknown>>(() => Promise.resolve());
+  /** Sharing started or stopped (the Share button reports it): go live, or back to plain saves. */
+  const onShare = useCallback((sh: ChatShare | null) => {
+    const on = !!sh?.active;
+    const here = new Set((sh?.people ?? []).map((p) => p.id));
+    for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
+    if (on === !!live.current) { redraw(); return; }
+    if (!on) { live.current = null; redraw(); return; }
+    live.current = new LiveSync({
+      get: () => api.getBoard(boardId).then((b) => ({ items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt })),
+      put: (items, pages, baseRev) => api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => b.updatedAt),
+      local: () => ({ items: allItems(), pages: pagesRef.current }),
+      apply: (items, pages) => { // keep the page in front, the view and the selection (by u)
+        const keep = sel.current.map((i) => strokes.current[i]?.u).filter(Boolean);
+        const ps = normPages(pages);
+        if (JSON.stringify(ps) !== JSON.stringify(pagesRef.current)) { pagesRef.current = ps; setPages(ps); }
+        lists.current = splitPages(items, ps);
+        cur.current = Math.min(cur.current, ps.length - 1);
+        strokes.current = lists.current[cur.current];
+        sel.current = keep.map((u) => strokes.current.findIndex((it) => it.u === u)).filter((i) => i >= 0);
+        setSelN(sel.current.length);
+        redraw();
+      },
+      idle: () => !gesture.current && !pointers.current.size && editIdx.current < 0,
+      error: (e) => setNote(plainError(e)),
+    });
+    void loadRef.current(); // a fresh read: sharing gave every item its u
+  }, [boardId, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
+  // The guests' cursors and selections.
+  useEffect(() => {
+    let off: (() => void) | undefined, dead = false;
+    void api.onBoardCursor((c) => {
+      if (c.boardId !== boardId || c.kind === "host" || !live.current) return;
+      cursors.current.set(c.id, { ...c, at: Date.now() });
+      const w = window as unknown as { __boardCursors?: string[]; __boardCursorSel?: string[] }; // read by the test scripts
+      w.__boardCursors = [...cursors.current.values()].map((x) => x.name);
+      w.__boardCursorSel = [...cursors.current.values()].flatMap((x) => x.sel);
+      redraw();
+    }).then((u) => (dead ? u() : (off = u)));
+    return () => { dead = true; off?.(); };
+  }, [boardId, redraw]);
+  /** Tell the guests where the host is pointing and what is selected (at most ~12 times a second). */
+  const cursorOut = useMemo(() => throttleLast((p: Pt) => {
+    const [x, y] = toBoard(view.current, p.x, p.y);
+    const sel1 = sel.current.map((i) => strokes.current[i]?.u).filter((u): u is string => !!u);
+    void api.boardShareCursor(boardId, x, y, cur.current ? pagesRef.current[cur.current]?.id : undefined, sel1).catch(() => {});
+  }), [boardId]);
+  const sendCursor = (p: Pt) => { if (live.current) cursorOut(p); };
 
   /** Bring page `i` to the front: the one leaving keeps its items and its view; undo starts afresh. */
   const goPage = (i: number, fit = false) => {
@@ -1506,6 +1571,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           A("Save as PNG…", ImageDown, () => void savePicture("png")),
           A("Save as PDF…", ImageDown, () => void savePicture("pdf")),
           A("Send to chat", MessageSquarePlus, () => void sendToChat()),
+          ...(phoneStandalone() ? [] : [A("Share board…", Users, () => useApp.getState().openShare(`board:${boardId}`))]),
         ] },
         redoUndo,
       );
@@ -1906,6 +1972,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const sd = stripDrag.current;
     if (sd && sd.id === e.pointerId && stripBox.current) { const p = at(e); stripBox.current.x = sd.bx + (p.x - sd.x) / view.current.z; stripBox.current.y = sd.by + (p.y - sd.y) / view.current.z; redraw(); return; }
     tapMove(e);
+    sendCursor(at(e));
     if (presenting.current) { presentPointer(e, "move"); return; }
     if (tool === "laser") { laser.current = at(e); redraw(); }
     const last = pointers.current.get(e.pointerId);
@@ -2675,6 +2742,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {divider}
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={16} /></button>
+        {!phoneStandalone() && <BoardShareButton boardId={boardId} onShare={onShare} />}
         {narrow && (
           <button type="button" aria-label="More tools" title="More: PDF, flowchart, calculator, sound, history, present" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
             className={`rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={16} /></button>

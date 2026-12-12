@@ -12,6 +12,9 @@ use tauri::{AppHandle, Emitter, State};
 /// that gets slow, so split strokes into rows of their own when boards grow.
 const MAX_STROKES_BYTES: usize = 8 * 1024 * 1024;
 
+/// A save whose `baseRev` is no longer the board's `updatedAt` (HTTP 409); the window and guest page look for "stale:".
+pub const STALE: &str = "stale: the board changed since you read it; read it again, merge, and save";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
@@ -227,9 +230,22 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     let unit = one_of(body, "unit", UNITS)?;
     let scale = scale_of(body)?;
     let pages = pages_text(body)?;
-    let current: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
-    let (current, current_pages) = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    let current: Option<(String, String, i64)> = sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?;
+    let (current, current_pages, rev) = current.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    // `baseRev`: the `updatedAt` this save was made from. A live shared board's
+    // clients merge (src/lib/boardLive.ts), so a save from a stale read is refused, not allowed to win.
+    let base_rev = body.get("baseRev").and_then(Value::as_i64);
+    if base_rev.is_some_and(|b| b != rev) {
+        return Err(AppError::Conflict(STALE.into()));
+    }
     let mut items = merged_items(&current, body)?;
+    if items.is_some() && crate::remote::share::board_shared(db, id).await {
+        // Shared: every item keeps a `u` of its own, which the merge goes by.
+        items = items.map(|t| {
+            let mut v: Vec<Value> = serde_json::from_str(&t).unwrap_or_default();
+            if crate::remote::share::with_ids(&mut v) { Value::Array(v).to_string() } else { t }
+        });
+    }
     if let (Some(p), None) = (&pages, &items) {
         // Pages written without items: what sat on a page that is gone goes with it.
         let keep: Vec<String> = serde_json::from_str::<Vec<Value>>(p).unwrap_or_default().iter().filter_map(|x| x["id"].as_str().map(str::to_string)).collect();
@@ -240,10 +256,11 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     if items.as_deref().is_some_and(|n| n != current) {
         snapshot(db, id, "", &current, &current_pages, false).await?;
     }
-    sqlx::query(
+    let done = sqlx::query(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
          paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), \
-         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), pages = COALESCE(?, pages), updated_at = ? WHERE id = ?",
+         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), pages = COALESCE(?, pages), updated_at = MAX(?, updated_at + 1) \
+         WHERE id = ? AND (? IS NULL OR updated_at = ?)",
     )
     .bind(title)
     .bind(items)
@@ -256,8 +273,14 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     .bind(pages)
     .bind(super::now_ts())
     .bind(id)
+    .bind(base_rev)
+    .bind(base_rev)
     .execute(db)
-    .await?;
+    .await?
+    .rows_affected();
+    if done == 0 && base_rev.is_some() {
+        return Err(AppError::Conflict(STALE.into()));
+    }
     get(db, id).await
 }
 
@@ -483,10 +506,11 @@ pub async fn update_board(
     unit: Option<String>,
     scale: Option<f64>,
     pages: Option<Value>,
+    base_rev: Option<i64>,
     source: Option<String>,
 ) -> AppResult<Board> {
     // The same keys the HTTP route takes, so the browser mapping sends one body for both.
-    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages });
+    let patch = json!({ "title": title, "items": items, "paper": paper, "paperColor": paper_color, "touch": touch, "pressure": pressure, "unit": unit, "scale": scale, "pages": pages, "baseRev": base_rev });
     let patch = Value::Object(patch.as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect());
     let b = update(&state.db, &board_id, &patch).await?;
     announce(&app, &b.id, false, source.as_deref());

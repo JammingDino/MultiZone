@@ -1,0 +1,106 @@
+// Live shared boards (`src/lib/boardLive.ts`): two people's edits merge item by item and field by field,
+// undo takes back only your own edit, and two editors saving at once both keep their work.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { LiveSync, isStale, merge3, mergePages, withIds } from "../src/lib/boardLive.ts";
+
+const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
+const ink = (u, x) => ({ t: "stroke", u, c: "ink", w: 2, p: [x, 0, 0.5, x + 10, 10, 0.5] });
+const us = (items) => items.map((i) => i.u);
+
+test("edits to different items from two people both stay", () => {
+  const base = [note("a", "A"), note("b", "B")];
+  const mine = [note("a", "A mine"), base[1]];
+  const theirs = [base[0], note("b", "B theirs")];
+  const out = merge3(base, mine, theirs);
+  assert.deepEqual(out.map((i) => i.s), ["A mine", "B theirs"]);
+});
+
+test("one item changed by both merges field by field; the same field goes to the later save", () => {
+  const base = [note("a", "hello", 0)];
+  const mine = [{ ...base[0], x: 50 }];
+  const theirs = [{ ...base[0], s: "hello there" }];
+  assert.deepEqual(merge3(base, mine, theirs)[0], { ...base[0], x: 50, s: "hello there" });
+  const both = merge3(base, [{ ...base[0], s: "mine" }], [{ ...base[0], s: "theirs" }]);
+  assert.equal(both[0].s, "mine");
+  // A field I took away goes; one they added stays.
+  const out = merge3([{ ...base[0], lk: true }], [{ ...base[0] }], [{ ...base[0], lk: true, ln: "b2" }]);
+  assert.equal(out[0].lk, undefined);
+  assert.equal(out[0].ln, "b2");
+});
+
+test("both drawing at once keeps both strokes, each after what it followed", () => {
+  const base = [ink("a", 0)];
+  const out = merge3(base, [...base, ink("m1", 5), ink("m2", 6)], [...base, ink("t1", 9)]);
+  assert.deepEqual(us(out), ["a", "t1", "m1", "m2"], "the later save's strokes on top");
+  const front = merge3(base, [ink("m0", 1), ...base], [...base, ink("t1", 9)]);
+  assert.deepEqual(us(front), ["m0", "a", "t1"]);
+});
+
+test("a deletion on either side wins over an edit on the other", () => {
+  const base = [note("a", "A"), note("b", "B")];
+  assert.deepEqual(us(merge3(base, [base[1]], [note("a", "A edited"), base[1]])), ["b"], "I deleted what they edited");
+  assert.deepEqual(us(merge3(base, [note("a", "A edited"), base[1]], [base[1]])), ["b"], "they deleted what I edited");
+});
+
+test("withIds fills missing ids and gives a pasted twin its own", () => {
+  const ok = [note("a", "A"), note("b", "B")];
+  assert.equal(withIds(ok), ok, "the same array when nothing changed");
+  const out = withIds([note("a", "A"), { ...note("a", "A"), x: 30 }, { t: "text", x: 0, y: 0, s: "t", c: "ink", size: 16 }]);
+  assert.equal(out[0].u, "a");
+  assert.ok(out[1].u && out[1].u !== "a");
+  assert.ok(out[2].u && new Set(us(out)).size === 3);
+});
+
+test("undo takes back only my own edit, not what someone did since", () => {
+  const before = [note("a", "A"), note("b", "B")];
+  const after = [note("a", "A moved", 90), before[1]]; // my edit
+  const now = [after[0], note("b", "B by Ana"), ink("c", 3)]; // Ana's edits since
+  const undone = merge3(after, before, now); // base: after my edit, mine: before it, theirs: now
+  assert.deepEqual(undone.map((i) => i.s ?? i.t), ["A", "B by Ana", "stroke"]);
+  assert.equal(undone[0].x, 0);
+  const redone = merge3(before, after, undone);
+  assert.deepEqual([redone[0].s, redone[0].x, redone[1].s], ["A moved", 90, "B by Ana"]);
+  // Undoing an item I added removes it, and only it.
+  const added = [...before, ink("m", 1)];
+  assert.deepEqual(us(merge3(added, before, [...added, ink("t", 2)])), ["a", "b", "t"]);
+});
+
+test("pages merge as a whole: mine if I changed them", () => {
+  const p1 = [{ id: "p1", name: "" }], p2 = [...p1, { id: "p2", name: "Two" }];
+  assert.equal(mergePages(p1, p1, p2), p2);
+  assert.equal(mergePages(p1, p2, p1), p2);
+});
+
+test("two editors saving at once: the second is refused as stale, merges, and both edits are kept", async () => {
+  const server = { items: [note("a", "A"), note("b", "B")], pages: [], rev: 1 };
+  globalThis.window ??= { setTimeout };
+  const editor = () => {
+    const ed = { items: server.items, pages: [] };
+    ed.sync = new LiveSync({
+      get: async () => ({ items: server.items, pages: server.pages, rev: server.rev }),
+      put: async (items, pages, baseRev) => {
+        if (baseRev !== server.rev) throw new Error("stale: the board changed since you read it");
+        Object.assign(server, { items, pages, rev: server.rev + 1 });
+        return server.rev;
+      },
+      local: () => ed,
+      apply: (items, pages) => Object.assign(ed, { items, pages }),
+      idle: () => true,
+    });
+    ed.sync.reset(server.items, [], server.rev);
+    return ed;
+  };
+  const host = editor(), ana = editor();
+  host.items = [note("a", "A by host"), host.items[1], ink("h", 1)];
+  ana.items = [ana.items[0], note("b", "B by Ana"), ink("n", 2)];
+  host.sync.save();
+  ana.sync.save();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(server.items.map((i) => i.s ?? i.u), ["A by host", "B by Ana", "h", "n"]);
+  assert.deepEqual(ana.items.map((i) => i.s ?? i.u), ["A by host", "B by Ana", "h", "n"]);
+  host.sync.pull();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(host.items, server.items);
+  assert.ok(isStale("Error: stale: x") && !isStale("not found"));
+});

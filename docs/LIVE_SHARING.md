@@ -1,6 +1,6 @@
 # Live sharing
 
-*Phase 1 of [the design](designs/live-sharing.md), 12 Dec 2026, w2. Shared chats; boards with cursors are phase 2.*
+*Phases 1 and 2 of [the design](designs/live-sharing.md), 12 Dec 2026, w2: shared chats, and shared boards with cursors.*
 
 Share one chat with friends on your network or your Tailscale tailnet. They open a link in a browser, with no account and nothing to install, and see the chat live. They can type; the agent answers in the room; everyone sees the answer stream.
 
@@ -32,6 +32,26 @@ A guest types their name and is in. They see the whole chat so far, who is here 
 
 A guest's token is its own kind, stored as a hash in `chat_guests`, and only the five guest routes accept it. The app's own sign-in never looks at it, so every other route answers a guest 401: other chats, settings, files, providers, memories, the event stream, `/api/local/invoke`. The guest routes are pinned to the shared chat, and the guest's event stream carries only that chat's turn, title and presence. The guest page is a small page of its own (`/guest`), not the app.
 
+## Share a board
+
+Press the people icon on a board's toolbar (also **Share board…** in its right-click menu, and **Share this board…** in the palette), set the daily limit per guest and press **Share this board**. The link is `http://…:8765/guest/board#ABCD-EFGH-JKMN`.
+
+A guest names themselves and draws on the one board with you, live: a pen in four colours, notes, text, select and move, the eraser, undo and redo, pan (drag with Pan, the middle or right button, or scroll) and zoom (Ctrl/⌘ + scroll). Double-click a note or text to change it.
+
+- **Who's where**: everyone's cursor with their name, and a dashed box in their colour round what they have selected. The toolbar names who's here.
+- **Edits at once merge.** Two people drawing at once both keep their strokes; one moving a note while another rewrites it keeps both; a deletion wins over an edit. (How, below.)
+- **Undo is yours.** Undo takes back only your own last edit, whatever the others did since; the host's too.
+- **View-only**: the pencil beside a guest in the Share dialog makes them view-only (an eye): they watch, move around and see cursors, but can't draw or ask the agent. Press it again to let them draw.
+- **Ask the agent**: the guest's **Ask the agent** panel is the board's room chat, "<board> · shared board", made on the first share (with your default zone) and used again next time. It is an ordinary shared chat: guest-safe tools, no memories, your daily cap per guest, and you see it in your chat list. The agent reads the board as it is before each question. It does not draw on the board yet.
+- **Remove a guest, new link, stop sharing**: as for a chat (above). The board stays as it is, with everyone's work.
+- Only the board is shared: not its recording, notebook or project, and not the paths of PDF files placed on it.
+
+## How a board merges
+
+Every item of a shared board gets `u`, an id of its own (sharing adds them; a new item gets one when it is drawn; a pasted copy gets a new one). A save names the board's `updatedAt` it was made from (`baseRev`); if someone saved since, the server refuses it as stale (409) instead of letting it win. The window or guest page then reads the board, merges (`src/lib/boardLive.ts`: item by item and field by field against what it last read; both sides' additions stay, each after the item it followed; a deletion on either side wins; a field both changed goes to the later save) and saves again. Undo is the same merge with the edit's before and after swapped, so it reverts only that edit. Others' saves reach the window by `boards-changed` and the guests by their event stream, and are merged with any unsaved edits of their own.
+
+The board's format is unchanged but for the optional `u` (old clients keep it as they copy items); versions, PNG/PDF export and the phone sync row are as before.
+
 ## Over the API
 
 | | |
@@ -41,12 +61,19 @@ A guest's token is its own kind, stored as a hash in `chat_guests`, and only the
 | `POST /api/chats/:id/share/presence` | the host is here `{typing?}` |
 | `GET /guest`, `POST /api/guest/join` | the guest page; join `{code, name}` → token |
 | `GET /api/guest/me`, `GET/POST /api/guest/messages`, `POST /api/guest/typing`, `GET /api/guest/events` | a guest's own routes (Bearer token; `?token=` on the event stream) |
+| `GET/POST/DELETE /api/boards/:id/share` | a board's share (its room chat's status plus `chatId`, `boardId`); share `{capUsd?, hours?}`; stop. Change it, or remove a guest, on `/api/chats/:chatId/share…` |
+| `PATCH /api/chats/:id/share/guests/:guestId` | `{canEdit: false}` view-only, `true` can draw and ask again |
+| `POST /api/boards/:id/share/cursor` | the host's cursor `{x, y, pg?, sel?}` (board units, page id, the `u` of each selected item) |
+| `PATCH /api/boards/:id` `{…, baseRev}` | a save that is refused (409 `stale:`) if the board changed since `baseRev` |
+| `GET /guest/board`, `GET/PUT /api/guest/board`, `POST /api/guest/board/cursor` | a board guest's page; the board (`{board: {id, title, updatedAt, paper, pages, items}, me: {canEdit}, people}`); save `{items, pages?, baseRev}` → `{rev}` (409 stale, 403 view-only); the guest's cursor |
 
-App settings: `guestTools` (list), `shareGuestDailyCapUsd` (number). Migration 150: `chat_shares`, `chat_guests`, `messages.author`. Events: `share-presence {chatId, people}`.
+App settings: `guestTools` (list), `shareGuestDailyCapUsd` (number). Migration 150: `chat_shares`, `chat_guests`, `messages.author`; migration 170: `chat_shares.board_id`, `chat_guests.can_edit`. Events: `share-presence {chatId, people}`, `board-cursor {chatId, boardId, id, name, kind, x, y, pg, sel}`; a board guest's stream also carries `boards-changed` for that board only.
 
 ## Checked
 
 12 Dec 2026, profile `ww2` on the mock provider, the host's window through Vite and two Playwright guests (Ana at 390 px, Ben at 900 px) on `127.0.0.1` (`pw/share-w2.mjs`, 45 checks, run three times): history on join; the host's and guests' messages live both ways and attributed; presence and typing on every side; a shared turn offered only the guest set and a `bash` call refused; Ben's token refused on 13 app routes and `/api/local/invoke`; Ana told at $1.44 of $1.00 and the dialog showing it; Ben removed (his page told, his token and old link dead, Ana still in); sharing stopped (Ana out). Screenshots: `MultiZone2-shots/live/w2-share-*.png`. Unit tests in `remote/share.rs`: the guest set never holds a dangerous tool whatever a setting lists; zone over app; spend by day and the cap; refusals; tokens dying on removal and end; expiry; a locked chat refused; the guest stream's filter.
+
+Boards, 12 Dec 2026, profile `ww2` on the mock, the host's window through Vite and two Playwright guests (Ana at 390 px, Ben at 1000 px) on the app's own `/guest/board` (`pw/live-boards-w2.mjs`, 60 checks, run three times): shared from the board's toolbar; cursors and names on every side and Ben's selection seen by the host and Ana; three strokes drawn at the same moment by Ana, Ben and the host, all kept; Ana moving the Tomatoes note while Ben rewrote it, her save held in flight so it was refused as stale, merged and saved again, both kept; Ana's undo moving it back and keeping Ben's words, the host's undo taking back only the host's stroke; a stale save over the API refused and nothing lost; Ben made view-only (his page told, pen off, a save and a question refused 403, drawing changes nothing); Ana asking the agent from the board, her answer past the $0.50 limit and the next refused politely; Ben's question offered only the guest-safe tools and sent the board's current text; Ana's token refused on 13 app routes (other boards, the board's own app route, chats, settings, sync) and `/api/local/invoke`; Ana removed (her page told, token and link dead); sharing stopped (Ben out); the board reopened with every edit, a version kept, and its phone-sync row the same 14 fields as an unshared board. Screenshots: `MultiZone2-shots/live-boards/w2-*.png`. Unit tests: `scripts/board-live.test.mjs` (merge, own-edits undo, two editors saving at once) and `remote/share.rs` (room chat, ids, view-only, removal, stale saves, PDF paths, cursor checks, the board stream filter).
 
 **Not checked:** a guest on a second machine over the LAN or Tailscale (the Mac mini's firewall drops an unsigned build's LAN port, as in WEB_APP.md); a real model; the Android app as host; Windows.
 
@@ -56,4 +83,5 @@ App settings: `guestTools` (list), `shareGuestDailyCapUsd` (number). Migration 1
 - A model with no price and no reported cost doesn't count against the limit (marked "unpriced").
 - The join route has no rate limit; the code is about 60 bits and expires.
 - The guest page shows text, not the app's full rendering (no charts drawn, tool steps as a line).
-- Boards, cursors, a public link and a guest's own key are later phases.
+- Boards: the agent can't draw on the board yet (it reads it); a guest can't place pictures, shapes or PDFs (the guest page has pen, notes, text, move and erase); a change of drawing order alone (bring to front) isn't merged, the other side's order stands; two people changing the page list at once: the later wins. The guest page loads the app's own scripts from `/assets/`, which the network address serves only while a board is shared.
+- A public link and a guest's own key are later phases.

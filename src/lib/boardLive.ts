@@ -1,0 +1,166 @@
+// Live shared boards (docs/LIVE_SHARING.md, phase 2): how two people's edits to one board merge.
+// Every item carries `u`, an id of its own. A save names the board's `updatedAt` it was made from
+// (`baseRev`); the server refuses it if someone saved since, and the client merges what is there now
+// with its own changes (a three-way merge, item by item and field by field) and saves again. Undo uses
+// the same merge, so it takes back only your own edit, whatever others did since.
+import type { BoardItem } from "./types.ts";
+import type { BoardPage } from "./boardPages.ts";
+
+type Rec = Record<string, unknown>;
+
+const newU = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+
+/** Every item with a `u` of its own: none, or a copy's twin (a paste), gets a new one. The same array when nothing changed. */
+export function withIds(items: BoardItem[]): BoardItem[] {
+  const seen = new Set<string>();
+  let out: BoardItem[] | null = null;
+  items.forEach((it, i) => {
+    if (it.u && !seen.has(it.u)) { seen.add(it.u); return; }
+    const u = newU();
+    seen.add(u);
+    (out ??= items.slice())[i] = { ...it, u };
+  });
+  return out ?? items;
+}
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** The same items, by reference: cheap on a board of pictures; a false "changed" only costs a save. */
+const sameList = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** One item changed by both sides: each field I changed is mine, every other field is theirs. */
+export function mergeItem(base: BoardItem, mine: BoardItem, theirs: BoardItem): BoardItem {
+  const b = base as unknown as Rec, m = mine as unknown as Rec, out: Rec = { ...(theirs as unknown as Rec) };
+  for (const k of new Set([...Object.keys(b), ...Object.keys(m)])) {
+    if (same(m[k], b[k])) continue;
+    if (m[k] === undefined) delete out[k];
+    else out[k] = m[k];
+  }
+  return out as unknown as BoardItem;
+}
+
+/**
+ * Three-way merge of a board's items: `base` is what I last had from the server, `mine` what I have now,
+ * `theirs` what the server has now. Both sides' additions stay; a deletion on either side wins over an edit
+ * on the other; an item both changed merges field by field (the same field changed by both: mine, the later save).
+ * Order is theirs, with what I added after the item it followed in mine (and after what they added there).
+ * shortcut: a change of drawing order (bring to front) alone is not merged, theirs stands; merge order too if people miss it.
+ */
+export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): BoardItem[] {
+  const B = new Map(base.filter((i) => i.u).map((i) => [i.u!, i]));
+  const M = new Map(mine.filter((i) => i.u).map((i) => [i.u!, i]));
+  const T = new Set(theirs.map((i) => i.u).filter(Boolean));
+  // What I added, each under the u of the item before it in mine ("" for the very start).
+  const added = new Map<string, BoardItem[]>();
+  let prev = "";
+  for (const it of mine) {
+    const isNew = !it.u || (!B.has(it.u) && !T.has(it.u));
+    if (isNew) { const l = added.get(prev) ?? []; l.push(it); added.set(prev, l); }
+    else prev = it.u!;
+  }
+  const out: BoardItem[] = [...(added.get("") ?? [])];
+  added.delete("");
+  // Mine go after the item they followed and after anything they added right there too: the later save on top.
+  let pending: BoardItem[] = [];
+  for (const t of theirs) {
+    const u = t.u;
+    const b = u ? B.get(u) : undefined, m = u ? M.get(u) : undefined;
+    if (b) { out.push(...pending); pending = []; }
+    if (!(b && !m)) out.push(b && m && m !== b && !same(m, b) ? mergeItem(b, m, t) : t); // else I deleted it
+    if (u && added.has(u)) { pending.push(...added.get(u)!); added.delete(u); }
+  }
+  out.push(...pending);
+  // Additions whose anchor is gone from theirs (deleted there, or one of my own additions placed already).
+  for (const l of added.values()) out.push(...l);
+  return out;
+}
+
+/** Pages: mine if I changed the list, else theirs. shortcut: the page list merges as a whole; merge it per page if two people add pages at once. */
+export const mergePages = (base: BoardPage[], mine: BoardPage[], theirs: BoardPage[]) => (same(mine, base) ? theirs : mine);
+
+/** The server refused a save made from a stale read. */
+export const isStale = (e: unknown) => /stale:/.test(e instanceof Error ? e.message : String(e));
+
+/** A colour per person, the same on every screen. */
+export function personColour(id: string): string {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return id === "host" ? "#2f6fde" : `hsl(${(h % 12) * 30 + 15}, 75%, 45%)`;
+}
+
+export interface LiveIo {
+  get(): Promise<{ items: BoardItem[]; pages: BoardPage[]; rev: number }>;
+  put(items: BoardItem[], pages: BoardPage[], baseRev: number): Promise<number>;
+  /** What the editor holds now. */
+  local(): { items: BoardItem[]; pages: BoardPage[] };
+  /** Show a merged board (keep the view, the page in front and the selection by `u`). */
+  apply(items: BoardItem[], pages: BoardPage[]): void;
+  /** False mid-gesture or mid-typing: a merge waits until the hand is lifted. */
+  idle(): boolean;
+  error?(e: unknown): void;
+}
+
+/**
+ * Keeps one editor in step with the server: `save` sends its changes (merging and retrying when someone saved
+ * first), `pull` takes others' changes in (merged with any of its own not yet saved). One at a time.
+ */
+export class LiveSync {
+  base: BoardItem[] = [];
+  basePages: BoardPage[] = [];
+  rev = 0;
+  private busy = false;
+  private wantSave = false;
+  private wantPull = false;
+  private io: LiveIo;
+  constructor(io: LiveIo) { this.io = io; }
+
+  /** A fresh read of the whole board. */
+  reset(items: BoardItem[], pages: BoardPage[], rev: number) {
+    this.base = items;
+    this.basePages = pages;
+    this.rev = rev;
+  }
+
+  save() { this.wantSave = true; void this.run(); }
+  pull() { this.wantPull = true; void this.run(); }
+
+  private async run() {
+    if (this.busy) return;
+    if (!this.io.idle()) { window.setTimeout(() => void this.run(), 200); return; }
+    this.busy = true;
+    try {
+      while (this.wantPull || this.wantSave) {
+        if (this.wantPull) { this.wantPull = false; await this.merge(); }
+        if (this.wantSave) {
+          this.wantSave = false;
+          const { items, pages } = this.io.local();
+          const ids = withIds(items);
+          if (ids !== items) this.io.apply(ids, pages);
+          if (sameList(ids, this.base) && same(pages, this.basePages)) continue;
+          try {
+            this.rev = await this.io.put(ids, pages, this.rev);
+            this.base = ids;
+            this.basePages = pages;
+          } catch (e) {
+            if (!isStale(e)) throw e;
+            this.wantPull = this.wantSave = true; // someone saved first: merge onto theirs, then save
+          }
+        }
+      }
+    } catch (e) {
+      this.io.error?.(e);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async merge() {
+    const t = await this.io.get();
+    if (t.rev < this.rev) return;
+    const { items, pages } = this.io.local();
+    const merged = merge3(this.base, withIds(items), t.items);
+    const mergedPages = mergePages(this.basePages, pages, t.pages);
+    this.reset(t.items, t.pages, t.rev);
+    this.io.apply(merged, mergedPages);
+    if (!sameList(merged, t.items) || !same(mergedPages, t.pages)) this.wantSave = true;
+  }
+}

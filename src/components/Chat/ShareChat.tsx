@@ -1,10 +1,12 @@
 /**
  * Live sharing, the host's side (docs/LIVE_SHARING.md): the Share button in a
  * chat's header with who's here, and the Share dialog — the link, the guests
- * with their spend against the cap, remove a guest, stop sharing.
+ * with their spend against the cap, remove a guest, stop sharing. A board's
+ * share (phase 2) is the same dialog keyed "board:<id>": its share is that of
+ * the board's room chat, and guests can be made view-only.
  */
 import { useEffect, useState } from "react";
-import { Check, Copy, Loader2, Users, X } from "lucide-react";
+import { Check, Copy, Eye, Loader2, Pencil, Users, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -30,15 +32,19 @@ export function noteHostTyping(chatId: string) {
   void api.chatSharePresence(chatId, true).catch(() => {});
 }
 
-/** The chat's share, kept current by the share-presence event. */
-function useShare(chatId: string): [ChatShare | null, (s: ChatShare | null) => void, () => void] {
+/** "board:<id>" names a board's share; anything else is a chat id. */
+const boardOf = (key: string) => (key.startsWith("board:") ? key.slice(6) : null);
+
+/** The chat's (or board's) share, kept current by the share-presence event. */
+export function useShare(chatId: string): [ChatShare | null, (s: ChatShare | null) => void, () => void] {
   const [share, setShare] = useState<ChatShare | null>(null);
-  const reload = () => void api.getChatShare(chatId).then(setShare).catch(() => {});
+  const board = boardOf(chatId);
+  const reload = () => void (board ? api.getBoardShare(board) : api.getChatShare(chatId)).then(setShare).catch(() => {});
   useEffect(() => {
     reload();
     let off: (() => void) | undefined;
     let dead = false;
-    api.onSharePresence((e) => e.chatId === chatId && reload()).then((u) => (dead ? u() : (off = u)));
+    api.onSharePresence((e) => (board || e.chatId === chatId) && reload()).then((u) => (dead ? u() : (off = u)));
     return () => {
       dead = true;
       off?.();
@@ -94,6 +100,30 @@ export function ShareButton({ chatId }: { chatId: string }) {
   );
 }
 
+/** On a board's toolbar: Share, or who's here once it is shared. `onShare` tells the board whether it is live, and its room chat. */
+export function BoardShareButton({ boardId, onShare }: { boardId: string; onShare: (s: ChatShare | null) => void }) {
+  const [share] = useShare(`board:${boardId}`);
+  const openShare = useApp((s) => s.openShare);
+  useEffect(() => onShare(share), [share, onShare]);
+  useEffect(() => {
+    const chat = share?.active ? share.chatId : undefined;
+    if (!chat) return;
+    void api.chatSharePresence(chat).catch(() => {});
+    const t = window.setInterval(() => void api.chatSharePresence(chat).catch(() => {}), 20_000);
+    return () => window.clearInterval(t);
+  }, [share?.active, share?.chatId]);
+  const guests = (share?.people ?? []).filter((p) => p.kind === "guest");
+  return (
+    <button type="button" onClick={() => openShare(`board:${boardId}`)} data-board-share={boardId}
+      className={`flex items-center gap-1 rounded p-1.5 text-xs ${share?.active ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}
+      title={share?.active ? `Shared: ${guests.map((g) => g.name).join(", ") || "nobody here yet"}` : "Share this board: draw on it live with someone on your network"}
+      aria-label={share?.active ? "Sharing: who's here" : "Share board"}>
+      <Users size={16} />
+      {share?.active && <span data-share-people className="max-w-[140px] truncate whitespace-nowrap">{guests.length ? guests.map((g) => g.name).join(", ") : "Shared"}</span>}
+    </button>
+  );
+}
+
 /** Mounted once; shows the dialog for `shareChatId`. */
 export function ShareDialogHost() {
   const chatId = useApp((s) => s.shareChatId);
@@ -101,10 +131,16 @@ export function ShareDialogHost() {
   return chatId ? <ShareDialog chatId={chatId} onClose={() => openShare(null)} /> : null;
 }
 
-function ShareDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
-  const [share, setShare, reload] = useShare(chatId);
+function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {
+  const [share, setShare, reload] = useShare(key);
+  const board = boardOf(key);
+  // A board's share is its room chat's: once shared, every change goes to that chat's share.
+  const chatId = board ? (share?.chatId ?? "") : key;
   const defaultCap = useApp((s) => s.appSettings.shareGuestDailyCapUsd ?? 1);
-  const title = useApp((s) => s.chats.find((c) => c.id === chatId)?.title ?? "this chat");
+  const chatTitle = useApp((s) => s.chats.find((c) => c.id === chatId)?.title ?? "this chat");
+  const [boardTitle, setBoardTitle] = useState("this board");
+  useEffect(() => { if (board) void api.getBoard(board).then((b) => setBoardTitle(b.title)).catch(() => {}); }, [board]);
+  const title = board ? boardTitle : chatTitle;
   const [cap, setCap] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,12 +173,19 @@ function ShareDialog({ chatId, onClose }: { chatId: string; onClose: () => void 
           <Loader2 size={16} className="animate-spin" />
         ) : !share.active ? (
           <>
-            <p>
-              Invite someone on your network or Tailscale. They open a link in their browser, no account, and see this chat live. They can ask the agent;
-              everyone sees the answer.
-            </p>
+            {board ? (
+              <p>
+                Invite someone on your network or Tailscale. They open a link in their browser, no account, and draw on this board with you, live, each
+                with their own cursor. Edits made at once are merged, and undo takes back only your own. They can ask the agent in the board's chat.
+              </p>
+            ) : (
+              <p>
+                Invite someone on your network or Tailscale. They open a link in their browser, no account, and see this chat live. They can ask the agent;
+                everyone sees the answer.
+              </p>
+            )}
             <p className="text-xs text-[var(--color-text-muted)]">
-              Guests see this whole chat, but nothing else on your computer. While it's shared, the agent here only searches the web and draws charts: no
+              Guests see {board ? "this board and its chat" : "this whole chat"}, but nothing else on your computer. While it's shared, the agent here only searches the web and draws charts: no
               files, commands, browser, MCP servers, memories or settings. You pay for the model, up to a daily limit per guest.
             </p>
             <label className="flex items-center gap-2 text-xs">
@@ -188,6 +231,14 @@ function ShareDialog({ chatId, onClose }: { chatId: string; onClose: () => void 
                       <span className={g.capped ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"} title={g.unpriced ? "Some of this guest's use has no price (set one in Settings → Usage), so the limit can't count it" : undefined}>
                         ${g.spentUsd.toFixed(2)} of ${g.capUsd.toFixed(2)} today{g.capped ? " · limit reached" : ""}{g.unpriced ? " · unpriced" : ""}
                       </span>
+                      {board && (
+                        <button type="button" className="rounded p-0.5 hover:text-[var(--color-accent)]" disabled={busy} data-guest-access={g.canEdit === false ? "view" : "edit"}
+                          title={g.canEdit === false ? `${g.name} can only watch: let them draw` : `${g.name} can draw: make them view-only`}
+                          aria-label={g.canEdit === false ? `Let ${g.name} draw` : `Make ${g.name} view-only`}
+                          onClick={() => void run(() => api.setChatGuestAccess(chatId, g.id, g.canEdit === false))}>
+                          {g.canEdit === false ? <Eye size={13} /> : <Pencil size={13} />}
+                        </button>
+                      )}
                       <button type="button" className="rounded p-0.5 hover:text-[var(--color-danger)]" title={`Remove ${g.name}: their link stops working`} aria-label={`Remove ${g.name}`}
                         disabled={busy} onClick={() => void run(() => api.removeChatGuest(chatId, g.id))}>
                         <X size={13} />
@@ -222,8 +273,8 @@ function ShareDialog({ chatId, onClose }: { chatId: string; onClose: () => void 
         ) : (
           <>
             <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
-            <button type="button" disabled={busy || !share || !capOk} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`} onClick={() => void run(() => api.startChatShare(chatId, capUsd))} data-share-start>
-              Share this chat
+            <button type="button" disabled={busy || !share || !capOk} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`} onClick={() => void run(() => (board ? api.startBoardShare(board, capUsd) : api.startChatShare(chatId, capUsd)))} data-share-start>
+              {board ? "Share this board" : "Share this chat"}
             </button>
           </>
         )}

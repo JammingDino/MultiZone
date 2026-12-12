@@ -31,6 +31,8 @@ export default defineConfig(async () => ({
     // so a genuinely new oversized chunk still warns.
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      // The app, and a shared board's guest page (docs/LIVE_SHARING.md), which the API serves at /guest/board.
+      input: { main: path.resolve(__dirname, "index.html"), guestBoard: path.resolve(__dirname, "guest-board.html") },
       output: {
         // Split heavy vendor libraries into their own chunks so the main
         // bundle stays well under the chunk-size warning threshold and these
