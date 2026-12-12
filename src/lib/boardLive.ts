@@ -43,7 +43,7 @@ export function mergeItem(base: BoardItem, mine: BoardItem, theirs: BoardItem): 
  * `theirs` what the server has now. Both sides' additions stay; a deletion on either side wins over an edit
  * on the other; an item both changed merges field by field (the same field changed by both: mine, the later save).
  * Order is theirs, with what I added after the item it followed in mine (and after what they added there).
- * shortcut: a change of drawing order (bring to front) alone is not merged, theirs stands; merge order too if people miss it.
+ * A change of drawing order I made (what both of us still have) is carried over; if only they reordered, theirs stands.
  */
 export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]): BoardItem[] {
   const B = new Map(base.filter((i) => i.u).map((i) => [i.u!, i]));
@@ -71,11 +71,43 @@ export function merge3(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[]
   out.push(...pending);
   // Additions whose anchor is gone from theirs (deleted there, or one of my own additions placed already).
   for (const l of added.values()) out.push(...l);
-  return out;
+  // I changed the drawing order of what we both still have (bring to front): that order is mine, whatever they added around it.
+  const common = (l: BoardItem[]) => l.filter((i) => i.u && B.has(i.u) && M.has(i.u) && T.has(i.u)).map((i) => i.u!);
+  return same(common(mine), common(base)) ? out : reorder(out, (i) => i.u, common(mine));
 }
 
-/** Pages: mine if I changed the list, else theirs. shortcut: the page list merges as a whole; merge it per page if two people add pages at once. */
-export const mergePages = (base: BoardPage[], mine: BoardPage[], theirs: BoardPage[]) => (same(mine, base) ? theirs : mine);
+/** The common ids' slots filled in `order`'s sequence: a change of order I made carries over; other items keep their places. */
+function reorder<T>(out: T[], key: (t: T) => string | undefined, order: string[]): T[] {
+  const want = order.filter((k) => out.some((t) => key(t) === k));
+  const at = out.flatMap((t, i) => (key(t) !== undefined && want.includes(key(t)!) ? [i] : []));
+  const byKey = new Map(out.map((t) => [key(t), t]));
+  const res = out.slice();
+  at.forEach((i, n) => { res[i] = byKey.get(want[n])!; });
+  return res;
+}
+const keysOf = <T,>(l: T[], key: (t: T) => string | undefined) => l.map(key).filter((k): k is string => !!k);
+
+/** Pages by id: both sides' new pages stay, a page either side removed goes, a rename of mine is mine, and a reorder of mine (if I made one) sets the order. */
+export function mergePages(base: BoardPage[], mine: BoardPage[], theirs: BoardPage[]): BoardPage[] {
+  if (same(mine, base)) return theirs;
+  if (same(theirs, base)) return mine;
+  const B = new Map(base.map((p) => [p.id, p])), M = new Map(mine.map((p) => [p.id, p])), T = new Set(theirs.map((p) => p.id));
+  const added = new Map<string, BoardPage[]>(); // my new pages, under the id of the page before each in mine
+  let prev = "";
+  for (const p of mine) { if (!B.has(p.id) && !T.has(p.id)) added.set(prev, [...(added.get(prev) ?? []), p]); else prev = p.id; }
+  const out: BoardPage[] = [...(added.get("") ?? [])];
+  let pending: BoardPage[] = []; // mine go after what they added at the same spot
+  for (const t of theirs) {
+    const b = B.get(t.id), m = M.get(t.id);
+    if (b) { out.push(...pending); pending = []; }
+    if (!(b && !m)) out.push(b && m && !same(m, b) ? { ...t, ...m } : t); // else I removed it
+    pending.push(...(added.get(t.id) ?? []));
+  }
+  out.push(...pending);
+  for (const [k, l] of added) if (k && !theirs.some((p) => p.id === k)) out.push(...l); // anchor gone from theirs
+  const common = (l: BoardPage[]) => keysOf(l, (p) => p.id).filter((id) => B.has(id) && M.has(id) && T.has(id));
+  return same(common(mine), common(base)) ? out : reorder(out, (p) => p.id, common(mine));
+}
 
 /** The server refused a save made from a stale read. */
 export const isStale = (e: unknown) => /stale:/.test(e instanceof Error ? e.message : String(e));
