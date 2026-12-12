@@ -69,6 +69,12 @@
     <aside id="ask" class="hidden" aria-label="Ask the agent">
       <div id="log"></div>
       <form id="say"><textarea id="text" rows="2" placeholder="Ask about the board…"></textarea><button type="submit">Send</button></form>
+      <details id="keyBox" class="hidden" style="padding: 0 8px 8px; font-size: 12px;">
+        <summary>Use my own API key</summary>
+        <p id="keyFor"></p>
+        <form id="keyForm" style="display: flex; gap: 6px;"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-label="Your API key" style="flex: 1; min-width: 0;"><button type="submit">Use it</button></form>
+        <button id="keyOff" type="button" class="hidden">Stop using my key</button>
+      </details>
     </aside>
   </div>
 </section>

@@ -284,11 +284,19 @@ pub async fn update(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours:
 
 /// Stop sharing: every guest's token and the link stop working at once.
 pub async fn end(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    let guests: Vec<String> = sqlx::query_scalar(
+        "SELECT g.id FROM chat_guests g JOIN chat_shares s ON s.id = g.share_id WHERE s.chat_id = ?1 AND s.ended_at IS NULL",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await?;
     sqlx::query("UPDATE chat_shares SET ended_at = ?2 WHERE chat_id = ?1 AND ended_at IS NULL")
         .bind(chat_id)
         .bind(now_ts())
         .execute(db)
         .await?;
+    guests.iter().for_each(|g| forget_key(g));
+    crate::remote::funnel::release(chat_id).await;
     Ok(())
 }
 
@@ -296,6 +304,7 @@ pub async fn end(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
 /// the link they hold can't bring them back.
 pub async fn remove_guest(db: &SqlitePool, chat_id: &str, guest_id: &str) -> AppResult<Share> {
     let share = active(db, chat_id).await?.ok_or_else(|| AppError::NotFound("this chat isn't shared".into()))?;
+    forget_key(guest_id);
     let n = sqlx::query("UPDATE chat_guests SET removed_at = ?3 WHERE id = ?1 AND share_id = ?2 AND removed_at IS NULL")
         .bind(guest_id)
         .bind(&share.id)
@@ -319,7 +328,8 @@ pub async fn guests(db: &SqlitePool, share_id: &str) -> AppResult<Vec<Guest>> {
 }
 
 /// A guest signs in with the invite code and a name. One code, many guests.
-pub async fn join(db: &SqlitePool, code: &str, name: &str) -> AppResult<(String, Guest, Share)> {
+/// `public_only`: through the public link, where only a public share's code works.
+pub async fn join(db: &SqlitePool, code: &str, name: &str, public_only: bool) -> AppResult<(String, Guest, Share)> {
     let code = normalize_code(code);
     let share = sqlx::query_as::<_, Share>(&format!(
         "SELECT {SHARE_COLS} FROM chat_shares WHERE code = ?1 AND ended_at IS NULL AND expires_at > ?2"
@@ -328,6 +338,7 @@ pub async fn join(db: &SqlitePool, code: &str, name: &str) -> AppResult<(String,
     .bind(now_ts())
     .fetch_optional(db)
     .await?
+    .filter(|s| !public_only || crate::remote::funnel::is_public(&s.chat_id))
     .ok_or_else(|| AppError::NotFound("this invite isn't valid: it has expired, been replaced, or sharing has stopped. Ask for a new link.".into()))?;
     let name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
     if name.is_empty() {
@@ -429,8 +440,12 @@ impl Drop for GuestTurn {
 /// Count one request of a guest's turn against their day. Called for every
 /// request the app books (`record_request_on`); a no-op outside guest turns.
 #[allow(clippy::too_many_arguments)]
-pub async fn charge(db: &SqlitePool, chat_id: &str, model: &str, input: i64, cached: i64, writes: (i64, i64), output: i64, cost: Option<f64>) {
+pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str, input: i64, cached: i64, writes: (i64, i64), output: i64, cost: Option<f64>) {
     let Some(guest_id) = GUEST_TURNS.lock().ok().and_then(|m| m.get(chat_id).cloned()) else { return };
+    // On the guest's own key, the guest pays the provider, not the host.
+    if own_key_provider(&guest_id).is_some_and(|p| p == provider_id) {
+        return;
+    }
     let cost = match cost {
         Some(c) => Some(c),
         None => {
@@ -574,13 +589,18 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         Some(_) => format!("/guest/board#{}", share.code),
         None => format!("/guest#{}", share.code),
     };
-    let (link, on_network) = match bind.filter(|b| b.ok) {
+    let (mut link, on_network) = match bind.filter(|b| b.ok) {
         Some(b) => {
             let lan = b.address.parse::<std::net::Ipv4Addr>().is_ok_and(|a| !a.is_loopback());
             (Some(format!("http://{}:{}{path}", b.address, b.port)), lan)
         }
         None => (None, false),
     };
+    let public_link = crate::remote::funnel::public_base(chat_id).map(|b| format!("{b}{path}"));
+    let network_link = link.clone();
+    if public_link.is_some() {
+        link = public_link.clone();
+    }
     let app = app_guest_tools(db).await;
     let zone_cfg: Option<String> = sqlx::query_scalar("SELECT z.tool_config FROM chats c JOIN zones z ON z.id = c.zone_id WHERE c.id = ?1")
         .bind(chat_id)
@@ -595,6 +615,9 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         "path": path,
         "link": link,
         "onNetwork": on_network,
+        "public": public_link.is_some(),
+        "publicLink": public_link,
+        "networkLink": network_link,
         "capUsd": share.daily_cap_micros as f64 / 1e6,
         "guests": list,
         "people": people(chat_id),
@@ -611,6 +634,120 @@ pub fn changed(app: &AppHandle, chat_id: &str, ended: bool) {
     } else {
         announce(app, chat_id);
     }
+}
+
+// ─── A guest's own key (phase 3) ────────────────────────────────────────────
+//
+// A guest may pay for their own turns with their own API key for the provider
+// the chat runs on. It is held here, in memory, for as long as they are a
+// guest and the app runs: never written to the database or a file, never
+// logged, and sent only to that provider, as the bearer of a request this
+// guest's turn makes (`key_for`). It goes when the guest takes it back, is
+// removed, the share ends, or the app quits.
+
+/// Deliberately not `Debug`, so it can't end up in a log line by `{:?}`.
+struct GuestKey {
+    provider_id: String,
+    base_url: String,
+    key: String,
+}
+
+static GUEST_KEYS: std::sync::LazyLock<Mutex<HashMap<String, GuestKey>>> = std::sync::LazyLock::new(Default::default);
+
+/// The provider a guest's own key is for, if they gave one.
+pub fn own_key_provider(guest_id: &str) -> Option<String> {
+    GUEST_KEYS.lock().ok()?.get(guest_id).map(|k| k.provider_id.clone())
+}
+
+pub fn forget_key(guest_id: &str) {
+    if let Ok(mut m) = GUEST_KEYS.lock() {
+        m.remove(guest_id);
+    }
+}
+
+/// Where a key may be sent: an https provider, or one on this computer.
+/// Never a plain-http address on the network, where anyone between could read it.
+pub fn key_host(base_url: &str) -> Result<String, &'static str> {
+    let url = reqwest::Url::parse(base_url).map_err(|_| "the host's model isn't at a web address, so it can't take your key")?;
+    let host = url.host_str().unwrap_or("").to_string();
+    let local = matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1");
+    match url.scheme() {
+        "https" if !host.is_empty() => Ok(host),
+        "http" if local => Ok(host),
+        _ => Err("the host's model isn't at an https address, so your key can't be sent to it safely"),
+    }
+}
+
+/// A plausible key: no spaces or control characters, a sane length.
+pub fn valid_key(key: &str) -> Result<&str, &'static str> {
+    let k = key.trim();
+    if k.len() < 8 || k.len() > 512 || !k.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("that doesn't look like an API key");
+    }
+    Ok(k)
+}
+
+/// The provider this chat's turns run on: (id, name, host the key would go to).
+async fn key_target(db: &SqlitePool, chat_id: &str) -> Result<(crate::db::models::Provider, String, String), String> {
+    let (_, provider) = crate::commands::messages::effective_zone_and_provider(db, chat_id).await.map_err(|e| e.to_string())?;
+    let host = key_host(&provider.base_url).map_err(str::to_string)?;
+    let name = provider.name.clone();
+    Ok((provider, name, host))
+}
+
+/// The key a request of this chat's turn sends to `provider`: the asking
+/// guest's own when it is for this very provider (same id, same address),
+/// else the provider's own.
+pub fn key_for(chat_id: &str, provider: &crate::db::models::Provider) -> Option<String> {
+    let guest = GUEST_TURNS.lock().ok().and_then(|m| m.get(chat_id).cloned());
+    let own = guest.and_then(|g| {
+        GUEST_KEYS.lock().ok()?.get(&g).filter(|k| k.provider_id == provider.id && k.base_url == provider.base_url).map(|k| k.key.clone())
+    });
+    own.or_else(|| provider.api_key.clone())
+}
+
+/// Take a guest's key out of a text (a provider's error may quote it).
+pub fn scrub_key_of(guest_id: &str, text: &mut String) {
+    if let Some(k) = GUEST_KEYS.lock().ok().and_then(|m| m.get(guest_id).map(|k| k.key.clone())) {
+        if text.contains(&k) {
+            *text = text.replace(&k, "[your key]");
+        }
+    }
+}
+
+/// As [`scrub_key_of`], for the guest whose turn is running in this chat.
+pub fn scrub_key(chat_id: &str, text: &mut String) {
+    if let Some(g) = GUEST_TURNS.lock().ok().and_then(|m| m.get(chat_id).cloned()) {
+        scrub_key_of(&g, text);
+    }
+}
+
+#[derive(Deserialize)]
+pub struct KeyBody {
+    #[serde(default)]
+    key: String,
+}
+
+/// `POST /api/guest/key {key}`: pay for my own turns with my key. Never echoed back.
+pub async fn set_key_route(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<KeyBody>) -> Result<Response, ApiError> {
+    let key = match valid_key(&body.key) {
+        Ok(k) => k.to_string(),
+        Err(why) => return Ok((StatusCode::BAD_REQUEST, Json(json!({ "error": why }))).into_response()),
+    };
+    let (provider, name, host) = match key_target(&st.db, &ctx.chat_id).await {
+        Ok(t) => t,
+        Err(why) => return Ok((StatusCode::CONFLICT, Json(json!({ "error": why }))).into_response()),
+    };
+    if let Ok(mut m) = GUEST_KEYS.lock() {
+        m.insert(ctx.guest.id.clone(), GuestKey { provider_id: provider.id, base_url: provider.base_url, key });
+    }
+    Ok(Json(json!({ "ownKey": true, "keyFor": { "provider": name, "host": host } })).into_response())
+}
+
+/// `DELETE /api/guest/key`: forget my key; the host pays again, up to the cap.
+pub async fn forget_key_route(Extension(ctx): Extension<GuestCtx>) -> Response {
+    forget_key(&ctx.guest.id);
+    Json(json!({ "ownKey": false })).into_response()
 }
 
 // ─── Shared boards (phase 2) ────────────────────────────────────────────────
@@ -919,8 +1056,8 @@ pub struct JoinBody {
 
 /// `POST /api/guest/join`, unauthenticated like pairing: what keeps it honest
 /// is the code (about 60 bits, expiring, replaced on a removal).
-pub async fn join_route(State(st): State<ApiState>, Json(body): Json<JoinBody>) -> Result<Response, ApiError> {
-    let (token, guest, share) = join(&st.db, &body.code, &body.name).await?;
+pub async fn join_route(State(st): State<ApiState>, public: Option<Extension<crate::remote::funnel::PublicListener>>, Json(body): Json<JoinBody>) -> Result<Response, ApiError> {
+    let (token, guest, share) = join(&st.db, &body.code, &body.name, public.is_some()).await?;
     touch(&st.app, &share.chat_id, &guest.id, &guest.name, "guest", Some(false));
     Ok((StatusCode::CREATED, Json(json!({ "token": token, "guestId": guest.id, "name": guest.name, "chatId": share.chat_id, "boardId": share.board_id }))).into_response())
 }
@@ -941,7 +1078,8 @@ pub async fn guest_mw(State(st): State<ApiState>, mut req: axum::extract::Reques
     let Some(token) = header_token.or(query_token) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauthorized" }))).into_response();
     };
-    let Some(ctx) = authenticate(&st.db, &token).await else {
+    let public_only = req.extensions().get::<crate::remote::funnel::PublicListener>().is_some();
+    let Some(ctx) = authenticate(&st.db, &token).await.filter(|c| !public_only || crate::remote::funnel::is_public(&c.chat_id)) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "this invite has ended: the host stopped sharing or removed you" }))).into_response();
     };
     if crate::chat_lock::lock_root(&st.db, &ctx.chat_id).await.ok().flatten().is_some() {
@@ -969,7 +1107,13 @@ fn guest_view(ctx: &GuestCtx, title: &str) -> Value {
 
 pub async fn me(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
     let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&st.db).await.map_err(AppError::from)?;
-    Ok(Json(guest_view(&ctx, &title)).into_response())
+    let mut v = guest_view(&ctx, &title);
+    v["ownKey"] = json!(own_key_provider(&ctx.guest.id).is_some());
+    match key_target(&st.db, &ctx.chat_id).await {
+        Ok((_, name, host)) => v["keyFor"] = json!({ "provider": name, "host": host }),
+        Err(why) => v["keyWhy"] = json!(why),
+    }
+    Ok(Json(v).into_response())
 }
 
 pub async fn messages(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
@@ -1018,7 +1162,9 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     if !ctx.guest.can_edit {
         return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": VIEW_ONLY }))).into_response());
     }
-    if let Some((code, why)) = refuse_send(&body.text, spent, ctx.cap_micros, busy) {
+    // On their own key the host's cap doesn't apply (`charge` books nothing on it).
+    let cap = if own_key_provider(&ctx.guest.id).is_some() { i64::MAX } else { ctx.cap_micros };
+    if let Some((code, why)) = refuse_send(&body.text, spent, cap, busy) {
         return Ok((code, Json(json!({ "error": why }))).into_response());
     }
     touch(&st.app, &ctx.chat_id, &ctx.guest.id, &ctx.guest.name, "guest", Some(false));
@@ -1029,6 +1175,7 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
         ..TurnOverride::default()
     };
     let chat_id = ctx.chat_id.clone();
+    let guest_id = ctx.guest.id.clone();
     let mut parts = vec![InputPart::Text { text: body.text.trim().to_string() }];
     // Asked from a shared board: the agent reads the board as it is now, before the question (it has no board tools here).
     if let Some(b) = ctx.board_id.as_deref() {
@@ -1038,6 +1185,8 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     }
     tokio::spawn(async move {
         if let Err(e) = run_send_entry(&engine, &sink, &chat_id, parts, ov).await {
+            let mut e = e.to_string();
+            scrub_key_of(&guest_id, &mut e);
             tracing::info!("guest turn in {chat_id} failed: {e}");
         }
     });
@@ -1186,7 +1335,7 @@ mod tests {
     async fn charging_adds_up_within_a_day_and_starts_again_the_next() {
         let db = db().await;
         let share = start(&db, "c", Some(1.0), None).await.unwrap();
-        let (_, g, _) = join(&db, &share.code, "Sam").await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Sam", false).await.unwrap();
         add_spend(&db, &g.id, 400_000, "2026-12-12").await.unwrap();
         add_spend(&db, &g.id, 700_000, "2026-12-12").await.unwrap();
         let row = &guests(&db, &share.id).await.unwrap()[0];
@@ -1201,14 +1350,60 @@ mod tests {
     async fn charge_counts_only_while_a_guests_turn_is_held() {
         let db = db().await;
         let share = start(&db, "c", Some(1.0), None).await.unwrap();
-        let (_, g, _) = join(&db, &share.code, "Sam").await.unwrap();
-        charge(&db, "c", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
+        let (_, g, _) = join(&db, &share.code, "Sam", false).await.unwrap();
+        charge(&db, "c", "p", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
         assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 0, "the host's own turn");
         let turn = GuestTurn::enter("c", Some(&GuestRef { id: g.id.clone(), name: g.name.clone() }));
-        charge(&db, "c", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
+        charge(&db, "c", "p", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
         drop(turn);
-        charge(&db, "c", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
+        charge(&db, "c", "p", "m", 10, 0, (0, 0), 10, Some(0.25)).await;
         assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 250_000);
+    }
+
+    #[tokio::test]
+    async fn a_guests_own_key_goes_only_to_its_provider_skips_the_cap_and_is_forgotten() {
+        assert!(valid_key("sk-abc").is_err() && valid_key("sk-has space-123").is_err() && valid_key(&"k".repeat(600)).is_err());
+        assert_eq!(valid_key("  sk-proj-0123456789 ").unwrap(), "sk-proj-0123456789");
+        assert_eq!(key_host("https://api.openai.com/v1").unwrap(), "api.openai.com");
+        assert_eq!(key_host("http://127.0.0.1:8801/v1").unwrap(), "127.0.0.1");
+        assert!(key_host("http://192.168.1.3:8000/v1").is_err(), "plain http on the network");
+        assert!(key_host("cli://claude").is_err());
+
+        let db = db().await;
+        sqlx::query("INSERT INTO providers (id, name, base_url, api_key, default_model, created_at) VALUES ('p', 'Mock', 'http://127.0.0.1:8801/v1', 'host-key', 'm', 0)")
+            .execute(&db).await.unwrap();
+        let (provider, name, host) = key_target(&db, "other").await.unwrap();
+        assert_eq!((provider.id.as_str(), name.as_str(), host.as_str()), ("p", "Mock", "127.0.0.1"));
+        let share = start(&db, "other", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Kim", false).await.unwrap();
+        assert!(join(&db, &share.code, "Web", true).await.is_err(), "a network-only share's code doesn't work on the public link");
+        let mut other = provider.clone();
+        other.id = "q".into();
+        let mut moved = provider.clone();
+        moved.base_url = "https://elsewhere.example/v1".into();
+
+        GUEST_KEYS.lock().unwrap().insert(g.id.clone(), GuestKey { provider_id: "p".into(), base_url: provider.base_url.clone(), key: "sk-guest-secret-1".into() });
+        assert_eq!(key_for("other", &provider).as_deref(), Some("host-key"), "outside the guest's turn");
+        let turn = GuestTurn::enter("other", Some(&GuestRef { id: g.id.clone(), name: g.name.clone() }));
+        assert_eq!(key_for("other", &provider).as_deref(), Some("sk-guest-secret-1"));
+        assert_eq!(key_for("other", &other).as_deref(), Some("host-key"), "another provider never gets it");
+        assert_eq!(key_for("other", &moved).as_deref(), Some("host-key"), "nor the same provider moved to another address");
+        charge(&db, "other", "p", "m", 10, 0, (0, 0), 10, Some(0.5)).await;
+        assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 0, "their own key: the host isn't charged");
+        charge(&db, "other", "q", "m", 10, 0, (0, 0), 10, Some(0.5)).await;
+        assert_eq!(guests(&db, &share.id).await.unwrap()[0].spent_micros, 500_000, "a fallback on the host's key counts");
+        let mut err = "401: Incorrect API key provided: sk-guest-secret-1".to_string();
+        scrub_key("other", &mut err);
+        assert_eq!(err, "401: Incorrect API key provided: [your key]");
+        drop(turn);
+
+        remove_guest(&db, "other", &g.id).await.unwrap();
+        assert!(own_key_provider(&g.id).is_none(), "removed: forgotten");
+        let again = active(&db, "other").await.unwrap().unwrap();
+        let (_, h, _) = join(&db, &again.code, "Lee", false).await.unwrap();
+        GUEST_KEYS.lock().unwrap().insert(h.id.clone(), GuestKey { provider_id: "p".into(), base_url: provider.base_url.clone(), key: "sk-guest-secret-2".into() });
+        end(&db, "other").await.unwrap();
+        assert!(own_key_provider(&h.id).is_none(), "sharing stopped: forgotten");
     }
 
     #[tokio::test]
@@ -1216,7 +1411,7 @@ mod tests {
         let db = db().await;
         let share = start(&db, "c", None, None).await.unwrap();
         assert_eq!(share.daily_cap_micros, 1_000_000, "the default cap");
-        let (token, g, _) = join(&db, &share.code.to_lowercase().replace('-', " "), " Sam ").await.unwrap();
+        let (token, g, _) = join(&db, &share.code.to_lowercase().replace('-', " "), " Sam ", false).await.unwrap();
         assert_eq!(g.name, "Sam");
         let ctx = authenticate(&db, &token).await.unwrap();
         assert_eq!(ctx.chat_id, "c");
@@ -1224,17 +1419,17 @@ mod tests {
         assert!(crate::remote::devices::authenticate(&db, &token).await.is_none());
         assert!(authenticate(&db, "forged").await.is_none());
 
-        let (token2, g2, _) = join(&db, &share.code, "Ana").await.unwrap();
+        let (token2, g2, _) = join(&db, &share.code, "Ana", false).await.unwrap();
         let after = remove_guest(&db, "c", &g.id).await.unwrap();
         assert!(authenticate(&db, &token).await.is_none(), "removed");
         assert!(authenticate(&db, &token2).await.is_some(), "the other guest stays");
         assert_ne!(after.code, share.code, "the removed guest's link is dead");
-        assert!(join(&db, &share.code, "Sam again").await.is_err());
+        assert!(join(&db, &share.code, "Sam again", false).await.is_err());
         assert!(guest_live(&db, &g2.id).await);
 
         end(&db, "c").await.unwrap();
         assert!(authenticate(&db, &token2).await.is_none(), "sharing stopped");
-        assert!(join(&db, &after.code, "Late").await.is_err());
+        assert!(join(&db, &after.code, "Late", false).await.is_err());
         assert!(!is_shared(&db, "c").await);
     }
 
@@ -1243,11 +1438,11 @@ mod tests {
         let db = db().await;
         let share = start(&db, "c", None, Some(1)).await.unwrap();
         sqlx::query("UPDATE chat_shares SET expires_at = 1").execute(&db).await.unwrap();
-        assert!(join(&db, &share.code, "Sam").await.is_err());
+        assert!(join(&db, &share.code, "Sam", false).await.is_err());
         // Starting again on a live share keeps the one share and its code.
         let again = start(&db, "c", Some(2.5), Some(2)).await.unwrap();
         assert_eq!((again.id.as_str(), again.daily_cap_micros), (share.id.as_str(), 2_500_000));
-        assert!(join(&db, &again.code, "Sam").await.is_ok());
+        assert!(join(&db, &again.code, "Sam", false).await.is_ok());
         assert!(start(&db, "nope", None, None).await.is_err());
         assert!(start(&db, "c", Some(-1.0), None).await.is_err());
         sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('g', 'G', 'd', '/x', 'main', 'goal/g', 'other', 'running', 0, 0)").execute(&db).await.unwrap();
@@ -1297,7 +1492,7 @@ mod tests {
         assert!(board.updated_at > 5);
         // The same share on a second start; the same room chat after stopping and sharing again.
         assert_eq!(start_board(&db, "b", None, None).await.unwrap().id, share.id);
-        let (token, g, _) = join(&db, &share.code, "Ana").await.unwrap();
+        let (token, g, _) = join(&db, &share.code, "Ana", false).await.unwrap();
         let ctx = authenticate(&db, &token).await.unwrap();
         assert_eq!((ctx.chat_id.as_str(), ctx.board_id.as_deref()), (share.chat_id.as_str(), Some("b")));
         assert!(ctx.guest.can_edit);
@@ -1309,10 +1504,10 @@ mod tests {
         assert!(set_access(&db, "c", &g.id, true).await.is_err(), "not this chat's guest");
         let after = remove_guest(&db, &share.chat_id, &g.id).await.unwrap();
         assert!(authenticate(&db, &token).await.is_none());
-        assert!(join(&db, &share.code, "Ana again").await.is_err());
+        assert!(join(&db, &share.code, "Ana again", false).await.is_err());
         end(&db, &share.chat_id).await.unwrap();
         assert!(!board_shared(&db, "b").await);
-        assert!(join(&db, &after.code, "Late").await.is_err());
+        assert!(join(&db, &after.code, "Late", false).await.is_err());
         let again = start_board(&db, "b", None, None).await.unwrap();
         assert_eq!(again.chat_id, share.chat_id, "the room chat is used again");
         assert_ne!(again.id, share.id);
@@ -1322,7 +1517,7 @@ mod tests {
     async fn deleting_a_shared_board_deletes_its_room_chat_and_shares() {
         let db = board_db().await;
         let share = start_board(&db, "b", None, None).await.unwrap();
-        let (_t, _g, _) = join(&db, &share.code, "Ana").await.unwrap();
+        let (_t, _g, _) = join(&db, &share.code, "Ana", false).await.unwrap();
         crate::commands::boards::delete(&db, "b").await.unwrap();
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE id = ?1").bind(&share.chat_id).fetch_one(&db).await.unwrap();
         assert_eq!(n, 0, "the '· shared board' chat goes with the board");

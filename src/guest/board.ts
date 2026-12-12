@@ -279,6 +279,15 @@ async function refreshMe() {
   if (v && v.me.canEdit !== me.canEdit) { me = v.me; if (!me.canEdit) { tool = "pan"; drag = null; } renderTools(); }
 }
 
+type KeyView = { ownKey?: boolean; keyFor?: { provider: string; host: string } };
+/** The guest's own API key (phase 3): sent once, held only in the host app's memory for this visit, never stored here. */
+function keyBox(v: KeyView) {
+  $("keyBox").classList.toggle("hidden", !v.keyFor && !v.ownKey);
+  if (v.keyFor) $("keyFor").textContent = `Pay for your own questions with your ${v.keyFor.provider} key. It goes only to ${v.keyFor.host}, is held in memory for this visit, and is never saved.`;
+  $("keyForm").classList.toggle("hidden", !!v.ownKey);
+  $("keyOff").classList.toggle("hidden", !v.ownKey);
+}
+
 async function loadMessages() {
   const rows: { role: string; content: string; author?: string | null }[] = await call("GET", "/api/guest/messages").catch(() => []);
   const log = $("log");
@@ -333,6 +342,7 @@ async function enter() {
   $("join").classList.add("hidden");
   $("room").classList.remove("hidden");
   await loadBoard(true);
+  void call("GET", "/api/guest/me").then(keyBox).catch(() => {});
   listen();
   void loadMessages();
 }
@@ -357,6 +367,13 @@ function setup() {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); step(!e.shiftKey); }
     else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const ss = new Set(sel); sel = []; commit(withPage(pageItems().filter((i) => !ss.has(i.u!)))); }
   });
+  $("keyForm").onsubmit = (e) => {
+    e.preventDefault();
+    const k = $<HTMLInputElement>("key"), key = k.value.trim();
+    k.value = "";
+    if (key) call("POST", "/api/guest/key", { key }).then(keyBox).catch((err) => { const n = $("notice"); n.textContent = err.message; n.classList.remove("hidden"); });
+  };
+  $("keyOff").onclick = () => void call("DELETE", "/api/guest/key").then(() => call("GET", "/api/guest/me")).then(keyBox).catch(() => {});
   $("askBtn").onclick = () => { const a = $("ask"); a.classList.toggle("hidden"); $("askBtn").setAttribute("aria-pressed", String(!a.classList.contains("hidden"))); };
   $("say").onsubmit = (e) => {
     e.preventDefault();

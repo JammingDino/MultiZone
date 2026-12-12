@@ -317,7 +317,7 @@ pub async fn record_request_on(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    crate::remote::share::charge(db, chat_id, model, input, cached, writes, output, cost).await;
+    crate::remote::share::charge(db, chat_id, provider_id, model, input, cached, writes, output, cost).await;
     crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, writes, output, cost).await;
 }
 

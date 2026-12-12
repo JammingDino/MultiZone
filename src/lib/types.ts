@@ -3492,6 +3492,10 @@ export interface ChatShare {
   path?: string;
   link?: string | null;
   onNetwork?: boolean;
+  /** A public link through Tailscale Funnel is on (phase 3); `link` is then the public one. */
+  public?: boolean;
+  publicLink?: string | null;
+  networkLink?: string | null;
   capUsd?: number;
   guests?: ShareGuest[];
   people: SharePerson[];

@@ -52,7 +52,7 @@ const fn open(method: &'static str, path: &'static str, description: &'static st
 
 /// Bumped whenever a route is added, removed or changes shape, so a caller can
 /// tell "the app is older than my script" from "my script is wrong".
-pub const ROUTE_SET_VERSION: u32 = 23;
+pub const ROUTE_SET_VERSION: u32 = 24;
 
 pub const ROUTES: &[RouteDef] = &[
     // Discovery — deliberately unauthenticated. A caller debugging a broken
@@ -129,15 +129,15 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
 
     // Live sharing (docs/LIVE_SHARING.md): invite guests to one chat over the network or Tailscale
-    r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use)}"),
+    r("GET", "/api/chats/:id/share", "The chat's live share: {active, code, path (/guest#code), link (on the bound API address, null when the API server isn't up), onNetwork (false when bound to this computer only), capUsd (per guest per day), guests: [{id, name, here, spentUsd, capUsd, capped, unpriced (some use had no price, so the cap couldn't count it)}], people (who's here: {id, name, kind host|guest, typing}), guestTools (what a turn here may use), public (a public link through Tailscale Funnel is on), publicLink (https://<name>.ts.net:8443/guest#code; then link is it too), networkLink}"),
     r("POST", "/api/chats/:id/share", "Share the chat ({capUsd? per guest per day (app_settings shareGuestDailyCapUsd, default 1), hours? the link works for (24)}); on a shared chat, changes it. While shared, every turn gets only the guest-safe tools (app_settings guestTools or a zone's toolConfig.guestTools, never beyond smart_search, web_search, get_current_datetime, render_chart, plot_function, draw_diagram) and no memories. A locked chat is refused → as GET"),
-    r("PATCH", "/api/chats/:id/share", "Change the share: {capUsd?, hours?, newCode? (true replaces the code: the old link stops working for anyone who hasn't joined)} → as GET"),
+    r("PATCH", "/api/chats/:id/share", "Change the share: {capUsd?, hours?, newCode? (true replaces the code: the old link stops working for anyone who hasn't joined), public? (true: a public link on the open internet through Tailscale Funnel, guest routes only; 400 with what to do when Tailscale isn't installed, signed in, or Funnel isn't allowed in the tailnet. false, stopping the share, or quitting turns it off)} (POST takes public too) → as GET"),
     r("DELETE", "/api/chats/:id/share", "Stop sharing: every guest's token and the link stop working at once"),
     r("DELETE", "/api/chats/:id/share/guests/:guestId", "Remove a guest: their token stops working and the code changes, so their link is dead → as GET"),
     r("POST", "/api/chats/:id/share/presence", "The host is in the shared chat ({typing?: bool}), for the guests' who's-here line; a minute without it and the host shows as gone"),
     r("PATCH", "/api/chats/:id/share/guests/:guestId", "{canEdit: false} makes a guest view-only (they can't draw on a shared board or ask the agent), true lets them again → as GET"),
     r("GET", "/api/boards/:id/share", "The board's live share (phase 2): the share of its room chat, as GET /api/chats/:id/share plus chatId and boardId (path /guest/board#code; guests carry canEdit), or {active: false}"),
-    r("POST", "/api/boards/:id/share", "Share a board ({capUsd?, hours?}): guests draw on it live with you and ask the agent in its room chat (made on the first share, guest-safe tools, the cap per guest). Every item gets a `u`, and saves carrying baseRev merge instead of overwriting → as GET"),
+    r("POST", "/api/boards/:id/share", "Share a board ({capUsd?, hours?, public?}): guests draw on it live with you and ask the agent in its room chat (made on the first share, guest-safe tools, the cap per guest). Every item gets a `u`, and saves carrying baseRev merge instead of overwriting → as GET"),
     r("DELETE", "/api/boards/:id/share", "Stop sharing the board: every guest is out and the link is dead"),
     r("POST", "/api/boards/:id/share/cursor", "The host's cursor on the shared board ({x, y in board units, pg? page id, sel? the u of each selected item}), shown to the guests"),
     open("GET", "/guest", "The guest's page (open the share's link): name yourself, then the one shared chat, live"),
@@ -146,6 +146,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/guest/messages", "Guest token only: the shared chat's user and assistant messages (author: the guest's name, null for the host)"),
     r("POST", "/api/guest/messages", "Guest token only: say something in the shared chat ({text}); the agent answers in the room → 202. 402 past the guest's daily cap, 409 while the agent is answering, 400 for a /command"),
     r("POST", "/api/guest/typing", "Guest token only: {typing: bool}"),
+    r("POST", "/api/guest/key", "Guest token only: {key} the guest's own API key for the provider the chat runs on (GET /api/guest/me says which: keyFor {provider, host}, or keyWhy). Held in memory for the guest's session only, never stored or logged, sent only to that provider; their turns then skip the host's daily cap → {ownKey, keyFor}. 409 when the chat's provider can't take a key (not https)"),
+    r("DELETE", "/api/guest/key", "Guest token only: forget the guest's own key; the host pays again, up to the cap"),
     r("GET", "/api/guest/events", "Guest token only (or ?token=): SSE of the shared chat's stream, title and share-presence events (on a shared board also boards-changed for that board and board-cursor); `ended` when the guest is removed or sharing stops"),
     open("GET", "/guest/board", "A shared board's guest page (open the share's link): name yourself, then draw on the one board live, with everyone's cursors"),
     r("GET", "/api/guest/board", "Guest token of a board share only: as /api/guest/me plus board {id, title, updatedAt, paper, unit, scale, pages, items (each with its u)}"),
@@ -1473,13 +1475,13 @@ pub async fn get_chat_share(State(st): State<ApiState>, Path(id): Path<String>) 
 
 pub async fn start_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     let hours = b.get("hours").and_then(Value::as_i64);
-    Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours).await?).into_response())
+    Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
 
 pub async fn update_chat_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     let hours = b.get("hours").and_then(Value::as_i64);
     let new_code = b.get("newCode").and_then(Value::as_bool);
-    Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, new_code).await?).into_response())
+    Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, new_code, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
 
 pub async fn end_chat_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
@@ -1502,7 +1504,7 @@ pub async fn get_board_share(State(st): State<ApiState>, Path(id): Path<String>)
 
 pub async fn start_board_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     let hours = b.get("hours").and_then(Value::as_i64);
-    Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours).await?).into_response())
+    Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
 }
 
 pub async fn end_board_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {

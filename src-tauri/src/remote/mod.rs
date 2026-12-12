@@ -21,6 +21,7 @@
 //! and the UI says plainly that the app is now on the network.
 
 pub mod devices;
+pub mod funnel;
 pub mod discovery;
 pub mod local;
 pub mod pairing;

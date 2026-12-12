@@ -1,6 +1,6 @@
 # Live sharing
 
-*Phases 1 and 2 of [the design](designs/live-sharing.md), 12 Dec 2026, w2: shared chats, and shared boards with cursors.*
+*Phases 1–3 of [the design](designs/live-sharing.md): shared chats and shared boards with cursors (12 Dec 2026, w2); a public link and a guest's own key (13 Dec 2026, w1).*
 
 Share one chat with friends on your network or your Tailscale tailnet. They open a link in a browser, with no account and nothing to install, and see the chat live. They can type; the agent answers in the room; everyone sees the answer stream.
 
@@ -65,9 +65,29 @@ The board's format is unchanged but for the optional `u` (old clients keep it as
 | `PATCH /api/chats/:id/share/guests/:guestId` | `{canEdit: false}` view-only, `true` can draw and ask again |
 | `POST /api/boards/:id/share/cursor` | the host's cursor `{x, y, pg?, sel?}` (board units, page id, the `u` of each selected item) |
 | `PATCH /api/boards/:id` `{…, baseRev}` | a save that is refused (409 `stale:`) if the board changed since `baseRev` |
+| `PATCH /api/chats/:id/share` `{public}` (also on `POST`, and `POST /api/boards/:id/share`) | the public link on or off; status gains `public`, `publicLink`, `networkLink` (`link` is the public one while on); 400 with what to do when Tailscale isn't installed, signed in, or Funnel isn't allowed |
+| `POST/DELETE /api/guest/key` | a guest's own key `{key}` → `{ownKey, keyFor: {provider, host}}` (409 when the chat's provider can't take one); forget it. `GET /api/guest/me` adds `ownKey` and `keyFor` (or `keyWhy`) |
 | `GET /guest/board`, `GET/PUT /api/guest/board`, `POST /api/guest/board/cursor` | a board guest's page; the board (`{board: {id, title, updatedAt, paper, pages, items}, me: {canEdit}, people}`); save `{items, pages?, baseRev}` → `{rev}` (409 stale, 403 view-only); the guest's cursor |
 
 App settings: `guestTools` (list), `shareGuestDailyCapUsd` (number). Migration 150: `chat_shares`, `chat_guests`, `messages.author`; migration 170: `chat_shares.board_id`, `chat_guests.can_edit`. Events: `share-presence {chatId, people}`, `board-cursor {chatId, boardId, id, name, kind, x, y, pg, sel}`; a board guest's stream also carries `boards-changed` for that board only.
+
+## A public link, for friends without Tailscale (13 Dec 2026, w1)
+
+Off by default. In the Share dialog, tick **Public link, for friends without Tailscale** (the warning beside it says what it means). The link becomes `https://<this computer>.<tailnet>.ts.net:8443/guest#ABCD-EFGH-JKMN`, which anyone on the internet can open, no Tailscale needed.
+
+- **What it uses.** Tailscale Funnel, on port 8443 (so a Funnel you run yourself on 443 is left alone). It needs Tailscale installed and signed in on this computer, and Funnel allowed in your tailnet (the tailnet admin's Access controls: the `funnel` node attribute, with HTTPS certificates on). If any of that is missing, the dialog says which, with the admin console link Tailscale gives.
+- **What it reaches.** Funnel points at a listener of its own on `127.0.0.1`, never the app's API: it serves the guest page and the guest routes only. No app files, no web app, no pairing, no webhooks, no `/api/health`, no host route, even with the host's own token. An allowlist checked before routing refuses every other path as well (`remote/funnel.rs`), and a unit test walks every route the app has. Only a public share's code and guests work there: a network-only share's code, or a token from it, is refused on the public address.
+- **Rate limits.** Joining through the public link: at most 6 tries a minute from one address and 30 from everyone (429, "wait a minute").
+- **Off.** Untick it, stop sharing, delete the chat or board, or quit the app, and the last public share turns Funnel off (`tailscale funnel --https=8443 off`). If the app dies with it on, the next start turns it off. After a restart a share is never public until you tick it again. The link still expires with the code (24 hours unless you set it).
+
+## A guest's own key
+
+On the guest page, **Use my own API key** says which provider the chat runs on and where the key would go ("your OpenRouter key; it goes only to openrouter.ai"). A guest who gives one pays for their own turns: the host's daily cap doesn't apply to them and nothing is charged to it; **Stop using my key** goes back to the host paying, up to the cap.
+
+- The key is held only in the app's memory, for that guest, until they take it back, are removed, the share stops, or the app quits. It is never written to the database or a file, never logged, never sent back to the page, and the page doesn't store it either.
+- It is sent only to that provider, as the bearer of the requests of that guest's own turns, and only while the chat still runs on that same provider at that same address (a fallback to another provider uses the host's key and counts against the cap). The provider must be on https (or on this computer): a plain-http address on the network is refused, as is a command-line zone.
+- A provider's error that quotes the key back has it replaced by "[your key]" before it reaches the page, the chat's event log or the app's log.
+- Over a network link (`http://`) the key crosses your network unencrypted on its way to this computer; the public link is https.
 
 ## Boards, part two (13 Dec 2026, w2)
 
@@ -85,11 +105,15 @@ Boards, 12 Dec 2026, profile `ww2` on the mock, the host's window through Vite a
 
 Boards part two, 13 Dec 2026, profile `ww2` on the mock, the host through Vite and three Playwright guests (Ana, Ben, view-only Vic) (`pw/live-boards2-w2.mjs`): 31 checks, all passed on the last run: the agent drew a labelled box and arrow that Ben saw with an Agent name; an agent call naming another board landed on this one only; Ben added a picture and a PDF page, Ana a box; a picture over 4 MB, a non-picture and a planted host path refused; view-only Vic refused (agent question, picture) with the buttons off; two pages added at once with Ana's save held stale; Ana's bring-to-front kept beside Ben's new note; install links (a non-https address and another multizone link refused; the preview shown in the window; nothing installed). Screenshots: `MultiZone2-shots/live-boards2/w2-*.png`. Unit tests: `scripts/board-live.test.mjs` (pages added at once, reordered, removed and renamed; drawing order kept beside the other side's additions and deletions) and `remote/share.rs` / `install_link.rs`.
 
+Public link and own key, 13 Dec 2026, profile `ww1p` on the mock with a fake `tailscale` CLI on `MULTIZONE_TAILSCALE` that records what it is asked (`pw/funnel-w1.mjs`, 56 checks, all passed; `pw/funnel-dialog-w1.mjs` for the dialog): no Tailscale, signed out and Funnel not allowed each told plainly (a half-applied Funnel turned off again); on, `status --json` then `funnel --bg --https=8443 http://127.0.0.1:<its own port>`, the link `https://…ts.net:8443/guest#…`; the public listener served `/guest` and refused all 399 host routes from `/api/routes` with the host's own token, plus `/`, `/index.html`, `/assets/…`, `/api/local/*`, `/api/pair`, `/api/hooks/x` and `..`, `//`, `%61` and OPTIONS tricks; a network-only share's code and token refused there; the 7th join a minute from one address refused (429), another address not; Ana joined through it at 390 px and chatted; her own key sent on her turn (past a $0 cap, the host not charged), not on the host's turn; a provider error quoting it showed "[your key]"; the key in neither the profile (database, WAL, files) nor the app's log nor the page's storage; Stop using my key and the cap applied again; off ran `funnel --https=8443 off` and closed the listener; with two public shares only the last one's end turned it off; a public board served its guest page and its scripts but not the app's page; deleting a public board turned Funnel off within the watcher's round; quitting turned it off, and a killed app's leftover Funnel was turned off at the next start. Screenshots: `MultiZone2-shots/funnel/w1-*.png`. Unit tests: `remote/funnel.rs` (every route in the table refused on the public listener but the guest ones; the join limit per address and overall; status and Tailscale's complaints read as what to do) and `remote/share.rs` (the key goes only to its provider at its address, skips the cap, is scrubbed from errors, forgotten on removal and end; a network-only code refused on the public link).
+
+**Not checked (phase 3):** the real Tailscale CLI and a real Funnel (whether it passes `X-Forwarded-For` as expected, its exact wording when Funnel isn't allowed, how long it takes); a guest on the real internet; a real provider's key; Windows and Linux paths to `tailscale`.
+
 ## Limits (phase 1)
 
 - One turn's cost can take a guest past their limit; the next message is the one refused.
 - A model with no price and no reported cost doesn't count against the limit (marked "unpriced").
-- The join route has no rate limit; the code is about 60 bits and expires.
+- The join route on the network has no rate limit (the code is about 60 bits and expires); on the public link it does.
 - The guest page shows text, not the app's full rendering (no charts drawn, tool steps as a line).
 - Boards: the agent's drawing is `board_write` only (marks, nodes, edges; no new boards, no other board). A guest's pictures go up to 4 MB (a PDF's first 3 pages, from a file up to 10 MB, are read in the guest's own browser and go up as pictures, so the host's window need not be open). The guest page loads the app's own scripts from `/assets/`, which the network address serves only while a board is shared.
-- A public link and a guest's own key are later phases.
+- Public link: Tailscale Funnel only (no other tunnel); one profile at a time (two app profiles on one computer would share port 8443); the public state is kept in memory, so a restart leaves every share network-only. A guest's own key is the chat provider's kind of key only (no picking another provider or model), and requests outside the guest's turn proper (a title, a summary) still use the host's key.
