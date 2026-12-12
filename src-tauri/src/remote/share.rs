@@ -215,6 +215,17 @@ pub async fn start(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: 
     if crate::chat_lock::lock_root(db, chat_id).await?.is_some() {
         return Err(AppError::Invalid("a locked chat can't be shared: a guest would read it without the password".into()));
     }
+    // A shared turn gets only the guest tools, so a running goal's lead or worker would lose its own.
+    let goal: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM goals g WHERE g.status NOT IN ('done', 'cancelled')
+           AND (g.lead_chat_id = ?1 OR EXISTS (SELECT 1 FROM goal_items i WHERE i.goal_id = g.id AND i.chat_id = ?1))",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?;
+    if goal.is_some() {
+        return Err(AppError::Invalid("this chat is working on a goal: shared, it would lose the tools the goal needs. Share it once the goal is done or cancelled".into()));
+    }
     let cap = match cap_usd {
         Some(c) => Some(usd_to_micros(c)?),
         None => None,
@@ -372,6 +383,12 @@ async fn guest_live(db: &SqlitePool, guest_id: &str) -> bool {
     .ok()
     .flatten()
     .is_some()
+}
+
+/// A guest's open stream stays only while they may still read the chat: not
+/// removed, the share not ended, and the chat not locked since.
+async fn still_in(db: &SqlitePool, ctx: &GuestCtx) -> bool {
+    guest_live(db, &ctx.guest.id).await && crate::chat_lock::lock_root(db, &ctx.chat_id).await.ok().flatten().is_none()
 }
 
 // ─── Spend ──────────────────────────────────────────────────────────────────
@@ -1011,7 +1028,8 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
             tokio::select! {
                 ev = rx.recv() => match ev {
                     Ok(ev) => {
-                        if ev.name == "share-presence" && !guest_live(&db, &ctx.guest.id).await {
+                        // Locking emits chats-changed: the guest must be out at once, not at the next tick.
+                        if (ev.name == "share-presence" || ev.name == "chats-changed") && !still_in(&db, &ctx).await {
                             yield Ok(Event::default().event("ended").data("{}"));
                             break;
                         }
@@ -1025,7 +1043,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 _ = tick.tick() => {
-                    if !guest_live(&db, &ctx.guest.id).await {
+                    if !still_in(&db, &ctx).await {
                         yield Ok(Event::default().event("ended").data("{}"));
                         break;
                     }
@@ -1166,6 +1184,10 @@ mod tests {
         assert!(join(&db, &again.code, "Sam").await.is_ok());
         assert!(start(&db, "nope", None, None).await.is_err());
         assert!(start(&db, "c", Some(-1.0), None).await.is_err());
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('g', 'G', 'd', '/x', 'main', 'goal/g', 'other', 'running', 0, 0)").execute(&db).await.unwrap();
+        assert!(start(&db, "other", None, None).await.is_err(), "a running goal's lead keeps its tools");
+        sqlx::query("UPDATE goals SET status = 'done'").execute(&db).await.unwrap();
+        assert!(start(&db, "other", None, None).await.is_ok(), "a finished goal's chat can be shown");
     }
 
     #[test]

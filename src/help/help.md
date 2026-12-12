@@ -22,6 +22,9 @@ A zone can start helper agents for parts of a job. Under Settings > Chat you cho
 ## Phone and pairing
 The Android app works on its own with its own models, or as a remote for your computer: the switch is Settings > Phone & remote > Connect to my computer. On its own, the phone keeps its chats and boards and copies them with a paired computer whenever they can reach each other (Sync with my computer, same page); it has no files, shell, schedules or MCP. To drive your computer: on the computer open Settings > Phone & remote, show the pairing code, and enter or scan it on the phone. They must be on the same network, or both on Tailscale. With the screen off, a chat that is working keeps going and shows a notification.
 
+## Automations
+An automation starts a run by itself: when a file lands in a folder, a webhook is called, on a schedule, when new email arrives (IMAP), or on a Gmail message or a Google Calendar event. Open Automations from the button at the bottom of the sidebar, the command palette or Settings > Automations; pick when, a zone and a prompt. Each firing is a new chat. A step can stop and ask you before it carries on: answer under "Waiting for you". Gmail and Calendar need Google connected in Automations > Google.
+
 ## Schedules
 A schedule runs a prompt in a zone at set times, for example a daily summary. Make one in Settings > Schedules (on a computer, or a phone connected to one). Runs show up as chats. They need the computer to be on.
 
@@ -30,6 +33,21 @@ Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and o
 
 ## Import
 Bring your history in from ChatGPT, Claude.ai, Claude Code and Codex exports: Settings > Data > Import chats. Chats arrive as normal chats you can search and continue. You can also import a zone file or a whole settings export from the same page.
+
+## Everything
+Everything searches your chats, boards, memories and project files at once, and answers a question with numbered sources you can open. It also lists the decisions and to-dos it found in your chats. Open it from the command palette, the sidebar search or a pane's menu. Locked chats are never in it; leave a chat out from its pane menu, or a project out in Settings > Knowledge > Everything. For searching by meaning, pick a model on this computer or your network there; without one it searches by words.
+
+## The agent's browser
+Turn on Use a browser in a zone's tools and the agent can open pages, read, click and type, in a fresh browser profile with none of your logins, deleted when it closes. Watch it in the Browser pane; Take over to click and type yourself, Hand back to let it go on. Sending a form, signing in or paying asks you first unless you allow it in Settings > Approvals. It needs Chrome, Edge, Chromium or Brave installed.
+
+## Shell sandbox
+On a Mac, commands the agent runs can be fenced: they can read anything and use the network, but write only in the project folder, folders added to the chat, temp folders and tool caches. By default the fence is on for unattended runs (schedules, automations, goals); set it in Settings > Runs > Shell sandbox, or per zone. A blocked write shows a line under the command; add the folder to the chat or turn the sandbox off for that zone.
+
+## Live sharing
+Share a chat or a board with people on your network or Tailscale: they open a link in a browser, with nothing to install, and see it live. Guests can type and the agent answers in the room; on a board everyone sees each other's cursors, and you can make a guest view-only. A shared chat's turns only get web search, the time, charts and diagrams, never files, commands, the agent's browser or your memories. Each guest has a daily spending cap. Locking a chat shuts guests out.
+
+## Packs
+A pack is one file holding zones, skills, MCP servers, saved runs and boards, to send to a friend. Make or install one from the command palette (Share or install a pack). Keys and passwords are taken out; the friend fills them in. Before installing you see every item, and a warning for anything that runs a program here.
 
 ## Search and shortcuts
 Search messages finds words across every chat. The command palette (Ctrl or Cmd + K) runs any action by typing its name. Keyboard shortcuts lists the keys.

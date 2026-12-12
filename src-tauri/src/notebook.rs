@@ -268,9 +268,15 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
     // Ids, so an Everything hit (it cites an item id) opens at the line, not the board's top.
     for (n, it) in items.iter_mut().enumerate() {
         it["id"] = json!(format!("{id}-{n}"));
+        // Clear of the board's tool rail and the notebook panel, which sit over the view's top-left corner.
+        it["x"] = json!(it["x"].as_f64().unwrap_or(0.0) + ORIGIN.0);
+        it["y"] = json!(it["y"].as_f64().unwrap_or(0.0) + ORIGIN.1);
     }
     items
 }
+
+/// Where the write-up and transcript start on their pages (board units = px at 100%).
+const ORIGIN: (f64, f64) = (80.0, 180.0);
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 
@@ -811,5 +817,6 @@ mod tests {
         assert!(texts.contains(&"1:05 Speaker 2: Bye."));
         assert!(texts.iter().any(|t| t.contains("Write it") && t.contains("Ana, 2026-12-15")));
         assert_eq!(items.iter().filter(|i| i["t"] == "note").count(), 2);
+        assert!(items.iter().all(|i| i["x"].as_f64().unwrap() >= 80.0 && i["y"].as_f64().unwrap() >= 180.0), "nothing under the rail or the panel");
     }
 }

@@ -261,7 +261,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1.5 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
           aria-label="New chat"
         >
@@ -270,7 +270,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1.5 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="New board: draw, sketch, mark up PDFs"
           aria-label="New board"
         >
@@ -279,7 +279,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         </button>
         <button
           onClick={() => void newNotebook().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't start the notebook"))}
-          className="flex h-8 coarse:h-10 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex h-8 coarse:h-10 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="New notebook: record a meeting, get the transcript with speakers, a write-up with decisions and to-dos on a board"
           aria-label="New notebook"
         >

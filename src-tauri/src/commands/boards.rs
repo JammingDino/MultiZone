@@ -461,6 +461,9 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
     if done.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("board {id}")));
     }
+    // Its notebooks go with it (cascade); their to-dos would still fire and open a board that is gone.
+    sqlx::query("DELETE FROM reminders_fired WHERE reminder_id IN (SELECT id FROM reminders WHERE board_id = ?1)").bind(id).execute(db).await?;
+    sqlx::query("DELETE FROM reminders WHERE board_id = ?1").bind(id).execute(db).await?;
     Ok(())
 }
 
@@ -468,6 +471,9 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// that one does not reload the strokes it just drew.
 pub fn announce(app: &AppHandle, id: &str, deleted: bool, source: Option<&str>) {
     let _ = app.emit("boards-changed", json!({ "id": id, "deleted": deleted, "source": source }));
+    if deleted {
+        let _ = app.emit("reminders-changed", json!({ "boardId": id }));
+    }
 }
 
 #[tauri::command]
@@ -776,8 +782,11 @@ mod tests {
         assert!(matches!(update(&pool, &b.id, &json!({ "strokes": {} })).await, Err(AppError::Invalid(_))));
         assert!(matches!(update(&pool, &b.id, &json!({ "items": {} })).await, Err(AppError::Invalid(_))));
         assert!(matches!(update(&pool, &b.id, &json!({ "paper": "tartan" })).await, Err(AppError::Invalid(_))));
+        sqlx::query("INSERT INTO reminders (id, title, due_at, board_id, created_at, updated_at) VALUES ('r', 'Send the quote', 1, ?1, 0, 0)").bind(&b.id).execute(&pool).await.unwrap();
         delete(&pool, &b.id).await.unwrap();
         assert!(matches!(get(&pool, &b.id).await, Err(AppError::NotFound(_))));
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM reminders").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0, "a deleted board's to-dos don't fire later");
         assert!(matches!(delete(&pool, &b.id).await, Err(AppError::NotFound(_))));
     }
 
