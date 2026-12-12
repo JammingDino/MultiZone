@@ -6,7 +6,7 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -134,7 +134,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symbol, setSymbol] = useState("resistor");
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
@@ -370,10 +370,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) { // as the original's: a straight line shows its centreline faintly and a round handle at each end, filled when that end is tied
       ctx.setLineDash([]);
-      if (bareLine(one)) { ctx.save(); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 / v.z; ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.beginPath(); ctx.moveTo(one.x1, one.y1); ctx.lineTo(one.x2, one.y2); ctx.stroke(); ctx.restore(); }
+      if (bareLine(one)) { ctx.save(); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 / v.z; ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.beginPath(); const q = connectorPath(one); ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.stroke(); ctx.restore(); }
       const panel = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
       ctx.lineWidth = 1 / v.z;
       for (const [x, y, tied] of [[one.x1, one.y1, !!one.a], [one.x2, one.y2, !!one.b]] as const) { ctx.beginPath(); ctx.arc(x, y, 4.6 / v.z, 0, Math.PI * 2); ctx.fillStyle = tied ? accent : panel; ctx.fill(); ctx.stroke(); }
+      if (bareLine(one)) { const [x, y] = bendPoint(one), r = 4.96 / v.z; ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fillStyle = panel; ctx.fill(); ctx.stroke(); } // the bend diamond in the middle, as the original's
       ctx.fillStyle = accent;
     }
     if (gaps.current.length) { // equal gaps, each marked with its size
@@ -1735,7 +1736,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
       const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
-      const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : undefined) : undefined;
+      const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : bareLine(only) && Math.hypot(bx - bendPoint(only)[0], by - bendPoint(only)[1]) <= r ? 3 : undefined) : undefined; // 3: the bend
       const th = sb && !end && !cropRef.current && !bareLine(only) ? turnHandleAt(sb, view.current.z) : null;
       const corner = th && Math.hypot(bx - th[0], by - th[1]) <= r ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, r) : -1; // 8: the turn handle; a straight line has only its ends
       if (sb && end) { // a line's end: drag it off its item, or onto another
@@ -1960,6 +1961,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const f = gesture.current === "move" && d.end
         ? (it: BoardItem) => {
             if (it.t !== "shape") return it;
+            if (d.end === 3) { const n = { ...it, cv: bendTo(it, x, y, (e.pointerType === "mouse" ? 10 : 16) / view.current.z) }; if (!n.cv) delete n.cv; return n; } // the bend: back on the chord, straight again
             const n = d.end === 1 ? { ...it, x1: x, y1: y } : { ...it, x2: x, y2: y };
             if (n.pts) n.pts = d.end === 1 ? [x, y, ...n.pts.slice(2)] : [...n.pts.slice(0, -2), x, y]; // a polyline's first or last point
             if (d.end === 1) delete n.a; else delete n.b;
@@ -2057,7 +2059,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       guides.current = []; gaps.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { if (dup) { sel.current = []; setSelN(0); } redraw(); return; }
       const ix = keep[0];
-      commit(drag.current.end && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
+      commit(drag.current.end && drag.current.end !== 3 && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
@@ -2476,6 +2478,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.some((it) => it.t === "shape" && it.cv) && ( // as the original's: a bent line straightens again
+            <button type="button" className="mt-3 w-full rounded-lg bg-[var(--color-bg)] px-2 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              onClick={() => applyAll((all, ix) => all.map((it, i) => (ix.includes(i) && it.t === "shape" && it.cv ? { ...it, cv: undefined } : it)))}>Straighten</button>
+          )}
           {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
             <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
               <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>

@@ -120,7 +120,8 @@ export function bounds(it: BoardItem): Box {
         const hx = Math.abs(ex * c) + Math.abs(ey * s) + h, hy = Math.abs(ex * s) + Math.abs(ey * c) + h;
         return [cx - hx, cy - hy, cx + hx, cy + hy];
       }
-      if (it.pts) { const xs = it.pts.filter((_, i) => i % 2 === 0), ys = it.pts.filter((_, i) => i % 2 === 1); return [Math.min(...xs) - h, Math.min(...ys) - h, Math.max(...xs) + h, Math.max(...ys) + h]; }
+      const pp = it.pts ?? (it.cv ? connectorPath(it) : null);
+      if (pp) { const xs = pp.filter((_, i) => i % 2 === 0), ys = pp.filter((_, i) => i % 2 === 1); return [Math.min(...xs) - h, Math.min(...ys) - h, Math.max(...xs) + h, Math.max(...ys) + h]; }
       return [Math.min(it.x1, it.x2) - h, Math.min(it.y1, it.y2) - h, Math.max(it.x1, it.x2) + h, Math.max(it.y1, it.y2) + h];
     }
     case "text": {
@@ -323,7 +324,7 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
   switch (it.t) {
     case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
     case "shape": {
-      if (!it.rot) return withPts({ ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) }, (x, y) => [X(x), Y(y)]);
+      if (!it.rot) return withPts({ ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
       // a turned box: its middle moves with the scale; each of its own sides stretches by how much the scale stretches that direction (exact at quarter turns)
       const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], fx = Math.hypot(sx * c, sy * s), fy = Math.hypot(sx * s, sy * c);
       const [cx, cy, ex, ey] = [X((it.x1 + it.x2) / 2), Y((it.y1 + it.y2) / 2), ((it.x2 - it.x1) / 2) * fx, ((it.y2 - it.y1) / 2) * fy];
@@ -384,7 +385,7 @@ export function cleanItems(v: unknown): BoardItem[] {
     if (!i || typeof i !== "object") return false;
     switch (i.t) {
       case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
-      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num)));
+      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num))) && (i.cv === undefined || (Array.isArray(i.cv) && i.cv.length === 2 && i.cv.every(num)));
       case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
       case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
       case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
@@ -493,10 +494,30 @@ function edgeOfBox(it: BoardItem, tx: number, ty: number): [number, number] {
 /** A connector's route as x, y pairs: straight, or with right angles through the middle. */
 export function connectorPath(s: BoardShape): number[] {
   if (s.pts && s.pts.length >= 4) return s.pts;
+  if (s.r !== "elbow" && s.cv) { // bent: the original's quadratic through the bend point, as 24 steps
+    const [mx, my] = bendPoint(s), [cx, cy] = [2 * mx - (s.x1 + s.x2) / 2, 2 * my - (s.y1 + s.y2) / 2], out: number[] = [];
+    for (let i = 0; i <= 24; i++) { const t = i / 24, u = 1 - t; out.push(u * u * s.x1 + 2 * u * t * cx + t * t * s.x2, u * u * s.y1 + 2 * u * t * cy + t * t * s.y2); }
+    return out;
+  }
   if (s.r !== "elbow") return [s.x1, s.y1, s.x2, s.y2];
   return Math.abs(s.x2 - s.x1) >= Math.abs(s.y2 - s.y1)
     ? [s.x1, s.y1, (s.x1 + s.x2) / 2, s.y1, (s.x1 + s.x2) / 2, s.y2, s.x2, s.y2]
     : [s.x1, s.y1, s.x1, (s.y1 + s.y2) / 2, s.x2, (s.y1 + s.y2) / 2, s.x2, s.y2];
+}
+
+/** A straight line's bend handle: the middle of the curve (of the chord when unbent). */
+export function bendPoint(s: BoardShape): [number, number] {
+  const [u, v] = s.cv ?? [0.5, 0], [dx, dy] = [s.x2 - s.x1, s.y2 - s.y1];
+  return [s.x1 + u * dx - v * dy, s.y1 + u * dy + v * dx];
+}
+
+/** The bend that puts a line's middle at (x, y), as the original's handle: none when within `tol` of the chord's middle, so dragging back straightens it. */
+export function bendTo(s: BoardShape, x: number, y: number, tol: number): [number, number] | undefined {
+  const [dx, dy] = [s.x2 - s.x1, s.y2 - s.y1], l2 = dx * dx + dy * dy;
+  if (!l2) return s.cv;
+  const [mx, my] = [x - s.x1, y - s.y1], u = (mx * dx + my * dy) / l2, v = (-mx * dy + my * dx) / l2, l = Math.sqrt(l2);
+  if (Math.abs(v) * l < tol && Math.abs(u - 0.5) * l < tol * 2) return undefined;
+  return [Math.round(u * 1e4) / 1e4, Math.round(v * 1e4) / 1e4];
 }
 
 /** Where an elbow leaves `it` toward the other end: the middle of the side that faces it. */

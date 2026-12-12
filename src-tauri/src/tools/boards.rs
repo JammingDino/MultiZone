@@ -47,6 +47,17 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
                 if !s(m, "label").is_empty() { d["s"] = json!(s(m, "label")); }
                 d
             }
+            "line" => {
+                need(m, &["x1", "y1", "x2", "y2"])?;
+                let mut l = json!({ "t": "shape", "k": if m["arrow"] == true { "arrow" } else { "line" }, "c": "ink", "w": 2, "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") });
+                if m["arrow"] == true { l["he"] = json!("closed"); }
+                match m["bend"].as_f64() {
+                    Some(b) if b.abs() > 1.0 => return Err("a line mark's bend is between -1 and 1".into()),
+                    Some(b) if b != 0.0 => l["cv"] = json!([0.5, b]), // the board's bend: the middle, along and across the chord
+                    _ => {}
+                }
+                l
+            }
             "ruler" => { need(m, &["x1", "y1", "x2", "y2"])?; json!({ "t": "ruler", "c": "ink", "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") }) }
             "angle" => { need(m, &["x", "y", "x1", "y1", "x2", "y2"])?; json!({ "t": "angle", "c": "ink", "w": 2, "x": num(m, "x"), "y": num(m, "y"), "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") }) }
             "symbol" => {
@@ -79,7 +90,7 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
                 if text.trim().is_empty() { return Err("a calc mark needs sums in `text`, one a line".into()); }
                 json!({ "t": "text", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "s": text, "size": 18 })
             }
-            other => return Err(format!("mark type {other} is not dimension, ruler, angle, symbol, graph, math or calc")),
+            other => return Err(format!("mark type {other} is not line, dimension, ruler, angle, symbol, graph, math or calc")),
         });
     }
     Ok(out)
@@ -154,8 +165,8 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (degrees clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
-                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
+                            "description": "Board units. line{x1,y1,x2,y2,arrow? (true: a head at x2,y2),bend? (how far its middle bows sideways, a fraction of its length, -1 to 1; positive is to the right going from 1 to 2)} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (degrees clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
+                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["line", "dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
@@ -303,7 +314,7 @@ pub fn read_text(b: &boards::Board) -> String {
                 };
                 let words = if s(it, "s").is_empty() { String::new() } else { format!(": {}", one_line(&s(it, "s"))) };
                 if k == "arrow" || k == "line" {
-                    let route = if it["r"] == "elbow" { " (elbow)" } else { "" };
+                    let route = if it["r"] == "elbow" { " (elbow)".to_string() } else if let Some(b) = it["cv"][1].as_f64().filter(|b| b.abs() > 1e-6) { format!(" (bent {b:.2})") } else { String::new() };
                     out += &format!("#{i} {k} {} -> {}{route}{words}\n", end("a", "x1", "y1"), end("b", "x2", "y2"));
                 } else {
                     out += &format!("#{i} {k} {}{words}\n", r0(&rect_of(it).unwrap()));
@@ -904,8 +915,10 @@ mod tests {
             { "type": "angle", "x": 0, "y": 0, "x1": 10, "y1": 0, "x2": 0, "y2": 10 },
             { "type": "ruler", "x1": 0, "y1": 100, "x2": 100, "y2": 100 },
             { "type": "graph", "x": 0, "y": 200, "functions": ["sin(x)", "x^2/4 - 3"], "x_range": [-5, 5] },
-            { "type": "math", "x": 0, "y": 500, "tex": "E = mc^2" }
+            { "type": "math", "x": 0, "y": 500, "tex": "E = mc^2" },
+            { "type": "line", "x1": 0, "y1": 600, "x2": 100, "y2": 600, "arrow": true, "bend": 0.25 }
         ]).as_array().unwrap()).unwrap();
+        assert_eq!((marks[6]["k"].as_str(), marks[6]["he"].as_str(), marks[6]["cv"][1].as_f64()), (Some("arrow"), Some("closed"), Some(0.25)));
         add_graph(&pool, &b.id, &Graph::default(), &marks, 0).await.unwrap();
         let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
         assert!(text.contains("measured in mm"), "{text}");
@@ -914,6 +927,8 @@ mod tests {
         assert!(text.contains("angle 90.0 degrees") && text.contains("ruler 50.0 mm"), "{text}");
         assert!(text.contains("graph of y = sin(x); y = x^2/4 - 3 over x -5 to 5"), "{text}");
         assert!(text.contains("maths") && text.contains("E = mc^2"), "{text}");
+        assert!(text.contains("(bent 0.25)"), "{text}");
+        assert!(marks_items(json!([{ "type": "line", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "bend": 3 }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "graph", "x": 0, "y": 0, "functions": [] }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "symbol", "kind": "flux-capacitor", "x": 0, "y": 0 }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "dimension", "x1": 0 }]).as_array().unwrap()).is_err());
