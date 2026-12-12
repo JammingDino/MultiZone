@@ -270,10 +270,35 @@ maths, the calculator, a PDF to write on, an export) walked in both apps side by
   New calc block here, Set drawing scale, New graph here, New page here, Search, Export, Present, Board history).
   Ours keeps its extra rows after them.
 - A board opened with nothing else focused takes the keys at once (R, P, V… worked only after a click). M picks
-  Measure; N a box (the original's node; boxes are our nodes, Tab and Enter grow a tree).
+  Measure; N a box (the original's node; boxes are our nodes, Tab and Enter grow a tree). Round five gave N the node's
+  own look.
 - New boards start on dotted paper, as the original's (a setting already saved keeps its choice).
 - Checked the same and left alone: hold for the menu 500 ms, hold to snap 550 ms, 7 px of wobble, the eraser's 26 px
   ring, text M = 20, pen and shape weights, the export dialog's layout.
+
+## Round five (12 Dec, w1)
+
+The last three small gaps, each driven side by side with the original (`pw/ww1-parity6.mjs bend|node|dpo|export` for
+ours, `pw/ww1-parity6-orig.mjs bend|node` and `pw/ww1-parity6-dpo-orig.mjs` for the original; shots in
+`~/Development/MultiZone2-shots/parity5/`).
+
+- **Bending a line:** a selected straight line or arrow shows the original's diamond in its middle. Dragging it curves
+  the line through that point (a quadratic, as there); brought back near the chord's middle it is straight again, and
+  the style panel has Straighten. The bend is stored as the original's (`cv`: where the middle sits, along and across
+  the chord), so it rides along when the line is moved, stretched, mirrored or tied to boxes, and a drag of the same
+  distance gives the same numbers in both apps ([0.5, -0.25]). One undo step; heads follow the curve; it exports to
+  PNG, SVG and PDF; `cv` is in `GET/PATCH /api/boards/:id`, and `board_write` has a `line` mark with `bend`. A bent
+  line is not offered for Calibrate, as there.
+- **`.dpo` import:** fills (the paper's too), line styles, opacity, hatching (both ways and crossed), heads at both ends
+  (filled, open, dot; a tick reads as open, a half head as filled), head size, bends, polylines, moment arrows, turned
+  boxes and their corners, triangles and polygons, and the nodes' look (a process box's round corners, a terminal's stadium, a
+  decision's diamond) with their connectors' heads, dashes and colour. Checked on the original's own fixture
+  (`test/fixtures/boards/v1-every-item.json`) and every look the format has.
+- **The node tool:** N (and the shapes flyout's Node) is the original's node: a process box with corners rounded at 12,
+  filled with the board's paper, 2 wide, 15 text; a tap puts down a 170 by 68 one, and either way its label opens to
+  type. A connector dragged from one node to another sits on both edges as it is dragged and outlines the node it
+  will land on, as there. The paper fill is in the fill swatches for any shape and follows the paper in exports.
+  Esc out of typing a label leaves the board with the keys, so N or T goes on at once.
 
 ## Counts
 
@@ -283,7 +308,8 @@ Counted from the status column when round two ended.
 - **Module rows:** 89 behaviours compared. 32 the same or ours kept, 56 gaps closed (47 in the first round, 9 in round
   two), none open, 1 won't. Several "closed" rows still carry a smaller open part, named in their cell.
 - **Round three** closed the whole round-two hand-off list (above).
-- **Round four** closed round three's hand-off list (below).
+- **Round four** closed round three's hand-off list (above).
+- **Round five** closed the last three small gaps (above).
 
 ## What's left
 
@@ -299,8 +325,11 @@ Nothing the original does that a user would miss, except these, each a deliberat
   pointer).
 - **Won't:** handwritten sums answered on `=` (inkmath.js; the chat reads a board's picture instead); merging two
   machines' copies of a board (boards sync through the app).
-- **Small gaps still open:** a selected line's middle "bend" diamond that curves it (ours has the Arc tool, not curved
-  lines); a `.dpo` import that keeps fills, dashes, heads and hatching; the node tool's own look (a process box with
-  its label open) — N gives a plain box.
+- **Kept ours on purpose, small:** a label is typed inside its shape with nothing selected, where the original keeps the
+  node selected and its style panel open; the connector tool draws straight in the pen's colour (Elbow is its own tool)
+  where the original's starts elbowed and slate grey.
+- **Import, on purpose:** a `.dpo`'s PDF pages are left out and named in the note it leaves (place the PDF itself);
+  the original's data node comes in as a box and a curved (S) connector as a straight one, as boards have no
+  parallelogram or S route; everything else in the format comes across.
 - **Not checked:** real touch or a pen (no device here), the native window and WebKit, Android on a device, saving an
   export to disk through the save dialog.
