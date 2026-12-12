@@ -61,3 +61,21 @@ pub async fn brain_delete_fact(state: State<'_, AppState>, id: String) -> AppRes
 pub async fn brain_set_optout(state: State<'_, AppState>, kind: String, id: String, excluded: bool) -> AppResult<()> {
     brain::set_optout(&state.db, &kind, &id, excluded).await
 }
+
+/// The mailboxes that can be put in Everything, with their opt-in settings.
+#[tauri::command]
+pub async fn brain_mail_sources(state: State<'_, AppState>) -> AppResult<Value> {
+    crate::brain_mail::sources(&state.db).await
+}
+
+/// Opt a mailbox in or out of Everything, or change its folder / from date / decisions switch.
+#[tauri::command]
+pub async fn brain_mail_set_source(state: State<'_, AppState>, id: String, enabled: bool, folder: Option<String>, from_date: Option<i64>, facts: Option<bool>) -> AppResult<()> {
+    crate::brain_mail::set_source(&state.db, &crate::brain_mail::SourceInput { id, enabled, folder, from_date, facts: facts.unwrap_or(false) }).await
+}
+
+/// One indexed email, for the read view.
+#[tauri::command]
+pub async fn brain_mail_get(state: State<'_, AppState>, id: String) -> AppResult<Value> {
+    crate::brain_mail::get(&state.db, &id).await
+}

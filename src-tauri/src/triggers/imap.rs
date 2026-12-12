@@ -135,6 +135,13 @@ fn bracket_number(lines: &[(String, Vec<u8>)], key: &str) -> Option<u32> {
 /// bookmark is set at the newest message, so a new trigger doesn't fire for
 /// the whole mailbox.
 pub async fn poll(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max: usize) -> AppResult<Poll> {
+    poll_from(cfg, password, last, max, None).await
+}
+
+/// `poll`, but with `backfill` (Everything's mail index) a missing or reset
+/// bookmark fetches the mailbox from the start instead of noting its end:
+/// `Some("")` all of it, `Some("01-Dec-2026")` what arrived since that day.
+pub async fn poll_from(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, max: usize, backfill: Option<&str>) -> AppResult<Poll> {
     let mut c = Conn::open(cfg).await?;
     c.cmd(&format!("LOGIN {} {}", quote(&cfg.username), quote(password))).await?;
     let folder = cfg.folder.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "INBOX".into());
@@ -142,10 +149,16 @@ pub async fn poll(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, ma
     let validity = bracket_number(&sel, "UIDVALIDITY").unwrap_or(0);
     let next = bracket_number(&sel, "UIDNEXT");
     let mut out = Poll { messages: Vec::new(), uid_validity: validity, last_uid: 0 };
-    match last {
-        Some((v, uid)) if v == validity => {
+    let resume = match (last, backfill) {
+        (Some((v, uid)), _) if v == validity => Some((uid, format!("UID SEARCH UID {}:*", uid + 1))),
+        (_, Some("")) => Some((0, "UID SEARCH UID 1:*".to_string())),
+        (_, Some(since)) => Some((0, format!("UID SEARCH SINCE {since}"))),
+        _ => None,
+    };
+    match resume {
+        Some((uid, search)) => {
             out.last_uid = uid;
-            let found = c.cmd(&format!("UID SEARCH UID {}:*", uid + 1)).await?;
+            let found = c.cmd(&search).await?;
             let mut uids: Vec<u32> = found
                 .iter()
                 .filter_map(|(l, _)| l.strip_prefix("* SEARCH"))
@@ -153,6 +166,10 @@ pub async fn poll(cfg: &ImapConfig, password: &str, last: Option<(u32, u32)>, ma
                 .filter(|u| *u > uid) // `n:*` always answers the newest message, even below n
                 .collect();
             uids.sort_unstable();
+            // A backfill that found nothing still moves the bookmark to the end.
+            if backfill.is_some() && uids.is_empty() {
+                out.last_uid = next.map(|n| n.saturating_sub(1)).unwrap_or(0);
+            }
             for u in uids.into_iter().take(max) {
                 let got = c.cmd(&format!("UID FETCH {u} (BODY.PEEK[])")).await?;
                 if let Some((_, raw)) = got.into_iter().find(|(_, lit)| !lit.is_empty()) {

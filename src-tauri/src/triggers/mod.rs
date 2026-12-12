@@ -89,7 +89,7 @@ pub struct Trigger {
     pub updated_at: i64,
 }
 
-fn password_key(id: &str) -> String {
+pub(crate) fn password_key(id: &str) -> String {
     format!("trigger:{id}:imap")
 }
 

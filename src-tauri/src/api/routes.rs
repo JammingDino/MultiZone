@@ -103,6 +103,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at}]"),
     r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
     r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
+    r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Automations → Google)"),
+    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
+    r("GET", "/api/brain/mail/:id", "One indexed email (a search hit's sourceId): {id, subject, from, to, at, folder, body, attachments: [{name, text}], sourceId}"),
     r("GET", "/api/runs", "Every saved parameterised run"),
     r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
@@ -563,6 +566,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("brain::brain_facts", Route("GET /api/brain/facts")),
     ("brain::brain_delete_fact", Route("DELETE /api/brain/facts/:id")),
     ("brain::brain_set_optout", Route("POST /api/brain/optout")),
+    ("brain::brain_mail_sources", Route("GET /api/brain/mail")),
+    ("brain::brain_mail_set_source", Route("POST /api/brain/mail/sources")),
+    ("brain::brain_mail_get", Route("GET /api/brain/mail/:id")),
     ("runs::list_saved_runs", Route("GET /api/runs")),
     ("runs::upsert_saved_run", Route("POST /api/runs")),
     ("runs::delete_saved_run", Route("DELETE /api/runs/:id")),
@@ -3401,6 +3407,24 @@ pub async fn brain_facts(State(st): State<ApiState>, Query(q): Query<std::collec
 pub async fn brain_delete_fact(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
     commands::brain::brain_delete_fact(app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn brain_mail_sources(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_mail_sources(app_state(&st)).await?).into_response())
+}
+
+pub async fn brain_mail_set_source(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let Some(id) = body["id"].as_str().filter(|i| !i.is_empty()).map(String::from) else {
+        return Err(ApiError(crate::error::AppError::Invalid("id is required".into())));
+    };
+    commands::brain::brain_mail_set_source(
+        app_state(&st), id, body["enabled"].as_bool().unwrap_or(false), body["folder"].as_str().map(String::from), body["fromDate"].as_i64(), body["facts"].as_bool(),
+    ).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn brain_mail_get(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_mail_get(app_state(&st), id).await?).into_response())
 }
 
 pub async fn brain_set_optout(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
