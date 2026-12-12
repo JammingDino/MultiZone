@@ -9,6 +9,7 @@ import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, T
 import { Field, SettingSelect } from "../controls";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
+const INLINE = INPUT.replace("w-full", "");
 const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
 const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)]";
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -448,13 +449,13 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
               <textarea className={`${INPUT} mt-1 min-h-[50px]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
               <label className="mt-1 flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
                 Retries for this step (empty: the automation's)
-                <input type="number" min={0} max={5} className={`${INPUT} w-16`} value={s.retries ?? ""} onChange={(e) => patch(i, { retries: e.target.value === "" ? undefined : Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
+                <input type="number" min={0} max={5} className={`${INLINE} w-16`} value={s.retries ?? ""} onChange={(e) => patch(i, { retries: e.target.value === "" ? undefined : Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
               </label>
             </>
           )}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
             <span>Only if</span>
-            <select className={`${INPUT} w-auto`} value={s.if?.type ?? ""} aria-label={`Condition for step ${i + 2}`}
+            <select className={`${INLINE} w-auto`} value={s.if?.type ?? ""} aria-label={`Condition for step ${i + 2}`}
               onChange={(e) => { const v = e.target.value; cond(i, v === "" ? null : v === "model" ? { type: "model", question: "" } : { type: v as "contains" | "notContains", text: "" }); }}>
               <option value="">always</option>
               <option value="contains">the previous answer contains…</option>
@@ -462,7 +463,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
               <option value="model">the model says yes to…</option>
             </select>
             {s.if && (
-              <input className={`${INPUT} min-w-[10rem] flex-1`} aria-label={`Condition text for step ${i + 2}`}
+              <input className={`${INLINE} min-w-[10rem] flex-1`} aria-label={`Condition text for step ${i + 2}`}
                 value={s.if.type === "model" ? s.if.question : s.if.text}
                 onChange={(e) => cond(i, s.if!.type === "model" ? { ...s.if!, question: e.target.value } as StepCondition : { ...s.if!, text: e.target.value } as StepCondition)}
                 placeholder={s.if.type === "model" ? "Is this urgent?" : "urgent"} />
