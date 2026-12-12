@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -8,6 +8,7 @@ import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { BoardList, importWorkings, newBoard } from "./BoardList";
+import { openGoals } from "@/components/Goals/GoalTab";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -251,7 +252,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="@container grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
+      <div className="@container grid shrink-0 grid-cols-3 gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
@@ -260,7 +261,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           aria-label="New chat"
         >
           <Plus size={15} className="shrink-0" />
-          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Chat</span><span className="hidden @[13rem]:inline">New chat</span></span>
+          <span className="min-w-0 truncate"><span className="@[20rem]:hidden">Chat</span><span className="hidden @[20rem]:inline">New chat</span></span>
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
@@ -269,7 +270,16 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           aria-label="New board"
         >
           <PenLine size={15} className="shrink-0" />
-          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Board</span><span className="hidden @[13rem]:inline">New board</span></span>
+          <span className="min-w-0 truncate"><span className="@[20rem]:hidden">Board</span><span className="hidden @[20rem]:inline">New board</span></span>
+        </button>
+        <button
+          onClick={() => { openGoals(); if (phoneNow()) setSidebarOpen(false); }}
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="Goals: give MultiZone a goal that takes days"
+          aria-label="Goals"
+        >
+          <Flag size={15} className="shrink-0" />
+          <span className="min-w-0 truncate">Goal</span>
         </button>
       </div>
 

@@ -17,7 +17,9 @@ import {
   CornerDownLeft,
   Telescope,
   Download,
+  Flag,
 } from "lucide-react";
+import { openGoals } from "@/components/Goals/GoalTab";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -138,6 +140,8 @@ function Palette() {
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
+      { id: "act:goal", label: "New goal…", detail: "A multi-day code goal: a lead plans, workers build on branches, you review cards", group: "Actions", icon: <Flag size={14} />,
+        run: go(() => openGoals()) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
