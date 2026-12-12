@@ -574,3 +574,39 @@ test("text with $…$ is typeset: words in sans, maths as TeX, a row a line", as
   assert.equal(inlineTex(t("$a$\n50% & more", { al: "c" })).s, "\\begin{array}{c}a\\\\\\textsf{50\\% \\& more}\\end{array}");
   assert.equal(inlineTex(t("$x$", { calc: true })), null, "a calc block stays a worksheet");
 });
+
+test("a part laid by a drag spans it: leads stretch, body keeps its size, turned along the drag; wires keep their terminal", async () => {
+  const { spanning, pinsOf, squareUp, swapKind, mapper } = await import("../src/lib/symbols.ts");
+  const { relink, bindEnds, moveItem, bounds } = await import("../src/lib/board.ts");
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const r = spanning("resistor", [0, 0], [200, 0]);
+  assert.ok(near(r.w, 200) && !r.rot, "flat: no turn");
+  const [a, b] = pinsOf(r);
+  assert.ok(near(a.x, 0) && near(a.y, 0) && near(b.x, 200) && near(b.y, 0), "terminals on the drag's ends");
+  assert.ok(near(mapper(r).k, 1), "the body keeps its own size");
+  const v = spanning("resistor", [0, 0], [0, 120]);
+  const [va, vb] = pinsOf(v);
+  assert.ok(near(va.x, 0) && near(va.y, 0) && near(vb.x, 0) && near(vb.y, 120), "stood on end");
+  assert.ok(near(bounds(v)[2] - bounds(v)[0], 24), "turned box: as wide as the part is tall");
+  assert.deepEqual(squareUp([0, 0], [100, 5]).map(Math.round), [100, 0], "nearly flat lies flat");
+  const c = swapKind({ ...r, s: "R1" }, "capacitor");
+  assert.ok(near(c.w, 200) && c.s === undefined, "changed to another two-terminal part: same span, R1 dropped");
+  const g = { t: "symbol", id: "g", kind: "and", c: "ink", x: 0, y: 0, w: 84, h: 50 };
+  const wire = { t: "shape", k: "line", r: "elbow", c: "ink", w: 2, x1: -50, y1: 35, x2: 0, y2: 35 };
+  const tied = bindEnds([g, wire], 1, 4);
+  assert.equal(tied[1].bp, "b", "the wire is on the lower input");
+  const moved = relink([moveItem(tied[0], 10, 20), tied[1]]);
+  assert.deepEqual([moved[1].x2, moved[1].y2], [10, 55], "and stays on it as the gate moves");
+});
+
+test("a polyline's ends are tied to what they touch and follow it", async () => {
+  const { bindEnds, relink, moveItem } = await import("../src/lib/board.ts");
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: 100, y1: -20, x2: 140, y2: 20 };
+  const pl = { t: "shape", k: "line", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 0, pts: [0, 0, 50, 40, 100, 0] };
+  const tied = bindEnds([box, pl], 1, 4);
+  assert.ok(tied[1].b && !tied[1].a, "the end on the box is tied");
+  const moved = relink([moveItem(tied[0], 30, 0), tied[1]]);
+  const p = moved[1].pts;
+  assert.deepEqual([p[0], p[1], p[2], p[3]], [0, 0, 50, 40], "the free end and the corner stay");
+  assert.ok(Math.abs(p[4] - 130) < 1 && p[4] === moved[1].x2, "the tied end goes with the box");
+});

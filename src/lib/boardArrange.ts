@@ -1,4 +1,5 @@
 import { bounds, ensureId, relink, unionBox, withPts, type Box } from "./board.ts";
+import { pinsOf } from "./symbols.ts";
 import type { BoardItem, BoardShape } from "./types.ts";
 
 // Arranging a selection (ported from the original's guides, flip, front/back and group): pure functions over the item list.
@@ -103,7 +104,7 @@ export function flipItems(items: BoardItem[], axis: Axis, box: Box): BoardItem[]
       case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
       case "text": case "math": { const b = bounds(it); return axis === "x" ? { ...it, x: c - b[2] } : { ...it, y: c - b[3] }; }
       case "image": { const k = axis === "x" ? "fx" : "fy"; return { ...it, ...(axis === "x" ? { x: c - it.x - it.w } : { y: c - it.y - it.h }), [k]: it[k] ? undefined : true }; }
-      default: return { ...it, ...(axis === "x" ? { x: c - it.x - it.w } : { y: c - it.y - it.h }) };
+      default: return { ...it, ...(axis === "x" ? { x: c - it.x - it.w } : { y: c - it.y - it.h }), ...(it.t === "symbol" && it.rot ? { rot: -it.rot } : {}) };
     }
   });
 }
@@ -165,6 +166,7 @@ function keyPoints(it: BoardItem): [number, number][] {
   if (it.t === "shape" && (it.k === "line" || it.k === "arrow")) return [[it.x1, it.y1], [it.x2, it.y2], [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2]];
   if (it.t === "dim" || it.t === "ruler") return [[it.x1, it.y1], [it.x2, it.y2]];
   if (it.t === "angle") return [[it.x, it.y], [it.x1, it.y1], [it.x2, it.y2]];
+  if (it.t === "symbol") return [...pinsOf(it).map((q): [number, number] => [q.x, q.y]), [it.x + it.w / 2, it.y + it.h / 2]]; // its terminals, as the original's
   const b = it.t === "shape" ? ([Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] as Box) : bounds(it), [mx, my] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
   return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [mx, b[1]], [b[2], my], [mx, b[3]], [b[0], my], [mx, my]];
 }

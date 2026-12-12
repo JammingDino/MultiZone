@@ -30,7 +30,7 @@ import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, typ
 import { sharpen } from "./sharpPdf";
 import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
-import { SYMBOLS, SYMBOL_H, SYMBOL_W, nextName, type Part } from "@/lib/symbols";
+import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines } from "@/lib/calc";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, showBeside } from "@/lib/tabLayout";
@@ -125,6 +125,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const mathEls = useRef(new Map<string, HTMLElement>());
   const [calc, setCalc] = useState<string | null>(null);
   const [symbol, setSymbol] = useState("resistor");
+  const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
@@ -898,12 +899,26 @@ export function BoardTab({ boardId }: { boardId: string }) {
       redraw();
       return;
     }
-    if (pts && pts.length >= 4) commit([...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: shapeW, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], ...(pts.length > 4 ? { pts } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) }]);
+    if (pts && pts.length >= 4) { // its ends tied to what they touch, as the original's
+      const all: BoardItem[] = [...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: shapeW, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], ...(pts.length > 4 ? { pts } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) }];
+      commit(bindEnds(all, all.length - 1, 8 / view.current.z));
+    }
     redraw();
   };
   /** The drawing tools' points land on the ends, corners and middles of what is near. */
-  const sp = (t: Tool, pt: [number, number]): [number, number] => (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
+  const sp = (t: Tool, pt: [number, number]): [number, number] => (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc", "symbol", "wire"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
   const chosen = () => sel.current.map((i) => strokes.current[i]).filter(Boolean);
+  /**
+   * The part the symbol tool lays, as the original's: a drag lays a two-terminal part from where it started to where it
+   * ends (square to the page when nearly so); anything else, or a tap, drops one at its usual size where the drag ends,
+   * a one-terminal part (ground, a support) with its terminal on the terminal it lands on.
+   */
+  const symbolAt = (kind: string, a: [number, number], b: [number, number] | null) => {
+    if (b && defOf(kind).body) return spanning(kind, a, squareUp(a, b));
+    const at = b ?? a, it = makeSymbol(kind, at[0], at[1]), pins = pinsOf(it);
+    if (pins.length === 1 && strokes.current.some((x) => x.t === "symbol" && pinsOf(x).some((q) => Math.hypot(q.x - at[0], q.y - at[1]) < 0.5))) return { ...it, x: it.x + at[0] - pins[0]!.x, y: it.y + at[1] - pins[0]!.y };
+    return it;
+  };
 
   const finishEdit = (ed: Edit | null) => {
     if (!ed) return;
@@ -913,7 +928,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     let item: BoardItem | null = null;
     const old = ed.i >= 0 ? strokes.current[ed.i] : null;
     if (ed.kind === "label") {
-      if (old?.t === "shape" || old?.t === "frame") {
+      if (old?.t === "shape" || old?.t === "frame" || old?.t === "symbol") {
         const { s: _gone, ...rest } = old;
         const next = [...strokes.current];
         next[ed.i] = ed.s.trim() ? { ...rest, s: ed.s } : rest;
@@ -1748,7 +1763,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
-        if (tl === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
+        if (tl === "symbol") return { ...symbolAt(symbol, [fx, fy], [x, y]), c: colour };
         return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: link ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" && corners ? { rr: corners } : {}), ...look };
       };
       shapeDraft.current = makeDraft.current([bx, by]);
@@ -2005,11 +2020,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (far) { arcPend.current = { a: from, b: to }; shapeDraft.current = arcThrough(from, to, [(from[0] + to[0]) / 2 + (to[1] - from[1]) * 0.3, (from[1] + to[1]) / 2 - (to[0] - from[0]) * 0.3]); setNote("Click where the arc should bulge"); }
         } else if (tool === "symbol") {
           const name = nextName(strokes.current, symbol); // named as placed: R1, R2, C1…
-          commit([...strokes.current, { ...(far && s ? s : { t: "symbol", kind: symbol, c: colour, x: from[0] - SYMBOL_W / 2, y: from[1] - SYMBOL_H / 2, w: SYMBOL_W, h: SYMBOL_H }), ...(name ? { s: name } : {}) } as BoardItem]);
+          commit([...strokes.current, { ...(far && s ? s : { ...symbolAt(symbol, from, null), c: colour }), ...(name ? { s: name } : {}) } as BoardItem]);
         } else if (s && far) {
           if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
-          const link = s.t === "shape" && (s.k === "arrow" || s.k === "line");
+          const link = s.t === "shape" && (s.k === "arrow" || s.k === "line") && tool !== "moment"; // a moment is an arc about its centre, free as the original's
           commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
           // The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
           if (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow")) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
@@ -2046,18 +2061,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
       while (k < 2 && n > 0) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
       if (k) { commit(strokes.current.slice(0, n)); redraw(); }
     }
-    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / z))) || (it.t === "frame" && hits(it, x, y, 4 / z)))).lastIndexOf(true);
+    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / z))) || (it.t === "frame" && hits(it, x, y, 4 / z)) || (it.t === "symbol" && hits(it, x, y, 4 / z)))).lastIndexOf(true);
     if (i >= 0) startEdit(i);
     else if (tool === "select") { editIdx.current = -1; setEdit({ i: -1, kind: "text", x, y: y - 12, w: 160, h: 120, s: "" }); }
   };
   /** Open the words of item `i` (text, a note, a shape's label, a frame's name) for typing. */
   const startEdit = (i: number) => {
     const it = strokes.current[i];
-    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame")) return;
-    editIdx.current = it.t === "shape" || it.t === "frame" ? -1 : i; // a shape stays drawn while its label is typed over it
+    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame" && it.t !== "symbol")) return;
+    editIdx.current = it.t === "shape" || it.t === "frame" || it.t === "symbol" ? -1 : i; // a shape stays drawn while its label is typed over it
     sel.current = [];
     setSelN(0);
     if (it.t === "frame") setEdit({ i, kind: "label", x: it.x, y: it.y - 26, w: Math.min(it.w, 260), h: 24, s: it.s ?? "" });
+    else if (it.t === "symbol") { // where its label stands (R1 = 4.7 kΩ)
+      const [lx, ly] = labelAt(it, 14), [c, sn] = [Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [cx, cy] = [it.x + it.w / 2, it.y + it.h / 2], [px, py] = [cx + (lx - cx) * c - (ly - cy) * sn, cy + (lx - cx) * sn + (ly - cy) * c];
+      setEdit({ i, kind: "label", x: px - 80, y: py - 13, w: 160, h: 26, s: it.s ?? "" });
+    }
     else if (it.t === "shape") {
       const [lx, ly] = labelPoint(it), closed = it.k !== "line" && it.k !== "arrow";
       const w = closed ? Math.abs(it.x2 - it.x1) : 140, h = closed ? Math.abs(it.y2 - it.y1) : 30;
@@ -2162,6 +2181,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     // The original's one-letter tools: V select, G lasso, P or B pen, H highlighter, E eraser, T text, K note, C connector, Q laser, F frame (its page tool),
     // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols.
     const to = ({ v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
+    if (k === "w" && !e.shiftKey && (tool === "symbol" || tool === "wire")) { e.preventDefault(); setTool(tool === "wire" ? "symbol" : "wire"); return; } // W, while the parts are out: wires and parts
     if (to && !e.shiftKey) { e.preventDefault(); setTool(to); }
   };
 
@@ -2399,6 +2419,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.length === 1 && picked[0]!.t === "symbol" && (() => { // the original's symbol panel: its label, and Change to
+            const it = picked[0] as Extract<BoardItem, { t: "symbol" }>;
+            return (<>
+              {head(defOf(it.kind).label)}
+              <button type="button" onClick={() => startEdit(sel.current[0]!)} className="rounded border border-[var(--color-border)] px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">{it.s || "Add a label"}</button>
+              {head("Change to")}
+              {SYM_GROUPS.map(([g, , title]) => (
+                <div key={g} role="group" aria-label={title} className="mb-1 flex flex-wrap gap-0.5">
+                  {ORDER.filter((k) => SYMBOLS[k]!.group === g).map((k) => <SymbolButton key={k} kind={k} on={defOf(it.kind) === SYMBOLS[k]} onPick={() => applyAll((all, ks) => all.map((x, n) => (ks.includes(n) && x.t === "symbol" ? swapKind(x, k) : x)))} />)}
+                </div>
+              ))}
+            </>);
+          })()}
           {(tool === "pen" || tool === "highlighter") && !picked.length && (<>
             {head("Pen setups")}
             <div className="flex flex-col gap-0.5">
@@ -2554,18 +2587,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
         redraw();
       }} />}
-      {tool === "symbol" && (
-        <div role="group" aria-label="Symbols" className="pointer-events-auto grid w-72 max-w-full grid-cols-5 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-md">
-          {Object.entries(SYMBOLS).map(([k, d]) => (
-            <button key={k} type="button" aria-label={d.label} title={d.label} aria-pressed={tool === "symbol" && symbol === k} onClick={() => { setSymbol(k); setTool("symbol"); }}
-              className={`rounded border p-0.5 ${tool === "symbol" && symbol === k ? "border-[var(--color-accent)]" : "border-transparent hover:border-[var(--color-border)]"}`}>
-              <svg viewBox={`-2 -2 ${SYMBOL_W + 4} ${SYMBOL_H + 4}`} className="h-7 w-full" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
-                {d.parts.map((p, i) => <PartSvg key={i} part={p} />)}
-              </svg>
-            </button>
-          ))}
+      {(tool === "symbol" || tool === "wire") && wrapRef.current && createPortal(
+        <div role="toolbar" aria-label="Parts" onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute bottom-12 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-1 text-xs shadow-md">
+          <button type="button" aria-pressed={tool === "wire"} title="Wire: drag from a terminal to a terminal (W)" onClick={() => setTool(tool === "wire" ? "symbol" : "wire")}
+            className={`flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 ${tool === "wire" ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
+            <svg viewBox="0 0 32 32" width={24} height={24} aria-hidden><path d="M4 22h10V10h14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /><circle cx={4} cy={22} r={2.6} fill="currentColor" /><circle cx={28} cy={10} r={2.6} fill="currentColor" /></svg>Wire
+          </button>
+          <span className="mx-0.5 h-6 w-px shrink-0 bg-[var(--color-border)]" />
+          {STRIP[symGroup].map((k) => <SymbolButton key={k} kind={k} on={tool === "symbol" && symbol === k} onPick={() => { setSymbol(k); setTool("symbol"); }} />)}
+          <span className="mx-0.5 h-6 w-px shrink-0 bg-[var(--color-border)]" />
+          <div role="group" aria-label="Kind of part" className="flex shrink-0 rounded-lg bg-[var(--color-bg)] p-0.5">
+            {SYM_GROUPS.map(([g, short, title]) => <button key={g} type="button" title={`${title} parts`} aria-pressed={g === symGroup} onClick={() => { if (g !== symGroup) { setSymGroup(g); setSymbol(STRIP[g][0]!); setTool("symbol"); } }} className={segCls(g === symGroup)}>{short}</button>)}
+          </div>
         </div>
-      )}
+      , wrapRef.current)}
       {pdf && (
         <div role="group" aria-label="Place PDF pages" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
           <div className="flex items-center gap-1.5">
@@ -2746,12 +2782,30 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
 const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
-/** One drawing part of a symbol as SVG, in the symbol's own 80 × 40 box. */
-function PartSvg({ part: [k, ...v] }: { part: Part }) {
-  if (k === "l" || k === "p") return <path d={v.reduce((d, n, i) => d + (i % 2 === 0 ? `${i ? "L" : "M"}${n}` : `,${n} `), "") + (k === "p" ? "Z" : "")} />;
-  if (k === "c" || k === "d") return <circle cx={v[0]} cy={v[1]} r={v[2]} fill={k === "d" ? "currentColor" : "none"} />;
-  const [cx, cy, r, a, b] = v.map(Number), pt = (d: number) => `${cx! + r! * Math.cos((d * Math.PI) / 180)},${cy! + r! * Math.sin((d * Math.PI) / 180)}`;
-  return <path d={`M${pt(a!)} A${r},${r} 0 ${Math.abs(b! - a!) > 180 ? 1 : 0} 1 ${pt(b!)}`} />;
+/** A part's picture for a button, drawn from the same parts as the board. */
+function SymbolButton({ kind, on, onPick }: { kind: string; on: boolean; onPick: () => void }) {
+  const S = SYMBOLS[kind]!, px = 30, k = Math.min((px - 2) / Math.max(S.W, S.H), 0.9);
+  return (
+    <button type="button" aria-label={S.label} title={S.label} aria-pressed={on} onClick={onPick}
+      className={`shrink-0 rounded-lg border p-0.5 ${on ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)]" : "border-transparent hover:border-[var(--color-border)]"}`}>
+      <svg viewBox={`${-(px / k - S.W) / 2} ${-(px / k - S.H) / 2} ${px / k} ${px / k}`} width={px} height={px} fill="none" stroke="currentColor" strokeWidth={1.6 / k} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {S.parts.map((p, i) => <PartSvg key={i} part={p} k={k} />)}
+      </svg>
+    </button>
+  );
+}
+
+/** One drawing part of a symbol as SVG, in the symbol's own box; marks too small to read at button size are left out, as the original's. */
+function PartSvg({ part, k }: { part: Part; k: number }) {
+  const [t, ...v] = part as [string, ...number[]];
+  if (t === "t") return 14 * k >= 6 ? <text x={v[0]} y={v[1]} fontSize={14} fontWeight={600} textAnchor="middle" dominantBaseline="middle" fill="currentColor" stroke="none">{String(part[3])}</text> : null;
+  if (t === "o" && 14 * k < 6) return null;
+  if (t === "c" || t === "d") return <circle cx={v[0]} cy={v[1]} r={v[2]} fill={t === "d" ? "currentColor" : "none"} />;
+  if (t === "a") {
+    const [cx, cy, r, a, b] = v as number[], pt = (d: number) => `${cx! + r! * Math.cos((d * Math.PI) / 180)},${cy! + r! * Math.sin((d * Math.PI) / 180)}`;
+    return <path d={`M${pt(a!)} A${r},${r} 0 ${Math.abs(b! - a!) > 180 ? 1 : 0} 1 ${pt(b!)}`} />;
+  }
+  return <path d={v.reduce((d, n, i) => d + (i % 2 === 0 ? `${i ? "L" : "M"}${n}` : `,${n} `), "") + (t === "p" || t === "f" ? "Z" : "")} fill={t === "f" ? "currentColor" : "none"} />;
 }
 
 /** The original's keypad, a tab at a time: each key's text goes in at the caret, `|` is where the caret lands (a selection goes there). */

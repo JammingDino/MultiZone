@@ -136,7 +136,7 @@ function restyleOne(it: BoardItem, p: Look): BoardItem {
 }
 export const restyle = (items: BoardItem[], ix: number[], p: Look): BoardItem[] => some(items, ix, (it) => restyleOne(it, p));
 
-/** The items in `ix` turned a quarter turn clockwise about the middle of their box. Words, pictures, symbols and graphs keep upright and move round; notes and frames swap width and height. */
+/** The items in `ix` turned a quarter turn clockwise about the middle of their box. Symbols turn with it; words, pictures and graphs keep upright and move round; notes and frames swap width and height. */
 export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {
   const b = unionBox(ix.map((i) => items[i]).filter(Boolean));
   if (!b) return items;
@@ -146,6 +146,7 @@ export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {
       case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1]) : n)) };
       case "shape": case "dim": case "ruler": return withPts({ ...it, x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) }, (x, y) => [X(x, y), Y(x)]);
       case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x), x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
+      case "symbol": return rotateAbout(it, cx, cy, Math.PI / 2); // a part stands on end, as the original's
       default: {
         const [x0, y0, x1, y1] = it.t === "frame" ? [it.x, it.y, it.x + it.w, it.y + it.h] : bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], [nx, ny] = [X(mx, my), Y(mx)];
         const turn = it.t === "note" || it.t === "frame", w = turn ? y1 - y0 : x1 - x0, h = turn ? x1 - x0 : y1 - y0;
@@ -171,6 +172,10 @@ export function repeatItems(items: BoardItem[], ix: number[], n: number, step: {
 /** An item turned by `a` radians about (ox, oy): its points turn, a box shape turns with them (`rot`); words, notes, pictures and the like go round and stay upright. */
 export function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): BoardItem {
   const c = Math.cos(a), s = Math.sin(a), X = (x: number, y: number) => ox + (x - ox) * c - (y - oy) * s, Y = (x: number, y: number) => oy + (x - ox) * s + (y - oy) * c;
+  if (it.t === "symbol") { // a part turns with the turn, as a box shape does
+    const [mx, my] = [it.x + it.w / 2, it.y + it.h / 2], rot = ((it.rot ?? 0) + a) % (2 * Math.PI), { rot: _r, ...rest } = it, n = { ...rest, x: it.x + X(mx, my) - mx, y: it.y + Y(mx, my) - my };
+    return Math.abs(rot) < 1e-9 ? n : { ...n, rot };
+  }
   if (it.t === "shape" && isBoxShape(it)) {
     const [mx, my] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2], [dx, dy] = [X(mx, my) - mx, Y(mx, my) - my], rot = ((it.rot ?? 0) + a) % (2 * Math.PI);
     const { rot: _r, ...rest } = it, n = { ...rest, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };

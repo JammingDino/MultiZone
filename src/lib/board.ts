@@ -1,5 +1,8 @@
 import type { BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "./types.ts";
-import { SYMBOL_KINDS } from "./symbols.ts";
+import { SYMBOL_KINDS, labelAt, pinsOf } from "./symbols.ts";
+
+/** How far an item is turned about its middle: a box shape or a symbol (radians clockwise); 0 for anything else. */
+export const turnOf = (it: BoardItem): number => (it.t === "shape" || it.t === "symbol") && it.rot ? it.rot : 0;
 
 /**
  * The maths behind a board (Workings phase 1): where a screen point is on the
@@ -141,6 +144,16 @@ export function bounds(it: BoardItem): Box {
       return [Math.min(it.x, it.x1, it.x2), Math.min(it.y, it.y1, it.y2), Math.max(it.x, it.x1, it.x2), Math.max(it.y, it.y1, it.y2)].map((v, i) => v + (i < 2 ? -1 : 1) * Math.min(r, 14)) as Box;
     }
     case "frame": return [it.x, it.y - FRAME_LABEL, it.x + it.w, it.y + it.h]; // with its name
+    case "symbol": {
+      const [cx, cy] = [it.x + it.w / 2, it.y + it.h / 2];
+      let [ex, ey] = [it.w / 2, it.h / 2];
+      if (it.s) { // grown evenly about its middle to take the label in, as the original's (so a turn keeps the part on its terminals)
+        const ly = labelAt(it, 14)[1];
+        [ex, ey] = [Math.max(ex, (Math.max(28, it.s.length * 8.4)) / 2), Math.max(ey, Math.abs(ly - cy) + 10)];
+      }
+      const [c, s] = [Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], hx = Math.abs(ex * c) + Math.abs(ey * s), hy = Math.abs(ex * s) + Math.abs(ey * c);
+      return [cx - hx, cy - hy, cx + hx, cy + hy];
+    }
     default:
       return [it.x, it.y, it.x + it.w, it.y + it.h];
   }
@@ -213,6 +226,11 @@ export function hits(it: BoardItem, x: number, y: number, r: number): boolean {
     const a = Math.max((x1 - x0) / 2, 0.01), b = Math.max((y1 - y0) / 2, 0.01);
     const d = Math.hypot((x - (x0 + x1) / 2) / a, (y - (y0 + y1) / 2) / b);
     return Math.abs(d - 1) * Math.min(a, b) <= reach; // shortcut: exact on a circle, close on a thin ellipse
+  }
+  if (it.t === "symbol" && it.rot) { // the point turned back into the part's own box
+    const [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot), Math.sin(it.rot)];
+    [x, y] = [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c];
+    return x >= it.x - r && x <= it.x + it.w + r && y >= it.y - r && y <= it.y + it.h + r;
   }
   if (it.t === "frame") { // only by its edge: inside, the pen and the box are for what is written there
     if (y < it.y && y >= it.y - FRAME_LABEL && x >= it.x && x <= it.x + Math.max(it.w * 0.5, 120)) return true; // its name
@@ -294,6 +312,10 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
     case "ruler": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "angle": return { ...it, w: it.w * m, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     default: {
+      if (it.t === "symbol" && it.rot) { // as a turned box shape: the middle moves, each own side stretches as the scale does that way
+        const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], w = it.w * Math.hypot(sx * c, sy * s), h = it.h * Math.hypot(sx * s, sy * c), [cx, cy] = [X(it.x + it.w / 2), Y(it.y + it.h / 2)];
+        return { ...it, x: cx - w / 2, y: cy - h / 2, w, h };
+      }
       const [x0, x1] = [X(it.x), X(it.x + it.w)].sort((a, b) => a - b), [y0, y1] = [Y(it.y), Y(it.y + it.h)].sort((a, b) => a - b);
       return { ...it, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     }
@@ -422,13 +444,14 @@ export const bindable = (it: BoardItem): boolean =>
   it.t === "note" || it.t === "text" || it.t === "image" || it.t === "graph" || it.t === "math" || it.t === "symbol" || (it.t === "shape" && it.k !== "line" && it.k !== "arrow");
 
 /** The box an item's outline runs along: a shape without its line width. */
-const geom = (it: BoardItem): Box => it.t === "shape" ? [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] : bounds(it);
+const geom = (it: BoardItem): Box => it.t === "shape" ? [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] : it.t === "symbol" ? [it.x, it.y, it.x + it.w, it.y + it.h] : bounds(it);
 const centre = (b: Box): [number, number] => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
 
 /** `f` worked in a turned shape's own (unturned) box: the target turned back about its middle, the answer turned forward. */
 function unturned(it: BoardItem, tx: number, ty: number, f: (tx: number, ty: number) => [number, number]): [number, number] {
-  if (it.t !== "shape" || !it.rot) return f(tx, ty);
-  const [cx, cy] = centre(geom(it)), [c, s] = [Math.cos(it.rot), Math.sin(it.rot)];
+  const rot = turnOf(it);
+  if (!rot) return f(tx, ty);
+  const [cx, cy] = centre(geom(it)), [c, s] = [Math.cos(rot), Math.sin(rot)];
   const [lx, ly] = f(cx + (tx - cx) * c + (ty - cy) * s, cy - (tx - cx) * s + (ty - cy) * c);
   return [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c];
 }
@@ -489,9 +512,13 @@ export function relink(items: BoardItem[]): BoardItem[] {
     if (it.a && !A) delete n.a;
     if (it.b && !B) delete n.b;
     const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
-    const at = it.r === "elbow" ? sidePoint : edgePoint;
-    if (A) [n.x1, n.y1] = at(A, cb[0], cb[1]);
-    if (B) [n.x2, n.y2] = at(B, ca[0], ca[1]);
+    const at = it.r === "elbow" ? sidePoint : edgePoint, p = it.pts, L = p ? p.length : 0;
+    // a polyline or moment leaves each end toward its next point; a wire sits on the terminal it was tied to
+    const pin = (X: BoardItem, key: string | undefined) => (X.t === "symbol" && key ? pinsOf(X).find((q) => q.k === key) : undefined);
+    const pa = A && pin(A, it.ap), pb = B && pin(B, it.bp);
+    if (A) [n.x1, n.y1] = pa ? [pa.x, pa.y] : p && L >= 4 ? edgePoint(A, p[2]!, p[3]!) : at(A, cb[0], cb[1]);
+    if (B) [n.x2, n.y2] = pb ? [pb.x, pb.y] : p && L >= 4 ? edgePoint(B, p[L - 4]!, p[L - 3]!) : at(B, ca[0], ca[1]);
+    if (p && (A || B)) { n.pts = [...p]; if (A) [n.pts[0], n.pts[1]] = [n.x1, n.y1]; if (B) [n.pts[L - 2], n.pts[L - 1]] = [n.x2, n.y2]; }
     if (n.a !== it.a || n.b !== it.b || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
       if (out === items) out = [...items];
       out[i] = n;
@@ -503,14 +530,16 @@ export function relink(items: BoardItem[]): BoardItem[] {
 /** The point at fractions (fx, fy) of an item's unturned box, turned with it. */
 export const placeOn = (it: BoardItem, fx: number, fy: number): [number, number] => {
   const g = geom(it), [cx, cy] = centre(g), [x, y] = [g[0] + fx * (g[2] - g[0]), g[1] + fy * (g[3] - g[1])];
-  if (it.t !== "shape" || !it.rot) return [x, y];
-  const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)];
+  const rot = turnOf(it);
+  if (!rot) return [x, y];
+  const [c, s] = [Math.cos(rot), Math.sin(rot)];
   return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
 };
 /** Where (x, y) is on an item's unturned box, as fractions: what `placeOn` takes back. */
 const fractionOn = (it: BoardItem, x: number, y: number): [number, number] => {
   const g = geom(it), [cx, cy] = centre(g);
-  if (it.t === "shape" && it.rot) { const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)]; [x, y] = [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c]; }
+  const rot = turnOf(it);
+  if (rot) { const [c, s] = [Math.cos(rot), Math.sin(rot)]; [x, y] = [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c]; }
   return [(x - g[0]) / (g[2] - g[0] || 1), (y - g[1]) / (g[3] - g[1] || 1)];
 };
 
@@ -558,7 +587,7 @@ const idsOf = (items: BoardItem[]) => new Set(items.flatMap((x) => ("id" in x &&
  */
 export function bindEnds(items: BoardItem[], i: number, tol: number): BoardItem[] {
   const s = items[i];
-  if (s?.t !== "shape" || (s.k !== "line" && s.k !== "arrow") || s.pts) return items; // shortcut: a polyline or moment is not tied to what its ends touch; tie it if users ask (relink would then move pts ends too)
+  if (s?.t !== "shape" || (s.k !== "line" && s.k !== "arrow")) return items;
   const taken = idsOf(items), out = [...items];
   const land = (x: number, y: number): string | undefined => {
     for (let j = out.length - 1; j >= 0; j--) {
@@ -570,7 +599,14 @@ export function bindEnds(items: BoardItem[], i: number, tol: number): BoardItem[
   };
   const [a, b] = [land(s.x1, s.y1), land(s.x2, s.y2)];
   if (!a && !b) return items;
-  out[i] = { ...s, ...(a ? { a } : {}), ...(b ? { b } : {}) };
+  // a wire on a part keeps to the terminal nearest where it ended
+  const near = (id: string | undefined, x: number, y: number) => {
+    const X = id && out.find((it) => (it as { id?: string }).id === id);
+    if (!isWire(s) || !X || X.t !== "symbol") return undefined;
+    return pinsOf(X).reduce((m, q) => (Math.hypot(q.x - x, q.y - y) < Math.hypot(m.x - x, m.y - y) ? q : m)).k;
+  };
+  const [ap, bp] = [near(a, s.x1, s.y1), near(b, s.x2, s.y2)];
+  out[i] = { ...s, ...(a ? { a } : {}), ...(b ? { b } : {}), ...(ap ? { ap } : {}), ...(bp ? { bp } : {}) };
   return relink(out);
 }
 
@@ -633,22 +669,22 @@ export const isWire = (it: BoardItem): it is BoardShape => it.t === "shape" && i
  */
 export function junctions(items: BoardItem[]): [number, number][] {
   const wires = items.filter(isWire);
-  if (wires.length < 2 && !wires.some((w) => w.a || w.b)) return [];
-  const parts = new Set(items.flatMap((it) => { const id = (it as { id?: string }).id; return it.t === "symbol" && id ? [id] : []; }));
-  const at = new Map<string, { x: number; y: number; n: number; lead: boolean }>();
-  const add = (x: number, y: number, n: number, lead = false) => {
-    const k = `${Math.round(x)},${Math.round(y)}`, e = at.get(k) ?? { x, y, n: 0, lead: false };
-    e.n += n + (lead && !e.lead ? 1 : 0); e.lead ||= lead;
-    at.set(k, e);
-  };
-  for (const w of wires) {
-    add(w.x1, w.y1, 1, !!w.a && parts.has(w.a)); add(w.x2, w.y2, 1, !!w.b && parts.has(w.b));
-    for (const [x, y] of [[w.x1, w.y1], [w.x2, w.y2]]) for (const v of wires) {
-      if (v === w || Math.hypot(x - v.x1, y - v.y1) < 1 || Math.hypot(x - v.x2, y - v.y2) < 1) continue;
+  if (!wires.length) return [];
+  const terms = items.flatMap((it) => (it.t === "symbol" ? pinsOf(it) : []));
+  const ends = wires.flatMap((w) => [{ w, x: w.x1, y: w.y1 }, { w, x: w.x2, y: w.y2 }]);
+  const near = (ax: number, ay: number, bx: number, by: number) => Math.abs(ax - bx) < 0.75 && Math.abs(ay - by) < 0.75;
+  const out = new Map<string, [number, number]>();
+  for (const e of ends) { // as the original's: each wire end, the other ends and every terminal on it, and a wire it lands on the middle of counts two
+    let n = 1;
+    for (const o of ends) if (o !== e && near(o.x, o.y, e.x, e.y)) n++;
+    for (const t of terms) if (near(t.x, t.y, e.x, e.y)) n++;
+    for (const v of wires) {
+      if (v === e.w || Math.hypot(e.x - v.x1, e.y - v.y1) < 1 || Math.hypot(e.x - v.x2, e.y - v.y2) < 1) continue;
       const p = connectorPath(v);
-      for (let i = 0; i + 3 < p.length; i += 2) if (distToSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) < 1) { add(x, y, 2); break; }
+      for (let i = 0; i + 3 < p.length; i += 2) if (distToSegment(e.x, e.y, p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!) < 1) { n += 2; break; }
     }
+    if (n >= 3) out.set(`${Math.round(e.x)},${Math.round(e.y)}`, [e.x, e.y]);
   }
-  return [...at.values()].filter((e) => e.n >= 3).map((e) => [e.x, e.y]);
+  return [...out.values()];
 }
 

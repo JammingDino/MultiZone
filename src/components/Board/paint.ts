@@ -1,6 +1,6 @@
 import { PX, angleDeg, connectorPath, isWire, junctions, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
-import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
+import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
@@ -366,28 +366,34 @@ function paintAngle(ctx: CanvasRenderingContext2D, a: BoardAngle, ink: string) {
 }
 
 function paintSymbol(ctx: CanvasRenderingContext2D, s: BoardSymbol, ink: string) {
-  const def = SYMBOLS[s.kind];
-  if (!def) return;
-  const [kx, ky] = [s.w / SYMBOL_W, s.h / SYMBOL_H], X = (x: number) => s.x + x * kx, Y = (y: number) => s.y + y * ky;
+  const { k, parts } = placedParts(s), [cx, cy] = [s.x + s.w / 2, s.y + s.h / 2];
+  ctx.save();
+  if (s.rot) { ctx.translate(cx, cy); ctx.rotate(s.rot); ctx.translate(-cx, -cy); }
   ctx.strokeStyle = ctx.fillStyle = colourOf(s.c, ink);
   ctx.lineWidth = 2;
-  for (const [k, ...v] of def.parts) {
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const p of parts) {
+    const [t, ...v] = p as [string, ...number[]];
     ctx.beginPath();
-    if (k === "l" || k === "p") {
-      for (let i = 0; i + 1 < v.length; i += 2) { const [x, y] = [X(v[i]!), Y(v[i + 1]!)]; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
-      if (k === "p") ctx.closePath();
-    } else if (k === "c" || k === "d") ctx.ellipse(X(v[0]), Y(v[1]), v[2] * kx, v[2] * ky, 0, 0, 2 * Math.PI);
-    else ctx.ellipse(X(v[0]), Y(v[1]), v[2] * kx, v[2] * ky, 0, (v[3]! * Math.PI) / 180, (v[4]! * Math.PI) / 180);
-    if (k === "d") ctx.fill(); else ctx.stroke();
+    if (t === "c" || t === "d") { ctx.arc(v[0]!, v[1]!, v[2]!, 0, 2 * Math.PI); if (t === "d") ctx.fill(); else ctx.stroke(); }
+    else if (t === "a") { ctx.arc(v[0]!, v[1]!, v[2]!, (v[3]! * Math.PI) / 180, (v[4]! * Math.PI) / 180); ctx.stroke(); }
+    else if (t === "t") { ctx.font = `600 ${14 * k}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(p[3]), v[0]!, v[1]!); }
+    else {
+      for (let i = 0; i + 1 < v.length; i += 2) { if (i) ctx.lineTo(v[i]!, v[i + 1]!); else ctx.moveTo(v[i]!, v[i + 1]!); }
+      if (t === "p" || t === "f") ctx.closePath();
+      if (t === "f") ctx.fill(); else ctx.stroke();
+    }
   }
-  if (s.s) {
-    ctx.font = "13px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillText(s.s, s.x + s.w / 2, s.y + s.h + 4);
-    ctx.textAlign = "start";
+  if (s.s) { // above the part, upright however it is turned, as the original's
+    const [lx, ly] = labelAt(s, SYMBOL_LABEL);
+    ctx.translate(lx, ly); if (s.rot) ctx.rotate(-s.rot);
+    ctx.font = `${SYMBOL_LABEL}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(s.s, 0, 0);
   }
+  ctx.restore();
 }
+/** A part's label size, in board units (the original's M). */
+export const SYMBOL_LABEL = 14;
 
 function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
   const c = colourOf(g.c, ink), P = GRAPH_PAD;

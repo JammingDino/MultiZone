@@ -19,8 +19,15 @@ const NOTE_W: f64 = 170.0;
 const TEXT_SIZE: f64 = 16.0;
 const GAP: f64 = 60.0;
 
-/// The symbol kinds the canvas draws (`src/lib/symbols.ts`).
-pub const SYMBOL_KINDS: &[&str] = &["resistor", "capacitor", "inductor", "diode", "battery", "source", "switch", "ground", "and", "or", "not", "spring", "pin", "wall", "mass"];
+/// The symbol kinds the canvas draws and each one's usual size (`src/lib/symbols.ts`, the original's set); `source` and `wall` are the first port's names.
+pub const SYMBOL_SIZES: &[(&str, f64, f64)] = &[
+    ("resistor", 80.0, 24.0), ("resistorBox", 80.0, 24.0), ("capacitor", 60.0, 40.0), ("inductor", 80.0, 20.0), ("diode", 70.0, 30.0), ("dcSource", 70.0, 44.0),
+    ("acSource", 70.0, 44.0), ("currentSource", 70.0, 44.0), ("battery", 60.0, 40.0), ("switch", 80.0, 30.0), ("ground", 40.0, 32.0), ("junction", 10.0, 10.0),
+    ("opamp", 90.0, 80.0), ("and", 84.0, 50.0), ("nand", 84.0, 50.0), ("or", 84.0, 50.0), ("nor", 84.0, 50.0), ("xor", 84.0, 50.0), ("xnor", 84.0, 50.0),
+    ("buffer", 80.0, 40.0), ("not", 80.0, 40.0), ("dff", 80.0, 90.0), ("jkff", 80.0, 90.0), ("srlatch", 80.0, 90.0), ("spring", 80.0, 24.0), ("damper", 80.0, 30.0),
+    ("pin", 50.0, 40.0), ("roller", 50.0, 48.0), ("fixed", 24.0, 70.0), ("mass", 60.0, 50.0), ("pulley", 50.0, 50.0), ("source", 70.0, 44.0), ("wall", 24.0, 70.0),
+];
+pub fn symbol_size(kind: &str) -> Option<(f64, f64)> { SYMBOL_SIZES.iter().find(|k| k.0 == kind).map(|k| (k.1, k.2)) }
 
 /// Items for a call's `marks`; an error names the first mark that is wrong.
 pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
@@ -45,8 +52,9 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
             "symbol" => {
                 need(m, &["x", "y"])?;
                 let kind = s(m, "kind");
-                if !SYMBOL_KINDS.contains(&kind.as_str()) { return Err(format!("symbol kind {kind} is not one of {}", SYMBOL_KINDS.join(", "))); }
-                let mut o = json!({ "t": "symbol", "kind": kind, "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(80.0), "h": m["h"].as_f64().unwrap_or(40.0) });
+                let Some((w, h)) = symbol_size(&kind) else { return Err(format!("symbol kind {kind} is not one of {}", SYMBOL_SIZES[..31].iter().map(|k| k.0).collect::<Vec<_>>().join(", "))) };
+                let mut o = json!({ "t": "symbol", "kind": kind, "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(w), "h": m["h"].as_f64().unwrap_or(h) });
+                if let Some(r) = m["rot"].as_f64() { o["rot"] = json!(r.to_radians()); }
                 if !s(m, "label").is_empty() { o["s"] = json!(s(m, "label")); }
                 o
             }
@@ -146,7 +154,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
+                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (degrees clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
