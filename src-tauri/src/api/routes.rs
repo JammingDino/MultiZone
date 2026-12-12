@@ -250,11 +250,13 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
     r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal ({input, submit?}); submit: false sends no newline"),
     r("DELETE", "/api/chats/:id/terminals/:terminalId", "Stop a terminal and everything it started"),
-    r("GET", "/api/chats/:id/browser", "The agent's browser in this chat (docs/BROWSER.md): {open, url, title, takenOver, browser, profile, image}; image is a JPEG data URL of the page now, left out with ?image=false"),
+    r("GET", "/api/chats/:id/browser", "The agent's browser in this chat (docs/BROWSER.md): {open, url, title, takenOver, browser, profile, tabs, image}; image is a JPEG data URL of the page now, left out with ?image=false"),
     r("GET", "/api/chats/:id/browser/steps", "Every browser step in the chat, oldest first: [{id, action, url, title, createdAt}]; each step's screenshot is GET /api/browser/shots/:id"),
     r("GET", "/api/browser/shots/:id", "One browser step's screenshot: {image} as a JPEG data URL"),
     r("POST", "/api/chats/:id/browser/take-over", "Take over the chat's browser ({on: true}: the agent's next browser step waits) or hand it back ({on: false})"),
     r("POST", "/api/chats/:id/browser/input", "Drive the browser while taken over: {input: {kind: \"click\", x, y} | {kind: \"type\", text} | {kind: \"key\", key} | {kind: \"scroll\", dy} | {kind: \"open\", url} | {kind: \"back\"}}; x/y are page pixels of the 1280×800 view"),
+    r("GET", "/api/browser/profiles", "The browser profiles zones keep between runs (tool_config browser_profile: true; docs/BROWSER.md): [{zoneId, zoneName, path, bytes, inUse}]"),
+    r("DELETE", "/api/browser/profiles/:zoneId", "Wipe a zone's kept browser profile (its cookies and logins): closes that zone's browser if open, deletes the folder; {wiped}"),
     r("DELETE", "/api/chats/:id/browser", "Close the chat's browser and delete its throwaway profile: {closed, profileDeleted}"),
     r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
@@ -775,6 +777,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("browser::browser_take_over", Route("POST /api/chats/:id/browser/take-over")),
     ("browser::browser_input", Route("POST /api/chats/:id/browser/input")),
     ("browser::browser_close", Route("DELETE /api/chats/:id/browser")),
+    ("browser::browser_profiles", Route("GET /api/browser/profiles")),
+    ("browser::browser_wipe_profile", Route("DELETE /api/browser/profiles/:zoneId")),
     ("workspace::chat_working_dir", Route("GET /api/chats/:id/working-dir -> directory")),
     ("workspace::list_chat_paths", Route("GET /api/chats/:id/paths")),
     ("workspace::grant_chat_path", Route("POST /api/chats/:id/paths")),
@@ -2222,6 +2226,14 @@ pub async fn browser_input(Path(id): Path<String>, Json(body): Json<Value>) -> A
 
 pub async fn browser_close(Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(commands::browser::browser_close(id).await?).into_response())
+}
+
+pub async fn browser_profiles(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_profiles(app_state(&st)).await?).into_response())
+}
+
+pub async fn browser_wipe_profile(Path(zone_id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_wipe_profile(zone_id).await?).into_response())
 }
 
 pub async fn chat_working_dir(

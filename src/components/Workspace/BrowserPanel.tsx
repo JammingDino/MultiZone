@@ -58,6 +58,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
     <div className="flex flex-col gap-2" data-testid="browser-pane">
       <div className="flex items-center gap-1.5">
         <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--color-text-muted)]" title={view.url}>
+          {view.tabs > 1 ? `${view.tabs} tabs · ` : ""}
           {view.title ? `${view.title} · ` : ""}
           {view.url}
         </span>

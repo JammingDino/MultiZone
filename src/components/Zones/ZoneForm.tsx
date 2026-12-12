@@ -721,6 +721,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   };
   const askUserOn = (() => { try { return JSON.parse(toolConfig || "{}").ask_user !== "off"; } catch { return true; } })();
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
+  const browserKept = (() => { try { return JSON.parse(toolConfig || "{}").browser_profile === true; } catch { return false; } })();
   const shellSandbox = (() => { try { return String(JSON.parse(toolConfig || "{}").shell_sandbox ?? ""); } catch { return ""; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
   const toolLabel = (id: string) =>
@@ -1183,6 +1184,21 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 try {
                   const o = JSON.parse(toolConfig || "{}");
                   if (on) delete o.ask_user; else o.ask_user = "off";
+                  setToolConfig(JSON.stringify(o));
+                } catch { /* the JSON is mid-edit in More options; leave it */ }
+              }}
+            />
+          )}
+          {/* A kept browser profile (docs/BROWSER.md): `browser_profile: true` in the tool config; off by default. */}
+          {tools.includes("browser") && (
+            <ToggleRow
+              label="Keep this zone's browser logged in"
+              description="Cookies and logins stay in a profile for this zone between runs, never yours. Wipe it in Settings → Runs."
+              checked={browserKept}
+              onChange={(on) => {
+                try {
+                  const o = JSON.parse(toolConfig || "{}");
+                  if (on) o.browser_profile = true; else delete o.browser_profile;
                   setToolConfig(JSON.stringify(o));
                 } catch { /* the JSON is mid-edit in More options; leave it */ }
               }}

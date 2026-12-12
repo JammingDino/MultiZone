@@ -45,3 +45,26 @@ pub async fn browser_close(chat_id: String) -> AppResult<serde_json::Value> {
     let r = browser::close(&chat_id).await;
     Ok(serde_json::json!({ "closed": r.is_some(), "profileDeleted": r.unwrap_or(false) }))
 }
+
+/// The zones' kept browser profiles (the folders on disk, with the zone's name when it still exists).
+#[tauri::command]
+pub async fn browser_profiles(state: State<'_, AppState>) -> AppResult<serde_json::Value> {
+    let names: std::collections::HashMap<String, String> = sqlx::query_as::<_, (String, String)>("SELECT id, name FROM zones").fetch_all(&state.db).await?.into_iter().collect();
+    let list: Vec<serde_json::Value> = browser::kept_profiles()
+        .await
+        .into_iter()
+        .map(|p| {
+            let name = names.iter().find(|(id, _)| id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>() == p.zone_id).map(|(_, n)| n.clone());
+            let mut v = serde_json::to_value(&p).unwrap_or_default();
+            v["zoneName"] = serde_json::json!(name);
+            v
+        })
+        .collect();
+    Ok(serde_json::json!(list))
+}
+
+/// Close that zone's browser if open and delete its kept profile (cookies, logins, history). `{wiped}`.
+#[tauri::command]
+pub async fn browser_wipe_profile(zone_id: String) -> AppResult<serde_json::Value> {
+    Ok(serde_json::json!({ "wiped": browser::wipe_kept(&zone_id).await }))
+}
