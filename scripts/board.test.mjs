@@ -397,3 +397,111 @@ test("a locked item is not erased", () => {
   assert.equal(eraseAt(all, 50, 0, 3), all);
   assert.equal(erasePart(all, 50, 0, 3), all);
 });
+
+test("Shift keeps a line to 15 degrees and a box square; Alt draws a box from its centre", async () => {
+  const { constrainDrag } = await import("../src/lib/board.ts");
+  const [, e] = constrainDrag([0, 0], [100, 12], true, true, false);
+  assert.ok(Math.abs(e[1]) < 1e-9 && Math.abs(e[0] - Math.hypot(100, 12)) < 1e-9, "7 degrees is pulled flat, length kept");
+  assert.deepEqual(constrainDrag([0, 0], [40, -90], false, true, false), [[0, 0], [90, -90]], "square, the way it was dragged");
+  assert.deepEqual(constrainDrag([10, 10], [30, 50], false, false, true), [[-10, -30], [30, 50]], "from the centre");
+  assert.deepEqual(constrainDrag([10, 10], [30, 50], true, false, true), [[10, 10], [30, 50]], "a line ignores Alt");
+});
+
+test("a held triangle snaps to a 3-sided polygon and a held diamond to a diamond", async () => {
+  const { recognise } = await import("../src/lib/ink.ts");
+  const side = (a, b, n = 14) => Array.from({ length: n }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n + wobble(i), a[1] + ((b[1] - a[1]) * i) / n + wobble(i + 3)]);
+  const t = recognise(tri([...side([100, 0], [200, 170]), ...side([200, 170], [0, 170]), ...side([0, 170], [99, 2])]));
+  assert.equal(t?.k, "poly"); assert.equal(t?.n, 3);
+  const d = recognise(tri([...side([100, 0], [200, 80]), ...side([200, 80], [100, 160]), ...side([100, 160], [0, 80]), ...side([0, 80], [98, 2])]));
+  assert.equal(d?.k, "diamond");
+});
+
+test("Tab grows a child under a box, joined by an elbow; Enter a sibling beside it under the same parent", async () => {
+  const { growTree } = await import("../src/lib/boardArrange.ts");
+  const root = { t: "shape", k: "rect", c: "ink", w: 3, x1: 0, y1: 0, x2: 120, y2: 60, s: "Start", rr: 10 };
+  const a = growTree([root], 0, "child");
+  const kid = a.items[a.index], edge = a.items.at(-1);
+  assert.equal(kid.k, "rect"); assert.equal(kid.s, undefined, "the label is not copied");
+  assert.ok(kid.y1 > 60, "below"); assert.equal(kid.x2 - kid.x1, 120, "same size");
+  assert.equal(edge.r, "elbow"); assert.equal(edge.a, a.items[0].id); assert.equal(edge.b, kid.id);
+  const b = growTree(a.items, a.index, "sibling");
+  const sib = b.items[b.index];
+  assert.equal(sib.y1, kid.y1, "on the same row"); assert.ok(sib.x1 > kid.x2, "to the right, in free space");
+  assert.equal(b.items.at(-1).a, a.items[0].id, "the same parent");
+  assert.equal(growTree([{ t: "stroke", c: "ink", w: 2, p: [] }], 0, "child").index, -1, "not a box: nothing");
+});
+
+test("fill, line style, opacity and corners go only where they mean something, and copy with the style", async () => {
+  const { restyle, lookOf, paintLook } = await import("../src/lib/boardStyle.ts");
+  const items = [
+    { t: "shape", k: "rect", c: "ink", w: 3, x1: 0, y1: 0, x2: 10, y2: 10 },
+    { t: "shape", k: "line", c: "ink", w: 3, x1: 0, y1: 0, x2: 10, y2: 10 },
+    { t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5] },
+    { t: "stroke", c: "#ff0", w: 22, p: [0, 0, 0.5], e: true },
+  ];
+  const out = restyle(items, [0, 1, 2, 3], { f: "#eef1ff", dash: 3, o: 0.5, rr: 12 });
+  assert.deepEqual([out[0].f, out[0].dash, out[0].o, out[0].rr], ["#eef1ff", 3, 0.5, 12]);
+  assert.equal(out[1].f, undefined, "a line has no fill"); assert.equal(out[1].dash, 3); assert.equal(out[1].rr, undefined);
+  assert.equal(out[2].o, 0.5, "a pen stroke takes opacity"); assert.equal(out[2].dash, undefined);
+  assert.equal(out[3].o, undefined, "a highlighter keeps its own see-through");
+  const off = restyle(out, [0], { f: "", dash: 0, o: 1 });
+  assert.deepEqual([off[0].f, off[0].dash, off[0].o], [undefined, undefined, undefined], "none, solid and 1 take them off");
+  const pasted = paintLook(items, [1], lookOf(out[0]));
+  assert.equal(pasted[1].dash, 3, "paste style carries the line style"); assert.equal(pasted[1].f, undefined);
+});
+
+test("the middles of a selection's sides are handles that stretch it one way", async () => {
+  const { cornerAt, resizeBy } = await import("../src/lib/board.ts");
+  const b = [0, 0, 100, 50];
+  assert.equal(cornerAt(b, 50, 0, 4), 4); assert.equal(cornerAt(b, 100, 25, 4), 5); assert.equal(cornerAt(b, 50, 50, 4), 6); assert.equal(cornerAt(b, 0, 25, 4), 7);
+  assert.equal(cornerAt(b, 100, 50, 4), 2, "corners still win where they are");
+  assert.deepEqual(resizeBy(b, 5, 150, 999), { sx: 1.5, sy: 1, ox: 0, oy: 0 }, "right side: across only, the left stays");
+  assert.deepEqual(resizeBy(b, 4, 999, -50), { sx: 1, sy: 2, ox: 0, oy: 50 }, "top side: up only, the bottom stays");
+});
+
+import { rotateAbout } from "../src/lib/boardStyle.ts";
+import { flipItems } from "../src/lib/boardArrange.ts";
+import { turnHandleAt } from "../src/lib/board.ts";
+test("free turning: a box turns about a point and is hit, bounded and flipped as turned", () => {
+  const rect = { t: "shape", k: "rect", c: "ink", w: 0, x1: -20, y1: -5, x2: 20, y2: 5 };
+  const q = rotateAbout(rect, 0, 0, Math.PI / 2);
+  assert.ok(Math.abs(q.rot - Math.PI / 2) < 1e-9);
+  const b = bounds(q); // a 40 x 10 box turned upright is 10 x 40
+  assert.ok(Math.abs(b[2] - b[0] - 10) < 1e-9 && Math.abs(b[3] - b[1] - 40) < 1e-9);
+  assert.ok(hits(q, 5, 15, 1), "on the turned long side");
+  assert.ok(!hits(q, 15, 5, 1), "where the side was before turning");
+  const off = rotateAbout(rect, 100, 0, Math.PI); // about another point: the middle goes round
+  assert.deepEqual([off.x1 + off.x2, off.y1 + off.y2].map((v) => Math.round(v / 2) + 0), [200, 0]);
+  assert.equal(rotateAbout(q, 0, 0, -Math.PI / 2).rot, undefined, "turned back: no rot left");
+  const line = rotateAbout({ t: "shape", k: "line", c: "ink", w: 1, x1: 0, y1: 0, x2: 10, y2: 0 }, 0, 0, Math.PI / 2);
+  assert.equal(line.rot, undefined);
+  assert.ok(Math.abs(line.x2) < 1e-9 && Math.abs(line.y2 - 10) < 1e-9);
+  assert.equal(flipItems([{ ...rect, rot: 0.5 }], "x", [-20, -5, 20, 5])[0].rot, -0.5);
+  assert.deepEqual(turnHandleAt([0, 100, 40, 140], 2), [20, 85]);
+});
+test("a box turned a quarter stretches along what is seen", async () => {
+  const { scaleItem } = await import("../src/lib/board.ts");
+  const q = { t: "shape", k: "rect", c: "ink", w: 0, x1: -20, y1: -5, x2: 20, y2: 5, rot: Math.PI / 2 }; // seen as 10 wide, 40 tall
+  const b = bounds(scaleItem(q, 1, 2, 0, -20)); // twice as tall about its top
+  assert.ok(Math.abs(b[3] - b[1] - 80) < 1e-6 && Math.abs(b[2] - b[0] - 10) < 1e-6 && Math.abs(b[1] + 20) < 1e-6);
+});
+
+import { followEdge, snapTurn, stencilHit, RULER_W, PROT_R, knobAt, toScreen } from "../src/lib/stencil.ts";
+test("stencils: hits, following an edge or the protractor's curve, and the knob's steps", () => {
+  const v = { x: 0, y: 0, z: 2 }, ruler = { kind: "ruler", x: 100, y: 100, ang: 0 }; // centre on screen at (200, 200)
+  assert.deepEqual(stencilHit(ruler, v, 200, 200 + RULER_W / 2 + 3), { what: "edge", kind: "edge", side: 1 });
+  assert.deepEqual(stencilHit(ruler, v, 200, 200), { what: "body" });
+  const [kx, ky] = toScreen(ruler, v, ...knobAt(ruler));
+  assert.deepEqual(stencilHit(ruler, v, kx, ky), { what: "knob" });
+  assert.equal(stencilHit(ruler, v, 200, 400), null);
+  const along = followEdge(ruler, v, { what: "edge", kind: "edge", side: 1 }, 2, 260, 260); // a wobble off the edge is put back on it
+  assert.deepEqual(along.p.map(Math.round), [260, 200 + RULER_W / 2 + 2]);
+  const turned = { ...ruler, ang: Math.PI / 2 }; // upright: the edge on the screen's left side
+  assert.deepEqual(followEdge(turned, v, { what: "edge", kind: "edge", side: 1 }, 0, 100, 230).p.map(Math.round), [200 - RULER_W / 2, 230]);
+  const prot = { kind: "protractor", x: 100, y: 100, ang: 0 };
+  const top = followEdge(prot, v, { what: "edge", kind: "arc", side: 1 }, 0, 200, 50); // straight up from the centre reads 90 degrees
+  assert.deepEqual(top.p.map(Math.round), [200, 200 - PROT_R]);
+  assert.equal(Math.round(top.deg), 90);
+  assert.ok(Math.abs(snapTurn(-(14 * Math.PI) / 180) + (15 * Math.PI) / 180) < 1e-9, "within 2 degrees of 15: 15");
+  assert.equal(Math.round((-snapTurn(-(22.4 * Math.PI) / 180) * 180) / Math.PI), 22);
+});

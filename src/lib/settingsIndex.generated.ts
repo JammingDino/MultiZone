@@ -366,7 +366,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Drag a box around items.",
       "Nothing",
       "Hold for the menu",
-      "On touch, holding a finger still on the board opens the same menu there, since a phone has no right button."
+      "On touch, holding a finger still on the board opens the same menu there, since a phone has no right button. A ring fills while you hold.",
+      "Hold the pen for the menu",
+      "A pen held still where it landed opens the menu too. Holding still at the end of a stroke is the shape snap, never the menu.",
+      "Hold for",
+      "Keep the tool",
+      "After drawing a shape, the tool stays in hand and nothing is selected. Off, what you drew is selected and the select tool comes out."
     ]
   },
   {
@@ -388,9 +393,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Eraser",
       "Select",
       "Pan",
-      "Thin",
+      "Fine",
       "Medium",
       "Thick",
+      "Bold",
+      "Marker",
       "Round nib",
       "Chisel nib",
       "Thick across the nib, thin along it, like a calligraphy pen.",

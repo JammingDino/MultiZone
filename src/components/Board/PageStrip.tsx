@@ -5,8 +5,8 @@ import { pageName, type BoardPage } from "@/lib/boardPages";
 const btn = "rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40";
 
 /** The page strip under a board: previous and next, one tab a page, and add, rename, move and delete for the one in front. */
-export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove, onDelete }: {
-  pages: BoardPage[]; cur: number; hasItems: boolean;
+export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove, onDelete, right }: {
+  pages: BoardPage[]; cur: number; hasItems: boolean; /** at the bottom right, out of the zoom bar's way, not centred */ right?: boolean;
   onGo: (i: number) => void; onAdd: () => void; onRename: (name: string) => void; onMove: (by: -1 | 1) => void; onDelete: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
@@ -15,7 +15,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
   const done = (v: string) => { setRenaming(false); if (v.trim() !== pages[cur].name) onRename(v.trim()); };
   return (
     <div role="group" aria-label="Pages" onKeyDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute bottom-2 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-sm">
+      className={`pointer-events-auto absolute bottom-2 ${right ? "right-2 max-w-[calc(100%-26rem)]" : "left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2"} flex items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-xs shadow-sm`}>
       <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft size={14} /></button>
       <div role="tablist" aria-label="Board pages" className="flex min-w-0 gap-0.5 overflow-x-auto">
         {pages.map((p, i) => i === cur && renaming ? (

@@ -1327,7 +1327,7 @@ export interface AppSettings {
   boardTool: "pen" | "highlighter" | "eraser" | "select" | "pan";
   /** The pen colour a board opens with: "ink" (the theme's text colour) or a CSS colour. */
   boardColour: string;
-  /** The pen width a board opens with: 0, 1 or 2 for thin, medium, thick. */
+  /** The pen width a board opens with: 0 to 4, thinnest to thickest (1 is medium). */
   boardSize: number;
   /** A pen's pressure sets the line width; off draws one width. */
   boardPressure: boolean;
@@ -1363,6 +1363,12 @@ export interface AppSettings {
   boardPens: BoardPen[];
   /** Holding a finger still on a board opens the right-click menu there. */
   boardHoldMenu: boolean;
+  /** A pen held still where it landed opens the menu too (the original's "for the pen too"). */
+  boardHoldPen: boolean;
+  /** How long a finger or pen is held for the menu, in ms. */
+  boardHoldDelay: number;
+  /** After drawing a shape, note or connector the tool stays in hand and nothing is selected; off, the new item is selected under the select tool. */
+  boardStickyTools: boolean;
   /** The nib a board opens with: round, or a flat chisel that draws thick and thin like a calligraphy pen. */
   boardNib: "round" | "chisel";
   /**
@@ -1963,6 +1969,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardTouch: "draw",
   boardPens: [],
   boardHoldMenu: true,
+  boardHoldPen: true,
+  boardHoldDelay: 500,
+  boardStickyTools: true,
   boardNib: "round",
   streamSmoothingMs: 250,
   streamUnit: "adaptive",
@@ -3003,6 +3012,8 @@ export interface BoardStroke {
   e?: boolean;
   /** A chisel nib: the line is as wide as the flat of the nib is across its way (45 degrees), thin along it. */
   nib?: "chisel";
+  /** Opacity of a pen stroke, 0.1 to 1 (1 when absent). */
+  o?: number;
 }
 /** A shape snapped from a stroke: a line or arrow from (x1, y1) to (x2, y2), a rectangle or ellipse in that box. */
 export interface BoardShape {
@@ -3025,9 +3036,19 @@ export interface BoardShape {
   hatch?: boolean;
   /** A connector's route: straight (the default) or with right angles. */
   r?: "elbow";
+  /** A rectangle's corner radius (the original draws new ones at 10). */
+  rr?: number;
+  /** A closed shape's fill: a CSS colour or "ink"; none when absent. */
+  f?: string;
+  /** The line style: 1 dashed, 2 dotted, 3 centre line (dash-dot), 4 hidden line (short dashes); solid when absent. */
+  dash?: 1 | 2 | 3 | 4;
+  /** Opacity, 0.1 to 1 (1 when absent). */
+  o?: number;
+  /** A box shape's turn about its middle, in radians clockwise (the box x1..y2 is the shape before turning). */
+  rot?: number;
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
-export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number }
+export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r" }
 /** A sticky note: a coloured box (`bg`) with text. */
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
@@ -3049,7 +3070,7 @@ export interface BoardFrame { t: "frame"; id?: string; /** the sheet's own rulin
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
 export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string };
 /** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
-export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thin, 1 medium, 2 thick */ size: 0 | 1 | 2; pressure?: boolean; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
+export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; pressure?: boolean; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";
 export type BoardPaper = "plain" | "lined" | "grid" | "dots";
 /** A drawing board (Workings phases 1–2). Lists leave `items` and `strokes` out. */

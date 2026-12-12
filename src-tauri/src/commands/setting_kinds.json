@@ -34,8 +34,10 @@
   "partial"
  ],
  "boardGuides": "boolean",
+ "boardHoldDelay": "number",
  "boardHoldMenu": "boolean",
  "boardHoldMs": "number",
+ "boardHoldPen": "boolean",
  "boardNib": [
   "round",
   "chisel"
@@ -61,6 +63,7 @@
  "boardSmoothing": "number",
  "boardSnapGrid": "boolean",
  "boardSnapPoints": "boolean",
+ "boardStickyTools": "boolean",
  "boardTapUndo": "boolean",
  "boardTool": [
   "pen",

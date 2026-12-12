@@ -2,16 +2,24 @@ import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeom
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
-import { PAPER_STEP, relaxPx, settle } from "@/lib/ink";
+import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
+
+/** The original's five line styles (render.js dashFor), scaled by the line's weight. */
+export function dashFor(dash: number | undefined, w: number): number[] {
+  const s = Math.max(w || 2, 1.5);
+  return dash === 1 ? [s * 3, s * 2.2] : dash === 2 ? [0.1, s * 2.2] : dash === 3 ? [s * 7, s * 2.6, 0.1, s * 2.6] : dash === 4 ? [s * 1.6, s * 2.2] : [];
+}
 
 function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   const heads: [string, number, number, number, number][] = [];
   ctx.strokeStyle = s.c === "ink" ? ink : s.c;
   ctx.lineWidth = s.w;
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.setLineDash(dashFor(s.dash, s.w));
   ctx.beginPath();
   const [x0, y0, x1, y1] = [Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.max(s.x1, s.x2), Math.max(s.y1, s.y2)];
-  if (s.k === "rect") ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  if (s.k === "rect") { if (s.rr) ctx.roundRect(x0, y0, x1 - x0, y1 - y0, Math.min(s.rr, (x1 - x0) / 2, (y1 - y0) / 2)); else ctx.rect(x0, y0, x1 - x0, y1 - y0); }
   else if (s.k === "ellipse") ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, 0, 0, 2 * Math.PI);
   else if (s.k === "diamond") {
     const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
@@ -27,7 +35,9 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
+  if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = s.f === "ink" ? ink : s.f; ctx.fill(); }
   ctx.stroke();
+  ctx.setLineDash([]);
   for (const [kind, x, y, a, h] of heads) { // the heads, each its own path so a filled one does not fill the line
     if (kind === "none") continue;
     ctx.beginPath();
@@ -175,7 +185,7 @@ export const setImageLoaded = (f: () => void) => { onImage = f; };
 export const hires = new Map<string, HTMLCanvasElement>();
 export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.pn}`;
 
-function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>) {
+function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
   let img = images.get(it.src);
   if (!img) {
     img = new Image();
@@ -189,6 +199,8 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     // Only when this zoom stretches the stored picture; a farther-out view downsamples the stored one, which is cheaper.
     if (h && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max(img.naturalWidth, img.naturalHeight)) src = h;
     ctx.imageSmoothingQuality = "high";
+    const invert = dark && !!it.pdf; // a PDF page on dark paper is shown dark, as the original does (white pages glare); its colours keep their hue
+    if (invert) { ctx.save(); ctx.filter = "invert(1) hue-rotate(180deg)"; } // shortcut: WebKit before Safari 18 ignores canvas filters, so pages stay white there
     const flip = !!(it.fx || it.fy); // mirrored: the picture (cropped or not) turned about its own middle
     if (flip) { ctx.save(); ctx.translate(it.x + it.w / 2, it.y + it.h / 2); ctx.scale(it.fx ? -1 : 1, it.fy ? -1 : 1); }
     const [dx, dy] = flip ? [-it.w / 2, -it.h / 2] : [it.x, it.y];
@@ -197,6 +209,7 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
       ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, dx, dy, it.w, it.h);
     } else ctx.drawImage(src, dx, dy, it.w, it.h);
     if (flip) ctx.restore();
+    if (invert) ctx.restore();
   } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
 }
 
@@ -218,11 +231,17 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.restore();
 }
 
+/** The original's Hand font stack. */
+export const HAND_FONT = '"Segoe Print","Bradley Hand","Comic Sans MS",cursive';
 function paintText(ctx: CanvasRenderingContext2D, it: BoardText, ink: string) {
   ctx.fillStyle = it.c === "ink" ? ink : it.c;
-  ctx.font = `${it.size}px sans-serif`;
+  ctx.font = `${it.size}px ${it.font === "hand" ? HAND_FONT : "sans-serif"}`;
   ctx.textBaseline = "top";
-  if (!it.calc) { it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); return; }
+  if (!it.calc) {
+    const lines = it.s.split("\n"), ws = it.al ? lines.map((l) => ctx.measureText(l).width) : [], wide = Math.max(0, ...ws);
+    lines.forEach((l, i) => ctx.fillText(l, it.x + (it.al ? (wide - ws[i]) / (it.al === "c" ? 2 : 1) : 0), it.y + i * it.size * 1.25));
+    return;
+  }
   let res = calcCache.get(it.s);
   if (!res) { res = calcLines(it.s); calcCache.set(it.s, res); if (calcCache.size > 200) calcCache.delete(calcCache.keys().next().value!); }
   res.forEach((r, i) => {
@@ -446,8 +465,18 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
 }
 
 export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, units: Units = PX) {
+  const o = (it.t === "shape" || (it.t === "stroke" && !it.e)) ? it.o : undefined;
+  if (o !== undefined && o < 1) { ctx.save(); ctx.globalAlpha = Math.max(0.1, o); paintOne(ctx, it, ink, units); ctx.restore(); }
+  else paintOne(ctx, it, ink, units);
+}
+
+function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, units: Units) {
   if (it.t === "stroke") paint(ctx, it, ink);
   else if (it.t === "frame") paintFrame(ctx, it, ink);
+  else if (it.t === "shape" && it.rot) { // turned about its middle
+    const [cx, cy] = [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2];
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(it.rot); ctx.translate(-cx, -cy); paintShape(ctx, it, ink); ctx.restore();
+  }
   else if (it.t === "shape") paintShape(ctx, it, ink);
   else if (it.t === "note") paintNote(ctx, it);
   else if (it.t === "text") paintText(ctx, it, ink);
@@ -457,5 +486,5 @@ export function paintItem(ctx: CanvasRenderingContext2D, it: BoardItem, ink: str
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
-  else paintImage(ctx, it);
+  else paintImage(ctx, it, isLight(ink) === true);
 }

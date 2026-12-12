@@ -1,5 +1,5 @@
-import { bounds, unionBox, type Box } from "./board.ts";
-import type { BoardItem } from "./types.ts";
+import { bounds, ensureId, relink, unionBox, type Box } from "./board.ts";
+import type { BoardItem, BoardShape } from "./types.ts";
 
 // Arranging a selection (ported from the original's guides, flip, front/back and group): pure functions over the item list.
 
@@ -97,7 +97,7 @@ export function flipItems(items: BoardItem[], axis: Axis, box: Box): BoardItem[]
   return items.map((it) => {
     switch (it.t) {
       case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
-      case "shape": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+      case "shape": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.rot ? { rot: -it.rot } : {}) };
       case "dim": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), off: -it.off };
       case "ruler": return { ...it, x1: X(it.x2), y1: Y(it.y2), x2: X(it.x1), y2: Y(it.y1) }; // the strip stays on the left of its direction, so the ends swap
       case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
@@ -173,4 +173,38 @@ export function snapPoint(items: BoardItem[], x: number, y: number, tol: number)
   let best: [number, number] = [x, y], d = tol;
   for (const it of items) for (const p of keyPoints(it)) { const k = Math.hypot(p[0] - x, p[1] - y); if (k <= d) { d = k; best = p; } }
   return best;
+}
+
+/**
+ * Tab and Enter on a selected box, as the original's decision trees: a child goes below it (right of its other
+ * children), a sibling beside it under the same parent, each the same kind and size, joined by an elbow connector
+ * and moved right until it lands in free space. Answers the new items and the new box's index.
+ */
+export function growTree(items: BoardItem[], i: number, kind: "child" | "sibling"): { items: BoardItem[]; index: number } {
+  const node = items[i];
+  if (!node || node.t !== "shape") return { items, index: -1 };
+  let out = items, nodeId: string;
+  [out, nodeId] = ensureId(out, i);
+  const links = out.filter((it): it is BoardShape => it.t === "shape" && (it.k === "arrow" || it.k === "line"));
+  const parentId = kind === "child" ? nodeId : links.find((l) => l.b === nodeId)?.a;
+  const parentIx = parentId ? out.findIndex((it) => (it as { id?: string }).id === parentId) : -1;
+  const [x0, y0, x1, y1] = [Math.min(node.x1, node.x2), Math.min(node.y1, node.y2), Math.max(node.x1, node.x2), Math.max(node.y1, node.y2)], w = x1 - x0, h = y1 - y0, gap = Math.max(40, w * 0.25);
+  let x: number, y: number;
+  if (parentIx >= 0) {
+    const pb = bounds(out[parentIx]);
+    const kids = links.filter((l) => l.a === parentId).map((l) => out.find((it) => (it as { id?: string }).id === l.b)).filter((it): it is BoardItem => !!it);
+    y = pb[3] + Math.max(60, h * 0.8);
+    x = kids.length ? Math.max(...kids.map((k) => bounds(k)[2])) + gap : (pb[0] + pb[2]) / 2 - w / 2;
+  } else { x = x1 + gap; y = y0; }
+  const boxes = out.filter((it) => it.t !== "stroke" && !(it.t === "shape" && (it.k === "line" || it.k === "arrow"))).map(bounds);
+  for (let n = 0; n < 200 && boxes.some((b) => b[0] < x + w && b[2] > x && b[1] < y + h && b[3] > y); n++) x += gap / 2;
+  const { id: _old, s: _label, a: _a, b: _b, ...look } = node;
+  out = [...out, { ...look, x1: x, y1: y, x2: x + w, y2: y + h } as BoardShape];
+  const index = out.length - 1;
+  if (parentIx >= 0) {
+    let childId: string;
+    [out, childId] = ensureId(out, index);
+    out = relink([...out, { t: "shape", k: "arrow", r: "elbow", c: node.c, w: 2, x1: 0, y1: 0, x2: 0, y2: 0, a: parentId, b: childId } as BoardShape]);
+  }
+  return { items: out, index };
 }

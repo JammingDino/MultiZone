@@ -258,10 +258,9 @@ Phases 3 and 4 above are built; `.dpo` files are read.
 ## On the phone
 
 *10 Dec 2026 (w3).* The standalone phone (`?phone=1`, 390 px) opens boards from the sidebar like the
-computer. In a pane narrower than 560 px the toolbar keeps pen, highlighter, eraser, pan, select, undo
-and redo, and puts everything else (lasso, text, notes, shapes, colours, sizes, paper, flowchart, PDF,
-send to chat, present, history, sound) behind a "More tools" button (`aria-label="More tools"`), so the
-toolbar is one row instead of five. One finger draws (or pans, by the board's One finger setting), two
+computer. Since 12 Dec the tools are the original's rail down the left; the style panel starts folded to a tab on
+the right in a narrow pane, the zoom bar sits above the page strip, and the board's top bar keeps undo, redo and send
+to chat with the rest behind "More tools" (`aria-label="More tools"`). One finger draws (or pans, by the board's One finger setting), two
 fingers pan and zoom, and the page strip fits and scrolls its tabs. "Import a Workings board" is not
 offered on the phone (it needs a file path from a native dialog).
 
@@ -309,8 +308,9 @@ Unlock; on bare paper, Paste here, Select all, Fit, Frame here, the tools, Pen s
 On touch a held finger (500 ms) opens the same menu (`boardHoldMenu`, on). Erase, pan, select and nothing stay as choices.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
-`boardColour`, `boardSize` (0-2), `boardPressure`, `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
-`boardScribbleErase`, `boardWheel` (`pan`|`zoom`), and for new boards `boardPaper`, `boardPaperColor`, `boardTouch`. New
+`boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure`, `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
+`boardScribbleErase`, `boardWheel` (`pan`|`zoom`), `boardHoldPen` (a held pen opens the menu too, on),
+`boardHoldDelay` (200-1500 ms, 500), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`, `boardTouch`. New
 boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right
 click (menu, as the original; it was erase) and smoothing (0.5, the original's default; it was none).
 
@@ -390,8 +390,41 @@ P  connectors that follow items, elbow routes, tree layout, flowcharts, graphs, 
 N  search inside a PDF's text layer; the original's quieter shading of the other matches
 P  the action bar that follows a selection (`boardActionBar`: touch, always, off): copy, cut, duplicate, delete, arrange, turn, flip, group, edit
 P  a small padlock drawn on locked items
-W  a stencil that follows a protractor's curve: ours is a reading with two arms, not a physical protractor with a curve to follow
+P  ruler and protractor as stencils laid over the board, the protractor's curve drawn along (was won't; reconsidered and
+   built 12 Dec as an overlay that is not saved, F15 in the parity audit)
 W  handwritten maths recognition (inkmath): the original's own recogniser is thousands of lines; the chat reads a board's picture instead
 W  merging a board changed on two machines by hand: boards sync through the app's own sync
 
-Counts (lines above): ported 31, not yet 1, won't 3.
+Counts (lines above): ported 32, not yet 1, won't 2.
+
+### This round (12 Dec, w1): the parity audit
+
+The checklist above was a feature at a time. [WORKINGS_PARITY.md](WORKINGS_PARITY.md) goes module by module through the
+original and asks how it feels; it found 15 feel gaps and 56 behaviour gaps the checklist missed or called done; 15 and 47 are closed.
+Closed this round:
+
+P  the original's chrome: tool rail down the left with flyouts (420 ms hold, right click or a second click), a foldable
+   style panel down the right (colour, any colour and recent colours, fill, size, opacity, line style, corners, text
+   size, note colour, pen setups, eraser mode, arrange), a zoom bar with the zoom in %, Ctrl+\ hides them all
+P  shapes as the original draws them: rounded corners (10), weight from the size, fill, five line styles, opacity;
+   line, arrow and triangle tools; the shape tool stays in hand (`boardStickyTools`)
+P  Shift while drawing (squares, circles, 15 degree lines), Alt from the centre, Alt+drag duplicates
+P  hold to snap finds diamonds and triangles
+P  the original's keys: R O L A D C Q Y S F, Ctrl+A, Ctrl+R / Ctrl+Shift+R, F2 / Enter, Ctrl+0 / = / -, Shift+1, Ctrl+',
+   F5, Ctrl+Alt+C / V, Ctrl+Shift+H, Page Up / Down, 1-8 colours (recolour a selection), mouse side buttons, Esc to select
+P  Tab adds a child box, Enter a sibling, joined by an elbow arrow, label open
+P  double-click edits with any drawing tool; on bare board it starts a text box
+P  hold the pen (or finger) still: a ring fills, then the menu (`boardHoldPen`, `boardHoldDelay`); the eraser shows its ring
+P  eight handles (sides stretch one way), the original's selection outline, and a turn handle on a stalk: boxes turn
+   (`rot` on a shape), words, notes and pictures go round upright; Shift keeps to 15 degrees
+P  hold then drag draws a selection with any tool, and the tool stays in hand: a press on the selection moves it
+P  the original's palettes (eight colours, a lighter set in dark, pastel highlighters) and five pen sizes
+P  the zoom pad: a strip along the bottom to write large in, landing small in a box that steps along the line
+P  ruler and protractor stencils over the board (zoom bar), moved, turned by the knob, drawn along (the curve too)
+P  text font (Clean or Hand, `font: "hand"`) and align (`al`); W, H, X, Y fields; an eyedropper; a circle tool
+P  dropping picture files where they land; a dropped PDF opens the pages panel
+P  picking reach per pointer (16 / 10 / 8 px), the palm rule, two fingers held keep undoing, readouts beside the pen,
+   PDF pages dark on dark paper, each page's view kept, notes that say what a snap or scribble did
+N  links badge with Back, PDF page ink picking, polyline / force / moment, symbol wires, more dimensions, calculator
+   keypad and matrices, inline `$…$`, the export dialog and SVG, history thinning (the audit's last section)
+
