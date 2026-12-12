@@ -149,7 +149,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
           <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show all{extra > 0 ? ` (${extra} more)` : ""}</label>
         )}
         <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden</label>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs narrow:ml-0 narrow:w-full" />
       </div>
       {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
         : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics are found as chats go quiet, in mail you opted in and in notebooks with named speakers.") : "Finding people and topics is off (it goes with finding decisions and to-dos, in the settings below)."}</p>

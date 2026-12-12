@@ -59,13 +59,13 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
     <div className="mb-2" data-testid="zone-sandbox-folders">
       <div className="text-sm">
         Folders sandboxed commands may write in
-        <span className="block text-[11px] text-[var(--color-text-muted)]">Besides the project, added folders, temp and tool caches. Not your home folder or anything wider.</span>
+        <span className="block text-[11px] text-[var(--color-text-muted)]">Commands can always write in the project, temp and tool caches. Add more folders here; never your home folder or anything wider.</span>
       </div>
       <ul className="mt-1 space-y-1">
         {folders.map((f) => (
           <li key={f} className="flex items-center gap-2 text-xs">
-            <code className="min-w-0 flex-1 truncate">{f}</code>
-            <button type="button" aria-label={`Remove ${f}`} title="Remove" className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            <code className="min-w-0 flex-1 truncate" title={f}>{f}</code>
+            <button type="button" aria-label={`Remove ${f}`} title="Remove" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               onClick={() => setToolConfig(removeAllowedFolder(toolConfig, f))}><X size={12} /></button>
           </li>
         ))}
@@ -73,8 +73,8 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
       <div className="mt-1 flex gap-2">
         <input className="input min-w-0 flex-1 text-xs" placeholder="/Volumes/data/out" aria-label="Folder to allow" data-testid="zone-sandbox-path"
           value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add(path))} />
-        <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs hover:border-[var(--color-accent)]" data-testid="zone-sandbox-add" onClick={() => add(path)}>Add</button>
-        {!phoneStandalone() && <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs hover:border-[var(--color-accent)]" onClick={() => void browse()}>Browse</button>}
+        <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="zone-sandbox-add" onClick={() => add(path)}>Add</button>
+        {!phoneStandalone() && <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" onClick={() => void browse()}>Browse</button>}
       </div>
       {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
     </div>
