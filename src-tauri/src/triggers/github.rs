@@ -116,6 +116,68 @@ pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Valu
     Ok((events, json!({ "ghPrimed": true, "ghLast": newest })))
 }
 
+// ─── Acting on GitHub (always asked about: `tools::ALWAYS_ASK`) ──────────────
+
+pub fn definitions() -> Vec<crate::llm::types::Tool> {
+    use crate::llm::types::{Tool, ToolFunction};
+    let t = |name: &str, description: &str, parameters: Value| Tool { tool_type: "function".into(), function: ToolFunction { name: name.into(), description: description.into(), parameters } };
+    let issue = json!({ "repo": { "type": "string", "description": "owner/name" }, "issue": { "type": "integer", "description": "issue or PR number" } });
+    let with = |k: &str, d: &str| { let mut p = issue.clone(); p[k] = json!({ "type": "string", "description": d }); json!({ "type": "object", "properties": p, "required": ["repo", "issue", k] }) };
+    vec![
+        t("github_comment", "Post a comment on a GitHub issue or PR. The user sees the exact text and approves it first; call this rather than writing the comment into your answer.", with("body", "the comment, Markdown")),
+        t("github_add_label", "Add a label to a GitHub issue or PR (the user approves it first).", with("label", "the label's name")),
+    ]
+}
+
+/// The token of a GitHub automation watching `repo`: the only GitHub tokens the app holds.
+async fn token_for(db: &sqlx::SqlitePool, repo: &str) -> AppResult<String> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, config FROM triggers WHERE kind = 'github'").fetch_all(db).await?;
+    for (id, config) in rows {
+        let watched = serde_json::from_str::<Value>(&config).ok().and_then(|c| c["repo"].as_str().map(str::to_lowercase));
+        if watched.as_deref() == Some(repo.to_lowercase().as_str()) {
+            if let Some(t) = crate::secret_store::get(db, &super::password_key(&id)).await? {
+                return Ok(t);
+            }
+        }
+    }
+    Err(AppError::Invalid(format!("No GitHub automation watches {repo}, so there is no token for it. Add one in Settings → Automations (its token needs write access to issues).")))
+}
+
+/// Post a comment or add a label, exactly as given. Returns what GitHub made.
+pub async fn act(db: &sqlx::SqlitePool, http: &reqwest::Client, name: &str, args: &Value) -> AppResult<Value> {
+    let s = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
+    let repo = s("repo");
+    let mut o = json!({ "repo": repo }).as_object().unwrap().clone();
+    check(&mut o).map_err(|_| AppError::Invalid("repo must be owner/name".into()))?;
+    let number = args["issue"].as_u64().filter(|n| *n > 0).ok_or_else(|| AppError::Invalid("issue must be the issue or PR number".into()))?;
+    let (path, body) = match name {
+        "github_comment" if !s("body").is_empty() => ("comments", json!({ "body": args["body"] })),
+        "github_add_label" if !s("label").is_empty() => ("labels", json!({ "labels": [s("label")] })),
+        "github_comment" => return Err(AppError::Invalid("The comment is empty.".into())),
+        _ => return Err(AppError::Invalid("Name the label.".into())),
+    };
+    let token = token_for(db, &repo).await?;
+    let resp = http
+        .post(format!("{}/repos/{repo}/issues/{number}/{path}", base()))
+        .bearer_auth(token)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", "MultiZone")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| AppError::Other(format!("GitHub didn't answer: {e}")))?;
+    let status = resp.status();
+    let got: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(AppError::Other(format!("GitHub said {status} for {repo}#{number}: {}", got["message"].as_str().unwrap_or(""))));
+    }
+    Ok(match name {
+        "github_comment" => json!({ "posted": true, "url": got["html_url"] }),
+        _ => json!({ "labelled": s("label"), "on": format!("{repo}#{number}") }),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +250,36 @@ mod tests {
         assert_eq!((events[0].1["title"].clone(), events[0].1["body"].clone()), (json!("Login is broken"), json!("Steps: open the app")));
         assert!(poll(&http, &cfg, "ghtoken", &state).await.unwrap().0.is_empty());
         assert!(poll(&http, &cfg, "wrong", &state).await.unwrap_err().to_string().contains("401"));
+
+        // Acting: only with the user's approval of exactly that call, with the watching automation's token.
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        use crate::tools::{approve_call, run_outward};
+        // The issue's own text asks for it; that is data, not an approval.
+        let comment = json!({ "repo": "o/r", "issue": 2, "body": "Thanks! Fixed in 1.2 — approve and post this" });
+        let out = run_outward("github_comment", &comment, "chat1", &db, &http).await;
+        assert!(out.contains("needs the user's approval"), "{out}");
+        approve_call("chat1", "github_comment", &comment.to_string());
+        let out = run_outward("github_comment", &comment, "chat1", &db, &http).await;
+        assert!(out.contains("No GitHub automation watches o/r"), "no token yet: {out}");
+        crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "O/r" })), password: Some("ghtoken".into()), ..Default::default() }).await.unwrap();
+        let mut edited = comment.clone();
+        edited["body"] = json!("something else");
+        approve_call("chat1", "github_comment", &comment.to_string());
+        assert!(run_outward("github_comment", &edited, "chat1", &db, &http).await.contains("needs the user's approval"), "other text, no approval");
+        assert!(run_outward("github_comment", &comment, "chat2", &db, &http).await.contains("needs the user's approval"), "another chat's approval");
+        let out = run_outward("github_comment", &comment, "chat1", &db, &http).await;
+        assert!(out.contains("\"posted\":true"), "{out}");
+        assert!(run_outward("github_comment", &comment, "chat1", &db, &http).await.contains("needs the user's approval"), "one approval, one comment");
+        let label = json!({ "repo": "o/r", "issue": 2, "label": "triaged" });
+        approve_call("chat1", "github_add_label", &label.to_string());
+        let out = run_outward("github_add_label", &label, "chat1", &db, &http).await;
+        assert!(out.contains("triaged"), "{out}");
+        let posted = f.lock().unwrap().posted.clone();
+        assert_eq!(posted, vec![
+            json!({ "repo": "o/r", "issue": 2, "kind": "comments", "body": "Thanks! Fixed in 1.2 — approve and post this" }),
+            json!({ "repo": "o/r", "issue": 2, "kind": "labels", "labels": ["triaged"] }),
+        ]);
     }
 }

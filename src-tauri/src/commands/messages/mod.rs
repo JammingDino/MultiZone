@@ -384,6 +384,10 @@ pub const APPROVAL_TIMEOUT_SECS: u64 = 300;
 /// on the reply) keeps the limit, or it would hold its run, its schedule or
 /// its leader forever.
 pub fn approval_timeout(tool: &str, unattended: bool) -> Option<u64> {
+    // A draft or comment an automation proposed waits for the user however long they are away.
+    if crate::tools::always_asks(tool) {
+        return None;
+    }
     (unattended || tool != "enter_plan_mode").then_some(APPROVAL_TIMEOUT_SECS)
 }
 
@@ -4196,6 +4200,9 @@ async fn run_participant_turn_inner(
                 ApprovalAnswer { approved: true, hunks: None, unanswered: false }
             };
             let approved = answer.approved;
+            if approved && needs_approval && tools::always_asks(&tc.function.name) {
+                tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
+            }
 
             // Approving part of a diff rewrites the call to exactly the content
             // the user agreed to, so a rejected hunk is a real outcome rather

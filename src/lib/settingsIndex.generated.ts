@@ -852,7 +852,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "automations",
     "tabLabel": "Automations",
     "heading": "Google (Gmail and Calendar)",
-    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Gmail & Calendar\" in a zone's tools). Read-only: nothing is sent or changed.",
+    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Gmail & Calendar\" in a zone's tools). Read-only unless you turn on drafts below; nothing is ever sent.",
     "keywords": [
       "Your Google OAuth client (paste the downloaded JSON or the client ID)",
       "{\"installed\":{\"client_id\":\"…apps.googleusercontent.com\",\"client_secret\":\"…\"}}",
@@ -871,6 +871,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "→ Create →",
       "Download JSON",
       "Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).",
+      "Let zones put drafts in Gmail (off by default). Each draft shows you the recipient, subject and text, and is made only when you approve it; MultiZone never sends mail. Google has no \"drafts only\" permission, so this asks Google for permission to compose mail, which would also allow sending.",
+      "Disconnect and connect Google again for this to take effect.",
       "Connected",
       "Disconnect",
       "Waiting for the browser…",

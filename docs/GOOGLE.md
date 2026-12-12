@@ -20,7 +20,8 @@ What was built, following this design with option B and read-only scopes first:
 - Tools for zones (tool group "Gmail & Calendar", id `google`): `gmail_search`, `gmail_read_message` (moderate, results marked untrusted, 30,000-character cap), `calendar_list_events` (safe).
 - Triggers: new Gmail matching a search, an event starting within N minutes, an event added ([TRIGGERS.md](TRIGGERS.md)).
 - Checked against a fake Google (`src-tauri/src/triggers/fakes.rs`): unit test of the whole flow, and live on a test instance. **Not checked against real Google**: the exact console wording, the unverified-app screen, whether Google requires `client_secret` for this client type (we send it when the JSON has one), and the keychain prompt on an unsigned rebuild.
-- Not built: Gmail drafts/send and Calendar writes (section 5's level 1–2 tools), per-service revoke, the standalone phone's own sign-in.
+- **Gmail drafts (13 Dec, w3):** `gmail_create_draft` puts a draft in your Gmail Drafts; it never sends, and there is no send tool. Off until you tick **Let zones put drafts in Gmail** in Settings → Automations → Google (setting `googleDrafts`), then **Disconnect and Connect again**: that Connect adds `gmail.compose`, which Google treats like the other Gmail scopes (restricted; fine for your own unverified client). Google has no draft-only scope, so `compose` could send too; "drafts, never send" is our rule, as section 3 planned. Every draft asks, whatever the approval settings or an automation's trust, and the card shows recipient, subject and the whole text ([TRIGGERS.md](TRIGGERS.md), "Approved actions"). A recipient or subject with a line break is refused (no smuggled headers). Not checked against real Google.
+- Not built: sending, Calendar writes (section 5's other level 1–2 tools), per-service revoke, the standalone phone's own sign-in.
 
 ---
 

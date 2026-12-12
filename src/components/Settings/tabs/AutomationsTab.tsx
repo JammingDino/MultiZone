@@ -484,6 +484,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
 /** Gmail and Calendar: your own OAuth client, then one Connect (docs/GOOGLE.md). */
 function GoogleSection() {
   const client = useApp((s) => s.appSettings.googleOAuthClient ?? "");
+  const drafts = useApp((s) => s.appSettings.googleDrafts ?? false);
   const [status, setStatus] = useState<GoogleStatus | null>(null);
   const [text, setText] = useState(client);
   useEffect(() => setText(client), [client]);
@@ -500,7 +501,7 @@ function GoogleSection() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on "Gmail & Calendar" in a zone's tools). Read-only: nothing is sent or changed.
+        Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on "Gmail & Calendar" in a zone's tools). Read-only unless you turn on drafts below; nothing is ever sent.
       </p>
       <Field label="Your Google OAuth client (paste the downloaded JSON or the client ID)">
         <textarea className={`${INPUT} min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
@@ -516,6 +517,14 @@ function GoogleSection() {
           <li>Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).</li>
         </ol>
       </details>
+      <label className="mb-2 flex items-start gap-2 text-xs">
+        <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
+        <span>
+          Let zones put drafts in Gmail (off by default). Each draft shows you the recipient, subject and text, and is made only when you approve it; MultiZone never sends mail.
+          Google has no "drafts only" permission, so this asks Google for permission to compose mail, which would also allow sending.
+          {status?.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
+        </span>
+      </label>
       {status?.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>

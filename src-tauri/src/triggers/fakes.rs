@@ -6,6 +6,8 @@
 //! A fake GitHub (FAKE_GITHUB_PORT, token "ghtoken") serves a repo's issues,
 //! issue events and comments; `POST /fake/issue {title, body, pr?}`,
 //! `/fake/label {number, label}` and `/fake/comment {number, body}` add to it.
+//! What the app makes (Gmail drafts, GitHub comments and labels) is kept in
+//! `drafts` and `posted`, and listed at `GET /fake/made` on either server.
 
 use axum::{
     extract::{Path, Query, State},
@@ -33,6 +35,12 @@ pub struct Shared {
     pub issues: Vec<Value>,
     pub gh_events: Vec<Value>,
     pub gh_comments: Vec<Value>,
+    /// The scope the last sign-in asked for, granted as asked.
+    pub scope: String,
+    /// Drafts created: `{to, subject, body, inReplyTo, threadId}` decoded from the raw message.
+    pub drafts: Vec<Value>,
+    /// Comments and labels the app posted: `{repo, issue, kind, body | labels}`.
+    pub posted: Vec<Value>,
 }
 
 pub type Fake = Arc<Mutex<Shared>>;
@@ -135,7 +143,11 @@ fn authorized(h: &HeaderMap) -> bool {
 }
 
 async fn auth(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>) -> Response {
-    f.lock().unwrap().challenge = q.get("code_challenge").cloned().unwrap_or_default();
+    {
+        let mut s = f.lock().unwrap();
+        s.challenge = q.get("code_challenge").cloned().unwrap_or_default();
+        s.scope = q.get("scope").cloned().unwrap_or_default();
+    }
     if q.get("client_id").map(String::as_str) != Some(CLIENT_ID) {
         return (StatusCode::BAD_REQUEST, "unknown client").into_response();
     }
@@ -156,7 +168,7 @@ async fn token(State(f): State<Fake>, Form(form): Form<HashMap<String, String>>)
                 return bad("invalid_grant");
             }
             let id_token = format!("h.{}.s", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"email":"me@example.com"}"#));
-            let scope = format!("openid email {} {}", crate::google::SCOPES[0].1, crate::google::SCOPES[1].1);
+            let scope = s.scope.clone();
             Json(json!({ "access_token": "at1", "expires_in": 3600, "refresh_token": "rt1", "scope": scope, "id_token": id_token })).into_response()
         }
         Some("refresh_token") if form.get("refresh_token").map(String::as_str) == Some("rt1") && !s.revoked => {
@@ -212,6 +224,25 @@ async fn events(State(f): State<Fake>, h: HeaderMap, Query(q): Query<HashMap<Str
     Json(json!({ "items": items })).into_response()
 }
 
+async fn create_draft(State(f): State<Fake>, h: HeaderMap, Json(b): Json<Value>) -> Response {
+    if !authorized(&h) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b["message"]["raw"].as_str().unwrap_or("").trim_end_matches('=')).unwrap_or_default();
+    let text = String::from_utf8_lossy(&raw);
+    let header = |n: &str| text.split("\r\n\r\n").next().unwrap_or("").lines().find_map(|l| l.strip_prefix(&format!("{n}: ")).map(str::to_string)).unwrap_or_default();
+    let parsed = crate::triggers::mail::parse(&raw);
+    let mut s = f.lock().unwrap();
+    let id = format!("d{}", s.drafts.len() + 1);
+    s.drafts.push(json!({ "id": id, "to": parsed["to"], "subject": parsed["subject"], "body": parsed["body"], "inReplyTo": header("In-Reply-To"), "threadId": b["message"]["threadId"] }));
+    Json(json!({ "id": id, "message": { "id": format!("m-{id}"), "threadId": b["message"]["threadId"] } })).into_response()
+}
+
+async fn made(State(f): State<Fake>) -> Json<Value> {
+    let s = f.lock().unwrap();
+    Json(json!({ "drafts": s.drafts, "posted": s.posted }))
+}
+
 /// The Google side over HTTP: OAuth (auth redirect, token, revoke), Gmail and
 /// Calendar's few endpoints, and `/fake/*` to add mail and events.
 pub async fn serve_google(f: Fake, port: u16) -> String {
@@ -221,7 +252,9 @@ pub async fn serve_google(f: Fake, port: u16) -> String {
         .route("/revoke", post(revoke))
         .route("/gmail/v1/users/me/messages", get(messages))
         .route("/gmail/v1/users/me/messages/:id", get(message))
+        .route("/gmail/v1/users/me/drafts", post(create_draft))
         .route("/calendar/v3/calendars/:cal/events", get(events))
+        .route("/fake/made", get(made))
         .route("/fake/mail", post(|State(f): State<Fake>, Json(b): Json<Value>| async move {
             let s = |k: &str| b[k].as_str().unwrap_or("").to_string();
             Json(json!({ "uid": add_mail(&f, &s("from"), &s("subject"), &s("body")) }))
@@ -251,6 +284,22 @@ pub async fn serve_github(f: Fake, port: u16) -> String {
         .route("/repos/:owner/:repo/issues", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().issues.clone(); gh_list(&h, v) }))
         .route("/repos/:owner/:repo/issues/events", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().gh_events.clone(); gh_list(&h, v) }))
         .route("/repos/:owner/:repo/issues/comments", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().gh_comments.clone(); gh_list(&h, v) }))
+        .route("/repos/:owner/:repo/issues/:number/:what", post(|State(f): State<Fake>, h: HeaderMap, Path((owner, repo, number, what)): Path<(String, String, u64, String)>, Json(b): Json<Value>| async move {
+            if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ghtoken") {
+                return (StatusCode::UNAUTHORIZED, Json(json!({ "message": "Bad credentials" }))).into_response();
+            }
+            let mut s = f.lock().unwrap();
+            let mut made = json!({ "repo": format!("{owner}/{repo}"), "issue": number, "kind": what });
+            match what.as_str() {
+                "comments" => made["body"] = b["body"].clone(),
+                "labels" => made["labels"] = b["labels"].clone(),
+                _ => return StatusCode::NOT_FOUND.into_response(),
+            }
+            s.posted.push(made);
+            let url = format!("https://github.example/{owner}/{repo}/issues/{number}#made{}", s.posted.len());
+            (StatusCode::CREATED, Json(if what == "labels" { b["labels"].clone() } else { json!({ "html_url": url }) })).into_response()
+        }))
+        .route("/fake/made", get(made))
         .route("/fake/issue", post(|State(f): State<Fake>, Json(b): Json<Value>| async move {
             Json(json!({ "number": add_issue(&f, b["title"].as_str().unwrap_or("Issue"), b["body"].as_str().unwrap_or(""), b["pr"].as_bool().unwrap_or(false)) }))
         }))

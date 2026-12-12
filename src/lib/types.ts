@@ -207,6 +207,8 @@ export interface GoogleStatus {
   signingIn: boolean;
   email?: string | null;
   services?: string[];
+  /** gmail.compose was granted (the `googleDrafts` setting was on at the last Connect). */
+  canDraft?: boolean;
   needsReconnect?: boolean;
   error?: string;
 }
@@ -1548,6 +1550,13 @@ export interface AppSettings {
    */
   googleOAuthClient: string;
   /**
+   * Let zones put email drafts in Gmail (`gmail_create_draft`, docs/GOOGLE.md).
+   * Off by default; takes effect at the next Connect, which asks Google for
+   * `gmail.compose`. Google has no draft-only permission, so that one could send
+   * too: MultiZone has no send tool, and every draft asks you first.
+   */
+  googleDrafts: boolean;
+  /**
    * The agent's browser (docs/BROWSER.md): the Chromium-based browser it drives
    * in a throwaway profile. Empty finds Chrome, Edge, Chromium or Brave.
    */
@@ -2148,6 +2157,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   toolsOnDemand: true,
   shellSandbox: "unattended",
   googleOAuthClient: "",
+  googleDrafts: false,
   browserPath: "",
   repairToolCalls: true,
   autoResumeOnLimit: true,
@@ -2960,7 +2970,8 @@ export const ALL_TOOLS: ToolInfo[] = [
 
   { id: "browser",      label: "Use a browser",       category: "Web", safety: 1, description: "Drive your installed Chrome or Edge in a throwaway profile with none of your logins: open pages, look, click, type, scroll and read. You watch it live in the Browser pane and can take over. Submitting a form, signing in or paying follows the Submit approval rule (asks unless allowed). The profile is deleted when it closes." },
   { id: "boards",       label: "Drawing boards",      category: "Knowledge", safety: 1, description: "Read your drawing boards as text, and add sticky notes, boxes, arrows or a Mermaid flowchart to one (or a new board) while you watch. Off in most zones: it changes what is on your boards, though you can undo it there." },
-  { id: "google",       label: "Gmail & Calendar",     category: "Knowledge", safety: 1, description: "Search and read your Gmail and list your Google Calendar events, read-only: nothing is sent or changed. Needs Google connected in Settings → Automations. Mail goes to the zone's model provider, so pick a local model for private mail." },
+  { id: "google",       label: "Gmail & Calendar",     category: "Knowledge", safety: 1, description: "Search and read your Gmail and list your Google Calendar events. With drafts turned on in Settings → Automations → Google, it can also put a draft in your Gmail Drafts, which you see and approve first; it never sends. Needs Google connected there. Mail goes to the zone's model provider, so pick a local model for private mail." },
+  { id: "github",       label: "Comment on GitHub",    category: "Web", safety: 2, description: "Post a comment on, or add a label to, a GitHub issue or pull request. Every one asks you first and shows exactly what will be posted where. Uses the token of a GitHub automation watching that repository (Settings → Automations), which needs write access to issues." },
 
   // Agents
   { id: "subchat",      label: "Delegate to other zones", category: "Agents", safety: 1, description: "Hand a task to another zone in its own subchat, exchange messages with it, and read the transcript — the basis of Multizone mode. Sub-agents can run in the background, so one leader can put a whole panel to work at once and keep going while they think." },

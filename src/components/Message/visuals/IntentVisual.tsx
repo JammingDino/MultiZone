@@ -23,6 +23,21 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
   const str = (k: string): string => (typeof a[k] === "string" ? (a[k] as string) : "");
   const shown = useToolName(name);
 
+  // Acting in the user's name: every field in full, since Approve sends exactly this.
+  if (name === "gmail_create_draft" || name === "github_comment" || name === "github_add_label") {
+    const where = name === "gmail_create_draft" ? `To: ${str("to")}` : `${str("repo")}#${String(a.issue ?? "")}`;
+    const text = name === "gmail_create_draft" ? str("body") : name === "github_comment" ? str("body") : `Add label “${str("label")}”`;
+    return (
+      <Frame icon={Send} title={name === "gmail_create_draft" ? "Put this draft in your Gmail Drafts (not sent)" : name === "github_comment" ? "Post this comment on GitHub" : "Label a GitHub issue"}>
+        <p className="mb-1 break-all text-xs font-medium" data-testid="outward-where">{where}</p>
+        {name === "gmail_create_draft" && (
+          <p className="mb-1 text-xs" data-testid="draft-subject"><span className="text-[var(--color-text-muted)]">Subject: </span>{str("subject")}{str("replyTo") && <span className="text-[var(--color-text-muted)]"> · a reply in the same thread</span>}</p>
+        )}
+        <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[12px] leading-relaxed text-[var(--color-text)]">{text}</pre>
+      </Frame>
+    );
+  }
+
   switch (familyOf(name)) {
     case "terminal": {
       // The command, as a command. This is the case the whole component exists
