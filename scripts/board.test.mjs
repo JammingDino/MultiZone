@@ -186,6 +186,15 @@ test("a connector drawn between two items attaches to both and follows them", ()
   assert.equal(cut[1].a, "a");
 });
 
+test("an end put on a box's edge stays at that place as the box moves; one inside faces the other end", () => {
+  const on = bindEnds([box("a", 0, 0), { t: "shape", k: "arrow", c: "ink", w: 2, x1: 30, y1: 200, x2: 30, y2: 0 }], 1, 8);
+  assert.deepEqual([on[1].b, on[1].bf, on[1].x2, on[1].y2], ["a", [0.3, 0], 30, 0], "held on the top edge, not swung to the bottom");
+  const moved = relink(on.map((it, i) => (i === 0 ? moveItem(it, 50, 10) : it)));
+  assert.deepEqual([moved[1].x2, moved[1].y2], [80, 10]);
+  const inside = bindEnds([box("a", 0, 0), { t: "shape", k: "arrow", c: "ink", w: 2, x1: 50, y1: 200, x2: 50, y2: 30 }], 1, 8);
+  assert.deepEqual([inside[1].bf, inside[1].y2], [undefined, 60], "inside: to the edge facing the other end");
+});
+
 test("a diamond's outline is where a connector meets it; a click inside a closed shape is not on its outline", () => {
   const d = box("d", 0, 0, "diamond");
   const [x, y] = edgePoint(d, 500, 30);

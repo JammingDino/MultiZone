@@ -1,7 +1,7 @@
 // The units calculator and the function evaluator behind graphs (`src/lib/calc.ts`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calcLines, compile } from "../src/lib/calc.ts";
+import { calcLines, compile, walkLines } from "../src/lib/calc.ts";
 
 const run = (...lines) => calcLines(lines.join("\n")).map((l) => l.err ?? l.out);
 
@@ -67,4 +67,31 @@ test("Copy as LaTeX: a calc block's lines aligned, its names italic, units uprig
   assert.equal(calcLatex("F = 2 kN\nL = 3 m\nM = F*L"), "\\begin{aligned}\nF &= 2\\,\\mathrm{kN} \\\\\nL &= 3\\,\\mathrm{m} \\\\\nM &= F \\cdot L = 6\\,\\mathrm{kN} \\cdot \\mathrm{m}\n\\end{aligned}");
   assert.equal(latexOf({ t: "graph", fns: ["x^2", "sin(x)"] }), "y = {x}^{2},\\quad y = \\sin\\left(x\\right)");
   assert.equal(latexOf({ t: "text", s: "plain words" }), null, "only calc blocks, graphs and maths");
+});
+
+test("Up and Down on the last line walk back through the lines above, as a shell does", () => {
+  const t = "F = 2 kN\n\nF*3 m\n";
+  const a = walkLines(t, null, true);
+  assert.deepEqual(a, { text: "F = 2 kN\n\nF*3 m\nF*3 m", walk: 1 });
+  const b = walkLines(a.text, a.walk, true);
+  assert.deepEqual(b, { text: "F = 2 kN\n\nF*3 m\nF = 2 kN", walk: 0 });
+  assert.deepEqual(walkLines(b.text, b.walk, true), b, "it stops at the first");
+  const c = walkLines(walkLines(b.text, 0, false).text, 1, false);
+  assert.deepEqual(c, { text: t, walk: null }, "past the newest, the line is empty again");
+  assert.equal(walkLines(t, null, false), null, "Down with no walk moves the caret");
+  assert.equal(walkLines("5 + 3", null, true), null, "nothing above");
+});
+
+test("a 3D graph is a shaded surface in an open box, far quads first", async () => {
+  const { surface3, sampleSurface } = await import("../src/lib/graph.ts");
+  const g = { fns: ["sin(x)*cos(y)"], x0: -3, x1: 3, y0: -3, y1: 3, x: 0, y: 0, w: 400, h: 300 };
+  const s = sampleSurface(g);
+  assert.ok(s.z0 < -0.9 && s.z1 > 0.9, "z follows the surface");
+  const p = surface3(g);
+  assert.equal(p.quads.length, 32 * 32);
+  assert.equal(p.edges.length, 9, "twelve edges less the three at the corner nearest the eye");
+  assert.ok(p.quads.every((q, i) => i === 0 || q.depth >= p.quads[i - 1].depth), "painted far to near");
+  assert.ok(p.quads.every((q) => q.pts.every((v, i) => (i % 2 ? v >= 0 && v <= 300 : v >= 0 && v <= 400))), "inside the graph's box");
+  assert.deepEqual(p.axes.map((a) => a.text), ["x", "y", "z"]);
+  assert.equal(surface3({ ...g, w: 20 }), null, "too small to draw");
 });

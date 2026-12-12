@@ -147,17 +147,17 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | --- | --- | --- | --- |
 | guides.js | Smart guides, gaps, Ctrl to skip | Yes; Ctrl skips since this round | ok |
 | editor.js | A textarea scaled with the camera | Same | ok |
-| frames.js (pages) | Page tool F: A4…16:9 sheets, rulings, Pages list with thumbnails and ⋮⋮ reorder, Page Up/Down | Frames with paper sizes and rulings, a Frames list; Page Up/Down step frames | closed (round three) for our pages: the page strip's Pages list shows each page small, a page dragged by its grip moves (or Alt+Up/Down). The Frames list has no pictures yet: gap |
+| frames.js (pages) | Page tool F: A4…16:9 sheets, rulings, Pages list with thumbnails and ⋮⋮ reorder, Page Up/Down | Frames with paper sizes and rulings, a Frames list; Page Up/Down step frames | closed (round three) for our pages: the page strip's Pages list shows each page small, a page dragged by its grip moves (or Alt+Up/Down). Round four: the Frames list shows each frame small |
 | present.js | F5; laser in hand; corner arrows | Button, F5 since this round; L laser, I ink | closed |
 | stencils.js | Ruler and protractor overlays | Items | closed (F15) |
 | zoompad.js | Writing strip | Zoom slider | closed (F14) |
 | links.js | Chain badge on the item, tap it, toast with Back; link to a page or a board | Menu and Ctrl+click; boards only | closed (round two): the badge (same look), a tap follows, the note has Back; links to a frame or a page of this board too. A board opens beside (our tabs) and Back closes it |
 | search.js | Ctrl+F, PDF words, shades others | Same since round five and 8b097c7 | ok |
 | history.js | Kept at most every 10 min, thinned by age (hour / 3 h / day / week), Restore, Open as a new board, Ctrl+Shift+H | 20 versions after 5 quiet minutes; Restore | closed (round two): thinned by age as the original (named versions always stay; cap 60); Ctrl+Shift+H closed; Open as a new board (round three: As new on each version, in a tab beside) |
-| audio.js | Mic records; clip on the board; ink picked out as it plays; Play from here | Records; replays the drawing; slider | ok (ours replays); clip item, Play from here: gap |
+| audio.js | Mic records; clip on the board; ink picked out as it plays; Play from here | Records; replays the drawing; slider | ok (ours replays); Play from here closed (round four); a clip item on the board: ours kept (one recording a board, its player in the top bar) |
 | repeat.js, style.js | Row or circle; copy/paste style, Ctrl+Alt+C/V | Same; keys since this round | closed |
 | symbols.js | Strip of parts by tab, drag to span, wires with junction dots, R1 naming, Change to | 15 symbols stretched to a box | closed (round two): Wire tool (square-cornered, tied to the parts at both ends), junction dots where three conductors meet, parts named as placed (R1, C1, U1, k1). Round three: all 31 of the original's parts, drawn from its table; a part spans the drag and turns with it; the parts strip by tab (Circuit, Logic, Mech) with Wire; Change to in the style panel; labels above the part, upright, as the original |
-| graph.js | y = f(x), 3D surfaces, pen-written functions | y = f(x) | ok; 3D: gap |
+| graph.js | y = f(x), 3D surfaces, pen-written functions | y = f(x) | closed (round four): 3D surfaces z = f(x, y), shaded, in an open box, Turn and Tilt |
 | cad.js | Dimensions (aligned, radius, diameter, angle, attached), measure M (distance, angle, path, area), scale with calibrate, snap markers with a word | Dimensions, ruler, protractor, measure, scale, snap points | closed (round two): radius and diameter (drag from a circle or tap it), ends attached to what they land on (they follow it moving, growing, turning), path and area measuring (a tap a corner; Enter). Round three: Calibrate scale on a selected line or dimension; snap markers with a word (end, midpoint, centre, quadrant, intersection); a radius or diameter reads off a leader outside the circle |
 | calc.js, math.js | Keypad (Ctrl+K), tabs, history, chips; complex, matrices, calculus | Calculator panel, units only | closed (round two): keypad tabs Basic, Func, Matrix, Units (keys type at the caret, wrap a selection); complex numbers (`i`, `10∠30°`, re, im, arg, conj, roots of negatives) and matrices (`[1, 2; 3, 4]`, det, inv, ᵀ, trace, powers, `A \ b`), in calc blocks too. Round three: calculus (d/dx, ∫, lim, solve, numeric), list statistics, a Calc keypad tab, variable chips, answers that tap back in; Ctrl+Shift+K opens and closes it (Ctrl+K stays the app's command palette) |
 | tex.js | `$…$` inside text and notes, Copy as LaTeX, Typeset beside it | A separate maths item | closed (round two) for text: `$…$` and `$$…$$` typeset in place by the original's (Pandoc's) dollar rule, so "$5 and $10" stays money; in PNG, PDF and SVG too. Round three: notes too; Copy as LaTeX and Typeset beside it for calc blocks, graphs and maths |
@@ -233,6 +233,48 @@ dark; `pw/ww1-parity4.mjs <step>` for ours, `pw/ww1-parity4-orig.mjs <step>` for
 Kept ours, on purpose: the calculator keeps every line in its box (the box is the history, editable), instead of the
 original's one line with Up/Down through past entries; "R 100 px" keeps a space after R and Ø.
 
+## Round four (12 Dec, w1)
+
+Round three's hand-off list, then a feel pass: the same short session (a circuit with parts and wires, a dimension,
+maths, the calculator, a PDF to write on, an export) walked in both apps side by side (Chromium, 1200 x 800, dark;
+`pw/ww1-parity5.mjs <step>` for ours, `pw/ww1-parity4-orig.mjs feel` for the original; shots in
+`~/Development/MultiZone2-shots/parity4/`). What a user of the original sees now:
+
+- **Export:** PNG Scale 1×-4× (the size in pixels and dpi under it) and PDF "Pictures and text boxes, painted at"
+  150/200/300 dpi. The choices are kept: theme, background (Transparent / Paper colour, as two buttons), PNG scale,
+  margin, PDF paper and dpi are app settings (`boardExport…`, Settings → Boards → Export, and over the API). The
+  defaults are the original's: 2×, 200 dpi, margin M, transparent. The region is kept while the app is open, as there.
+- **Snapping:** anywhere along a line, a box, an ellipse or a diamond (the hourglass marker, "on"), after ends,
+  middles and crossings, nearer than a point needs. The marker follows a hovering pen or mouse before it touches.
+  Lines, arrows, polylines, forces, triangles, circles and path/area measuring snap too. An arrow end put on a box's
+  edge stays at that place when the box moves (it used to swing round to face the other end).
+- **Measure:** the reading stays drawn, with Result, Pin to board (a dimension tied to what it measured), Clear, and
+  Calibrate scale from it. The measuring tools no longer show shape colours they never use.
+- **Calculator:** on the line being typed, Up and Down bring back the lines above, as the original's walk through what
+  was typed.
+- **Frames list:** each frame small beside its name.
+- **Sound:** Play from here on anything drawn while recording (two seconds before it was written).
+- **3D graphs:** the graph panel's 2D / 3D; z = f(x, y) on a 32 × 32 grid, quads far to near shaded by height and slope,
+  an open box with the floor's grid and ticks, Turn and Tilt sliders that turn it live (one undo step when let go);
+  z follows the surface unless a range is typed.
+
+**Feel pass, changed to match:**
+
+- The pointer is the plain arrow for every tool, a hand for pan (closed while panning); it was a crosshair.
+- Selection: the turn handle is the original's accent disc with a white turning arrow (was a hollow ring); handles are
+  rounded, 8 px, the box 5 px out. A selected straight line shows only its round end handles (filled when tied) and
+  no box, as there.
+- The arrow tool draws with the shapes' weight and a filled head (was 2 px with an open head).
+- Menus in the original's order: the selection menu's arrange tiles (To front, To back, Turn 90°, Flip, Group, Lock)
+  and its first rows (Paste here, Copy style, Repeat, Link to); the board menu's rows (Calculator, Measure from here,
+  New calc block here, Set drawing scale, New graph here, New page here, Search, Export, Present, Board history).
+  Ours keeps its extra rows after them.
+- A board opened with nothing else focused takes the keys at once (R, P, V… worked only after a click). M picks
+  Measure; N a box (the original's node; boxes are our nodes, Tab and Enter grow a tree).
+- New boards start on dotted paper, as the original's (a setting already saved keeps its choice).
+- Checked the same and left alone: hold for the menu 500 ms, hold to snap 550 ms, 7 px of wobble, the eraser's 26 px
+  ring, text M = 20, pen and shape weights, the export dialog's layout.
+
 ## Counts
 
 Counted from the status column when round two ended.
@@ -241,9 +283,24 @@ Counted from the status column when round two ended.
 - **Module rows:** 89 behaviours compared. 32 the same or ours kept, 56 gaps closed (47 in the first round, 9 in round
   two), none open, 1 won't. Several "closed" rows still carry a smaller open part, named in their cell.
 - **Round three** closed the whole round-two hand-off list (above).
-- **Hand-off: still open, biggest first:** the export dialog's PDF dpi and PNG scale choices (ours: about 180 dpi
-  pictures, PNG up to 3200 px a side) and its choices kept in Settings (ours: kept while the app is open); pictures in
-  the Frames list; a snap marker while the pen hovers (ours shows once it is down) and snapping to any point along an
-  edge; Calibrate from the measure tool's reading (ours: from a selected line); the calculator's Up/Down through past
-  lines; audio's clip item and Play from here; 3D graphs; a `.dpo` import that keeps fills, dashes, heads and
-  hatching.
+- **Round four** closed round three's hand-off list (below).
+
+## What's left
+
+Nothing the original does that a user would miss, except these, each a deliberate difference or a known small gap:
+
+- **Kept ours on purpose:** a finger draws on a new board (the original pans; the board's One finger setting is there,
+  F8). The calculator keeps every line in its box (editable) rather than one line with a history under it; Up/Down
+  now walk it the same way. One recording a board, played from the top bar, rather than a clip item for each
+  recording on the board (the sound is stored with the board, not as an item). The replay builds the drawing up as it
+  was written, where the original picks out the ink as it plays. Ctrl+K stays the app's command palette (the
+  calculator is Ctrl+Shift+K). The menus keep our extra rows (colour, size, smaller/bigger, copy as a picture, send to
+  chat, pen setups, tools) after the original's. The laser and the eraser hide the arrow (their dot and ring are the
+  pointer).
+- **Won't:** handwritten sums answered on `=` (inkmath.js; the chat reads a board's picture instead); merging two
+  machines' copies of a board (boards sync through the app).
+- **Small gaps still open:** a selected line's middle "bend" diamond that curves it (ours has the Arc tool, not curved
+  lines); a `.dpo` import that keeps fills, dashes, heads and hatching; the node tool's own look (a process box with
+  its label open) — N gives a plain box.
+- **Not checked:** real touch or a pen (no device here), the native window and WebKit, Android on a device, saving an
+  export to disk through the save dialog.

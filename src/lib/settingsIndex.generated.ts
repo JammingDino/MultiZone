@@ -435,9 +435,40 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Snap to grid",
       "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
       "Snap to points",
-      "Boxes, ellipses, polygons, arcs, dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. A pen stroke begun on a ruler edge or protractor arm runs along it.",
+      "Lines, arrows, boxes, ellipses, polygons, arcs, parts, wires, dimensions, measuring, rulers and protractors start and end on the ends, corners, middles and edges of what is near; a marker shows what it caught as the pen or mouse moves. A pen stroke begun on a ruler edge or protractor arm runs along it.",
       "Tap to undo",
       "On touch, two fingers tapped together undo and three redo."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Export",
+    "description": "What a board's Export dialog starts with. Changing a choice there changes it here too.",
+    "keywords": [
+      "Match the app",
+      "Ink and paper of a PNG or SVG as the app shows them now.",
+      "Light",
+      "Dark",
+      "Transparent background",
+      "Only what is on the board, ready for a slide of any colour.",
+      "Paper colour",
+      "PNG 1×",
+      "PNG 2×",
+      "192 dpi at the board's size: sharp on most screens.",
+      "PNG 3×",
+      "PNG 4×",
+      "No margin",
+      "Margin S",
+      "Margin M",
+      "Margin L",
+      "PDF at actual size",
+      "Fitted to A4",
+      "Fitted to A3",
+      "Fitted to Letter",
+      "PDF pictures 150 dpi",
+      "200 dpi",
+      "300 dpi"
     ]
   },
   {

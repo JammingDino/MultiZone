@@ -391,7 +391,7 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
       case "ruler": return str(i.c) && [i.x1, i.y1, i.x2, i.y2].every(num);
       case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
-      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1));
+      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1)) && (i.dim === undefined || i.dim === 3);
       case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
       case "frame": return [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.s === undefined || str(i.s));
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
@@ -445,7 +445,7 @@ export function itemsText(items: BoardItem[], units: Units = PX): string {
     else if (it.t === "dim") lines.push(`- dimension ${it.s || fmtLen(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), units)} from ${Math.round(it.x1)},${Math.round(it.y1)} to ${Math.round(it.x2)},${Math.round(it.y2)}`);
     else if (it.t === "ruler") lines.push(`- ruler ${fmtLen(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), units)} at ${r(bounds(it))}`);
     else if (it.t === "angle") lines.push(`- angle ${angleDeg([it.x, it.y], [it.x1, it.y1], [it.x2, it.y2]).toFixed(1)}° at ${Math.round(it.x)},${Math.round(it.y)}`);
-    else if (it.t === "graph") lines.push(`- graph of ${it.fns.map((f) => `y = ${f}`).join("; ")} over x ${it.x0} to ${it.x1}${it.y0 !== undefined ? `, y ${it.y0} to ${it.y1}` : ""} at ${r(bounds(it))}`);
+    else if (it.t === "graph") lines.push(`- ${it.dim === 3 ? "3D " : ""}graph of ${it.fns.map((f) => `${it.dim === 3 ? "z" : "y"} = ${f}`).join("; ")} over x ${it.x0} to ${it.x1}${it.y0 !== undefined ? `, y ${it.y0} to ${it.y1}` : ""} at ${r(bounds(it))}`);
     else if (it.t === "math") lines.push(`- maths at ${r(bounds(it))}: ${one(it.s)}`);
     else if (it.t === "symbol") lines.push(`- ${it.kind} symbol at ${r(bounds(it))}${it.s ? `: ${one(it.s)}` : ""}`);
     else lines.push(`- picture at ${r(bounds(it))}`);
@@ -531,15 +531,15 @@ export function relink(items: BoardItem[]): BoardItem[] {
     ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
     const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
     const n: BoardShape = { ...it };
-    if (it.a && !A) delete n.a;
-    if (it.b && !B) delete n.b;
+    if (it.a && !A) { delete n.a; delete n.af; }
+    if (it.b && !B) { delete n.b; delete n.bf; }
     const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
     const at = it.r === "elbow" ? sidePoint : edgePoint, p = it.pts, L = p ? p.length : 0;
     // a polyline or moment leaves each end toward its next point; a wire sits on the terminal it was tied to
     const pin = (X: BoardItem, key: string | undefined) => (X.t === "symbol" && key ? pinsOf(X).find((q) => q.k === key) : undefined);
     const pa = A && pin(A, it.ap), pb = B && pin(B, it.bp);
-    if (A) [n.x1, n.y1] = pa ? [pa.x, pa.y] : p && L >= 4 ? edgePoint(A, p[2]!, p[3]!) : at(A, cb[0], cb[1]);
-    if (B) [n.x2, n.y2] = pb ? [pb.x, pb.y] : p && L >= 4 ? edgePoint(B, p[L - 4]!, p[L - 3]!) : at(B, ca[0], ca[1]);
+    if (A) [n.x1, n.y1] = pa ? [pa.x, pa.y] : it.af ? placeOn(A, ...it.af) : p && L >= 4 ? edgePoint(A, p[2]!, p[3]!) : at(A, cb[0], cb[1]);
+    if (B) [n.x2, n.y2] = pb ? [pb.x, pb.y] : it.bf ? placeOn(B, ...it.bf) : p && L >= 4 ? edgePoint(B, p[L - 4]!, p[L - 3]!) : at(B, ca[0], ca[1]);
     if (p && (A || B)) { n.pts = [...p]; if (A) [n.pts[0], n.pts[1]] = [n.x1, n.y1]; if (B) [n.pts[L - 2], n.pts[L - 1]] = [n.x2, n.y2]; }
     if (n.a !== it.a || n.b !== it.b || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
       if (out === items) out = [...items];
@@ -628,7 +628,17 @@ export function bindEnds(items: BoardItem[], i: number, tol: number): BoardItem[
     return pinsOf(X).reduce((m, q) => (Math.hypot(q.x - x, q.y - y) < Math.hypot(m.x - x, m.y - y) ? q : m)).k;
   };
   const [ap, bp] = [near(a, s.x1, s.y1), near(b, s.x2, s.y2)];
-  out[i] = { ...s, ...(a ? { a } : {}), ...(b ? { b } : {}), ...(ap ? { ap } : {}), ...(bp ? { bp } : {}) };
+  // an end put on the edge (a snap caught it there) stays at that place, as the original's; one inside faces the other end
+  const held = (id: string | undefined, x: number, y: number): [number, number] | undefined => {
+    const X = !s.r && id ? out.find((it) => (it as { id?: string }).id === id) : undefined;
+    if (!X) return undefined;
+    const [ex, ey] = edgePoint(X, x, y);
+    const f = fractionOn(X, x, y);
+    return Math.hypot(ex - x, ey - y) < 0.5 && Math.hypot(f[0] - 0.5, f[1] - 0.5) > 0.01 ? f : undefined; // (its middle is no edge)
+  };
+  const [af, bf] = [held(a, s.x1, s.y1), held(b, s.x2, s.y2)];
+  const { af: _a, bf: _b, ...rest } = s;
+  out[i] = { ...rest, ...(a ? { a } : {}), ...(b ? { b } : {}), ...(ap ? { ap } : {}), ...(bp ? { bp } : {}), ...(af ? { af } : {}), ...(bf ? { bf } : {}) };
   return relink(out);
 }
 

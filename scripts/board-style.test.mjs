@@ -140,6 +140,11 @@ test("a snap says what it caught: end, midpoint, centre, quadrant, or where two 
   assert.equal(snapAt([r, l, e], 300, 52, 8).t, "quad");
   assert.equal(snapAt([r, l, e], 203, 3, 8), null, "nothing at an ellipse's box corner");
   assert.deepEqual(snapAt([r, l, e], 33, 52, 8), { x: 30, y: 50, t: "int" }, "the line crossing the box's bottom edge");
+  assert.deepEqual(snapAt([r, l, e], 70, 3, 8), { x: 70, y: 0, t: "on" }, "anywhere along the box's top edge");
+  assert.deepEqual(snapAt([r, l, e], 26, 130, 8), { x: 30, y: 130, t: "on" }, "anywhere along the line");
+  const on = snapAt([r, l, e], 250 + 52 * Math.cos(0.5), 50 + 52 * Math.sin(0.5), 8);
+  assert.equal(on.t, "on"); assert.ok(Math.abs(Math.hypot(on.x - 250, on.y - 50) - 50) < 1e-6, "on the ellipse");
+  assert.equal(snapAt([r, l, e], 70, 7, 8), null, "too far from the edge for it (0.7 of the reach)");
 });
 
 test("a trimmed edge can be given back, but not past the whole picture", () => {

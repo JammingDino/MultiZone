@@ -23,7 +23,7 @@ class PdfCtx extends SvgCtx {
   fonts = new Set<string>();
   path = "";
   rgb = document.createElement("canvas").getContext("2d")!;
-  constructor(private H: number) { super(); }
+  constructor(private H: number, private dpi = 200) { super(); }
 
   override save() { super.save(); this.ops.push("q"); }
   override restore() { super.restore(); this.ops.push("Q"); }
@@ -76,7 +76,7 @@ class PdfCtx extends SvgCtx {
   }
   override drawImage(img: CanvasImageSource, ...v: number[]) {
     const [x, y, w, h] = v.length >= 8 ? v.slice(4, 8) : v.length >= 4 ? v : [v[0]!, v[1]!, (img as HTMLImageElement).width, (img as HTMLImageElement).height];
-    const k = this.k * 2.5; // about 180 dpi on the page
+    const k = (this.k * this.dpi) / 72; // the export's dpi on the page
     const c = document.createElement("canvas"), g = c.getContext("2d")!;
     c.width = Math.max(1, Math.min(4096, Math.round(Math.abs(w! * k)))); c.height = Math.max(1, Math.min(4096, Math.round(Math.abs(h! * k))));
     try { if (v.length >= 8) g.drawImage(img, v[0]!, v[1]!, v[2]!, v[3]!, 0, 0, c.width, c.height); else g.drawImage(img, 0, 0, c.width, c.height); } catch { return; }
@@ -96,14 +96,14 @@ const deflate = async (b: Uint8Array) => new Uint8Array(await new Response(new B
 export interface PdfSheet { items: BoardItem[]; box: [number, number, number, number]; /** the page in points, when fitted to paper; the box at its own size when absent */ paper?: [number, number] }
 
 /** The sheets as one vector PDF: each its own page, the drawing at actual size (1 px = 0.75 pt) or fitted to `paper`, centred. */
-export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; background: string; ink: string; units: Units }): Promise<Uint8Array> {
+export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; background: string; ink: string; units: Units; dpi?: number }): Promise<Uint8Array> {
   const enc = new TextEncoder(), objs: (string | Uint8Array[])[] = [], add = (o: string | Uint8Array[]) => (objs.push(o), objs.length);
   const pagesId = 2, kids: number[] = [];
   objs.push("<< /Type /Catalog /Pages 2 0 R >>", ""); // 1, and 2 filled in at the end
   for (const s of sheets) {
     const [bw, bh] = [(s.box[2] - s.box[0]) * PT, (s.box[3] - s.box[1]) * PT];
     const [W, H] = s.paper ?? [bw, bh], z = s.paper ? Math.min((W - 36) / bw, (H - 36) / bh) : 1; // a fitted drawing keeps half an inch round it
-    const ctx = new PdfCtx(H), c = ctx as unknown as CanvasRenderingContext2D, k = PT * z;
+    const ctx = new PdfCtx(H, look.dpi ?? 200), c = ctx as unknown as CanvasRenderingContext2D, k = PT * z;
     const [ox, oy] = [(W - bw * z) / 2, (H - bh * z) / 2];
     if (look.background && look.background !== "transparent") { ctx.fillStyle = look.background; ctx.fillRect(0, 0, W, H); }
     ctx.setTransform(k, 0, 0, k, ox - s.box[0] * k, oy - s.box[1] * k);

@@ -187,7 +187,7 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     // A new board starts as Settings → Boards says (boardPaper, boardTouch, boardPaperColor).
     let app = crate::limit_resume::app_setting(db, "boardPaper").await;
     let pick = |v: Value, ok: &[&str], d: &str| v.as_str().filter(|s| ok.contains(s)).unwrap_or(d).to_string();
-    let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| pick(app, PAPERS, "plain"));
+    let paper = one_of(body, "paper", PAPERS)?.unwrap_or_else(|| pick(app, PAPERS, "dots"));
     let touch_default = pick(crate::limit_resume::app_setting(db, "boardTouch").await, TOUCH, "draw");
     let touch = one_of(body, "touch", TOUCH)?.unwrap_or(touch_default);
     let pressure = one_of(body, "pressure", PRESSURE)?.unwrap_or_else(|| "normal".into());
@@ -739,7 +739,7 @@ mod tests {
         let b = create(&pool, &json!({ "title": "  Beam  " })).await.unwrap();
         assert_eq!(b.title, "Beam");
         assert_eq!((b.items, b.strokes), (Some(json!([])), Some(json!([]))));
-        assert_eq!((b.paper.as_str(), b.touch.as_str()), ("plain", "draw"));
+        assert_eq!((b.paper.as_str(), b.touch.as_str()), ("dots", "draw"), "the original's dotted paper");
         let line = json!([{ "c": "#000", "w": 2, "p": [0, 0, 0.5, 10, 10, 0.5] }]);
         let b = update(&pool, &b.id, &json!({ "title": "Beam AB", "strokes": line })).await.unwrap();
         assert_eq!((b.title.as_str(), &b.strokes), ("Beam AB", &Some(line.clone())));
