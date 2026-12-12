@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Sparkles } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -39,6 +39,7 @@ function openTry(id: TryId) {
 export function WhatsNewDialog({ version, onClose }: { version: string; onClose: () => void }) {
   const tries = tryItems(version);
   const [notes, setNotes] = useState<string | null>(null);
+  const tryRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void loadReleaseNotes(version).then(setNotes);
   }, [version]);
@@ -57,7 +58,7 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
       <div className="min-h-0 max-h-[60vh] overflow-y-auto px-5 py-4">
         {notes ? <Markdown source={notes} fontSize="13px" plainTables /> : <span className="text-xs text-[var(--color-text-muted)]">No release notes for this version.</span>}
         {tries.length > 0 && (
-          <div className="mt-4 border-t border-[var(--color-border)] pt-3" data-testid="whatsnew-try">
+          <div ref={tryRef} className="mt-4 border-t border-[var(--color-border)] pt-3" data-testid="whatsnew-try">
             <div className="mb-2 text-[13px] font-semibold">Try it</div>
             <ul className="space-y-2">
               {tries.map((t) => (
@@ -79,7 +80,8 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
           </div>
         )}
       </div>
-      <div className="flex shrink-0 justify-end border-t border-[var(--color-border)] px-5 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--color-border)] px-5 py-3">
+        {tries.length > 0 ? <button onClick={() => tryRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })} className="text-xs text-[var(--color-accent)] underline-offset-2 hover:underline coarse:py-2">Try the new things ↓</button> : <span />}
         <button onClick={onClose} className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}>
           Got it
         </button>
