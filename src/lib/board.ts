@@ -169,6 +169,15 @@ export const PX: Units = { unit: "px", scale: 1 };
 const PREC: Record<BoardUnit, number> = { px: 0, mm: 1, cm: 2, in: 3 };
 
 /** A length in board units as text in the board's unit: "42.5 mm". */
+/** The original's Calibrate: the scale that makes a line `len` board units long read as `real` ("2.5", "40 cm", "1.2 m").
+ *  A bare number is in the board's unit (mm when the board has none yet); metres are kept as mm. Null for no length. */
+export function calibrate(len: number, real: string, u: Units): Units | null {
+  const m = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(mm|cm|in|m)?\s*$/i.exec(real.replace(",", "."));
+  if (!m || !(len > 0)) return null;
+  let v = +m[1]!, unit = (m[2]?.toLowerCase() ?? (u.unit === "px" ? "mm" : u.unit)) as BoardUnit | "m";
+  if (unit === "m") { v *= 1000; unit = "mm"; }
+  return v > 0 ? { unit, scale: +(v / len).toPrecision(6) } : null;
+}
 export const fmtLen = (len: number, u: Units) => `${(len * u.scale).toFixed(PREC[u.unit])} ${u.unit}`;
 
 /** The angle at `v` between the arms to `a` and `b`, in degrees 0–180. */

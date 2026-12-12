@@ -6,9 +6,9 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
-import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
+import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
@@ -23,7 +23,7 @@ import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
-import { KNOB_R, followEdge, knobAt, paintReadout, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
+import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -133,6 +133,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
+  const snapMark = useRef<ReturnType<typeof snapAt>>(null); // what the pen's point snapped to, while it is down
   const [frameN, setFrameN] = useState(-1); // the same, for the buttons
   const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
   const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View; held?: boolean; timer?: number } | null>(null);
@@ -387,6 +388,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const m = metaRef.current, [dx, dy] = [sd.x2 - sd.x1, sd.y2 - sd.y1];
       const text = sd.k === "line" || sd.k === "arrow" ? `${fmtLen(Math.hypot(dx, dy), m)}  ${Math.round(((-Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360)}°` : `${fmtLen(Math.abs(dx), m)} × ${fmtLen(Math.abs(dy), m)}`;
       paintReadout(ctx, text, sd.x2 * v.z + v.x, sd.y2 * v.z + v.y, isLight(ink) === true);
+    }
+    if (snapMark.current) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const m = snapMark.current;
+      paintSnap(ctx, m.t, SNAP_WORD[m.t], m.x * v.z + v.x, m.y * v.z + v.y, isLight(ink) === true);
     }
     if (stencil.current) { // over everything, the same size on screen at any zoom
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -909,7 +915,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
   };
   /** The drawing tools' points land on the ends, corners and middles of what is near. */
-  const sp = (t: Tool, pt: [number, number]): [number, number] => (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc", "symbol", "wire"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
+  /** A point for the tools that snap, moved onto what it caught; the marker and its word show while the pen is down (`mark`). */
+  const sp = (t: Tool, pt: [number, number], mark = true): [number, number] => {
+    const hit = (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc", "symbol", "wire"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapAt(strokes.current, pt[0], pt[1], 8 / view.current.z) : null;
+    snapMark.current = mark ? hit : null;
+    return hit ? [hit.x, hit.y] : pt;
+  };
   const chosen = () => sel.current.map((i) => strokes.current[i]).filter(Boolean);
   /**
    * The part the symbol tool lays, as the original's: a drag lays a two-terminal part from where it started to where it
@@ -1938,6 +1949,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    snapMark.current = null;
     if (palms.current.delete(e.pointerId)) return;
     if (stencilDrag.current?.id === e.pointerId) { stencilDrag.current = null; stencilRead.current = null; redraw(); return; }
     if (stencilSnap.current) { stencilSnap.current = null; stencilRead.current = null; }
@@ -1996,7 +2008,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(keep.length);
       redraw();
     } else if (g === "shape") {
-      const s = shapeDraft.current, from = drag.current.from, to = sp(tool, board(at(e)));
+      const s = shapeDraft.current, from = drag.current.from, to = sp(tool, board(at(e)), false);
       shapeDraft.current = null;
       const far = Math.hypot(to[0] - from[0], to[1] - from[1]) * view.current.z > 8;
       if (e.type !== "pointercancel") {
@@ -2416,6 +2428,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.length === 1 && ((picked[0]!.t === "shape" && (picked[0]!.k === "line" || picked[0]!.k === "arrow") && !picked[0]!.r) || picked[0]!.t === "dim") && (() => { // the original's Calibrate: this line is really …
+            const it = picked[0] as { x1: number; y1: number; x2: number; y2: number }, len = Math.hypot(it.x2 - it.x1, it.y2 - it.y1), m = metaRef.current;
+            const set = (text: string) => {
+              const u = calibrate(len, text, m);
+              if (!u) { setNote("Type the length this line really is"); return; }
+              setBoard(u); setNote(`Scale set: 1 board unit = ${+u.scale.toPrecision(4)} ${u.unit}`);
+            };
+            return (<>
+              {head("Calibrate scale")}
+              <form className="flex flex-col gap-1" onSubmit={(e) => { e.preventDefault(); set(new FormData(e.currentTarget).get("real") as string); }}>
+                <input name="real" aria-label="Its real length" title="Its real length: a number, or with mm, cm, m or in" key={`${len}-${m.unit}-${m.scale}`} defaultValue={m.unit === "px" ? "" : fmtLen(len, m)} placeholder="e.g. 2.5 m"
+                  onKeyDown={(e) => e.stopPropagation()} className="w-24 min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+                <button type="submit" className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Set scale from this line</button>
+              </form>
+            </>);
+          })()}
           {picked.length === 1 && picked[0]!.t === "symbol" && (() => { // the original's symbol panel: its label, and Change to
             const it = picked[0] as Extract<BoardItem, { t: "symbol" }>;
             return (<>

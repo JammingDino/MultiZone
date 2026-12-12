@@ -617,3 +617,12 @@ test("a note's $…$ is typeset inside its paper", async () => {
   assert.deepEqual([m.x, m.y, m.size, m.s], [18, 28, 16, "\\textsf{so }E = mc^2"]);
   assert.equal(inlineTex({ t: "note", x: 0, y: 0, w: 1, h: 1, s: "$5 and $6", bg: "#fff" }), null);
 });
+
+import { calibrate } from "../src/lib/board.ts";
+test("calibrate: a line of known length sets the scale, in the unit typed", () => {
+  assert.deepEqual(calibrate(200, "50", { unit: "px", scale: 1 }), { unit: "mm", scale: 0.25 }, "a bare number on a px board is mm");
+  assert.deepEqual(calibrate(200, "10 cm", { unit: "mm", scale: 1 }), { unit: "cm", scale: 0.05 });
+  assert.deepEqual(calibrate(400, "2,5 m", { unit: "mm", scale: 1 }), { unit: "mm", scale: 6.25 });
+  assert.equal(calibrate(200, "", { unit: "mm", scale: 1 }), null);
+  assert.equal(calibrate(0, "5", { unit: "mm", scale: 1 }), null);
+});

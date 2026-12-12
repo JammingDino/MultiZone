@@ -122,13 +122,24 @@ test("crop trims a side and keeps the rest in place; uncrop puts it all back", (
   assert.deepEqual([c.x, c.y, c.w, c.h, "cr" in c], [100, 50, 200, 100, false]);
 });
 
-import { snapPoint } from "../src/lib/boardArrange.ts";
+import { snapAt, snapPoint } from "../src/lib/boardArrange.ts";
 test("a point snaps to a corner, an end or a middle within reach, and not beyond", () => {
   const r = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 }, l = { t: "shape", k: "line", c: "ink", w: 2, x1: 200, y1: 0, x2: 300, y2: 0 };
   assert.deepEqual(snapPoint([r, l], 103, 48, 8), [100, 50]);
   assert.deepEqual(snapPoint([r, l], 248, 3, 8), [250, 0], "the line's middle");
   assert.deepEqual(snapPoint([r, l], 150, 20, 8), [150, 20]);
   assert.deepEqual(snapPoint([{ t: "stroke", c: "ink", w: 2, p: [10, 10, 0.5] }], 10, 10, 8), [10, 10]);
+});
+
+test("a snap says what it caught: end, midpoint, centre, quadrant, or where two things cross", () => {
+  const r = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 }, l = { t: "shape", k: "line", c: "ink", w: 2, x1: 30, y1: -40, x2: 30, y2: 200 };
+  const e = { t: "shape", k: "ellipse", c: "ink", w: 2, x1: 200, y1: 0, x2: 300, y2: 100 };
+  assert.equal(snapAt([r, l, e], 101, 49, 8).t, "end");
+  assert.equal(snapAt([r, l, e], 30, 82, 8).t, "mid");
+  assert.deepEqual(snapAt([r, l, e], 251, 49, 8), { x: 250, y: 50, t: "centre" });
+  assert.equal(snapAt([r, l, e], 300, 52, 8).t, "quad");
+  assert.equal(snapAt([r, l, e], 203, 3, 8), null, "nothing at an ellipse's box corner");
+  assert.deepEqual(snapAt([r, l, e], 33, 52, 8), { x: 30, y: 50, t: "int" }, "the line crossing the box's bottom edge");
 });
 
 test("a trimmed edge can be given back, but not past the whole picture", () => {
