@@ -144,9 +144,23 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
 
 #[tauri::command]
 pub async fn delete_zone(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    delete_zone_in(&state.db, &id).await
+}
+
+/// A goal can't change its zones, so one still going keeps them.
+pub async fn delete_zone_in(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
+    let goal: Option<String> = sqlx::query_scalar(
+        "SELECT title FROM goals WHERE (lead_zone_id = ?1 OR worker_zone_id = ?1) AND status IN ('planning', 'running', 'paused', 'capped') LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    if let Some(title) = goal {
+        return Err(AppError::Invalid(format!("The goal \"{title}\" runs on this zone. Finish or cancel it first.")));
+    }
     let gone = sqlx::query("DELETE FROM zones WHERE id = ?1")
-        .bind(&id)
-        .execute(&state.db)
+        .bind(id)
+        .execute(db)
         .await?;
     if gone.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("zone {id}")));
@@ -233,6 +247,19 @@ mod tests {
         // A provider that lists `none` (LM Studio, claude --help) offers it in the picker.
         let none: ZoneInput = serde_json::from_value(serde_json::json!({ "id": z.id, "name": "Hidden", "model": "m", "thinkingEffort": "none" })).unwrap();
         assert_eq!(upsert_zone_in(&db, none).await.unwrap().thinking_effort, "none");
+    }
+
+    #[tokio::test]
+    async fn a_zone_a_live_goal_runs_on_stays_until_the_goal_ends() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'W', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, worker_zone_id, status, created_at, updated_at)
+                     VALUES ('g', 'Ship it', 'd', '/f', 'main', 'goal/g', 'z', 'running', 0, 0)").execute(&db).await.unwrap();
+        let e = delete_zone_in(&db, "z").await.unwrap_err().to_string();
+        assert!(e.contains("Ship it"), "{e}");
+        sqlx::query("UPDATE goals SET status = 'done'").execute(&db).await.unwrap();
+        delete_zone_in(&db, "z").await.unwrap();
     }
 
     /// The library entry a zone came from is kept through a rename and through
