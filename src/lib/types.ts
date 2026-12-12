@@ -1526,6 +1526,13 @@ export interface AppSettings {
    */
   readLineNumbers: boolean;
   /**
+   * Tools on demand (docs/TOOLS_ON_DEMAND.md): heavy, rarely used tool groups
+   * (browser, terminal, charts, boards, schedule, Google, app control, crawl)
+   * go to the model as one line each until it loads one with `load_tools`.
+   * Off sends every schema in full. A zone's tool_config `tools_on_demand` overrides it.
+   */
+  toolsOnDemand: boolean;
+  /**
    * The shell sandbox (computer use phase 1, docs/SANDBOX.md): `bash` and
    * `execute_code` may write only inside the project, folders added to the
    * chat, temp and tool caches. "unattended" (default) is on for scheduled
@@ -2136,6 +2143,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   maxToolSteps: 200,
   bashMaxTimeoutSecs: 3600,
   readLineNumbers: true,
+  toolsOnDemand: true,
   shellSandbox: "unattended",
   googleOAuthClient: "",
   browserPath: "",

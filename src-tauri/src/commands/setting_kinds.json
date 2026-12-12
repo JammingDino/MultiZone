@@ -273,6 +273,7 @@
  "subchatDepthLimit": "number",
  "teamContextMeter": "boolean",
  "thinkingOverrides": "object",
+ "toolsOnDemand": "boolean",
  "ttsAutoSpeak": "boolean",
  "ttsAutoSummarize": "boolean",
  "ttsModel": "string",
