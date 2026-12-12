@@ -1427,9 +1427,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Live sharing",
-    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat.",
+    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale.",
     "keywords": [
-      "Daily limit per guest, $"
+      "Daily limit per guest, $",
+      "Tools for guests",
+      "While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat."
     ]
   },
   {

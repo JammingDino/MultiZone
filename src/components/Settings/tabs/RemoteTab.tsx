@@ -217,14 +217,18 @@ function LiveSharing() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Live sharing</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat.
+        Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale.
       </p>
       <label className="flex items-center gap-2 text-xs">
         Daily limit per guest, $
         <input value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && save()} inputMode="decimal"
           aria-label="Daily limit per guest in dollars" className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-xs" />
       </label>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+      <div className="mt-3 text-xs font-medium">Tools for guests</div>
+      <p className="mb-1 text-xs text-[var(--color-text-muted)]">
+        While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat.
+      </p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
         {GUEST_SAFE.map((t) => (
           <label key={t.id} className="flex items-center gap-1.5 text-xs">
             <input type="checkbox" checked={tools.includes(t.id)}
