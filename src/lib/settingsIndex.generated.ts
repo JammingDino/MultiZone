@@ -1257,6 +1257,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Each chat's own (its small model)",
       "Model",
       "The provider's default",
+      "Only chats from the last 14 days are read for decisions;",
+      "older chats are searchable but not read.",
+      "Read older chats too",
+      "Older chats are read too, at",
+      "an hour, each by",
+      "the model chosen above",
+      "its own provider's small model",
+      "Stop",
       "Projects included",
       "A single chat can be left out from its pane menu (Include in Everything)."
     ]

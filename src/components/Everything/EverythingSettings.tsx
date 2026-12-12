@@ -3,6 +3,7 @@ import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
 import { DEFAULT_APP_SETTINGS, type BrainSetting } from "@/lib/types";
 import { optedOut, setOptout, loadOptouts } from "@/lib/everything";
+import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 
 /** Everything's settings (app_settings `brain`), in Settings → Knowledge and on the Everything tab. */
@@ -14,6 +15,8 @@ export function EverythingSettings() {
   const b: BrainSetting = { ...DEFAULT_APP_SETTINGS.brain, ...stored };
   const save = (patch: Partial<BrainSetting>) => void setAppSettings({ brain: { ...b, ...patch } }).catch(reportError("Couldn't save"));
   const [, redraw] = useState(0);
+  const [older, setOlder] = useState<number | null>(null);
+  useEffect(() => { void api.brainStatus().then((st) => setOlder(Number((st as unknown as { olderChatsUnread?: number }).olderChatsUnread ?? 0))).catch(() => {}); }, [b.extractOlder]);
   useEffect(() => { void loadOptouts().then(() => redraw((n) => n + 1)); }, []);
 
   return (
@@ -54,6 +57,15 @@ export function EverythingSettings() {
               onBlur={(e) => e.target.value.trim() !== (b.extractModel ?? "") && save({ extractModel: e.target.value.trim() || null })} />
           </label>
         </div>
+      )}
+      {b.extract && !b.extractOlder && (older ?? 0) > 0 && (
+        <div className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+          <span>Only chats from the last 14 days are read for decisions; {older} older chats are searchable but not read.</span>
+          <button className="rounded-md border border-[var(--color-border)] px-2 py-0.5 text-xs" onClick={() => save({ extractOlder: true })}>Read older chats too</button>
+        </div>
+      )}
+      {b.extract && b.extractOlder && (
+        <p className="text-[11px] text-[var(--color-text-muted)]">Older chats are read too, at {b.perHour} an hour, each by {b.extractProviderId ? "the model chosen above" : "its own provider's small model"}. <button className="underline" onClick={() => save({ extractOlder: false })}>Stop</button></p>
       )}
       {projects.length > 0 && (
         <div>
