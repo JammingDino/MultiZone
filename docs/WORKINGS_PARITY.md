@@ -147,23 +147,23 @@ this round, **gap** still open, **won't** not planned (with why). The last secti
 | --- | --- | --- | --- |
 | guides.js | Smart guides, gaps, Ctrl to skip | Yes; Ctrl skips since this round | ok |
 | editor.js | A textarea scaled with the camera | Same | ok |
-| frames.js (pages) | Page tool F: A4…16:9 sheets, rulings, Pages list with thumbnails and ⋮⋮ reorder, Page Up/Down | Frames with paper sizes and rulings, a Frames list; Page Up/Down step frames | ok; thumbnails and drag-reorder: gap |
+| frames.js (pages) | Page tool F: A4…16:9 sheets, rulings, Pages list with thumbnails and ⋮⋮ reorder, Page Up/Down | Frames with paper sizes and rulings, a Frames list; Page Up/Down step frames | closed (round three) for our pages: the page strip's Pages list shows each page small, a page dragged by its grip moves (or Alt+Up/Down). The Frames list has no pictures yet: gap |
 | present.js | F5; laser in hand; corner arrows | Button, F5 since this round; L laser, I ink | closed |
 | stencils.js | Ruler and protractor overlays | Items | closed (F15) |
 | zoompad.js | Writing strip | Zoom slider | closed (F14) |
 | links.js | Chain badge on the item, tap it, toast with Back; link to a page or a board | Menu and Ctrl+click; boards only | closed (round two): the badge (same look), a tap follows, the note has Back; links to a frame or a page of this board too. A board opens beside (our tabs) and Back closes it |
 | search.js | Ctrl+F, PDF words, shades others | Same since round five and 8b097c7 | ok |
-| history.js | Kept at most every 10 min, thinned by age (hour / 3 h / day / week), Restore, Open as a new board, Ctrl+Shift+H | 20 versions after 5 quiet minutes; Restore | closed (round two): thinned by age as the original (named versions always stay; cap 60); Ctrl+Shift+H closed; Open as a new board: gap |
+| history.js | Kept at most every 10 min, thinned by age (hour / 3 h / day / week), Restore, Open as a new board, Ctrl+Shift+H | 20 versions after 5 quiet minutes; Restore | closed (round two): thinned by age as the original (named versions always stay; cap 60); Ctrl+Shift+H closed; Open as a new board (round three: As new on each version, in a tab beside) |
 | audio.js | Mic records; clip on the board; ink picked out as it plays; Play from here | Records; replays the drawing; slider | ok (ours replays); clip item, Play from here: gap |
 | repeat.js, style.js | Row or circle; copy/paste style, Ctrl+Alt+C/V | Same; keys since this round | closed |
-| symbols.js | Strip of parts by tab, drag to span, wires with junction dots, R1 naming, Change to | 15 symbols stretched to a box | closed (round two): Wire tool (square-cornered, tied to the parts at both ends), junction dots where three conductors meet, parts named as placed (R1, C1, U1, k1); spanning, the strip and Change to: gap. Our labels sit under the part, the original's over it |
+| symbols.js | Strip of parts by tab, drag to span, wires with junction dots, R1 naming, Change to | 15 symbols stretched to a box | closed (round two): Wire tool (square-cornered, tied to the parts at both ends), junction dots where three conductors meet, parts named as placed (R1, C1, U1, k1). Round three: all 31 of the original's parts, drawn from its table; a part spans the drag and turns with it; the parts strip by tab (Circuit, Logic, Mech) with Wire; Change to in the style panel; labels above the part, upright, as the original |
 | graph.js | y = f(x), 3D surfaces, pen-written functions | y = f(x) | ok; 3D: gap |
-| cad.js | Dimensions (aligned, radius, diameter, angle, attached), measure M (distance, angle, path, area), scale with calibrate, snap markers with a word | Dimensions, ruler, protractor, measure, scale, snap points | closed (round two): radius and diameter (drag from a circle or tap it), ends attached to what they land on (they follow it moving, growing, turning), path and area measuring (a tap a corner; Enter). Calibrate and snap words: gap. The original sets a radius's label on a leader outside the circle; ours lies along the line |
-| calc.js, math.js | Keypad (Ctrl+K), tabs, history, chips; complex, matrices, calculus | Calculator panel, units only | closed (round two): keypad tabs Basic, Func, Matrix, Units (keys type at the caret, wrap a selection); complex numbers (`i`, `10∠30°`, re, im, arg, conj, roots of negatives) and matrices (`[1, 2; 3, 4]`, det, inv, ᵀ, trace, powers, `A \ b`), in calc blocks too. Ctrl+K stays the app's command palette (won't). Calculus, history and chips: gap |
-| tex.js | `$…$` inside text and notes, Copy as LaTeX, Typeset beside it | A separate maths item | closed (round two) for text: `$…$` and `$$…$$` typeset in place by the original's (Pandoc's) dollar rule, so "$5 and $10" stays money; in PNG, PDF and SVG too. Notes, Copy as LaTeX: gap |
+| cad.js | Dimensions (aligned, radius, diameter, angle, attached), measure M (distance, angle, path, area), scale with calibrate, snap markers with a word | Dimensions, ruler, protractor, measure, scale, snap points | closed (round two): radius and diameter (drag from a circle or tap it), ends attached to what they land on (they follow it moving, growing, turning), path and area measuring (a tap a corner; Enter). Round three: Calibrate scale on a selected line or dimension; snap markers with a word (end, midpoint, centre, quadrant, intersection); a radius or diameter reads off a leader outside the circle |
+| calc.js, math.js | Keypad (Ctrl+K), tabs, history, chips; complex, matrices, calculus | Calculator panel, units only | closed (round two): keypad tabs Basic, Func, Matrix, Units (keys type at the caret, wrap a selection); complex numbers (`i`, `10∠30°`, re, im, arg, conj, roots of negatives) and matrices (`[1, 2; 3, 4]`, det, inv, ᵀ, trace, powers, `A \ b`), in calc blocks too. Round three: calculus (d/dx, ∫, lim, solve, numeric), list statistics, a Calc keypad tab, variable chips, answers that tap back in; Ctrl+Shift+K opens and closes it (Ctrl+K stays the app's command palette) |
+| tex.js | `$…$` inside text and notes, Copy as LaTeX, Typeset beside it | A separate maths item | closed (round two) for text: `$…$` and `$$…$$` typeset in place by the original's (Pandoc's) dollar rule, so "$5 and $10" stays money; in PNG, PDF and SVG too. Round three: notes too; Copy as LaTeX and Typeset beside it for calc blocks, graphs and maths |
 | inkmath.js | Handwritten sums answered on `=` | No | won't: thousands of lines of recogniser; the chat reads a board's picture |
-| pdf.js | Pages tiled at any zoom, dark-inverted in dark mode | One texture up to 8192 px; not inverted | closed: dark inversion; tiles past 1000%: gap |
-| exportpdf.js, exportdlg.js, png.js | Export dialog with preview; PDF vector, PNG tiled 2x, SVG, `.board` | PDF of the board or a frame, PNG of a selection; no SVG, no dialog | closed (round two): Export (top bar and the board menu) opens a dialog with a preview: PDF, PNG or SVG; every page, this page, the selection or the view; transparent background; the file name. SVG is vector, drawn by the same painting code into an SVG writer. Margin, theme and region choices, a vector PDF: gap |
+| pdf.js | Pages tiled at any zoom, dark-inverted in dark mode | One texture up to 8192 px; not inverted | closed: dark inversion; round three: past 1000% the part in view is drawn again at the zoom's pixels, so small print stays sharp to 2400% |
+| exportpdf.js, exportdlg.js, png.js | Export dialog with preview; PDF vector, PNG tiled 2x, SVG, `.board` | PDF of the board or a frame, PNG of a selection; no SVG, no dialog | closed (round two): Export (top bar and the board menu) opens a dialog with a preview: PDF, PNG or SVG; every page, this page, the selection or the view; transparent background; the file name. SVG is vector, drawn by the same painting code into an SVG writer. Round three: PDF is vector too (lines, shapes, words in Helvetica, selectable), light pages, actual size or fitted to A4, A3, Letter; Margin None/S/M/L; Theme Match/Light/Dark for PNG and SVG; Region dragged out on the board |
 | store.js, format.js, merge.js | IndexedDB, versioned format, merge two machines | Database rows, app sync | ok / won't (merge: boards sync through the app) |
 | desktop.js, sw.js, perf.js | Folder saving, updates, offline, Ctrl+Shift+P | The app's own | ok |
 | ext.js | Feature registry | React components | ok (not user-facing) |
@@ -193,6 +193,46 @@ Known limits fixed: an arrow tied to a turned box meets the turned edge (was its
 knob clear of the style panel on a narrow pane; the zoom pad paints the board under its box once and then only the
 stroke being written (it painted every item on every pen sample).
 
+## Round three (12 Dec, w1)
+
+The hand-off list from round two, biggest first, each compared side by side with the original (Chromium, 1200 x 800,
+dark; `pw/ww1-parity4.mjs <step>` for ours, `pw/ww1-parity4-orig.mjs <step>` for the original; shots in
+`~/Development/MultiZone2-shots/parity3/`). What a user of the original sees now:
+
+- **Symbols:** the original's 31 parts from its own table (circuit, logic, mechanical), old boards' kinds kept. A
+  two-terminal part spans the drag: its body keeps its size and the leads stretch, and a slanted drag turns it (nearly
+  level or upright snaps square). The parts strip sits at the foot of the board, tabbed Circuit / Logic / Mech, with
+  Wire (W swaps). A selected part has Change to, which keeps its label unless the kind's letter changes. Wires tie to a
+  terminal, not just the part, and follow it as it turns. Labels sit above the part and stay upright, as the
+  original's. The original throws a gate's label far above it (it reads an arc's angles as heights); ours does not,
+  and gates have no label, as there.
+- **Calculator:** d/dx (and diff), ∫ (int), lim, solve over a range (all roots), mean, median, std, sum, min, max over
+  `[a, b, c]`; a Calc keypad tab; a row of variable chips; an answer taps back into the line. Numeric only: no
+  symbolic derivative, no taylor. **Key:** Ctrl+Shift+K opens and closes it, because Ctrl+K is the app's command
+  palette; inside the panel the same key closes it, as the original's Ctrl+K does.
+- **TeX:** `$…$` in a sticky note is typeset in place (a note's maths rows don't wrap). The menu has Copy as LaTeX and
+  Typeset beside it for a calc block, a graph or a maths item.
+- **Export:** PDF is vector now: lines and words stay sharp and words can be selected; pictures and maths are
+  embedded. Light pages, as they print, at actual size or fitted to A4, A3 or Letter. Margin None/S/M/L for a page or
+  a selection; Theme for PNG and SVG; **Region:** the dialog steps aside, a box is dragged out on the board (the wheel
+  and a middle-drag still move it), and it is remembered while the app is open. Save the board as PDF uses the same
+  writer.
+- **Scale and snaps:** a selected line, arrow or dimension has Calibrate scale ("50", "40 cm", "2.5 m"). While a
+  snapping tool is down, the point it caught shows the original's marker and word: end, midpoint, centre, quadrant,
+  intersection (new: where two lines or box edges cross). Ellipses snap to their quadrants, not their box corners.
+- **History:** each version has As new: it opens as a new board in a tab beside this one (`POST
+  /api/boards/:id/versions/:versionId/copy`).
+- **Style panel:** Hatching (none, hatched, the other way, cross) for a closed shape; Head size S/M/L/XL for a line
+  with heads.
+- **Pages:** the page strip's Pages list shows each page small; drag the grip (or Alt+Up/Down) to reorder.
+- **PDF pages deep in:** past about 1000% the part in view is drawn again at the zoom's pixels as a tile.
+- **Radius and diameter:** the value sits on a leader outside the circle, as the original's.
+- **Polylines** tie their ends to what they start or end on and follow it. A **moment** stays where drawn, as in the
+  original (its ends are not tied there either).
+
+Kept ours, on purpose: the calculator keeps every line in its box (the box is the history, editable), instead of the
+original's one line with Up/Down through past entries; "R 100 px" keeps a space after R and Ø.
+
 ## Counts
 
 Counted from the status column when round two ended.
@@ -200,8 +240,10 @@ Counted from the status column when round two ended.
 - **Feel (F1-F16):** 16 found. 15 were gaps, one (F8, a finger pans) is ours kept on purpose. All 15 closed.
 - **Module rows:** 89 behaviours compared. 32 the same or ours kept, 56 gaps closed (47 in the first round, 9 in round
   two), none open, 1 won't. Several "closed" rows still carry a smaller open part, named in their cell.
-- **Hand-off: the smaller parts still open, biggest first:** symbols that span a drag, the parts strip and Change to;
-  the calculator's calculus, history and variable chips; `$…$` in notes and Copy as LaTeX; the export dialog's margin,
-  theme and region, and a vector PDF (ours is a picture per page); calibrating the scale from a line, and snap markers
-  with a word; history's Open as a new board; head size and hatch in the style panel; page thumbnails and drag-reorder;
-  PDF tiles past 1000%; a polyline or moment tied to what its ends touch (they stay where drawn).
+- **Round three** closed the whole round-two hand-off list (above).
+- **Hand-off: still open, biggest first:** the export dialog's PDF dpi and PNG scale choices (ours: about 180 dpi
+  pictures, PNG up to 3200 px a side) and its choices kept in Settings (ours: kept while the app is open); pictures in
+  the Frames list; a snap marker while the pen hovers (ours shows once it is down) and snapping to any point along an
+  edge; Calibrate from the measure tool's reading (ours: from a selected line); the calculator's Up/Down through past
+  lines; audio's clip item and Play from here; 3D graphs; a `.dpo` import that keeps fills, dashes, heads and
+  hatching.
