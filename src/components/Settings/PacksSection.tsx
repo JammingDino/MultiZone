@@ -5,6 +5,7 @@ import * as api from "@/lib/tauri";
 import { saveTextFile } from "@/lib/saveFile";
 import { errorText } from "@/lib/errors";
 import { PickList } from "./controls";
+import { LibrarySourceField } from "../Zones/PackLibrary";
 import { KIND_LABEL, packFileName, packFromText, usePackRequest, type Pack, type PackInstallResult, type PackPreview, type PackSelection } from "@/lib/packs";
 
 type Row = { id: string; name: string };
@@ -113,6 +114,12 @@ export function PacksSection() {
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
         Share zones, skills, MCP servers, saved runs and boards as one file a friend can install. API keys, tokens and your folder paths are never put in.
       </p>
+
+      <div className="mb-3 flex flex-col gap-1">
+        <span className="text-xs font-medium">Library</span>
+        <span className="text-[11px] text-[var(--color-text-muted)]">A GitHub repo of packs (yours or a friend’s). Its packs appear in the zone library, with updates. Leave empty for none.</span>
+        <LibrarySourceField />
+      </div>
 
       <button onClick={() => setChoosing((v) => !v)} className="flex items-center gap-1 text-xs text-[var(--color-accent)] hover:underline">
         {choosing ? <ChevronDown size={13} /> : <ChevronRight size={13} />}

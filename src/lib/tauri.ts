@@ -1081,6 +1081,13 @@ export const planSettingsImport = (bundle: import("./settingsBundle").SettingsBu
 export const importSettings = (bundle: import("./settingsBundle").SettingsBundle) =>
   invoke<import("./settingsBundle").ImportResult>("import_settings", { bundle });
 // Packs (docs/PACKS.md): share zones, skills, MCP servers, saved runs and boards as one file.
+export const getLibrarySource = () => invoke<string>("get_library_source");
+export const setLibrarySource = (url: string) => invoke<string>("set_library_source", { url });
+export const libraryPacks = () => invoke<import("./packs").LibraryView>("library_packs");
+export const libraryPreview = (packId: string) => invoke<import("./packs").PackPreview>("library_preview", { packId });
+export const libraryInstall = (packId: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId });
+export const libraryUpdatePreview = (packId: string) => invoke<import("./packs").UpdatePreview>("library_update_preview", { packId });
+export const libraryUpdate = (packId: string, choices: Record<string, string>) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices });
 export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
 export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
 export const installPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackInstallResult>("install_pack", { pack });
