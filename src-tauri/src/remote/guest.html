@@ -125,7 +125,11 @@
   }
 
   function notice(text) { const n = $("notice"); n.textContent = text || ""; n.classList.toggle("hidden", !text); }
+  let typingLapse = 0;
   function people(list) {
+    // "Typing" lapses with no event to say so: drop it after a few seconds.
+    clearTimeout(typingLapse);
+    if ((list || []).some((p) => p.typing)) typingLapse = setTimeout(() => people(list.map((p) => ({ ...p, typing: false }))), 6500);
     const box = $("people"); box.innerHTML = "";
     for (const p of list || []) {
       const s = document.createElement("span");

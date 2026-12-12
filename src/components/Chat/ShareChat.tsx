@@ -10,6 +10,7 @@ import { useApp } from "@/store/app";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { currentSession } from "@/lib/remote/transport";
 import type { ChatShare } from "@/lib/types";
 
 const INPUT =
@@ -48,6 +49,13 @@ function useShare(chatId: string): [ChatShare | null, (s: ChatShare | null) => v
     if (share?.active) shared.add(chatId);
     else shared.delete(chatId);
   }, [share?.active, chatId]);
+  // "Typing" lapses on the computer after a few seconds with no event to say so: look again.
+  useEffect(() => {
+    if (!share?.people.some((p) => p.typing)) return;
+    const t = window.setTimeout(reload, 7000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [share]);
   return [share, setShare, reload];
 }
 
@@ -68,14 +76,14 @@ export function ShareButton({ chatId }: { chatId: string }) {
     <button
       type="button"
       onClick={() => openShare(chatId)}
-      data-share-button
+      data-share-button={chatId}
       className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-[var(--color-surface-hover)] ${share?.active ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}
       title={share?.active ? `Shared: ${guests.map((g) => g.name).join(", ") || "nobody here yet"}` : "Share this chat with someone on your network"}
       aria-label={share?.active ? "Sharing: who's here" : "Share chat"}
     >
       <Users size={13} />
       {share?.active ? (
-        <span data-share-people>
+        <span data-share-people className="max-w-[200px] truncate whitespace-nowrap">
           {guests.length === 0 ? "Shared" : guests.map((g) => g.name).join(", ")}
           {typing.length > 0 && <span className="text-[var(--color-text-muted)]"> · {typing.join(", ")} typing…</span>}
         </span>
@@ -118,9 +126,9 @@ function ShareDialog({ chatId, onClose }: { chatId: string; onClose: () => void 
   }
   const capUsd = Number(cap);
   const capOk = cap.trim() !== "" && Number.isFinite(capUsd) && capUsd >= 0;
-  // In a browser the page's own address works as is; the window needs the API's.
-  const inBrowser = !("__TAURI_INTERNALS__" in window);
-  const link = share?.active ? (share.onNetwork || !inBrowser ? share.link : `${location.origin}${share.path}`) : null;
+  // Off the network, a browser window's own address (this computer's) still works; the app window has none.
+  const here = currentSession()?.baseUrl;
+  const link = share?.active ? (share.onNetwork || !here ? share.link : `${here}${share.path}`) : null;
 
   return (
     <Modal onClose={onClose} header={<ModalTitle>Share “{title}”</ModalTitle>} size="dialog" className="w-[460px]">
