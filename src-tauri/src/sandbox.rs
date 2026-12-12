@@ -179,9 +179,9 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
         return;
     }
     v["sandbox"] = json!("on");
+    // Whatever the exit code: a script's last line can succeed after a refused write.
     let out = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").contains("Operation not permitted");
-    let failed = v.get("exit_code").and_then(Value::as_i64) != Some(0);
-    if failed && (out("stderr") || out("stdout")) {
+    if out("stderr") || out("stdout") {
         let place = project.map(|p| format!(" ({p})")).unwrap_or_default();
         v["sandbox_blocked"] = json!(format!(
             "Blocked by the shell sandbox: \"Operation not permitted\" above is a write outside the folders \
@@ -264,6 +264,9 @@ mod tests {
             assert_eq!(v["sandbox"], "unavailable");
             assert!(v.get("sandbox_blocked").is_none());
         }
+        let mut later = json!({ "exit_code": 0, "stderr": "touch: /x: Operation not permitted\n", "stdout": "ran" });
+        annotate(&mut later, true, None);
+        assert_eq!(later.get("sandbox_blocked").is_some(), AVAILABLE, "a refused write is named even when the script ends well");
         let mut quiet = json!({ "exit_code": 0, "stdout": "ok" });
         annotate(&mut quiet, false, None);
         assert!(quiet.get("sandbox").is_none(), "an unsandboxed run says nothing");
