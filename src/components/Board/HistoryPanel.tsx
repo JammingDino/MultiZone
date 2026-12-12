@@ -3,8 +3,9 @@ import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import type { Board } from "@/lib/types";
 
-/** A board's versions, newest first: keep one now, or put one back (the board as it was is kept first, so a restore can be undone the same way). */
-export function HistoryPanel({ boardId, onBefore, onRestored }: { boardId: string; onBefore: () => Promise<void>; onRestored: (b: Board) => void }) {
+/** A board's versions, newest first: keep one now, put one back (the board as it was is kept first, so a restore can be
+ *  undone the same way), or open one as a new board beside this one, as the original's history does. */
+export function HistoryPanel({ boardId, onBefore, onRestored, onCopied }: { boardId: string; onBefore: () => Promise<void>; onRestored: (b: Board) => void; onCopied: (b: Board) => void }) {
   const [list, setList] = useState<api.BoardVersion[] | null>(null);
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -12,6 +13,7 @@ export function HistoryPanel({ boardId, onBefore, onRestored }: { boardId: strin
   useEffect(() => { void refresh(); }, [refresh]);
   const keep = () => api.saveBoardVersion(boardId, label).then((r) => { setList(r.versions); setLabel(""); }).catch((e) => setError(plainError(e)));
   const restore = (id: string) => onBefore().then(() => api.restoreBoardVersion(boardId, id)).then((b) => { onRestored(b); void refresh(); }).catch((e) => setError(plainError(e)));
+  const copy = (id: string) => api.copyBoardVersion(boardId, id).then(onCopied).catch((e) => setError(plainError(e)));
   return (
     <div role="group" aria-label="Board history" className="pointer-events-auto flex max-h-72 w-80 max-w-full flex-col gap-1.5 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
       <div className="flex gap-1.5">
@@ -29,6 +31,7 @@ export function HistoryPanel({ boardId, onBefore, onRestored }: { boardId: strin
               <span className="block text-[var(--color-text-muted)]">{v.label ? `${new Date(v.createdAt).toLocaleString()}, ` : ""}{v.items} item{v.items === 1 ? "" : "s"}</span>
             </span>
             <button type="button" onClick={() => void restore(v.id)} className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">Restore</button>
+            <button type="button" title="Open as a new board, beside this one" aria-label={`Open ${v.label || "this version"} as a new board`} onClick={() => void copy(v.id)} className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">As new</button>
           </li>
         ))}
       </ol>

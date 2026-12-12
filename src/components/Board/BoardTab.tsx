@@ -34,7 +34,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf } from "@/lib/calc";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
-import { HOME_TAB, boardTab, chatTab, showBeside } from "@/lib/tabLayout";
+import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
@@ -2599,7 +2599,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
         setNote("Restored. The board as it was a moment ago is in History too.");
         redraw();
-      }} />}
+      }} onCopied={(b) => { useApp.getState().updateTabLayout((l) => openTab(l, boardTab(b.id), true)); setNote(`Made "${b.title}", in a tab beside this one`); }} />}
       {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph} onApply={(g) => { const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
       {exportOn && canvasRef.current && wrapRef.current && createPortal((() => {
         const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);

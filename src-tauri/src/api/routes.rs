@@ -332,6 +332,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
     r("POST", "/api/boards/:id/versions", "Keep the board as it is now as a named version: {label?}. Answers {versions}; nothing new when it matches the last one"),
     r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 404 for an unknown version"),
+    r("POST", "/api/boards/:id/versions/:versionId/copy", "Open a version as a new board beside this one: {title?} (default: the title and \"(an earlier version)\"). Answers the new board; this board is left as it is. 404 for an unknown version"),
     r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL), events}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
     r("PUT", "/api/boards/:id/audio", "Set a board's recording: {src: a data URL (data:audio/webm;base64,…), ms, events?: [{at, k: \"page\", id} | {at, k: \"erase\", page, item}] (page changes and erased items during the recording, for the replay)}. At most 24 MB. Answers the board (`recordingMs`)"),
     r("DELETE", "/api/boards/:id/audio", "Drop the recording and the strokes' `at` times. Answers the board"),
@@ -606,6 +607,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::list_board_versions", Route("GET /api/boards/:id/versions")),
     ("boards::save_board_version", Route("POST /api/boards/:id/versions")),
     ("boards::restore_board_version", Route("POST /api/boards/:id/versions/:versionId/restore")),
+    ("boards::copy_board_version", Route("POST /api/boards/:id/versions/:versionId/copy")),
     ("boards::get_board_audio", Route("GET /api/boards/:id/audio")),
     ("boards::set_board_audio", Route("PUT /api/boards/:id/audio")),
     ("boards::delete_board_audio", Route("DELETE /api/boards/:id/audio")),
@@ -2813,6 +2815,13 @@ pub async fn board_save_version(State(st): State<ApiState>, Path(id): Path<Strin
 pub async fn board_restore_version(State(st): State<ApiState>, Path((id, version_id)): Path<(String, String)>) -> ApiResult<Response> {
     let b = commands::boards::restore_version(&st.db, &id, &version_id).await?;
     commands::boards::announce(&st.app, &id, false, None);
+    Ok(Json(b).into_response())
+}
+
+pub async fn board_copy_version(State(st): State<ApiState>, Path((id, version_id)): Path<(String, String)>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let title = body.as_ref().and_then(|b| b.get("title")).and_then(Value::as_str).map(str::to_string);
+    let b = commands::boards::copy_version(&st.db, &id, &version_id, title.as_deref()).await?;
+    commands::boards::announce(&st.app, &b.id, false, None);
     Ok(Json(b).into_response())
 }
 

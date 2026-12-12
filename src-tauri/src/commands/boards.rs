@@ -384,6 +384,18 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
     get(db, id).await
 }
 
+/// A version as a new board beside this one (the original's "Open as a new board"): the version's items and pages, with
+/// this board's project, paper, colour, touch, pressure, unit and scale. The board itself is left as it is.
+pub async fn copy_version(db: &SqlitePool, id: &str, version_id: &str, title: Option<&str>) -> AppResult<Board> {
+    let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
+    let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
+    let items = unshelve_images(db, id, &items).await?;
+    let b = get(db, id).await?;
+    let title = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| format!("{} (an earlier version)", b.title));
+    let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!([]));
+    create(db, &json!({ "title": title, "projectId": b.project_id, "items": parse(&items), "pages": parse(&pages), "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
+}
+
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
 
 /// The sound recorded with a board: `{mime, ms, src (a data URL)}`.
@@ -491,6 +503,13 @@ pub async fn save_board_version(state: State<'_, AppState>, board_id: String, la
 pub async fn restore_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String) -> AppResult<Board> {
     let b = restore_version(&state.db, &board_id, &version_id).await?;
     announce(&app, &board_id, false, None);
+    Ok(b)
+}
+
+#[tauri::command]
+pub async fn copy_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String, title: Option<String>) -> AppResult<Board> {
+    let b = copy_version(&state.db, &board_id, &version_id, title.as_deref()).await?;
+    announce(&app, &b.id, false, None);
     Ok(b)
 }
 
@@ -781,6 +800,14 @@ mod tests {
         let three = all.iter().find(|x| x["label"] == "draft").unwrap();
         assert_eq!(restore_version(&pool, &b.id, three["id"].as_str().unwrap()).await.unwrap().items.unwrap()[0]["s"], "three");
         assert!(matches!(restore_version(&pool, &b.id, "nope").await, Err(AppError::NotFound(_))));
+        // Open as a new board: the version's items, this board's unit; this board untouched
+        update(&pool, &b.id, &json!({ "unit": "mm", "scale": 0.5 })).await.unwrap();
+        let copy = copy_version(&pool, &b.id, first, None).await.unwrap();
+        assert_ne!(copy.id, b.id);
+        assert_eq!((copy.title.as_str(), copy.items.unwrap()[0]["s"].as_str(), copy.unit.as_str(), copy.scale), ("V (an earlier version)", Some("one"), "mm", 0.5));
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap()[0]["s"], "three");
+        assert_eq!(copy_version(&pool, &b.id, first, Some("Old")).await.unwrap().title, "Old");
+        assert!(matches!(copy_version(&pool, &b.id, "nope", None).await, Err(AppError::NotFound(_))));
         delete(&pool, &b.id).await.unwrap();
         let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM board_versions").fetch_one(&pool).await.unwrap();
         assert_eq!(left.0, 0, "versions go with the board");

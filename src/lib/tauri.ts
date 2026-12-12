@@ -338,6 +338,7 @@ export interface BoardVersion { id: string; createdAt: number; label: string; it
 export const listBoardVersions = (boardId: string) => invoke<BoardVersion[]>("list_board_versions", { boardId });
 export const saveBoardVersion = (boardId: string, label?: string) => invoke<{ versions: BoardVersion[] }>("save_board_version", { boardId, label });
 export const restoreBoardVersion = (boardId: string, versionId: string) => invoke<Board>("restore_board_version", { boardId, versionId });
+export const copyBoardVersion = (boardId: string, versionId: string, title?: string) => invoke<Board>("copy_board_version", { boardId, versionId, title });
 export const getBoardAudio = (boardId: string) => invoke<{ mime: string; ms: number; src: string; events?: RecEvent[] }>("get_board_audio", { boardId });
 export const setBoardAudio = (boardId: string, src: string, ms: number, source?: string, events?: RecEvent[]) => invoke<Board>("set_board_audio", { boardId, src, ms, events, source });
 export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board_audio", { boardId });
