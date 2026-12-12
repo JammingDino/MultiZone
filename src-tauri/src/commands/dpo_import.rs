@@ -112,12 +112,12 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
             // A calculation or an ink result is its words.
             "calc" | "inkresult" => out.items.push(text_item(x, y, &s(it, "text"), n(it, "size").max(8.0), "ink")),
             "symbol" => {
-                let kind = match s(it, "kind").as_str() { "fixed" => "wall".to_string(), k => k.to_string() };
-                if crate::tools::boards::SYMBOL_KINDS.contains(&kind.as_str()) {
+                let kind = s(it, "kind");
+                if crate::tools::boards::symbol_size(&kind).is_some() {
                     let mut sym = json!({ "t": "symbol", "kind": kind, "c": colour(it, "color"), "x": x, "y": y, "w": w.max(10.0), "h": h.max(10.0) });
                     if !s(it, "label").is_empty() { sym["s"] = json!(s(it, "label")); }
+                    if let Some(r) = it["rot"].as_f64().filter(|r| r.abs() > 1e-6) { sym["rot"] = json!(r); }
                     out.items.push(sym);
-                    if it["rot"].as_f64().is_some_and(|r| r.abs() > 0.01) { drop(&mut out, "symbol (rotation)"); }
                 } else {
                     if !s(it, "label").is_empty() { out.items.push(text_item(x, y, &s(it, "label"), n(it, "textSize").max(10.0), "ink")); }
                     drop(&mut out, format!("symbol: {kind} (its label kept as text)"));

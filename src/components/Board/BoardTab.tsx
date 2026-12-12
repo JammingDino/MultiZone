@@ -1,38 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
+import { Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
-import { arcPoints } from "@/lib/boardArc";
-import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
+import { calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { arcPoints, momentArrow } from "@/lib/boardArc";
+import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
-import { openBeside } from "@/lib/tabLayout";
+import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
+import { ExportDialog } from "./ExportDialog";
+import { boardPdf } from "./pdfCtx";
 import { saveBytesFile } from "@/lib/saveFile";
 import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
-import { followEdge, paintReadout, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
+import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
+import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
-import { SYMBOLS, SYMBOL_H, SYMBOL_W, type Part } from "@/lib/symbols";
-import { calcLines } from "@/lib/calc";
+import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
+import { calcLines, latexOf } from "@/lib/calc";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
-import { HOME_TAB, boardTab, chatTab, showBeside } from "@/lib/tabLayout";
+import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
 
 type Stroke = BoardStroke & { t: "stroke"; at?: number; d?: number };
@@ -42,6 +44,14 @@ const boxes = new WeakMap<BoardItem, Box>();
 /** The locked items of a list, found once per list (a frame must not walk 20,000 strokes for a padlock). */
 const lockedLists = new WeakMap<BoardItem[], BoardItem[]>();
 const lockedOf = (items: BoardItem[]) => { let l = lockedLists.get(items); if (!l) lockedLists.set(items, (l = items.filter((i) => i.lk))); return l; };
+const linkedLists = new WeakMap<BoardItem[], BoardItem[]>();
+const linkedOf = (items: BoardItem[]) => { let l = linkedLists.get(items); if (!l) linkedLists.set(items, (l = items.filter((i) => i.ln))); return l; };
+const BADGE_R = 11; // the link badge's radius, screen px
+/** Where a linked item's badge sits on screen (just off its top right corner), or null when the item is too small there to wear one. */
+const badgeAt = (it: BoardItem, v: View): [number, number] | null => {
+  const b = itemBox(it);
+  return (b[2] - b[0]) * v.z < 18 && (b[3] - b[1]) * v.z < 18 ? null : [b[2] * v.z + v.x + 4, b[1] * v.z + v.y - 4];
+};
 const itemBox = (it: BoardItem) => { let b = boxes.get(it); if (!b) boxes.set(it, (b = bounds(it))); return b; };
 const inkOf = (cv: HTMLElement, paperColor: string) => {
   const light = isLight(paperColor);
@@ -60,10 +70,12 @@ const SAVE_MS = 400;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
+/** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
+const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
 const BOX_TOOLS: string[] = ["rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
-const SHAPE_TOOLS = ["circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
+const SHAPE_TOOLS = ["radius", "diameter", "mpath", "marea", "wire", "polyline", "force", "moment", "circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -106,17 +118,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const makeDraft = useRef<(to: [number, number], from?: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
   const findSeq = useRef(0); // a newer search ends an older one still reading PDF pages
   const findRef = useRef<{ q: string; n: number; hits: Hit[] } | null>(null);
+  const polyPend = useRef<number[] | null>(null); // a polyline's corners so far, while it is being drawn
+  const polyKind = useRef<Tool>("polyline");
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
   const mathEls = useRef(new Map<string, HTMLElement>());
   const [calc, setCalc] = useState<string | null>(null);
+  const toggleCalc = () => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null));
   const [symbol, setSymbol] = useState("resistor");
+  const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
+  const snapMark = useRef<ReturnType<typeof snapAt>>(null); // what the pen's point snapped to, while it is down
   const [frameN, setFrameN] = useState(-1); // the same, for the buttons
   const frameAt = useRef(-1); // presenting: the frame in view on this page, or -1 for the whole page
   const taps = useRef<{ t0: number; fingers: Map<number, Pt>; live: number; most: number; moved: boolean; dead: boolean; view: View; held?: boolean; timer?: number } | null>(null);
@@ -200,7 +217,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
-  const toast = (m: string) => { setNote(m); window.setTimeout(() => setNote((n) => (n === m ? null : n)), 3500); }; // a note that goes by itself, as the original's toasts
+  const [exportOn, setExportOn] = useState(false);
+  const [regionPick, setRegionPick] = useState<((b: Box | null) => void) | null>(null);
+  const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null);
+  /** A note that goes by itself, as the original's toasts; `act` is its one button (Back after a link). */
+  const toast = (m: string, act?: { label: string; run: () => void }) => { setNote(m); setNoteAct(act ?? null); window.setTimeout(() => setNote((n) => (n === m ? null : n)), act ? 6000 : 3500); };
   const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
@@ -291,6 +312,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
       ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
     }
+    for (const it of linkedOf(shown)) { // the original's chain badge at the top right of what links somewhere; a tap on it follows the link
+      const p = badgeAt(it, v);
+      if (!p) continue;
+      ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.setLineDash([]);
+      ctx.fillStyle = "#4f6bff"; ctx.beginPath(); ctx.arc(p[0], p[1], BADGE_R, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.7; ctx.translate(p[0], p[1]); ctx.rotate(-Math.PI / 4);
+      ctx.beginPath(); ctx.roundRect(-6.5, -2.6, 7.5, 5.2, 2.6); ctx.roundRect(-1, -2.6, 7.5, 5.2, 2.6); ctx.stroke();
+      ctx.restore();
+    }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const sb = unionBox(sel.current.map((i) => strokes.current[i]).filter(Boolean));
     placeBar(sb, v, cv);
@@ -359,6 +389,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const text = sd.k === "line" || sd.k === "arrow" ? `${fmtLen(Math.hypot(dx, dy), m)}  ${Math.round(((-Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360)}°` : `${fmtLen(Math.abs(dx), m)} × ${fmtLen(Math.abs(dy), m)}`;
       paintReadout(ctx, text, sd.x2 * v.z + v.x, sd.y2 * v.z + v.y, isLight(ink) === true);
     }
+    if (snapMark.current) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const m = snapMark.current;
+      paintSnap(ctx, m.t, SNAP_WORD[m.t], m.x * v.z + v.x, m.y * v.z + v.y, isLight(ink) === true);
+    }
     if (stencil.current) { // over everything, the same size on screen at any zoom
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const m = metaRef.current;
@@ -410,7 +445,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const x0 = -v.x / v.z - 40, y0 = -v.y / v.z - 40, x1 = (cv.width / dpr - v.x) / v.z + 40, y1 = (cv.height / dpr - v.y) / v.z + 40;
       const seen = (it: BoardItem) => { if (it.t === "dim" || it.t === "ruler") return true; /* their labels nudge each other, so all are painted */ const b = itemBox(it); return b[2] >= x0 && b[0] <= x1 && b[3] >= y0 && b[1] <= y1; };
       for (const s of items) if (s.t === "stroke" && s.e && seen(s)) paintItem(bc, s, ink, m); // highlighter under the ink
-      items.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && i !== editIdx.current && seen(s)) paintItem(bc, s, ink, m); }); // maths is typeset in the layer over the canvas
+      items.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && (s.t === "note" || !inlineTex(s)) && i !== editIdx.current && seen(s)) paintItem(bc, s, ink, m); }); // maths is typeset in the layer over the canvas
+      paintJunctions(bc, items, ink);
       startLabels(false);
       c = cache.current = { bmp, items, ink, k, img: imgVer.current, edit: editIdx.current, v: { ...v }, ms: performance.now() - t };
     }
@@ -469,8 +505,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!layer) return;
     const seen = new Set<string>();
     let measured = false;
-    items.forEach((it, i) => {
-      if (it.t !== "math" || i === editIdx.current) return;
+    items.forEach((item, i) => {
+      const it = item.t === "math" ? item : inlineTex(item); // a maths item, or text with $…$ in it
+      if (!it || i === editIdx.current) return;
       const key = `${i}|${mathKey(it)}`;
       seen.add(key);
       let el = mathEls.current.get(key);
@@ -559,6 +596,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, [save, redraw]);
 
   useEffect(() => { setImageLoaded(() => { imgVer.current++; redraw(); }); }, [redraw]);
+  useEffect(() => { if (!POLY_TOOLS.includes(tool) && polyPend.current) { if (polyKind.current === "polyline") finishPoly(); else polyPend.current = shapeDraft.current = null; } }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps -- a polyline left half drawn is kept as it stands
 
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
   useEffect(() => {
@@ -655,11 +693,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setPageList(ps, order, at);
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
-  const movePage = (by: -1 | 1) => {
-    const to = cur.current + by, order = idx(), ps = [...pagesRef.current];
-    [order[cur.current], order[to]] = [order[to], order[cur.current]];
-    [ps[cur.current], ps[to]] = [ps[to], ps[cur.current]];
-    setPageList(ps, order, to);
+  /** Page `from` moved to place `to`; the page in front stays in front, wherever it lands. */
+  const reorderPage = (from: number, to: number) => {
+    if (from === to) return;
+    const order = idx(), ps = [...pagesRef.current];
+    order.splice(to, 0, order.splice(from, 1)[0]!);
+    ps.splice(to, 0, ps.splice(from, 1)[0]!);
+    setPageList(ps, order, order.indexOf(cur.current));
+  };
+  const movePage = (by: -1 | 1) => reorderPage(cur.current, cur.current + by);
+  const pageThumb = async (i: number) => {
+    const cv = canvasRef.current;
+    if (!cv) return null;
+    lists.current[cur.current] = strokes.current;
+    const png = await boardPng(lists.current[i] ?? [], metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current, { maxSide: 112 });
+    return png ? URL.createObjectURL(png) : null;
   };
   const deletePage = () => {
     if (pagesRef.current.length < 2) return;
@@ -807,6 +855,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     smoothStep(r, s.p, r.length > 3 ? liveAmount(prefs.current.boardSmoothing ?? 0.5, Math.hypot(x - r[n - 3], y - r[n - 2]) * z) : undefined);
     for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], i % 3 === 2 ? 100 : 1000); // a thousandth of a board unit: a tenth shows as steps at 800%
   };
+  const liftTimer = useRef(0);
   const clearHoldMenu = () => { const h = holdMenu.current; if (h) { window.clearTimeout(h.timer); window.clearTimeout(h.menuTimer); holdMenu.current = null; redraw(); } };
   const armHoldMenu = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     clearHoldMenu();
@@ -846,9 +895,54 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const ch = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, sag = ((q[0] - (a[0] + b[0]) / 2) * (b[1] - a[1]) - (q[1] - (a[1] + b[1]) / 2) * (b[0] - a[0])) / ch;
     return { t: "stroke", c: colour, w: size, p: arcPoints(a, b, Math.max(-ch, Math.min(ch, sag)), Math.max(12, Math.round((ch * view.current.z) / 8))) };
   };
+  /** The circle or ellipse (not turned) at a board point, topmost: its centre and radii. */
+  const circleAt = (x: number, y: number): [number, number, number, number] | null => {
+    const r = 8 / view.current.z;
+    for (let i = strokes.current.length - 1; i >= 0; i--) {
+      const it = strokes.current[i];
+      if (it.t === "shape" && it.k === "ellipse" && !it.rot && (hits(it, x, y, r) || within(it, x, y, 0))) return [(it.x1 + it.x2) / 2, (it.y1 + it.y2) / 2, Math.abs(it.x2 - it.x1) / 2, Math.abs(it.y2 - it.y1) / 2];
+    }
+    return null;
+  };
+  /** The polyline drawn so far goes on the board, ending in a filled head as the original's does. */
+  const finishPoly = () => {
+    const pts = polyPend.current;
+    polyPend.current = shapeDraft.current = null;
+    setNote(null);
+    if (polyKind.current !== "polyline") { // a measure: read out, nothing kept
+      if (pts && pts.length >= 4) {
+        const m = metaRef.current, len = pathLen(pts), n = pts.length / 2;
+        setNote(polyKind.current === "mpath" ? `Length ${fmtLen(len, m)}  (${n - 1} segment${n > 2 ? "s" : ""})`
+          : n >= 3 ? `Area ${fmtArea(polyArea(pts), m)}   Perimeter ${fmtLen(len + Math.hypot(pts[0] - pts[pts.length - 2], pts[1] - pts[pts.length - 1]), m)}` : "An area needs three corners or more.");
+      }
+      redraw();
+      return;
+    }
+    if (pts && pts.length >= 4) { // its ends tied to what they touch, as the original's
+      const all: BoardItem[] = [...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: shapeW, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], ...(pts.length > 4 ? { pts } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) }];
+      commit(bindEnds(all, all.length - 1, 8 / view.current.z));
+    }
+    redraw();
+  };
   /** The drawing tools' points land on the ends, corners and middles of what is near. */
-  const sp = (t: Tool, pt: [number, number]): [number, number] => (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
+  /** A point for the tools that snap, moved onto what it caught; the marker and its word show while the pen is down (`mark`). */
+  const sp = (t: Tool, pt: [number, number], mark = true): [number, number] => {
+    const hit = (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc", "symbol", "wire"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapAt(strokes.current, pt[0], pt[1], 8 / view.current.z) : null;
+    snapMark.current = mark ? hit : null;
+    return hit ? [hit.x, hit.y] : pt;
+  };
   const chosen = () => sel.current.map((i) => strokes.current[i]).filter(Boolean);
+  /**
+   * The part the symbol tool lays, as the original's: a drag lays a two-terminal part from where it started to where it
+   * ends (square to the page when nearly so); anything else, or a tap, drops one at its usual size where the drag ends,
+   * a one-terminal part (ground, a support) with its terminal on the terminal it lands on.
+   */
+  const symbolAt = (kind: string, a: [number, number], b: [number, number] | null) => {
+    if (b && defOf(kind).body) return spanning(kind, a, squareUp(a, b));
+    const at = b ?? a, it = makeSymbol(kind, at[0], at[1]), pins = pinsOf(it);
+    if (pins.length === 1 && strokes.current.some((x) => x.t === "symbol" && pinsOf(x).some((q) => Math.hypot(q.x - at[0], q.y - at[1]) < 0.5))) return { ...it, x: it.x + at[0] - pins[0]!.x, y: it.y + at[1] - pins[0]!.y };
+    return it;
+  };
 
   const finishEdit = (ed: Edit | null) => {
     if (!ed) return;
@@ -858,7 +952,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     let item: BoardItem | null = null;
     const old = ed.i >= 0 ? strokes.current[ed.i] : null;
     if (ed.kind === "label") {
-      if (old?.t === "shape" || old?.t === "frame") {
+      if (old?.t === "shape" || old?.t === "frame" || old?.t === "symbol") {
         const { s: _gone, ...rest } = old;
         const next = [...strokes.current];
         next[ed.i] = ed.s.trim() ? { ...rest, s: ed.s } : rest;
@@ -1110,7 +1204,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const toggleStencil = (kind: StencilKind) => {
     const cv = canvasRef.current;
     if (stencil.current?.kind === kind || !cv) { stencil.current = null; setStencilOn(null); redraw(); return; }
-    const [x, y] = toBoard(view.current, cv.clientWidth / 2, cv.clientHeight / 2);
+    // The ruler's knob sits near its right end: on a narrow pane keep it clear of the style panel, so it can be turned.
+    const panel = wrapRef.current?.querySelector('aside[aria-label="Style"]')?.getBoundingClientRect(), left = cv.getBoundingClientRect().left;
+    const room = (panel?.width ? panel.left - left : cv.clientWidth) - KNOB_R - 16, kx = knobAt({ kind, x: 0, y: 0, ang: 0 })[0];
+    const [x, y] = toBoard(view.current, Math.max(KNOB_R + 16 - kx, Math.min(cv.clientWidth / 2, room - kx)), cv.clientHeight / 2);
     stencil.current = stencil.current ? { ...stencil.current, kind } : { kind, x, y, ang: 0 };
     setStencilOn(kind); redraw();
   };
@@ -1232,8 +1329,31 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const openFind = () => setFind((f) => f ?? { q: "", n: 0, hits: [] });
   /** The board a linked item points to, and a way to open it beside this one. */
   const followLink = (id: string) => {
-    if (!useApp.getState().boards.some((b) => b.id === id)) { setNote("That board is gone."); return; }
+    if (id.startsWith("@")) { // another page of this board
+      const pi = pagesRef.current.findIndex((pg) => pg.id === id.slice(1));
+      if (pi < 0) { toast("That page is not on this board any more."); return; }
+      const back = { page: cur.current, v: view.current };
+      goPage(pi);
+      toast(`Went to ${pageName(pagesRef.current[pi], pi)}`, { label: "Back", run: () => { goPage(back.page); view.current = back.v; redraw(); } });
+      return;
+    }
+    if (id.startsWith("#")) { // a page (frame) on this board: go there, and Back comes back to this view
+      lists.current[cur.current] = strokes.current;
+      const pi = lists.current.findIndex((l) => l.some((it) => (it as { id?: string }).id === id.slice(1))), cv = canvasRef.current;
+      if (pi < 0 || !cv) { toast("That page is not on this board any more."); return; }
+      const back = { page: cur.current, v: view.current };
+      goPage(pi);
+      const f = strokes.current.find((it) => (it as { id?: string }).id === id.slice(1))!;
+      view.current = fitView([f], cv.clientWidth, cv.clientHeight, 24, 4);
+      redraw();
+      toast(`Went to ${(f.t === "frame" && f.s) || "the page"}`, { label: "Back", run: () => { goPage(back.page); view.current = back.v; redraw(); } });
+      return;
+    }
+    const to = useApp.getState().boards.find((b) => b.id === id);
+    if (!to) { setNote("That board is gone."); return; }
+    const was = isShowing(useApp.getState().tabLayout, boardTab(id));
     useApp.getState().updateTabLayout((l) => openBeside(l, boardTab(id)));
+    toast(`Opened ${to.title || "the board"}`, { label: "Back", run: () => useApp.getState().updateTabLayout((l) => (was ? l : closeTab(l, boardTab(id)))) });
   };
   /** The picture of what is chosen (a frame: what it frames), and its size in board units. */
   const pictureOf = async () => {
@@ -1259,18 +1379,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!cv) return;
     try {
       lists.current[cur.current] = strokes.current;
-      const bg = metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", out = [];
-      for (const items of lists.current) {
-        const png = await boardPng(items, metaRef.current.paper, bg, inkOf(cv, metaRef.current.paperColor), metaRef.current, undefined), b = unionBox(items);
-        if (!png || !b) continue;
-        const bmp = await createImageBitmap(png), c = document.createElement("canvas");
-        c.width = bmp.width; c.height = bmp.height;
-        const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
-        const jpg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.9));
-        if (jpg) out.push({ jpeg: new Uint8Array(await jpg.arrayBuffer()), pxW: c.width, pxH: c.height, wPt: +((b[2] - b[0] + 48) * 0.75).toFixed(2), hPt: +((b[3] - b[1] + 48) * 0.75).toFixed(2) });
-      }
+      const out = lists.current.flatMap((items) => { const b = unionBox(items); return b ? [{ items, box: [b[0] - 24, b[1] - 24, b[2] + 24, b[3] + 24] as Box }] : []; });
       if (!out.length) { setNote("There is nothing on the board to save."); return; }
-      if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, pdfPages(out), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
+      if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, await boardPdf(out, { paper: metaRef.current.paper, background: "#ffffff", ink: "#111827", units: metaRef.current }), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
     } catch (e) { setNote(`Could not save: ${plainError(e)}`); }
   };
   /** Save what is chosen (a frame: what it frames) as a PNG, or a one-page PDF the size of the paper. */
@@ -1328,6 +1439,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
           A(grp ? "Ungroup" : "Group", grp ? Ungroup : Group, groupSel, { off: !grp && picked.length < 2 }), A("Lock", Lock, () => commit(lockItems(items, ix, true))),
         ] },
         { k: "rows", items: [
+          ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => setNote("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
+            A("Typeset beside it", Sigma, () => { const b = bounds(one); commit([...strokes.current, { t: "text", x: b[2] + 30, y: b[1], s: `$$${latexOf(one)!.replace(/\n/g, " ")}$$`, c: "ink", size: one.t === "text" ? one.size : 18 }]); sel.current = [strokes.current.length - 1]; setSelN(1); redraw(); })] : []),
           ...(one?.t === "text" ? [A(one.calc ? "Stop calculating" : "Calculate each line", Calculator, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "text" ? { ...it, calc: !it.calc } : it))))] : []),
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
@@ -1339,7 +1452,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),
           ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem, { label: "Ruling…", Icon: Frame, sub: "rule" } as MenuItem] : []),
-          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to a board…", Icon: Link2, sub: "link" } as MenuItem] : []),
+          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to…", Icon: Link2, sub: "link" } as MenuItem] : []),
           ...(one?.ln ? [A("Follow the link", Link2, () => followLink(one.ln!)), A("Remove the link", Link2Off, () => applyAll((all, k) => all.map((it, i) => { if (!k.includes(i)) return it; const { ln: _l, ...rest } = it; return rest as BoardItem; })))] : []),
           A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
@@ -1393,7 +1506,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
           { k: "rows", items: [...PAPERS_SIZE.map(([n, w, h]) => A(n, Frame, () => sized(w, h), { hint: `${w}×${h}` })), A("Turn sideways", Frame, () => { const f = one as { w: number; h: number }; sized(f.h, f.w); })] },
         ],
         link: [
-          { k: "title", text: "Link this to a board" },
+          ...(framesOf(strokes.current).filter((f) => f !== one).length || pagesRef.current.length > 1 ? [
+            { k: "title", text: "A page on this board" } as MenuSection,
+            { k: "rows", items: [
+              ...pagesRef.current.flatMap((pg, i) => (i === cur.current ? [] : [A(pageName(pg, i), FileText, () => applyAll((all, k) => all.map((it, j) => (k.includes(j) ? { ...it, ln: `@${pg.id}` } : it))), { on: one?.ln === `@${pg.id}` })])),
+              ...framesOf(strokes.current).filter((f) => f !== one).map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => {
+                const [withId, id] = ensureId(strokes.current, strokes.current.indexOf(f));
+                strokes.current = withId;
+                applyAll((all, k) => all.map((it, j) => (k.includes(j) ? { ...it, ln: `#${id}` } : it)));
+              }, { on: !!one?.ln && one.ln === `#${(f as { id?: string }).id}` })),
+            ] } as MenuSection,
+          ] : []),
+          { k: "title", text: "Another board" },
           { k: "rows", items: boards.length ? boards.map((b) => A(b.title || "Untitled", Link2, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) ? { ...it, ln: b.id } : it))), { on: one?.ln === b.id })) : [A("No other boards yet", Link2, () => undefined, { off: true })] },
         ],
         align: [
@@ -1415,7 +1539,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
   };
@@ -1492,6 +1616,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
+    if (e.button === 0) { // a link's badge takes the tap before the tool does
+      const p = at(e), it = linkedOf(strokes.current).find((it) => { const q = badgeAt(it, view.current); return q && Math.hypot(p.x - q[0], p.y - q[1]) <= BADGE_R + 5; });
+      if (it?.ln) { followLink(it.ln); return; }
+    }
     const zb = stripBox.current;
     if (zb && e.button === 0) { // the zoom pad box's tab drags the box
       const p = at(e), v = view.current, ax = zb.x * v.z + v.x, ay = zb.y * v.z + v.y;
@@ -1588,6 +1716,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
         marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso" };
         sel.current = [];
         setSelN(0);
+        // A picture or PDF page is what you write on: a quick drag over it gathers the ink, and holding still 300 ms picks the page up to move (the original's PICKUP_MS).
+        const i = pickAt(bx, by), page = strokes.current[i], m0 = marquee.current, p0 = at(e), ev = e;
+        if (page?.t === "image" && !page.lk) {
+          window.clearTimeout(liftTimer.current);
+          liftTimer.current = window.setTimeout(() => {
+            if (gesture.current !== "marquee" || marquee.current !== m0 || !pointers.current.has(ev.pointerId)) return;
+            const q = pointers.current.get(ev.pointerId)!;
+            if (Math.hypot(q.x - p0.x, q.y - p0.y) > 6) return;
+            marquee.current = null;
+            sel.current = withGroups(strokes.current, [i]); setSelN(sel.current.length);
+            gesture.current = "move";
+            drag.current = { box: unionBox(chosen())!, corner: -1, from: [bx, by], moved: false };
+            if (holdMenu.current) armHoldMenu(ev); // the menu waits 300 ms more on what was picked up, so a drag after the lift is a drag
+            redraw();
+          }, 300);
+        }
       }
       redraw();
     } else if ((SHAPE_TOOLS as readonly string[]).includes(tl)) {
@@ -1610,7 +1754,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         return;
       }
       gesture.current = "shape";
-      const [sx0, sy0] = sp(tl, [bx, by]);
+      let [sx0, sy0] = sp(tl, [bx, by]);
+      if (POLY_TOOLS.includes(tl)) { const pp = polyKind.current === tl ? polyPend.current : null; polyKind.current = tl; if (pp) [sx0, sy0] = [pp[pp.length - 2], pp[pp.length - 1]]; else polyPend.current = [sx0, sy0]; }
+      const circ = tl === "radius" || tl === "diameter" ? circleAt(sx0, sy0) : null; // a radius or diameter is read off the circle pressed on // each corner is dragged out from the last
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [sx0, sy0], moved: false };
       const link = tl === "connector" || tl === "elbow" || tl === "arrow";
       const look = { ...(fillIn && BOX_TOOLS.includes(tl) ? { f: fillIn } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) };
@@ -1622,10 +1768,19 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (tl === "polygon" || tl === "triangle") return { t: "shape", k: "poly", n: tl === "triangle" ? 3 : 6, c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
         if (tl === "circle") return { t: "shape", k: "ellipse", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look }; // from its centre (the drag keeps it round)
         if (tl === "line") return { t: "shape", k: "line", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
+        if (tl === "wire") return { t: "shape", k: "line", r: "elbow", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y }; // tied at both ends to the parts it joins
+        if (tl === "force") return { t: "shape", k: "arrow", he: "closed", c: colour, w: Math.max(4, Math.round(shapeW * 1.6)), x1: fx, y1: fy, x2: x, y2: y, ...look }; // the original's force preset: a heavy arrow
+        if (tl === "moment") return momentArrow(fx, fy, x, y, { c: colour, w: shapeW, ...look });
+        if (tl === "radius" || tl === "diameter") {
+          const [cx, cy, rx, ry] = circ ?? [fx, fy, 0, 0], a = Math.atan2(y - cy, x - cx), [px, py] = circ ? [cx + rx * Math.cos(a), cy + ry * Math.sin(a)] : [x, y];
+          return { t: "dim", k: tl === "radius" ? "r" : "d", c: colour, w: 2, x1: tl === "radius" ? cx : 2 * cx - px, y1: tl === "radius" ? cy : 2 * cy - py, x2: px, y2: py, off: 0 };
+        }
+        if (tl === "mpath" || tl === "marea") { const pend = polyPend.current ?? [fx, fy]; return { t: "shape", k: "line", c: "#f0389b", w: 1.5, x1: pend[0], y1: pend[1], x2: x, y2: y, pts: [...pend, x, y, ...(tl === "marea" ? pend.slice(0, 2) : [])] }; }
+        if (tl === "polyline") { const pend = polyPend.current ?? [fx, fy]; return { t: "shape", k: "line", c: colour, w: shapeW, x1: pend[0], y1: pend[1], x2: x, y2: y, pts: [...pend, x, y], ...look }; }
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
-        if (tl === "symbol") return { t: "symbol", kind: symbol, c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(20, Math.abs(x - fx)), h: Math.max(20, Math.abs(y - fy)) };
+        if (tl === "symbol") return { ...symbolAt(symbol, [fx, fy], [x, y]), c: colour };
         return { t: "shape", k: link ? "arrow" : (tl as "rect"), c: colour, w: link ? 2 : shapeW, x1: fx, y1: fy, x2: x, y2: y, ...(tl === "elbow" ? { r: "elbow" as const } : {}), ...(tl === "rect" && corners ? { rr: corners } : {}), ...look };
       };
       shapeDraft.current = makeDraft.current([bx, by]);
@@ -1694,6 +1849,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!last) {
       const ap = arcPend.current;
       if (ap) { shapeDraft.current = arcThrough(ap.a, ap.b, board(at(e))); redraw(); return; }
+      if (polyPend.current && POLY_TOOLS.includes(tool)) { const b = board(at(e)); shapeDraft.current = makeDraft.current(b, b); redraw(); return; }
       const a = anglePend.current;
       if (a) { const [x, y] = board(at(e)); shapeDraft.current = { t: "angle", c: colour, w: 2, x: a.x, y: a.y, x1: a.x1, y1: a.y1, x2: x, y2: y }; redraw(); }
       return;
@@ -1762,6 +1918,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ? (it: BoardItem) => {
             if (it.t !== "shape") return it;
             const n = d.end === 1 ? { ...it, x1: x, y1: y } : { ...it, x2: x, y2: y };
+            if (n.pts) n.pts = d.end === 1 ? [x, y, ...n.pts.slice(2)] : [...n.pts.slice(0, -2), x, y]; // a polyline's first or last point
             if (d.end === 1) delete n.a; else delete n.b;
             return n;
           }
@@ -1802,6 +1959,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
 
   const onUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    snapMark.current = null;
     if (palms.current.delete(e.pointerId)) return;
     if (stencilDrag.current?.id === e.pointerId) { stencilDrag.current = null; stencilRead.current = null; redraw(); return; }
     if (stencilSnap.current) { stencilSnap.current = null; stencilRead.current = null; }
@@ -1860,7 +2018,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       setSelN(keep.length);
       redraw();
     } else if (g === "shape") {
-      const s = shapeDraft.current, from = drag.current.from, to = sp(tool, board(at(e)));
+      const s = shapeDraft.current, from = drag.current.from, to = sp(tool, board(at(e)), false);
       shapeDraft.current = null;
       const far = Math.hypot(to[0] - from[0], to[1] - from[1]) * view.current.z > 8;
       if (e.type !== "pointercancel") {
@@ -1868,15 +2026,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (far) { anglePend.current = { x: from[0], y: from[1], x1: to[0], y1: to[1] }; shapeDraft.current = { t: "angle", c: colour, w: 2, x: from[0], y: from[1], x1: to[0], y1: to[1], x2: to[0], y2: to[1] }; }
         } else if (tool === "measure") { // a reading, not a drawing: nothing is kept
           if (far) { const [dx, dy] = [to[0] - from[0], to[1] - from[1]]; setNote(`${fmtLen(Math.hypot(dx, dy), metaRef.current)}  at ${((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(1)}°   Δx ${fmtLen(Math.abs(dx), metaRef.current)}  Δy ${fmtLen(Math.abs(dy), metaRef.current)}`); }
+        } else if ((tool === "radius" || tool === "diameter") && !far && s?.t === "dim" && circleAt(from[0], from[1])) { // a tap on a circle: its radius or diameter, at 45 degrees
+          const [cx, cy] = circleAt(from[0], from[1])!, all = [...strokes.current, makeDraft.current([cx + 1, cy - 1], from)];
+          commit(attachDim(all, all.length - 1, 8 / view.current.z));
+        } else if (POLY_TOOLS.includes(tool)) { // lift for a corner; a tap back on the last point finishes it
+          const pp = polyPend.current ?? [], last = [pp[pp.length - 2], pp[pp.length - 1]], tap = Math.hypot(to[0] - last[0], to[1] - last[1]) * view.current.z < 12;
+          if (!tap) { polyPend.current = [...pp, to[0], to[1]]; shapeDraft.current = makeDraft.current(to, to); setNote("Drag to the next corner; tap the last point, or press Enter, to finish"); }
+          else if (pp.length > 2) finishPoly();
+          else setNote("Drag to the next corner; tap the last point, or press Enter, to finish");
         } else if (tool === "arc") { // the chord is set; the next click sets how far it bulges
           if (far) { arcPend.current = { a: from, b: to }; shapeDraft.current = arcThrough(from, to, [(from[0] + to[0]) / 2 + (to[1] - from[1]) * 0.3, (from[1] + to[1]) / 2 - (to[0] - from[0]) * 0.3]); setNote("Click where the arc should bulge"); }
         } else if (tool === "symbol") {
-          commit([...strokes.current, far && s ? s : { t: "symbol", kind: symbol, c: colour, x: from[0] - SYMBOL_W / 2, y: from[1] - SYMBOL_H / 2, w: SYMBOL_W, h: SYMBOL_H }]);
+          const name = nextName(strokes.current, symbol); // named as placed: R1, R2, C1…
+          commit([...strokes.current, { ...(far && s ? s : { ...symbolAt(symbol, from, null), c: colour }), ...(name ? { s: name } : {}) } as BoardItem]);
         } else if (s && far) {
           if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
-          const link = s.t === "shape" && (s.k === "arrow" || s.k === "line");
-          commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : all);
+          const link = s.t === "shape" && (s.k === "arrow" || s.k === "line") && tool !== "moment"; // a moment is an arc about its centre, free as the original's
+          commit(link ? bindEnds(all, all.length - 1, 8 / view.current.z) : s.t === "dim" ? attachDim(all, all.length - 1, 8 / view.current.z) : all); // a dimension's ends stay on what they measure
           // The original keeps the tool in hand and selects nothing ("Keep drawing tool after each shape"); off, the new item is selected under the select tool.
           if (prefs.current.boardStickyTools === false && !(tool === "connector" || tool === "elbow")) { sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); }
         }
@@ -1912,18 +2079,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
       while (k < 2 && n > 0) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
       if (k) { commit(strokes.current.slice(0, n)); redraw(); }
     }
-    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / z))) || (it.t === "frame" && hits(it, x, y, 4 / z)))).lastIndexOf(true);
+    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / z))) || (it.t === "frame" && hits(it, x, y, 4 / z)) || (it.t === "symbol" && hits(it, x, y, 4 / z)))).lastIndexOf(true);
     if (i >= 0) startEdit(i);
     else if (tool === "select") { editIdx.current = -1; setEdit({ i: -1, kind: "text", x, y: y - 12, w: 160, h: 120, s: "" }); }
   };
   /** Open the words of item `i` (text, a note, a shape's label, a frame's name) for typing. */
   const startEdit = (i: number) => {
     const it = strokes.current[i];
-    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame")) return;
-    editIdx.current = it.t === "shape" || it.t === "frame" ? -1 : i; // a shape stays drawn while its label is typed over it
+    if (!it || (it.t !== "text" && it.t !== "note" && it.t !== "shape" && it.t !== "math" && it.t !== "frame" && it.t !== "symbol")) return;
+    editIdx.current = it.t === "shape" || it.t === "frame" || it.t === "symbol" ? -1 : i; // a shape stays drawn while its label is typed over it
     sel.current = [];
     setSelN(0);
     if (it.t === "frame") setEdit({ i, kind: "label", x: it.x, y: it.y - 26, w: Math.min(it.w, 260), h: 24, s: it.s ?? "" });
+    else if (it.t === "symbol") { // where its label stands (R1 = 4.7 kΩ)
+      const [lx, ly] = labelAt(it, 14), [c, sn] = [Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [cx, cy] = [it.x + it.w / 2, it.y + it.h / 2], [px, py] = [cx + (lx - cx) * c - (ly - cy) * sn, cy + (lx - cx) * sn + (ly - cy) * c];
+      setEdit({ i, kind: "label", x: px - 80, y: py - 13, w: 160, h: 26, s: it.s ?? "" });
+    }
     else if (it.t === "shape") {
       const [lx, ly] = labelPoint(it), closed = it.k !== "line" && it.k !== "arrow";
       const w = closed ? Math.abs(it.x2 - it.x1) : 140, h = closed ? Math.abs(it.y2 - it.y1) : 30;
@@ -1964,8 +2135,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
     if (e.key === "Escape") { // one step at a time, as the original: drop what is in progress and the selection; with nothing to drop, back to select
-      const had = sel.current.length || anglePend.current || arcPend.current;
-      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = null; setSelN(0);
+      const had = sel.current.length || anglePend.current || arcPend.current || polyPend.current;
+      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = polyPend.current = null; setSelN(0);
       if (!had && tool !== "select" && tool !== "lasso") setTool("select");
       redraw(); return;
     }
@@ -1984,6 +2155,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const k = e.key.toLowerCase(), cv = canvasRef.current;
     const zoomMid = (f: number) => { if (cv) { view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, f); redraw(); } };
     if (e.key === "F5") { e.preventDefault(); startPresent(); return; }
+    if (e.key === "Enter" && polyPend.current) { finishPoly(); return; }
     if (e.key === "F2" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey)) { // edit the one selected thing's words; Enter on a box adds a sibling below
       if (sel.current.length !== 1) return;
       e.preventDefault();
@@ -2010,6 +2182,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (k === "a") { e.preventDefault(); sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); return; }
       if (k === "r" && sel.current.length) { e.preventDefault(); applyAll((all, ks) => (e.shiftKey ? turnItems(turnItems(turnItems(all, ks), ks), ks) : turnItems(all, ks))); return; }
       if (k === "h" && e.shiftKey) { e.preventDefault(); setPanel((p) => (p ? null : "history")); return; }
+      if (k === "k" && e.shiftKey) { e.preventDefault(); toggleCalc(); return; } // the original's Ctrl+K, with Shift: the app's Ctrl+K is its command palette
       if (k === "0") { e.preventDefault(); zoomMid(1 / view.current.z); return; }
       if (k === "=" || k === "+") { e.preventDefault(); zoomMid(1.25); return; }
       if (k === "-") { e.preventDefault(); zoomMid(0.8); return; }
@@ -2027,6 +2200,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     // The original's one-letter tools: V select, G lasso, P or B pen, H highlighter, E eraser, T text, K note, C connector, Q laser, F frame (its page tool),
     // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols.
     const to = ({ v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
+    if (k === "w" && !e.shiftKey && (tool === "symbol" || tool === "wire")) { e.preventDefault(); setTool(tool === "wire" ? "symbol" : "wire"); return; } // W, while the parts are out: wires and parts
     if (to && !e.shiftKey) { e.preventDefault(); setTool(to); }
   };
 
@@ -2046,10 +2220,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railCls = (on: boolean) => `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
     select: [["select", "Rectangle select (V)", MousePointer2], ["lasso", "Lasso select (G)", Lasso]],
-    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
+    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["polyline", "Polyline: drag to each corner; tap the last point, or Enter, to finish", Waypoints], ["force", "Force: a heavy arrow", ArrowBigRight], ["moment", "Moment: drag from the centre to where the head lands", RotateCcw], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
     link: [["connector", "Connector (C): drag from one item to another", ArrowUpRight], ["elbow", "Elbow connector", CornerDownRight]],
-    measure: [["measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler], ["dim", "Dimension: drag along what to measure", MoveHorizontal], ["ruler", "Ruler: drag a ticked strip", Ruler], ["angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass]],
-    insert: [["graph", "Graph (Y): drag a box, then type the functions", Activity], ["math", "Typeset maths (TeX)", Sigma], ["symbol", "Symbols (S): circuits, logic, mechanics", Zap], ["frame", "Frame (F): a named page that holds what is inside it", Frame]],
+    measure: [["measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler], ["dim", "Dimension: drag along what to measure; ends on a shape stay with it", MoveHorizontal], ["radius", "Radius: drag out from a circle, or tap one", CircleDot], ["diameter", "Diameter: drag across a circle, or tap one", Circle], ["mpath", "Measure a path: tap along it; tap the last point again, or Enter", Waypoints], ["marea", "Measure an area: tap round it; tap the last point again, or Enter", Hexagon], ["ruler", "Ruler: drag a ticked strip", Ruler], ["angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass]],
+    insert: [["graph", "Graph (Y): drag a box, then type the functions", Activity], ["math", "Typeset maths (TeX)", Sigma], ["symbol", "Symbols (S): circuits, logic, mechanics", Zap], ["wire", "Wire: drag from a part's terminal to another; dots mark where three meet", Cable], ["frame", "Frame (F): a named page that holds what is inside it", Frame]],
   };
   const pickTool = (t: Tool, g?: string) => { setTool(t); setFly(null); if (g) setGroupPick((p) => ({ ...p, [g]: t })); };
   const railTool = (t: Tool, label: string, Icon: typeof Pen) => (
@@ -2072,7 +2246,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const picked = selN ? chosen() : [];
   const pickedIx = selN ? sel.current : [];
-  const lineTools: string[] = ["line", "arrow", "connector", "elbow", "dim", "angle", "measure"];
+  const lineTools: string[] = ["radius", "diameter", "line", "arrow", "wire", "polyline", "force", "moment", "connector", "elbow", "dim", "angle", "measure"];
   const shapeCtx = picked.length ? picked.some((i) => i.t === "shape") : BOX_TOOLS.includes(tool) || lineTools.includes(tool);
   const closedCtx = picked.length ? picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") : BOX_TOOLS.includes(tool) && tool !== "graph" && tool !== "symbol" && tool !== "frame";
   const inkCtx = picked.length ? picked.some(hasInk) : !["eraser", "pan", "laser", "select", "lasso", "note", "frame"].includes(tool);
@@ -2223,6 +2397,24 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.length > 0 && firstShape && firstShape.k !== "line" && firstShape.k !== "arrow" && (<>
+            {head("Hatching")}
+            <div role="radiogroup" aria-label="Hatching" className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[false, "No hatching", ""], [true, "Hatched", "M4 12l8-8M4 20L20 4M12 20l8-8"], ["back", "Hatched the other way", "M12 4l8 8M4 4l16 16M4 12l8 8"], ["cross", "Cross-hatched", "M4 12l8-8M4 20L20 4M12 20l8-8M12 4l8 8M4 4l16 16M4 12l8 8"]] as const).map(([v, label, d]) => (
+                <button key={String(v)} type="button" role="radio" aria-label={label} title={label} aria-checked={(firstShape.hatch ?? false) === v} onClick={() => onLook({ hatch: v })} className={segCls((firstShape.hatch ?? false) === v)}>
+                  <svg viewBox="0 0 24 24" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" aria-hidden><rect x="4" y="4" width="16" height="16" rx="1.5" strokeWidth="1.6" />{d && <path d={d} strokeWidth="1.3" />}</svg>
+                </button>
+              ))}
+            </div>
+          </>)}
+          {picked.length > 0 && firstShape && (firstShape.k === "line" || firstShape.k === "arrow") && (firstShape.k === "arrow" ? firstShape.he !== "none" || (firstShape.hs ?? "none") !== "none" : (firstShape.he ?? "none") !== "none" || (firstShape.hs ?? "none") !== "none") && (<>
+            {head("Head size")}
+            <div role="radiogroup" aria-label="Head size" className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[0.7, "S"], [1, "M"], [1.4, "L"], [2, "XL"]] as const).map(([v, label]) => (
+                <button key={v} type="button" role="radio" aria-label={`Head size ${label}`} aria-checked={(firstShape.hz ?? 1) === v} onClick={() => onLook({ hz: v })} className={segCls((firstShape.hz ?? 1) === v)}>{label}</button>
+              ))}
+            </div>
+          </>)}
           {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
             <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
               <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>
@@ -2264,6 +2456,35 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.length === 1 && ((picked[0]!.t === "shape" && (picked[0]!.k === "line" || picked[0]!.k === "arrow") && !picked[0]!.r) || picked[0]!.t === "dim") && (() => { // the original's Calibrate: this line is really …
+            const it = picked[0] as { x1: number; y1: number; x2: number; y2: number }, len = Math.hypot(it.x2 - it.x1, it.y2 - it.y1), m = metaRef.current;
+            const set = (text: string) => {
+              const u = calibrate(len, text, m);
+              if (!u) { setNote("Type the length this line really is"); return; }
+              setBoard(u); setNote(`Scale set: 1 board unit = ${+u.scale.toPrecision(4)} ${u.unit}`);
+            };
+            return (<>
+              {head("Calibrate scale")}
+              <form className="flex flex-col gap-1" onSubmit={(e) => { e.preventDefault(); set(new FormData(e.currentTarget).get("real") as string); }}>
+                <input name="real" aria-label="Its real length" title="Its real length: a number, or with mm, cm, m or in" key={`${len}-${m.unit}-${m.scale}`} defaultValue={m.unit === "px" ? "" : fmtLen(len, m)} placeholder="e.g. 2.5 m"
+                  onKeyDown={(e) => e.stopPropagation()} className="w-24 min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+                <button type="submit" className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Set scale from this line</button>
+              </form>
+            </>);
+          })()}
+          {picked.length === 1 && picked[0]!.t === "symbol" && (() => { // the original's symbol panel: its label, and Change to
+            const it = picked[0] as Extract<BoardItem, { t: "symbol" }>;
+            return (<>
+              {head(defOf(it.kind).label)}
+              <button type="button" onClick={() => startEdit(sel.current[0]!)} className="rounded border border-[var(--color-border)] px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">{it.s || "Add a label"}</button>
+              {head("Change to")}
+              {SYM_GROUPS.map(([g, , title]) => (
+                <div key={g} role="group" aria-label={title} className="mb-1 flex flex-wrap gap-0.5">
+                  {ORDER.filter((k) => SYMBOLS[k]!.group === g).map((k) => <SymbolButton key={k} kind={k} on={defOf(it.kind) === SYMBOLS[k]} onPick={() => applyAll((all, ks) => all.map((x, n) => (ks.includes(n) && x.t === "symbol" ? swapKind(x, k) : x)))} />)}
+                </div>
+              ))}
+            </>);
+          })()}
           {(tool === "pen" || tool === "highlighter") && !picked.length && (<>
             {head("Pen setups")}
             <div className="flex flex-col gap-0.5">
@@ -2369,10 +2590,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={16} /></button>}
         <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
           className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={16} /></button>
-        <button type="button" aria-label="Save the board as PDF" title="Save the board as a PDF, a page for each page" onClick={() => void saveBoardPdf()}
+        <button type="button" aria-label="Export" title="Export: PDF, PNG or SVG, with a look first" onClick={() => setExportOn(true)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={16} /></button>
         {divider}
-        <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
+        <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={toggleCalc}
           className={`rounded p-1.5 ${calc !== null ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Calculator size={16} /></button>
         {sound.mode === "recording" ? (
           <button type="button" aria-label="Stop recording" title="Stop recording" onClick={sound.stop} className="flex items-center gap-1 rounded p-1.5 text-[var(--color-danger,#e5484d)]"><Mic size={16} className="animate-pulse" /><span className="text-xs">Recording</span></button>
@@ -2406,25 +2627,36 @@ export function BoardTab({ boardId }: { boardId: string }) {
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
         setNote("Restored. The board as it was a moment ago is in History too.");
         redraw();
-      }} />}
+      }} onCopied={(b) => { useApp.getState().updateTabLayout((l) => openTab(l, boardTab(b.id), true)); setNote(`Made "${b.title}", in a tab beside this one`); }} />}
       {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph} onApply={(g) => { const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
-      {calc !== null && <CalcPanel text={calc} onText={setCalc} onPlace={(s) => {
+      {exportOn && canvasRef.current && wrapRef.current && createPortal((() => {
+        const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
+        lists.current[cur.current] = strokes.current;
+        return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
+          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
+          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
+      })(), wrapRef.current)}
+      {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
+      {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
         redraw();
       }} />}
-      {tool === "symbol" && (
-        <div role="group" aria-label="Symbols" className="pointer-events-auto grid w-72 max-w-full grid-cols-5 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-md">
-          {Object.entries(SYMBOLS).map(([k, d]) => (
-            <button key={k} type="button" aria-label={d.label} title={d.label} aria-pressed={tool === "symbol" && symbol === k} onClick={() => { setSymbol(k); setTool("symbol"); }}
-              className={`rounded border p-0.5 ${tool === "symbol" && symbol === k ? "border-[var(--color-accent)]" : "border-transparent hover:border-[var(--color-border)]"}`}>
-              <svg viewBox={`-2 -2 ${SYMBOL_W + 4} ${SYMBOL_H + 4}`} className="h-7 w-full" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
-                {d.parts.map((p, i) => <PartSvg key={i} part={p} />)}
-              </svg>
-            </button>
-          ))}
+      {(tool === "symbol" || tool === "wire") && wrapRef.current && createPortal(
+        <div role="toolbar" aria-label="Parts" onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute bottom-12 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-1 text-xs shadow-md">
+          <button type="button" aria-pressed={tool === "wire"} title="Wire: drag from a terminal to a terminal (W)" onClick={() => setTool(tool === "wire" ? "symbol" : "wire")}
+            className={`flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 ${tool === "wire" ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
+            <svg viewBox="0 0 32 32" width={24} height={24} aria-hidden><path d="M4 22h10V10h14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /><circle cx={4} cy={22} r={2.6} fill="currentColor" /><circle cx={28} cy={10} r={2.6} fill="currentColor" /></svg>Wire
+          </button>
+          <span className="mx-0.5 h-6 w-px shrink-0 bg-[var(--color-border)]" />
+          {STRIP[symGroup].map((k) => <SymbolButton key={k} kind={k} on={tool === "symbol" && symbol === k} onPick={() => { setSymbol(k); setTool("symbol"); }} />)}
+          <span className="mx-0.5 h-6 w-px shrink-0 bg-[var(--color-border)]" />
+          <div role="group" aria-label="Kind of part" className="flex shrink-0 rounded-lg bg-[var(--color-bg)] p-0.5">
+            {SYM_GROUPS.map(([g, short, title]) => <button key={g} type="button" title={`${title} parts`} aria-pressed={g === symGroup} onClick={() => { if (g !== symGroup) { setSymGroup(g); setSymbol(STRIP[g][0]!); setTool("symbol"); } }} className={segCls(g === symGroup)}>{short}</button>)}
+          </div>
         </div>
-      )}
+      , wrapRef.current)}
       {pdf && (
         <div role="group" aria-label="Place PDF pages" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
           <div className="flex items-center gap-1.5">
@@ -2490,7 +2722,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       , wrapRef.current)}
       {note && (
-        <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
+        <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}
+          {noteAct && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={(e) => { e.stopPropagation(); setNote(null); noteAct.run(); }}>{noteAct.label}</button>}</p>
       )}
       {find && (
         <div role="search" aria-label="Search the board" className="pointer-events-auto flex w-80 max-w-full items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs shadow-md">
@@ -2554,7 +2787,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       )}
       </div>
-      {!present && <PageStrip right={midW && !narrow} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onDelete={deletePage} />}
+      {!present && <PageStrip right={midW && !narrow} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} />}
       {present && (
         <div role="toolbar" aria-label="Presenting"
           className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs opacity-70 shadow-md transition-opacity focus-within:opacity-100 hover:opacity-100">
@@ -2604,28 +2837,125 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
 const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
-/** One drawing part of a symbol as SVG, in the symbol's own 80 × 40 box. */
-function PartSvg({ part: [k, ...v] }: { part: Part }) {
-  if (k === "l" || k === "p") return <path d={v.reduce((d, n, i) => d + (i % 2 === 0 ? `${i ? "L" : "M"}${n}` : `,${n} `), "") + (k === "p" ? "Z" : "")} />;
-  if (k === "c" || k === "d") return <circle cx={v[0]} cy={v[1]} r={v[2]} fill={k === "d" ? "currentColor" : "none"} />;
-  const [cx, cy, r, a, b] = v.map(Number), pt = (d: number) => `${cx! + r! * Math.cos((d * Math.PI) / 180)},${cy! + r! * Math.sin((d * Math.PI) / 180)}`;
-  return <path d={`M${pt(a!)} A${r},${r} 0 ${Math.abs(b! - a!) > 180 ? 1 : 0} 1 ${pt(b!)}`} />;
+/** A part's picture for a button, drawn from the same parts as the board. */
+function SymbolButton({ kind, on, onPick }: { kind: string; on: boolean; onPick: () => void }) {
+  const S = SYMBOLS[kind]!, px = 30, k = Math.min((px - 2) / Math.max(S.W, S.H), 0.9);
+  return (
+    <button type="button" aria-label={S.label} title={S.label} aria-pressed={on} onClick={onPick}
+      className={`shrink-0 rounded-lg border p-0.5 ${on ? "border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)]" : "border-transparent hover:border-[var(--color-border)]"}`}>
+      <svg viewBox={`${-(px / k - S.W) / 2} ${-(px / k - S.H) / 2} ${px / k} ${px / k}`} width={px} height={px} fill="none" stroke="currentColor" strokeWidth={1.6 / k} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {S.parts.map((p, i) => <PartSvg key={i} part={p} k={k} />)}
+      </svg>
+    </button>
+  );
 }
 
-/** The units calculator: a worksheet whose lines answer as you type; "Put on the board" places them as text. */
-function CalcPanel({ text, onText, onPlace }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void }) {
+/** One drawing part of a symbol as SVG, in the symbol's own box; marks too small to read at button size are left out, as the original's. */
+function PartSvg({ part, k }: { part: Part; k: number }) {
+  const [t, ...v] = part as [string, ...number[]];
+  if (t === "t") return 14 * k >= 6 ? <text x={v[0]} y={v[1]} fontSize={14} fontWeight={600} textAnchor="middle" dominantBaseline="middle" fill="currentColor" stroke="none">{String(part[3])}</text> : null;
+  if (t === "o" && 14 * k < 6) return null;
+  if (t === "c" || t === "d") return <circle cx={v[0]} cy={v[1]} r={v[2]} fill={t === "d" ? "currentColor" : "none"} />;
+  if (t === "a") {
+    const [cx, cy, r, a, b] = v as number[], pt = (d: number) => `${cx! + r! * Math.cos((d * Math.PI) / 180)},${cy! + r! * Math.sin((d * Math.PI) / 180)}`;
+    return <path d={`M${pt(a!)} A${r},${r} 0 ${Math.abs(b! - a!) > 180 ? 1 : 0} 1 ${pt(b!)}`} />;
+  }
+  return <path d={v.reduce((d, n, i) => d + (i % 2 === 0 ? `${i ? "L" : "M"}${n}` : `,${n} `), "") + (t === "p" || t === "f" ? "Z" : "")} fill={t === "f" ? "currentColor" : "none"} />;
+}
+
+/** The original's keypad, a tab at a time: each key's text goes in at the caret, `|` is where the caret lands (a selection goes there). */
+const CALC_KEYS: Record<string, [string, string][]> = {
+  Basic: [["π", "π"], ["√", "√(|)"], ["x²", "²"], ["xʸ", "^"], ["7", "7"], ["8", "8"], ["9", "9"], ["÷", "÷"], ["4", "4"], ["5", "5"], ["6", "6"], ["×", "×"], ["1", "1"], ["2", "2"], ["3", "3"], ["−", "−"], ["0", "0"], [".", "."], ["×10ⁿ", "e"], ["+", "+"], ["ans", "ans"], ["( )", "(|)"], ["x =", " = "], [",", ", "]],
+  Func: [["sin", "sin(|)"], ["cos", "cos(|)"], ["tan", "tan(|)"], ["ln", "ln(|)"], ["sin⁻¹", "asin(|)"], ["cos⁻¹", "acos(|)"], ["tan⁻¹", "atan(|)"], ["log₁₀", "log10(|)"], ["eˣ", "exp(|)"], ["|x|", "abs(|)"], ["x⁻¹", "⁻¹"], ["°", "°"], ["i", "i"], ["∠", "∠"], ["re", "re(|)"], ["im", "im(|)"], ["arg", "arg(|)"], ["conj", "conj(|)"], ["round", "round(|)"], ["e", "e"]],
+  Calc: [["d/dx", "d/dx(|)"], ["∫", "int(|, x, 0, 1)"], ["lim", "lim(|, x = 0)"], ["solve", "solve(| = 0, x)"], ["=", " = "], ["∞", "inf"], ["x", "x"], ["y", "y"], ["t", "t"], [",", ", "], ["[ ]", "[|]"], ["mean", "mean([|])"], ["std", "std([|])"], ["median", "median([|])"], ["sum", "sum([|])"], ["min", "min([|])"], ["max", "max([|])"], ["π", "π"]],
+  Matrix: [["[ ]", "[|]"], [",", ", "], [";", "; "], ["Aᵀ", "ᵀ"], ["det", "det(|)"], ["inv", "inv(|)"], ["A\\b", " \\ "], ["trace", "trace(|)"], ["A", "A"], ["B", "B"], ["b", "b"], ["=", " = "]],
+  Units: [["mm", " mm"], ["m", " m"], ["km", " km"], ["in", " in"], ["N", " N"], ["kN", " kN"], ["kg", " kg"], ["Pa", " Pa"], ["kPa", " kPa"], ["MPa", " MPa"], ["J", " J"], ["W", " W"], ["kW", " kW"], ["s", " s"], ["V", " V"], ["A", " A"], ["Ω", " Ω"], ["kΩ", " kΩ"], ["µF", " µF"], ["mH", " mH"], ["Hz", " Hz"], ["to", " to "]],
+};
+
+/** The units calculator: a worksheet whose lines answer as you type, with the original's keypad for a pen; "Put on the board" places them as text. */
+/** The export's region (the original's pickRegion): a veil over the board takes a drag; the wheel and a middle- or right-drag
+ *  still move the board, so a region bigger than the window can be framed first. Esc or Back lets go of it. */
+function RegionPick({ canvas, view, redraw, done }: { canvas: HTMLCanvasElement; view: { current: View }; redraw: () => void; done: (b: Box | null) => void }) {
+  const [rect, setRect] = useState<Box | null>(null);
+  const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
+  const local = (e: { clientX: number; clientY: number }) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(null); } };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [done]);
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-30 cursor-crosshair" style={{ background: "rgba(0,0,0,0.12)" }} onContextMenu={(e) => e.preventDefault()}
+      onWheel={(e) => canvas.dispatchEvent(new WheelEvent("wheel", { clientX: e.clientX, clientY: e.clientY, deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, cancelable: true }))}
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); const [x, y] = local(e); drag.current = { x, y, pan: e.button === 1 || e.button === 2 }; if (!drag.current.pan) setRect([x, y, x, y]); }}
+      onPointerMove={(e) => {
+        const d = drag.current; if (!d) return;
+        const [x, y] = local(e);
+        if (d.pan) { view.current = { ...view.current, x: view.current.x + x - d.x, y: view.current.y + y - d.y }; d.x = x; d.y = y; redraw(); } else setRect([d.x, d.y, x, y]);
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current; drag.current = null;
+        if (!d || d.pan) return;
+        const [x, y] = local(e);
+        setRect(null);
+        if (Math.abs(x - d.x) < 8 || Math.abs(y - d.y) < 8) return; // a tap: try again
+        const [ax, ay] = toBoard(view.current, Math.min(x, d.x), Math.min(y, d.y)), [bx, by] = toBoard(view.current, Math.max(x, d.x), Math.max(y, d.y));
+        done([ax, ay, bx, by]);
+      }}
+      onPointerCancel={() => { drag.current = null; setRect(null); }}>
+      {rect && <div className="pointer-events-none absolute border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10" style={{ left: Math.min(rect[0], rect[2]), top: Math.min(rect[1], rect[3]), width: Math.abs(rect[2] - rect[0]), height: Math.abs(rect[3] - rect[1]) }} />}
+      <div className="absolute left-1/2 top-3 flex w-max max-w-[90%] -translate-x-1/2 items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+        <span className="flex flex-col"><span>Drag over the part of the board to export</span><span className="text-[var(--color-text-muted)]">Wheel or middle-drag to move the board · Esc to go back</span></span>
+        <button type="button" onClick={() => done(null)} className="rounded border border-[var(--color-border)] px-2 py-0.5">Back</button>
+      </div>
+    </div>
+  );
+}
+
+function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void; onClose: () => void }) {
   const lines = calcLines(text);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const [tab, setTab] = useState<string | null>("Basic");
+  /** Type `ins` at the caret (wrapping a selection where it has `|`), or work the caret: back, left, right, a new line. */
+  const key = (ins: string) => {
+    const el = ta.current; if (!el) return;
+    let [a, b] = [el.selectionStart, el.selectionEnd], next = text, at = a;
+    if (ins === "⌫") { if (a === b && a > 0) a--; next = text.slice(0, a) + text.slice(b); at = a; }
+    else if (ins === "←" || ins === "→") at = Math.max(0, Math.min(text.length, (ins === "←" ? a - 1 : b + 1)));
+    else { const [pre, post = ""] = ins.split("|"), sel = text.slice(a, b); next = text.slice(0, a) + pre + sel + post + text.slice(b); at = a + pre.length + sel.length + (ins.includes("|") && !sel ? 0 : post.length); }
+    onText(next);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at, at); });
+  };
+  const keyCls = "h-8 rounded border border-[var(--color-border)] bg-[var(--color-bg)] font-mono hover:border-[var(--color-accent)]";
+  const vals = new Map(lines.flatMap((l) => { const m = /^\s*([A-Za-z_]\w*)\s*=(?!=)/.exec(l.src); return m && l.out ? [[m[1]!, l.out] as const] : []; }));
+  const names = [...vals.keys()];
   const placed = lines.filter((l) => l.out).map((l) => { const name = /^\s*([A-Za-z_]\w*)\s*=/.exec(l.src); return `${name ? name[1] : l.src.trim()} = ${l.out}`; }).join("\n");
   return (
     <div role="group" aria-label="Units calculator" className="pointer-events-auto flex w-96 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
       <div className="flex gap-2">
-        <textarea aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => e.stopPropagation()}
+        <textarea ref={ta} autoFocus aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); onClose(); } }}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
-        <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5">
-          {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>{l.err ? "error" : l.out || "\u00a0"}</li>)}
+        <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
+          {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
+            {l.err ? "error" : l.out ? <button type="button" title="Use this answer" onClick={() => key(/^[A-Za-z_]\w* = /.test(l.out) ? l.out.split(" = ")[1]!.split(", ")[0]! : l.out)} className="rounded px-0.5 hover:bg-[var(--color-panel-hover)]">{l.out}</button> : "\u00a0"}</li>)}
         </ol>
       </div>
-      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>.</p>
+      {names.length > 0 && ( // the variables set above, as the original's chips: a tap types the name
+        <div role="group" aria-label="Variables" className="flex flex-wrap gap-1" onPointerDown={(e) => e.preventDefault()}>
+          {names.map((n) => <button key={n} type="button" title={`${n} = ${vals.get(n) ?? ""}`} onClick={() => key(n)} className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-0.5 font-mono hover:border-[var(--color-accent)]">{n}</button>)}
+        </div>
+      )}
+      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code>, <code>[1, 2; 3, 4]</code> and <code>int(x^2, x, 0, 3)</code>. Tap an answer to use it. Ctrl+Shift+K opens and closes this.</p>
+      <div role="tablist" aria-label="Keypad" className="flex gap-1">
+        {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} onClick={() => setTab(t === "Hide" ? null : t)}
+          className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}
+      </div>
+      {tab && (
+        <div aria-label={`${tab} keys`} className="grid grid-cols-6 gap-1" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
+          {CALC_KEYS[tab]!.map(([label, ins]) => <button key={label + ins} type="button" aria-label={label} onClick={() => key(ins)} className={keyCls}>{label}</button>)}
+          {[["⌫", "Delete"], ["←", "Caret left"], ["→", "Caret right"], ["↵", "New line"]].map(([k, name]) => <button key={k} type="button" aria-label={name} title={name} onClick={() => key(k === "↵" ? "\n" : k!)} className={keyCls}>{k}</button>)}
+        </div>
+      )}
       <button type="button" disabled={!placed} onClick={() => onPlace(placed)} className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50">Put on the board</button>
     </div>
   );

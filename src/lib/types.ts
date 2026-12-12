@@ -3113,8 +3113,12 @@ export interface BoardShape {
   size?: number;
   /** A line or arrow's ends: the `id`s of the items it stays attached to, which it follows. */
   a?: string; b?: string;
-  /** A closed shape filled with diagonal hatching. */
-  hatch?: boolean;
+  /** A wire's ends tied to a part: which of its terminals (a key of the symbol's pins). */
+  ap?: string; bp?: string;
+  /** A closed shape's section hatching: up to the right (true), down to the right (`back`), or both (`cross`). */
+  hatch?: boolean | "back" | "cross";
+  /** A line's heads, scaled: 0.7 (S), 1 (M, the default), 1.4 (L) or 2 (XL), as the original's head size. */
+  hz?: number;
   /** A connector's route: straight (the default) or with right angles. */
   r?: "elbow";
   /** A rectangle's corner radius (the original draws new ones at 10). */
@@ -3127,6 +3131,8 @@ export interface BoardShape {
   o?: number;
   /** A box shape's turn about its middle, in radians clockwise (the box x1..y2 is the shape before turning). */
   rot?: number;
+  /** A line or arrow drawn through more points (a polyline, or a moment's arc): x, y pairs from (x1, y1) to (x2, y2). */
+  pts?: number[];
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
 export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r" }
@@ -3135,13 +3141,17 @@ export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: nu
 /** A pasted picture, as a data URL. */
 export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
-export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
+export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string;
+  /** a radius (centre to the circle) or a diameter (across it) instead of a length; read with R or Ø */
+  k?: "r" | "d";
+  /** an end attached to an item: its id and where on its box (fractions of its unturned width and height); the end follows it */
+  ar?: [string, number, number]; br?: [string, number, number] }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
 export interface BoardRuler { t: "ruler"; c: string; x1: number; y1: number; x2: number; y2: number }
 /** A protractor reading: the angle at the vertex (x, y) between the arms to (x1, y1) and (x2, y2). */
 export interface BoardAngle { t: "angle"; c: string; w: number; x: number; y: number; x1: number; y1: number; x2: number; y2: number }
 /** A drawing symbol (a resistor, a gate, a spring…) from the palette, stretched to the box; `s` is its label. */
-export interface BoardSymbol { t: "symbol"; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string }
+export interface BoardSymbol { t: "symbol"; id?: string; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string; /** turned about its middle, radians clockwise (a part laid along a slanted drag) */ rot?: number }
 /** A plot of y = f(x) for each of `fns` over x0 to x1, in the box; the y range follows the curves unless y0 and y1 are set. `deg`: trig takes degrees. */
 export interface BoardGraph { t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean }
 /** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */

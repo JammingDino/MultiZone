@@ -30,3 +30,41 @@ test("a negative exponent works (2^-2, x^-1 in a graph)", () => {
   assert.deepEqual(run("2^-2"), ["0.25"]);
   assert.equal(compile("x^-1")({ x: 4 }), 0.25);
 });
+
+test("complex numbers: i, roots of negatives, polar form, re/im/arg/conj, with units", () => {
+  assert.deepEqual(run("sqrt(-4)", "(3+4i)*(1-2i)", "abs(3+4i)", "1/(1+i)", "i^2", "conj(2+3i)", "re(2+3i)", "arg(i)"),
+    ["2i", "11 − 2i", "5", "0.5 − 0.5i", "-1", "2 − 3i", "2", "1.5708"]);
+  assert.deepEqual(run("10∠90°", "Z = 4 ohm + 3i ohm", "abs(Z)", "e^(i*pi)"), ["10i", "(4 + 3i) ohm", "5 ohm", "-1"]);
+  assert.ok(Number.isNaN(compile("sqrt(x)")({ x: -1 })), "a graph plots only real values");
+});
+
+test("matrices: literals, products, det, inv, transpose, powers and A \\ b", () => {
+  assert.deepEqual(run("A = [1, 2; 3, 4]", "det(A)", "inv(A)", "Aᵀ", "A*A", "A^2", "2A", "A + [1, 0; 0, 1]", "trace(A)"),
+    ["[1, 2; 3, 4]", "-2", "[-2, 1; 1.5, -0.5]", "[1, 3; 2, 4]", "[7, 10; 15, 22]", "[7, 10; 15, 22]", "[2, 4; 6, 8]", "[2, 2; 3, 5]", "5"]);
+  assert.deepEqual(run("[2, 1; 1, 3] \\ [3; 5]", "[1, 2; 3, 4]^-1 * [1, 2; 3, 4]", "[1, 2] * [1, 2]", "det([1, 2; 2, 4])", "inv([1, 2; 2, 4])", "[1, 2; 3]", "[1 m, 2]"),
+    ["[0.8; 1.4]", "[1, 0; 0, 1]", "can't multiply a 1×2 matrix by a 1×2", "0", "that matrix has no inverse (its determinant is 0)", "each row of a matrix needs as many numbers", "a matrix holds plain numbers"]);
+});
+
+test("calculus, worked out numerically as the original's calc tab; and a list's statistics", () => {
+  assert.deepEqual(run("x = 3", "d/dx(x^2)"), ["3", "6"], "the slope at the x set above");
+  assert.deepEqual(run("diff(x^3, x = 2)"), ["12"]);
+  assert.match(run("d/dx(x^2)")[0], /set x first/);
+  assert.deepEqual(run("int(x^2, x, 0, 3)"), ["9"]);
+  assert.deepEqual(run("∫(exp(-x), x, 0, inf)"), ["1"], "an infinite end");
+  assert.deepEqual(run("int(2 N, x, 0 m, 3 m)"), ["6 J"], "units carry: newtons over metres are joules");
+  assert.deepEqual(run("lim(sin(x)/x, x = 0)"), ["1"]);
+  assert.deepEqual(run("solve(x^2 = 4, x)"), ["x = -2, 2"]);
+  assert.deepEqual(run("solve(2x + 3 = 11, x)"), ["4"]);
+  assert.match(run("solve(x^2 = -1, x)")[0], /no real x/);
+  assert.deepEqual(run("mean([1, 2, 3, 4])", "median([3, 1, 2])", "std([2, 4, 4, 4, 5, 5, 7, 9])", "sum([1, 2, 3])", "max([1, 5, 2])"), ["2.5", "2", "2.13809", "6", "5"]);
+});
+
+test("Copy as LaTeX: a calc block's lines aligned, its names italic, units upright; fractions and roots set", async () => {
+  const { texOf, calcLatex, latexOf } = await import("../src/lib/calc.ts");
+  assert.equal(texOf("sqrt(b^2 - 4*a*c)/(2*a)"), "\\frac{\\sqrt{{b}^{2} - 4 \\cdot a \\cdot c}}{2 \\cdot a}");
+  assert.equal(texOf("5 km + 300 m"), "5\\,\\mathrm{km} + 300\\,\\mathrm{m}");
+  assert.equal(texOf("int(x^2, x, 0, 3)"), "\\int_{0}^{3} {x}^{2}\\,dx");
+  assert.equal(calcLatex("F = 2 kN\nL = 3 m\nM = F*L"), "\\begin{aligned}\nF &= 2\\,\\mathrm{kN} \\\\\nL &= 3\\,\\mathrm{m} \\\\\nM &= F \\cdot L = 6\\,\\mathrm{kN} \\cdot \\mathrm{m}\n\\end{aligned}");
+  assert.equal(latexOf({ t: "graph", fns: ["x^2", "sin(x)"] }), "y = {x}^{2},\\quad y = \\sin\\left(x\\right)");
+  assert.equal(latexOf({ t: "text", s: "plain words" }), null, "only calc blocks, graphs and maths");
+});

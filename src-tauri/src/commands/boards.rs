@@ -260,9 +260,28 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
 /// History: a version is kept before the first save that follows `HISTORY_GAP_MS` of quiet, so a long
 /// session leaves one every few minutes; `force` (a named version, or before a restore) skips the wait.
 const HISTORY_GAP_MS: i64 = 5 * 60 * 1000;
-/// 20 versions a board, and at most `HISTORY_BYTES` of them (the newest two always stay). A picture is stored once
-/// in `board_blobs`, and a version holds `blob:<sha256>` in its place, so a version costs its strokes, not its pictures.
-const HISTORY_CAP: i64 = 20;
+/// Versions are thinned by age as the original's are (`thin`); this caps what is left, and at most `HISTORY_BYTES` of
+/// them (the newest two always stay). A picture is stored once in `board_blobs`, and a version holds `blob:<sha256>`
+/// in its place, so a version costs its strokes, not its pictures.
+const HISTORY_CAP: i64 = 60;
+const HOUR_MS: i64 = 3_600_000;
+const DAY_MS: i64 = 24 * HOUR_MS;
+
+/// The versions to drop, as Workings thins its copies: every one from the last hour, the newest in each three hours for
+/// a day, one a day for a fortnight, then one a week for eight weeks. A named version always stays. Rows are (id, at, named).
+fn thin(rows: &[(String, i64, bool)], now: i64) -> Vec<String> {
+    let mut rows: Vec<&(String, i64, bool)> = rows.iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    let (mut seen, mut weeks, mut drop) = (std::collections::HashSet::new(), 0, Vec::new());
+    for (id, at, named) in rows {
+        let age = now - at;
+        let key = if age < HOUR_MS { ('m', *at) } else if age < DAY_MS { ('h', at / (3 * HOUR_MS)) } else if age < 14 * DAY_MS { ('d', at / DAY_MS) } else { ('w', at / (7 * DAY_MS)) };
+        let fresh = seen.insert(key);
+        if fresh && key.0 == 'w' { weeks += 1; }
+        if !*named && (!fresh || (key.0 == 'w' && weeks > 8)) { drop.push(id.clone()); }
+    }
+    drop
+}
 /// ...and at most this many characters of items in all (the newest is always kept).
 const HISTORY_BYTES: i64 = 48_000_000;
 const BLOB_MIN: usize = 2048;
@@ -324,6 +343,10 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
     }
     sqlx::query("INSERT INTO board_versions (id, board_id, created_at, label, items, pages) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(super::new_id()).bind(id).bind(now).bind(label).bind(items).bind(pages).execute(db).await?;
+    let rows: Vec<(String, i64, bool)> = sqlx::query_as("SELECT id, created_at, label != '' FROM board_versions WHERE board_id = ?").bind(id).fetch_all(db).await?;
+    for gone in thin(&rows, now) {
+        sqlx::query("DELETE FROM board_versions WHERE id = ?").bind(gone).execute(db).await?;
+    }
     sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id NOT IN (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)")
         .bind(id).bind(HISTORY_CAP).execute(db).await?;
     // Over the byte cap: drop the oldest until it fits, keeping the newest two.
@@ -359,6 +382,18 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
     snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
     sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
     get(db, id).await
+}
+
+/// A version as a new board beside this one (the original's "Open as a new board"): the version's items and pages, with
+/// this board's project, paper, colour, touch, pressure, unit and scale. The board itself is left as it is.
+pub async fn copy_version(db: &SqlitePool, id: &str, version_id: &str, title: Option<&str>) -> AppResult<Board> {
+    let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
+    let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
+    let items = unshelve_images(db, id, &items).await?;
+    let b = get(db, id).await?;
+    let title = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| format!("{} (an earlier version)", b.title));
+    let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!([]));
+    create(db, &json!({ "title": title, "projectId": b.project_id, "items": parse(&items), "pages": parse(&pages), "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
 }
 
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
@@ -468,6 +503,13 @@ pub async fn save_board_version(state: State<'_, AppState>, board_id: String, la
 pub async fn restore_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String) -> AppResult<Board> {
     let b = restore_version(&state.db, &board_id, &version_id).await?;
     announce(&app, &board_id, false, None);
+    Ok(b)
+}
+
+#[tauri::command]
+pub async fn copy_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String, title: Option<String>) -> AppResult<Board> {
+    let b = copy_version(&state.db, &board_id, &version_id, title.as_deref()).await?;
+    announce(&app, &b.id, false, None);
     Ok(b)
 }
 
@@ -654,6 +696,22 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_thins_by_age_as_workings_does() {
+        let now = 100 * super::DAY_MS;
+        let v = |id: &str, ago: i64, named: bool| (id.to_string(), now - ago, named);
+        let m = 60_000;
+        let rows = vec![
+            v("a", 5 * m, false), v("b", 20 * m, false), // the last hour: both stay
+            v("c", 2 * super::HOUR_MS + 10 * m, false), v("d", 2 * super::HOUR_MS + 40 * m, false), // one three-hour stretch: the newer stays
+            v("e", 3 * super::DAY_MS + m, false), v("f", 3 * super::DAY_MS + 2 * m, true), // the same day, but f is named
+        ];
+        let mut gone = super::thin(&rows, now);
+        gone.sort();
+        assert_eq!(gone, vec!["d".to_string()]);
+        let weekly: Vec<_> = (0..12).map(|w| v(&format!("w{w}"), 15 * super::DAY_MS + w * 7 * super::DAY_MS, false)).collect();
+        assert_eq!(super::thin(&weekly, now).len(), 4, "eight weeks kept past the fortnight");
+    }
     use super::*;
 
     #[test]
@@ -742,6 +800,14 @@ mod tests {
         let three = all.iter().find(|x| x["label"] == "draft").unwrap();
         assert_eq!(restore_version(&pool, &b.id, three["id"].as_str().unwrap()).await.unwrap().items.unwrap()[0]["s"], "three");
         assert!(matches!(restore_version(&pool, &b.id, "nope").await, Err(AppError::NotFound(_))));
+        // Open as a new board: the version's items, this board's unit; this board untouched
+        update(&pool, &b.id, &json!({ "unit": "mm", "scale": 0.5 })).await.unwrap();
+        let copy = copy_version(&pool, &b.id, first, None).await.unwrap();
+        assert_ne!(copy.id, b.id);
+        assert_eq!((copy.title.as_str(), copy.items.unwrap()[0]["s"].as_str(), copy.unit.as_str(), copy.scale), ("V (an earlier version)", Some("one"), "mm", 0.5));
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap()[0]["s"], "three");
+        assert_eq!(copy_version(&pool, &b.id, first, Some("Old")).await.unwrap().title, "Old");
+        assert!(matches!(copy_version(&pool, &b.id, "nope", None).await, Err(AppError::NotFound(_))));
         delete(&pool, &b.id).await.unwrap();
         let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM board_versions").fetch_one(&pool).await.unwrap();
         assert_eq!(left.0, 0, "versions go with the board");
@@ -752,7 +818,8 @@ mod tests {
         let pool = pool().await;
         let b = create(&pool, &json!({ "title": "Big", "items": [{ "t": "text", "x": 0, "y": 0, "s": "now", "c": "ink", "size": 16 }] })).await.unwrap();
         for t in 1..=3 {
-            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, items) VALUES (?, ?, ?, '[' || char(34) || replace(hex(zeroblob(8000000)), '0', 'a') || char(34) || ']')").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
+            // named, so thinning by age keeps them and only the size cap is tried
+            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, label, items) VALUES (?, ?, ?, 'old', '[' || char(34) || replace(hex(zeroblob(8000000)), '0', 'a') || char(34) || ']')").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
         }
         let v = save_version(&pool, &b.id, "new").await.unwrap();
         assert_eq!(v["versions"].as_array().unwrap().len(), 3, "the oldest went: {v}");

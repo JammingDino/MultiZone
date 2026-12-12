@@ -505,3 +505,145 @@ test("stencils: hits, following an edge or the protractor's curve, and the knob'
   assert.ok(Math.abs(snapTurn(-(14 * Math.PI) / 180) + (15 * Math.PI) / 180) < 1e-9, "within 2 degrees of 15: 15");
   assert.equal(Math.round((-snapTurn(-(22.4 * Math.PI) / 180) * 180) / Math.PI), 22);
 });
+
+test("an arrow tied to a turned box meets its turned edge", () => {
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: -100, y1: -20, x2: 100, y2: 20, rot: Math.PI / 2 }; // a tall box now
+  const [x, y] = edgePoint(box, 0, -500); // straight up: the turned box reaches 100 up, not 20
+  assert.ok(Math.abs(x) < 1e-6 && Math.abs(y + 100) < 1e-6, `${x}, ${y}`);
+  const [x2, y2] = edgePoint(box, 500, 0); // across: only 20 wide now
+  assert.ok(Math.abs(x2 - 20) < 1e-6 && Math.abs(y2) < 1e-6, `${x2}, ${y2}`);
+});
+
+test("a box drawn over a PDF page picks the ink on it, not the page", async () => {
+  const { inBox } = await import("../src/lib/board.ts");
+  const page = { t: "image", x: 0, y: 0, w: 600, h: 800, src: "x" }, ink = { t: "stroke", c: "ink", w: 2, p: [100, 100, 0.5, 120, 110, 0.5] };
+  assert.deepEqual(inBox([page, ink], [50, 50, 200, 200]), [ink]);
+  assert.deepEqual(inBox([page, ink], [-10, -10, 700, 900]), [page, ink], "boxed whole, the page comes too");
+});
+
+test("a moment arrow is three quarters of a circle ending at the drag's end; a polyline's points move, scale and flip with it", async () => {
+  const { momentArrow } = await import("../src/lib/boardArc.ts");
+  const { moveItem, scaleItem, bounds } = await import("../src/lib/board.ts");
+  const { flipItems } = await import("../src/lib/boardArrange.ts");
+  const m = momentArrow(0, 0, 50, 0, { c: "ink", w: 2 });
+  assert.deepEqual([m.x2, m.y2], [50, 0], "the head lands where the drag ended");
+  assert.ok(Math.abs(m.x1) < 1e-6 && Math.abs(m.y1 + 50) < 1e-6, "it starts a quarter turn on, at the top (anticlockwise on screen)");
+  assert.deepEqual(bounds(m).map(Math.round), [-51, -51, 51, 51], "its box is the arc's, not its ends'");
+  const p = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 20, y2: 0, pts: [0, 0, 10, 10, 20, 0] };
+  assert.deepEqual(moveItem(p, 5, 1).pts, [5, 1, 15, 11, 25, 1]);
+  assert.deepEqual(scaleItem(p, 2, 2, 0, 0).pts, [0, 0, 20, 20, 40, 0]);
+  assert.deepEqual(flipItems([p], "y", [0, 0, 20, 10])[0].pts, [0, 10, 10, 0, 20, 10]);
+});
+
+test("junction dots: three wire ends, two wires on a part's terminal, a wire ending on another's middle; and parts are named R1, R2", async () => {
+  const { junctions } = await import("../src/lib/board.ts");
+  const { nextName } = await import("../src/lib/symbols.ts");
+  const w = (x1, y1, x2, y2, more = {}) => ({ t: "shape", k: "line", r: "elbow", c: "ink", w: 2, x1, y1, x2, y2, ...more });
+  assert.deepEqual(junctions([w(0, 0, 100, 0), w(100, 0, 200, 0)]), [], "two wires end to end: no dot");
+  assert.deepEqual(junctions([w(0, 0, 100, 0), w(100, 0, 200, 0), w(100, 0, 100, 100)]), [[100, 0]], "three ends");
+  const part = { t: "symbol", id: "r", kind: "resistor", c: "ink", x: 100, y: -20, w: 80, h: 40 };
+  assert.deepEqual(junctions([part, w(0, 0, 100, 0, { b: "r" }), w(100, 0, 100, 100, { a: "r" })]), [[100, 0]], "two wires on a terminal: the lead is the third");
+  assert.deepEqual(junctions([w(0, 0, 200, 0), w(100, 0, 100, 100)]), [[100, 0]], "a T");
+  assert.equal(nextName([{ t: "symbol", kind: "resistor", s: "R1" }, { t: "symbol", kind: "resistor", s: "R2 = 4.7k" }], "resistor"), "R3");
+  assert.equal(nextName([], "ground"), "");
+});
+
+test("an attached dimension follows what it measures; path length and area", async () => {
+  const { attachDim, relink, moveItem, scaleItem, polyArea, pathLen, fmtArea } = await import("../src/lib/board.ts");
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 };
+  const dim = { t: "dim", c: "ink", w: 2, x1: 0, y1: 50, x2: 100, y2: 50, off: 20 };
+  const tied = attachDim([box, dim], 1, 4);
+  assert.ok(tied[0].id && tied[1].ar && tied[1].br, "both ends tied, the box named");
+  const grown = relink([scaleItem(tied[0], 2, 1, 0, 0), tied[1]]);
+  assert.deepEqual([grown[1].x1, grown[1].x2], [0, 200], "the box twice as wide: the dimension reads it");
+  const moved = relink([moveItem(tied[0], 10, 5), tied[1]]);
+  assert.deepEqual([moved[1].x1, moved[1].y1, moved[1].x2, moved[1].y2], [10, 55, 110, 55]);
+  assert.equal(attachDim([dim], 0, 4)[0], dim, "on bare board: free");
+  assert.equal(polyArea([0, 0, 10, 0, 10, 10, 0, 10]), 100);
+  assert.equal(pathLen([0, 0, 3, 4, 3, 10]), 11);
+  assert.equal(fmtArea(100, { unit: "cm", scale: 0.1 }), "1.00 cm²");
+});
+
+test("text with $…$ is typeset: words in sans, maths as TeX, a row a line", async () => {
+  const { inlineTex } = await import("../src/lib/board.ts");
+  const t = (s, more = {}) => ({ t: "text", x: 1, y: 2, s, c: "ink", size: 20, ...more });
+  assert.equal(inlineTex(t("plain words")), null);
+  assert.equal(inlineTex(t("costs $5 and $6")), null, "money, by Pandoc's rule");
+  assert.equal(inlineTex(t("a \\$ sign and $x$")).s, "\\textsf{a \\$ sign and }x");
+  assert.equal(inlineTex(t("so $E = mc^2$ holds")).s, "\\textsf{so }E = mc^2\\textsf{ holds}");
+  assert.equal(inlineTex(t("$a$\n50% & more", { al: "c" })).s, "\\begin{array}{c}a\\\\\\textsf{50\\% \\& more}\\end{array}");
+  assert.equal(inlineTex(t("$x$", { calc: true })), null, "a calc block stays a worksheet");
+});
+
+test("a part laid by a drag spans it: leads stretch, body keeps its size, turned along the drag; wires keep their terminal", async () => {
+  const { spanning, pinsOf, squareUp, swapKind, mapper } = await import("../src/lib/symbols.ts");
+  const { relink, bindEnds, moveItem, bounds } = await import("../src/lib/board.ts");
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const r = spanning("resistor", [0, 0], [200, 0]);
+  assert.ok(near(r.w, 200) && !r.rot, "flat: no turn");
+  const [a, b] = pinsOf(r);
+  assert.ok(near(a.x, 0) && near(a.y, 0) && near(b.x, 200) && near(b.y, 0), "terminals on the drag's ends");
+  assert.ok(near(mapper(r).k, 1), "the body keeps its own size");
+  const v = spanning("resistor", [0, 0], [0, 120]);
+  const [va, vb] = pinsOf(v);
+  assert.ok(near(va.x, 0) && near(va.y, 0) && near(vb.x, 0) && near(vb.y, 120), "stood on end");
+  assert.ok(near(bounds(v)[2] - bounds(v)[0], 24), "turned box: as wide as the part is tall");
+  assert.deepEqual(squareUp([0, 0], [100, 5]).map(Math.round), [100, 0], "nearly flat lies flat");
+  const c = swapKind({ ...r, s: "R1" }, "capacitor");
+  assert.ok(near(c.w, 200) && c.s === undefined, "changed to another two-terminal part: same span, R1 dropped");
+  const g = { t: "symbol", id: "g", kind: "and", c: "ink", x: 0, y: 0, w: 84, h: 50 };
+  const wire = { t: "shape", k: "line", r: "elbow", c: "ink", w: 2, x1: -50, y1: 35, x2: 0, y2: 35 };
+  const tied = bindEnds([g, wire], 1, 4);
+  assert.equal(tied[1].bp, "b", "the wire is on the lower input");
+  const moved = relink([moveItem(tied[0], 10, 20), tied[1]]);
+  assert.deepEqual([moved[1].x2, moved[1].y2], [10, 55], "and stays on it as the gate moves");
+});
+
+test("a polyline's ends are tied to what they touch and follow it", async () => {
+  const { bindEnds, relink, moveItem } = await import("../src/lib/board.ts");
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: 100, y1: -20, x2: 140, y2: 20 };
+  const pl = { t: "shape", k: "line", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 0, pts: [0, 0, 50, 40, 100, 0] };
+  const tied = bindEnds([box, pl], 1, 4);
+  assert.ok(tied[1].b && !tied[1].a, "the end on the box is tied");
+  const moved = relink([moveItem(tied[0], 30, 0), tied[1]]);
+  const p = moved[1].pts;
+  assert.deepEqual([p[0], p[1], p[2], p[3]], [0, 0, 50, 40], "the free end and the corner stay");
+  assert.ok(Math.abs(p[4] - 130) < 1 && p[4] === moved[1].x2, "the tied end goes with the box");
+});
+
+test("a note's $…$ is typeset inside its paper", async () => {
+  const { inlineTex } = await import("../src/lib/board.ts");
+  const m = inlineTex({ t: "note", x: 10, y: 20, w: 200, h: 100, s: "so $E = mc^2$", bg: "#fde68a" });
+  assert.deepEqual([m.x, m.y, m.size, m.s], [18, 28, 16, "\\textsf{so }E = mc^2"]);
+  assert.equal(inlineTex({ t: "note", x: 0, y: 0, w: 1, h: 1, s: "$5 and $6", bg: "#fff" }), null);
+});
+
+import { calibrate } from "../src/lib/board.ts";
+test("calibrate: a line of known length sets the scale, in the unit typed", () => {
+  assert.deepEqual(calibrate(200, "50", { unit: "px", scale: 1 }), { unit: "mm", scale: 0.25 }, "a bare number on a px board is mm");
+  assert.deepEqual(calibrate(200, "10 cm", { unit: "mm", scale: 1 }), { unit: "cm", scale: 0.05 });
+  assert.deepEqual(calibrate(400, "2,5 m", { unit: "mm", scale: 1 }), { unit: "mm", scale: 6.25 });
+  assert.equal(calibrate(200, "", { unit: "mm", scale: 1 }), null);
+  assert.equal(calibrate(0, "5", { unit: "mm", scale: 1 }), null);
+});
+
+import { dropIndex } from "../src/lib/boardPages.ts";
+test("a page dragged in the Pages list lands where it is let go", () => {
+  const mids = [10, 30, 50, 70]; // four rows, 20 apart
+  assert.equal(dropIndex(mids, 0, 55), 2, "the first, let go past the third's middle, is third");
+  assert.equal(dropIndex(mids, 3, 5), 0, "the last, let go above everything, is first");
+  assert.equal(dropIndex(mids, 1, 32), 1, "barely moved: stays");
+  assert.equal(dropIndex(mids, 1, 999), 3);
+});
+
+import { bounds as bounds3, dimLeader } from "../src/lib/board.ts";
+test("a radius reads off a leader past the circle, toward the side it leans, inside its box", () => {
+  const r = { t: "dim", c: "ink", w: 1.5, x1: 100, y1: 100, x2: 135.36, y2: 64.64, off: 0, k: "r" }; // up and to the right, radius 50
+  const l = dimLeader(r);
+  assert.equal(l.side, 1);
+  assert.ok(Math.hypot(l.t[0] - 100, l.t[1] - 100) > 50 + 10, "the leader runs on past the circle");
+  assert.equal(l.s[1], l.t[1], "the shoulder is level");
+  const b = bounds3(r);
+  assert.ok(b[2] > l.s[0] + 20 && b[0] <= 100, "the box takes in the words beyond the shoulder");
+  assert.equal(dimLeader({ ...r, x2: 64.64 }).side, -1, "leaning left, the words go left");
+});

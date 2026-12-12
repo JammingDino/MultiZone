@@ -53,6 +53,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   compete_diff: { method: "GET", path: "/api/compete/:id/candidates/:k/diff" },
   connect_mcp_server: { method: "POST", path: "/api/mcp/servers/:id/connect" },
   continue_plan: { method: "POST", path: "/api/plans/:id/continue" },
+  copy_board_version: { method: "POST", path: "/api/boards/:id/versions/:versionId/copy" },
   create_board: { method: "POST", path: "/api/boards" },
   create_chat: { method: "POST", path: "/api/chats" },
   create_goal: { method: "POST", path: "/api/goals" },

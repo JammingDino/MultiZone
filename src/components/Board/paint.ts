@@ -1,6 +1,6 @@
-import { PX, angleDeg, connectorPath, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
-import { SYMBOLS, SYMBOL_H, SYMBOL_W } from "@/lib/symbols";
+import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
@@ -32,7 +32,7 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     const p = connectorPath(s);
     ctx.moveTo(p[0], p[1]);
     for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
-    const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3, 12 + s.w * 3), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
+    const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3 * Math.max(1, s.hz ?? 1), (12 + s.w * 3) * (s.hz ?? 1)), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
   if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = s.f === "ink" ? ink : s.f; ctx.fill(); }
@@ -46,9 +46,10 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     for (const d of [-0.5, 0.5]) { ctx.moveTo(x, y); ctx.lineTo(x - h * Math.cos(a + d), y - h * Math.sin(a + d)); }
     ctx.stroke();
   }
-  if (s.hatch && s.k !== "line" && s.k !== "arrow") { // diagonal hatching, clipped to the outline just stroked
+  if (s.hatch && s.k !== "line" && s.k !== "arrow") { // diagonal hatching, clipped to the outline just stroked; `back` the other way, `cross` both
     ctx.save(); ctx.clip(); ctx.beginPath(); ctx.lineWidth = Math.max(0.8, s.w * 0.5); ctx.globalAlpha = 0.6;
-    for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
+    if (s.hatch !== "back") for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y1); ctx.lineTo(k + (y1 - y0), y0); }
+    if (s.hatch === "back" || s.hatch === "cross") for (let k = x0 - (y1 - y0); k < x1; k += 8) { ctx.moveTo(k, y0); ctx.lineTo(k + (y1 - y0), y1); }
     ctx.stroke(); ctx.restore();
   }
   if (s.s) {
@@ -184,6 +185,8 @@ export const setImageLoaded = (f: () => void) => { onImage = f; };
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
 export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.pn}`;
+/** Past the whole-page cap, the part of a PDF page in view at this zoom's pixels (`u0, v0, u1, v1`: fractions of the page), by `pdf|page`; drawn over the page. */
+export const tiles = new Map<string, { c: HTMLCanvasElement; u0: number; v0: number; u1: number; v1: number; px: number }>();
 
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
   let img = images.get(it.src);
@@ -208,6 +211,10 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
       const [sw, sh] = src === img ? [img.naturalWidth, img.naturalHeight] : [(src as HTMLCanvasElement).width, (src as HTMLCanvasElement).height], [l, t, r, b] = it.cr;
       ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, dx, dy, it.w, it.h);
     } else ctx.drawImage(src, dx, dy, it.w, it.h);
+    const tile = it.pdf && !it.cr && !flip ? tiles.get(hiresKey(it)) : undefined; // deep in, the part in view drawn finer still
+    if (tile && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max((src as HTMLCanvasElement).width || img.naturalWidth, (src as HTMLCanvasElement).height || img.naturalHeight)) {
+      ctx.drawImage(tile.c, it.x + tile.u0 * it.w, it.y + tile.v0 * it.h, (tile.u1 - tile.u0) * it.w, (tile.v1 - tile.v0) * it.h);
+    }
     if (flip) ctx.restore();
     if (invert) ctx.restore();
   } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
@@ -227,7 +234,7 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.beginPath();
   ctx.rect(it.x, it.y, it.w, it.h);
   ctx.clip();
-  wrap(ctx, it.s, it.w - 2 * NOTE_PAD).forEach((l, i) => ctx.fillText(l, it.x + NOTE_PAD, it.y + NOTE_PAD + i * NOTE_LINE));
+  if (!inlineTex(it)) wrap(ctx, it.s, it.w - 2 * NOTE_PAD).forEach((l, i) => ctx.fillText(l, it.x + NOTE_PAD, it.y + NOTE_PAD + i * NOTE_LINE)); // with $…$ the words are typeset over it
   ctx.restore();
 }
 
@@ -302,17 +309,25 @@ function paintDim(ctx: CanvasRenderingContext2D, d: BoardDim, ink: string, u: Un
   const side = d.off < 0 ? -1 : 1, over = 6 * side;
   ctx.beginPath();
   // Extension lines, from just off the measured point to a little past the dimension line.
-  for (const [pt, at] of [[g.a, g.p], [g.b, g.q]] as const) {
+  if (!d.k) for (const [pt, at] of [[g.a, g.p], [g.b, g.q]] as const) { // a radius or diameter lies on the circle: no extension lines
     ctx.moveTo(pt[0] + g.n[0] * 3 * side, pt[1] + g.n[1] * 3 * side);
     ctx.lineTo(at[0] + g.n[0] * over, at[1] + g.n[1] * over);
   }
   ctx.moveTo(g.p[0], g.p[1]);
   ctx.lineTo(g.q[0], g.q[1]);
+  const l = d.k ? dimLeader(d) : null;
+  if (l) { ctx.lineTo(l.t[0], l.t[1]); ctx.lineTo(l.s[0], l.s[1]); } // a radius or diameter reads off a leader outside the circle, as the original's
   ctx.stroke();
   const hs = Math.min(9 + d.w, g.len / 3);
-  head(ctx, g.p[0], g.p[1], ang + Math.PI, hs);
+  if (d.k !== "r") head(ctx, g.p[0], g.p[1], ang + Math.PI, hs); // a radius has its one head on the circle
   head(ctx, g.q[0], g.q[1], ang, hs);
-  labelAlong(ctx, d.s || fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4, true);
+  if (l) {
+    ctx.font = `${l.size}px sans-serif`; ctx.textAlign = l.side > 0 ? "left" : "right"; ctx.textBaseline = "alphabetic";
+    ctx.fillText(d.s || (d.k === "r" ? "R " : "Ø ") + fmtLen(g.len, u), l.s[0] + l.side * 3, l.t[1] + l.size * 0.35);
+    ctx.textAlign = "start";
+    return;
+  }
+  labelAlong(ctx, d.s || (d.k === "r" ? "R " : d.k === "d" ? "Ø " : "") + fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4, true);
 }
 
 function paintRuler(ctx: CanvasRenderingContext2D, r: BoardRuler, ink: string, u: Units) {
@@ -366,28 +381,34 @@ function paintAngle(ctx: CanvasRenderingContext2D, a: BoardAngle, ink: string) {
 }
 
 function paintSymbol(ctx: CanvasRenderingContext2D, s: BoardSymbol, ink: string) {
-  const def = SYMBOLS[s.kind];
-  if (!def) return;
-  const [kx, ky] = [s.w / SYMBOL_W, s.h / SYMBOL_H], X = (x: number) => s.x + x * kx, Y = (y: number) => s.y + y * ky;
+  const { k, parts } = placedParts(s), [cx, cy] = [s.x + s.w / 2, s.y + s.h / 2];
+  ctx.save();
+  if (s.rot) { ctx.translate(cx, cy); ctx.rotate(s.rot); ctx.translate(-cx, -cy); }
   ctx.strokeStyle = ctx.fillStyle = colourOf(s.c, ink);
   ctx.lineWidth = 2;
-  for (const [k, ...v] of def.parts) {
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const p of parts) {
+    const [t, ...v] = p as [string, ...number[]];
     ctx.beginPath();
-    if (k === "l" || k === "p") {
-      for (let i = 0; i + 1 < v.length; i += 2) { const [x, y] = [X(v[i]!), Y(v[i + 1]!)]; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
-      if (k === "p") ctx.closePath();
-    } else if (k === "c" || k === "d") ctx.ellipse(X(v[0]), Y(v[1]), v[2] * kx, v[2] * ky, 0, 0, 2 * Math.PI);
-    else ctx.ellipse(X(v[0]), Y(v[1]), v[2] * kx, v[2] * ky, 0, (v[3]! * Math.PI) / 180, (v[4]! * Math.PI) / 180);
-    if (k === "d") ctx.fill(); else ctx.stroke();
+    if (t === "c" || t === "d") { ctx.arc(v[0]!, v[1]!, v[2]!, 0, 2 * Math.PI); if (t === "d") ctx.fill(); else ctx.stroke(); }
+    else if (t === "a") { ctx.arc(v[0]!, v[1]!, v[2]!, (v[3]! * Math.PI) / 180, (v[4]! * Math.PI) / 180); ctx.stroke(); }
+    else if (t === "t") { ctx.font = `600 ${14 * k}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(p[3]), v[0]!, v[1]!); }
+    else {
+      for (let i = 0; i + 1 < v.length; i += 2) { if (i) ctx.lineTo(v[i]!, v[i + 1]!); else ctx.moveTo(v[i]!, v[i + 1]!); }
+      if (t === "p" || t === "f") ctx.closePath();
+      if (t === "f") ctx.fill(); else ctx.stroke();
+    }
   }
-  if (s.s) {
-    ctx.font = "13px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillText(s.s, s.x + s.w / 2, s.y + s.h + 4);
-    ctx.textAlign = "start";
+  if (s.s) { // above the part, upright however it is turned, as the original's
+    const [lx, ly] = labelAt(s, SYMBOL_LABEL);
+    ctx.translate(lx, ly); if (s.rot) ctx.rotate(-s.rot);
+    ctx.font = `${SYMBOL_LABEL}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(s.s, 0, 0);
   }
+  ctx.restore();
 }
+/** A part's label size, in board units (the original's M). */
+export const SYMBOL_LABEL = 14;
 
 function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
   const c = colourOf(g.c, ink), P = GRAPH_PAD;
@@ -488,3 +509,12 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }
+
+/** The dots where three or more wires (and part leads) meet, in each wire's colour. */
+export function paintJunctions(ctx: CanvasRenderingContext2D, items: BoardItem[], ink: string) {
+  const dots = junctions(items);
+  if (!dots.length) return;
+  ctx.fillStyle = colourOf(items.find(isWire)?.c ?? "ink", ink);
+  for (const [x, y] of dots) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill(); }
+}
+
