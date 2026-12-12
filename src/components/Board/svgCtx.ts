@@ -13,7 +13,7 @@ const n2 = (v: number) => +v.toFixed(2);
 
 interface State { m: M; fillStyle: string; strokeStyle: string; lineWidth: number; globalAlpha: number; font: string; textAlign: CanvasTextAlign; textBaseline: CanvasTextBaseline; dash: number[]; lineCap: string; lineJoin: string; clip: string }
 
-class SvgCtx {
+export class SvgCtx {
   out: string[] = [];
   defs: string[] = [];
   s: State = { m: [1, 0, 0, 1, 0, 0], fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, globalAlpha: 1, font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", dash: [], lineCap: "butt", lineJoin: "miter", clip: "" };
@@ -47,8 +47,8 @@ class SvgCtx {
   getLineDash() { return this.s.dash; }
   measureText(t: string) { this.measure.font = this.s.font; return this.measure.measureText(t); }
 
-  private pt(x: number, y: number): [number, number] { const m = this.s.m; return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
-  private get k() { const m = this.s.m; return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1; }
+  protected pt(x: number, y: number): [number, number] { const m = this.s.m; return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
+  protected get k() { const m = this.s.m; return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1; }
   beginPath() { this.d = ""; this.at = null; }
   moveTo(x: number, y: number) { const [a, b] = this.pt(x, y); this.d += `M${n2(a)} ${n2(b)}`; this.at = [x, y]; }
   lineTo(x: number, y: number) { if (!this.at) { this.moveTo(x, y); return; } const [a, b] = this.pt(x, y); this.d += `L${n2(a)} ${n2(b)}`; this.at = [x, y]; }

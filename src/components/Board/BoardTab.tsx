@@ -17,6 +17,7 @@ import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
 import { ExportDialog } from "./ExportDialog";
+import { boardPdf } from "./pdfCtx";
 import { saveBytesFile } from "@/lib/saveFile";
 import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -216,6 +217,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
   const [exportOn, setExportOn] = useState(false);
+  const [regionPick, setRegionPick] = useState<((b: Box | null) => void) | null>(null);
   const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null);
   /** A note that goes by itself, as the original's toasts; `act` is its one button (Back after a link). */
   const toast = (m: string, act?: { label: string; run: () => void }) => { setNote(m); setNoteAct(act ?? null); window.setTimeout(() => setNote((n) => (n === m ? null : n)), act ? 6000 : 3500); };
@@ -1356,18 +1358,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!cv) return;
     try {
       lists.current[cur.current] = strokes.current;
-      const bg = metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", out = [];
-      for (const items of lists.current) {
-        const png = await boardPng(items, metaRef.current.paper, bg, inkOf(cv, metaRef.current.paperColor), metaRef.current, undefined), b = unionBox(items);
-        if (!png || !b) continue;
-        const bmp = await createImageBitmap(png), c = document.createElement("canvas");
-        c.width = bmp.width; c.height = bmp.height;
-        const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
-        const jpg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.9));
-        if (jpg) out.push({ jpeg: new Uint8Array(await jpg.arrayBuffer()), pxW: c.width, pxH: c.height, wPt: +((b[2] - b[0] + 48) * 0.75).toFixed(2), hPt: +((b[3] - b[1] + 48) * 0.75).toFixed(2) });
-      }
+      const out = lists.current.flatMap((items) => { const b = unionBox(items); return b ? [{ items, box: [b[0] - 24, b[1] - 24, b[2] + 24, b[3] + 24] as Box }] : []; });
       if (!out.length) { setNote("There is nothing on the board to save."); return; }
-      if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, pdfPages(out), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
+      if (await saveBytesFile(`${titleRef.current.replace(/[^\w\- ]+/g, "").trim() || "board"}.pdf`, await boardPdf(out, { paper: metaRef.current.paper, background: "#ffffff", ink: "#111827", units: metaRef.current }), [{ name: "PDF", extensions: ["pdf"] }])) setNote(`Saved ${out.length} page${out.length === 1 ? "" : "s"}`);
     } catch (e) { setNote(`Could not save: ${plainError(e)}`); }
   };
   /** Save what is chosen (a frame: what it frames) as a PNG, or a one-page PDF the size of the paper. */
@@ -2584,8 +2577,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
         lists.current[cur.current] = strokes.current;
         return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
-          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current }} />;
+          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current,
+          pickRegion: () => new Promise<Box | null>((done) => setRegionPick(() => (b: Box | null) => { setRegionPick(null); done(b); })) }} />;
       })(), wrapRef.current)}
+      {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
       {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
@@ -2822,6 +2817,45 @@ const CALC_KEYS: Record<string, [string, string][]> = {
 };
 
 /** The units calculator: a worksheet whose lines answer as you type, with the original's keypad for a pen; "Put on the board" places them as text. */
+/** The export's region (the original's pickRegion): a veil over the board takes a drag; the wheel and a middle- or right-drag
+ *  still move the board, so a region bigger than the window can be framed first. Esc or Back lets go of it. */
+function RegionPick({ canvas, view, redraw, done }: { canvas: HTMLCanvasElement; view: { current: View }; redraw: () => void; done: (b: Box | null) => void }) {
+  const [rect, setRect] = useState<Box | null>(null);
+  const drag = useRef<{ x: number; y: number; pan: boolean } | null>(null);
+  const local = (e: { clientX: number; clientY: number }) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(null); } };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [done]);
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-30 cursor-crosshair" style={{ background: "rgba(0,0,0,0.12)" }} onContextMenu={(e) => e.preventDefault()}
+      onWheel={(e) => canvas.dispatchEvent(new WheelEvent("wheel", { clientX: e.clientX, clientY: e.clientY, deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, cancelable: true }))}
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); const [x, y] = local(e); drag.current = { x, y, pan: e.button === 1 || e.button === 2 }; if (!drag.current.pan) setRect([x, y, x, y]); }}
+      onPointerMove={(e) => {
+        const d = drag.current; if (!d) return;
+        const [x, y] = local(e);
+        if (d.pan) { view.current = { ...view.current, x: view.current.x + x - d.x, y: view.current.y + y - d.y }; d.x = x; d.y = y; redraw(); } else setRect([d.x, d.y, x, y]);
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current; drag.current = null;
+        if (!d || d.pan) return;
+        const [x, y] = local(e);
+        setRect(null);
+        if (Math.abs(x - d.x) < 8 || Math.abs(y - d.y) < 8) return; // a tap: try again
+        const [ax, ay] = toBoard(view.current, Math.min(x, d.x), Math.min(y, d.y)), [bx, by] = toBoard(view.current, Math.max(x, d.x), Math.max(y, d.y));
+        done([ax, ay, bx, by]);
+      }}
+      onPointerCancel={() => { drag.current = null; setRect(null); }}>
+      {rect && <div className="pointer-events-none absolute border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10" style={{ left: Math.min(rect[0], rect[2]), top: Math.min(rect[1], rect[3]), width: Math.abs(rect[2] - rect[0]), height: Math.abs(rect[3] - rect[1]) }} />}
+      <div className="absolute left-1/2 top-3 flex w-max max-w-[90%] -translate-x-1/2 items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+        <span className="flex flex-col"><span>Drag over the part of the board to export</span><span className="text-[var(--color-text-muted)]">Wheel or middle-drag to move the board · Esc to go back</span></span>
+        <button type="button" onClick={() => done(null)} className="rounded border border-[var(--color-border)] px-2 py-0.5">Back</button>
+      </div>
+    </div>
+  );
+}
+
 function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void; onClose: () => void }) {
   const lines = calcLines(text);
   const ta = useRef<HTMLTextAreaElement>(null);
