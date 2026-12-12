@@ -563,7 +563,9 @@ mod live_fake {
         fakes::add_event(&f, "Standup", 10);
         let base = fakes::serve_google(f.clone(), 0).await;
         std::env::set_var("MULTIZONE_GOOGLE_BASE", &base);
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        // One connection: each extra pooled connection to :memory: is a separate empty database,
+        // and the sign-in task runs on its own connection while the test polls.
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let http = reqwest::Client::new();
         assert!(connect(db.clone(), http.clone(), vec![], false).await.is_err(), "no client set");
