@@ -754,7 +754,8 @@ pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
     })
 }
 
-/// What a guest saves keeps the host's PDF paths they were never shown (by `u`).
+/// What a guest saves keeps the host's PDF paths they were never shown (by `u`),
+/// and no path of the guest's own: the host's Everything reads the file a path names.
 pub fn keep_hidden(current: &Value, incoming: &mut [Value]) {
     let hidden: HashMap<&str, &Value> = current
         .as_array()
@@ -762,6 +763,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut [Value]) {
         .unwrap_or_default();
     for it in incoming.iter_mut() {
         let Some(o) = it.as_object_mut() else { continue };
+        o.remove("pdf");
         if let Some(p) = o.get("u").and_then(Value::as_str).and_then(|u| hidden.get(u)) {
             let p = (*p).clone();
             o.insert("pdf".into(), p);
@@ -1295,8 +1297,11 @@ mod tests {
         assert!(!view.to_string().contains("secret.pdf"), "{view}");
         assert!(view.get("projectId").is_none() && view.get("notebookId").is_none());
         let mut back: Vec<Value> = serde_json::from_value(view["items"].clone()).unwrap();
+        back.push(json!({"t":"image","u":"planted","src":"data:,","pdf":"/Users/me/.ssh/id_rsa"}));
+        back[0]["pdf"] = json!("/etc/passwd");
         keep_hidden(b.items.as_ref().unwrap(), &mut back);
         assert_eq!(back[1]["pdf"], "/Users/me/secret.pdf");
+        assert!(back[0].get("pdf").is_none() && back[2].get("pdf").is_none(), "a guest can't point an item at a file of the host's");
     }
 
     #[test]
