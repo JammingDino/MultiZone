@@ -313,7 +313,7 @@ Counted from the status column when round two ended.
 
 ## What's left
 
-Nothing the original does that a user would miss, except these, each a deliberate difference or a known small gap:
+Nothing the original does that a user would miss; what differs is on purpose:
 
 - **Kept ours on purpose:** a finger draws on a new board (the original pans; the board's One finger setting is there,
   F8). The calculator keeps every line in its box (editable) rather than one line with a history under it; Up/Down
