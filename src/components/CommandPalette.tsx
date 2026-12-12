@@ -42,6 +42,7 @@ import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
+import { boardOf, focusedGroup } from "@/lib/tabLayout";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
 const WORKSPACE_TABS = TABS.map((t) => ({ ...t, name: NAMES[t.id] ?? t.label }));
@@ -165,6 +166,10 @@ function Palette() {
         run: go(() => { useApp.setState({ settingsTab: "automations" }); s.openSettings(); }) }]),
       { id: "act:packs", label: "Share or install a pack…", detail: "Zones, skills, MCP servers, saved runs and boards as one file", group: "Actions", icon: <Package size={14} />,
         run: go(() => openPacks()) },
+      ...(() => {
+        const b = boardOf(focusedGroup(s.tabLayout).active);
+        return b ? [{ id: "act:share-board", label: "Share this board…", detail: "Draw on it live with someone on your network or Tailscale, with everyone's cursors", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(`board:${b}`)) }] : [];
+      })(),
       ...(s.activeChatId ? [{ id: "act:share", label: "Share this chat…", detail: "Invite someone on your network or Tailscale; they see it live and can ask the agent", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(s.activeChatId)) }] : []),
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },

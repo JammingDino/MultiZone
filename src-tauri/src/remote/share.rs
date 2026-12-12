@@ -648,7 +648,11 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     .await?;
     let chat_id = match room {
         Some(c) => c,
-        None => crate::commands::chats::insert_titled_chat(db, None, board.project_id.clone(), Some(&format!("{} · shared board", board.title))).await?.id,
+        None => {
+            // The zone a new chat gets in the window (Settings' default zone), else the project's, else the base zone.
+            let zone: Option<String> = sqlx::query_scalar("SELECT z.id FROM settings s JOIN zones z ON z.id = s.value WHERE s.key = 'default_zone_id'").fetch_optional(db).await?;
+            crate::commands::chats::insert_titled_chat(db, zone, board.project_id.clone(), Some(&format!("{} · shared board", board.title))).await?.id
+        }
     };
     let share = start(db, &chat_id, cap_usd, hours).await?;
     sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
@@ -943,10 +947,10 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     };
     let chat_id = ctx.chat_id.clone();
     let mut parts = vec![InputPart::Text { text: body.text.trim().to_string() }];
-    // Asked from a shared board: the agent reads the board as it is now (it has no board tools here).
+    // Asked from a shared board: the agent reads the board as it is now, before the question (it has no board tools here).
     if let Some(b) = ctx.board_id.as_deref() {
         if let Ok(board) = crate::commands::boards::get(&st.db, b).await {
-            parts.push(InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text(&board)) });
+            parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text(&board)) });
         }
     }
     tokio::spawn(async move {
