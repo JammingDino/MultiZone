@@ -134,6 +134,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   // the labels and moves nothing.
   const footer = (
     <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--color-border)] p-2">
+      <RailButton icon={<Flag size={16} />} label="Goals" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openGoals(); }} />
       <RailButton icon={<Layers size={16} />} label="Zones" open={sidebarOpen} onClick={() => openZoneLibrary()} />
       <RailButton icon={<Settings size={16} />} label="Settings" open={sidebarOpen} onClick={openSettings} />
       <RailButton icon={<CircleHelp size={16} />} label="Help" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); useApp.getState().openHelp(); }} />
@@ -252,7 +253,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="@container grid shrink-0 grid-cols-3 gap-1.5 p-2 pb-2">
+      <div className="@container grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
@@ -261,7 +262,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           aria-label="New chat"
         >
           <Plus size={15} className="shrink-0" />
-          <span className="min-w-0 truncate"><span className="@[20rem]:hidden">Chat</span><span className="hidden @[20rem]:inline">New chat</span></span>
+          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Chat</span><span className="hidden @[13rem]:inline">New chat</span></span>
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
@@ -270,16 +271,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           aria-label="New board"
         >
           <PenLine size={15} className="shrink-0" />
-          <span className="min-w-0 truncate"><span className="@[20rem]:hidden">Board</span><span className="hidden @[20rem]:inline">New board</span></span>
-        </button>
-        <button
-          onClick={() => { openGoals(); if (phoneNow()) setSidebarOpen(false); }}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="Goals: give MultiZone a goal that takes days"
-          aria-label="Goals"
-        >
-          <Flag size={15} className="shrink-0" />
-          <span className="min-w-0 truncate">Goal</span>
+          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Board</span><span className="hidden @[13rem]:inline">New board</span></span>
         </button>
       </div>
 

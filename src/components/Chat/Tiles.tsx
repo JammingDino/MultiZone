@@ -249,7 +249,7 @@ export function Tiles({ renderTab, renderBar }: {
     return () => { tilesDrag = null; };
   }, [change]);
 
-  const kinds = ["chat", "home", "study", "plan", "board", "file", "sidebar", "section", "settings"] as const;
+  const kinds = ["chat", "home", "study", "plan", "board", "goal", "file", "sidebar", "section", "settings"] as const;
   return (
     <div ref={host} className="relative min-h-0 flex-1 overflow-hidden">
       <Workspace

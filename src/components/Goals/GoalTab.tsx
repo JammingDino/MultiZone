@@ -174,7 +174,7 @@ function NewGoal() {
 }
 
 const ITEM_BADGE: Record<GoalItem["status"], string> = {
-  pending: "Waiting", working: "Working", merged: "Merged", failed: "Needs you", skipped: "Skipped",
+  pending: "Waiting", working: "Working", merged: "Merged", failed: "Not merged", skipped: "Skipped",
 };
 
 function GoalView({ id }: { id: string }) {
