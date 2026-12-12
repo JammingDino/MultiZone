@@ -467,7 +467,7 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, O
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
     // Nobody is at the window for a scheduled run: approvals keep their limit.
-    run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride { unattended: true, ..Default::default() }).await?;
+    run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride { unattended: true, autonomous: true, ..Default::default() }).await?;
     // A turn that failed is a stream event, not an Err: read it back as a
     // `?wait=true` send does, or the run reads as fine (sweep 24).
     let failed = crate::events::turn_error_since(&state.db, &chat_id, start).await?;

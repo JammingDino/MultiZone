@@ -12,7 +12,7 @@ pub fn definition() -> Tool {
         function: ToolFunction {
             name: "execute_code".into(),
             description:
-                "Execute a short code snippet in a subprocess (not sandboxed). Returns stdout, stderr, and the exit code. If the result indicates `error_kind: \"environment\"`, the host machine is missing the runtime: don't retry; tell the user."
+                "Execute a code snippet in a subprocess with the user's rights (fenced only if the result says sandbox: on). Returns stdout, stderr and exit code. If the result indicates `error_kind: \"environment\"`, the host machine is missing the runtime: don't retry; tell the user."
                     .into(),
             parameters: json!({
                 "type": "object",
@@ -36,7 +36,7 @@ pub fn definition() -> Tool {
 ///     "enabled_languages": ["python", "node"]
 ///   }
 /// }
-pub async fn run(args: &Value, zone_config: &Value) -> AppResult<String> {
+pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -> AppResult<String> {
     let language = args.get("language").and_then(|v| v.as_str()).unwrap_or("");
     let code = args.get("code").and_then(|v| v.as_str()).unwrap_or("");
     let cfg = zone_config.get("code_exec").cloned().unwrap_or(Value::Null);
@@ -89,13 +89,33 @@ pub async fn run(args: &Value, zone_config: &Value) -> AppResult<String> {
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
+    // The shell sandbox (docs/SANDBOX.md): run from the project, writes fenced to it.
+    let sandboxed = crate::sandbox::active(zone_config);
+    let project = project_dir.map(str::trim).filter(|d| !d.is_empty());
+    let profile = (sandboxed && crate::sandbox::AVAILABLE).then(|| crate::sandbox::profile_for(project, zone_config));
+
     let mut child: Option<Child> = None;
     let mut used_program: Option<&str> = None;
     let mut last_error: Option<String> = None;
     for candidate in candidates {
         // Via util::program so .bat/.cmd shims (pyenv-win, nvm4w and similar
         // version managers) resolve the way they would in a shell.
-        let mut cmd = crate::util::program::command(candidate);
+        let mut cmd = match &profile {
+            // sandbox-exec always starts, so a missing runtime is found here instead.
+            Some(_) if !on_path(candidate) => {
+                last_error = Some("program not found".into());
+                continue;
+            }
+            Some(p) => {
+                let mut c = crate::util::program::command("/usr/bin/sandbox-exec");
+                c.args(["-p", p.as_str(), candidate]);
+                if let Some(dir) = project {
+                    c.current_dir(dir);
+                }
+                c
+            }
+            None => crate::util::program::command(candidate),
+        };
         cmd.args(&prog_args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -164,13 +184,16 @@ pub async fn run(args: &Value, zone_config: &Value) -> AppResult<String> {
     let result = timeout(Duration::from_secs(timeout_secs), exec).await;
 
     match result {
-        Ok(Ok(output)) => Ok(json!({
-            "exit_code": output.status.code(),
-            "stdout": String::from_utf8_lossy(&output.stdout),
-            "stderr": String::from_utf8_lossy(&output.stderr),
-            "executable": used_program,
-        })
-        .to_string()),
+        Ok(Ok(output)) => {
+            let mut v = json!({
+                "exit_code": output.status.code(),
+                "stdout": String::from_utf8_lossy(&output.stdout),
+                "stderr": String::from_utf8_lossy(&output.stderr),
+                "executable": used_program,
+            });
+            crate::sandbox::annotate(&mut v, sandboxed, project);
+            Ok(v.to_string())
+        }
         Ok(Err(e)) => Ok(json!({
             "error": e.to_string(),
             "error_kind": "runtime",
@@ -182,5 +205,40 @@ pub async fn run(args: &Value, zone_config: &Value) -> AppResult<String> {
             "hint": "The code ran too long. Either the snippet is genuinely slow or it deadlocked. Do not retry blindly; consider simplifying or asking the user before re-running."
         })
         .to_string()),
+    }
+}
+
+/// Is `prog` an executable on PATH.
+fn on_path(prog: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(prog).is_file()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The description never claims a sandbox it doesn't have (12 Dec decision).
+    #[test]
+    fn the_description_does_not_claim_a_sandbox() {
+        let d = definition().function.description;
+        assert!(!d.to_lowercase().replace("not sandboxed", "").contains("sandboxed subprocess"), "{d}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn sandboxed_code_runs_in_the_project_and_cannot_write_home() {
+        let proj = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-code-{}", std::process::id()));
+        std::fs::create_dir_all(&proj).unwrap();
+        let cfg = json!({ crate::sandbox::ACTIVE_KEY: true });
+        let probe = format!("{}/.mz-sandbox-code-{}", std::env::var("HOME").unwrap(), std::process::id());
+        let code = format!("echo ok > here.txt && touch '{probe}'");
+        let v: Value = serde_json::from_str(&run(&json!({ "language": "bash", "code": code }), &cfg, proj.to_str()).await.unwrap()).unwrap();
+        let landed = std::path::Path::new(&probe).exists();
+        let _ = std::fs::remove_file(&probe);
+        assert!(!landed, "{v}");
+        assert!(proj.join("here.txt").exists(), "it runs from the project: {v}");
+        assert_eq!(v["sandbox"], "on");
+        assert!(v["sandbox_blocked"].is_string(), "{v}");
+        let _ = std::fs::remove_dir_all(&proj);
     }
 }

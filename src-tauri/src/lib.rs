@@ -97,6 +97,7 @@ mod startup_failure;
 mod updater_token;
 #[cfg(desktop)]
 mod screen_lock;
+mod sandbox;
 
 #[cfg(desktop)]
 use state::AppState;
