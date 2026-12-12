@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -7,7 +7,7 @@ import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { BoardList, importWorkings, newBoard } from "./BoardList";
+import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -251,7 +251,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="@container grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
+      <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto] gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
@@ -270,6 +270,15 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         >
           <PenLine size={15} className="shrink-0" />
           <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Board</span><span className="hidden @[13rem]:inline">New board</span></span>
+        </button>
+        <button
+          onClick={() => void newNotebook().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't start the notebook"))}
+          className="flex h-8 coarse:h-10 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="New notebook: record a meeting, get the transcript with speakers, a write-up with decisions and to-dos on a board"
+          aria-label="New notebook"
+        >
+          <NotebookPen size={15} className="shrink-0" />
+          <span className="hidden @[20rem]:inline">Notebook</span>
         </button>
       </div>
 

@@ -1,0 +1,41 @@
+import { useEffect, useState } from "react";
+import { Bell, X } from "lucide-react";
+import * as api from "@/lib/tauri";
+import { notifyWaiting } from "@/lib/notify";
+import { openBoard } from "@/components/Sidebar/BoardList";
+import { reportError } from "@/lib/reportError";
+
+type Fired = { id: string; title: string; body: string; boardId: string | null };
+
+/** A reminder that comes due (a notebook's to-do, docs/NOTEBOOK.md): a notification when the window is out of sight, and a card here until it is dealt with. */
+export function ReminderToasts() {
+  const [items, setItems] = useState<Fired[]>([]);
+  useEffect(() => {
+    const off = api.onReminderFired((r) => {
+      setItems((l) => (l.some((x) => x.id === r.id) ? l : [...l, r]));
+      void notifyWaiting(`Reminder: ${r.title}`, r.body);
+    });
+    return () => void off.then((f) => f());
+  }, []);
+  if (!items.length) return null;
+  const drop = (id: string) => setItems((l) => l.filter((x) => x.id !== id));
+  return (
+    <div className="pointer-events-none fixed bottom-4 left-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[340px] max-w-[calc(100vw-32px)] flex-col gap-2">
+      {items.map((r) => (
+        <div key={r.id} role="alert" aria-label={`Reminder: ${r.title}`} className="pointer-events-auto flex gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-sm shadow-lg">
+          <Bell size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{r.title}</p>
+            {r.body && <p className="text-xs text-[var(--color-text-muted)]">{r.body}</p>}
+            <div className="mt-2 flex gap-1.5 text-xs">
+              <button type="button" onClick={() => { void api.updateReminder(r.id, { done: true }).catch(reportError("Couldn't mark it done")); drop(r.id); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Done</button>
+              <button type="button" onClick={() => { void api.updateReminder(r.id, { dueAt: Date.now() + 3_600_000 }).catch(reportError("Couldn't snooze it")); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
+              {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
+            </div>
+          </div>
+          <button type="button" aria-label="Dismiss" onClick={() => drop(r.id)} className="self-start text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
