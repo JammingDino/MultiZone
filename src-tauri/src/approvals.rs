@@ -160,7 +160,7 @@ pub fn category_for(tool: &str) -> Category {
         "app_control" | "save_memory" | "delete_memory" | "tag_chat" | "change_zone"
         | "create_skill" | "update_skill" | "update_plan" | "enter_plan_mode"
         | "exit_plan_mode" | "compact_context" | "claim_files" | "release_files"
-        | "post_note" | "goal_plan" | "goal_card" => Category::State,
+        | "post_note" | "goal_plan" | "goal_card" | "goal_finish" => Category::State,
 
         // An unknown tool is treated as state rather than read: a tool this
         // build does not recognise is the last thing to wave through.

@@ -46,6 +46,7 @@
 //                  "message": "..." is that error's text (e.g. a usage limit
 //                  that "resets at 5pm", for the auto-resume card).
 //                  "pace": ms streams the step's text a word at a time.
+//                  "cost": dollars reports that request's cost (usage.cost).
 //                  "times": n streams the text n times over, one copy per
 //                  delta ("pace" ms apart, default 5): a reply that loops on
 //                  itself. Logs how many copies went out before a hang-up.
@@ -207,6 +208,8 @@ async function streamStep(res, step, key = "") {
   // "also": [{tool,args},...] — more calls in the same round, for a model that fans out in one step.
   (step.also ?? []).forEach((a, i) => sse(res, chunk({ tool_calls: [{ index: i + 1, id: `call_mock_${step.round}_${i + 1}`, type: "function", function: { name: a.tool, arguments: JSON.stringify(a.args ?? {}) } }] })));
   sse(res, chunk({}, step.tool ? "tool_calls" : "stop"));
+  // "cost": dollars — the request's reported cost (OpenRouter's usage.cost), for spending caps.
+  if (typeof step.cost === "number") sse(res, { id: "chatcmpl-mock", object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: MODEL_ID, choices: [], usage: { prompt_tokens: 8, completion_tokens: 20, total_tokens: 28, cost: step.cost } });
   res.write("data: [DONE]\n\n");
   res.end();
 }

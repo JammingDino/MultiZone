@@ -1,6 +1,9 @@
-//! Goals (phase 1 of docs/designs/long-projects.md; how to use it: docs/GOALS.md).
+//! Goals (phases 1 and 2 of docs/designs/long-projects.md; how to use it: docs/GOALS.md).
 //!
-//! A goal is a multi-day piece of code work on a git folder. Built from what exists:
+//! A goal is multi-day work. A `general` goal (research, writing, planning) has no folder: workers
+//! answer in their own chats, each reply goes on the goal's board with its sources ([`finish_result`]),
+//! and the lead judges the whole against the finish line ([`finish_check`]). A `code` goal is on a git
+//! folder. Built from what exists:
 //!
 //! - **The lead** is an ordinary chat on the lead zone, working in the goal's own worktree
 //!   (on the goal branch). It writes the plan with `goal_plan` and asks the user with `goal_card`.
@@ -45,11 +48,25 @@ const STOP_AT: f64 = 0.95;
 
 pub const PLAN_TOOL: &str = "goal_plan";
 pub const CARD_TOOL: &str = "goal_card";
+pub const FINISH_TOOL: &str = "goal_finish";
+/// A general goal's lead judges the finish line this many times before it stops to ask the user.
+const MAX_FINISH_CHECKS: i64 = 3;
 
 const PLAN_PROMPT: &str = "You lead the goal below. Look at the project in your folder as much as you need, then call \
 goal_plan once with 2 to 8 items. Each item is one piece of work a worker can finish and commit on its own git branch: \
 a short `step` title and a `detail` the worker can follow without you. Don't edit files yourself; workers do the work, \
 and the app merges each finished item into the goal branch when the project's check passes.";
+
+const PLAN_PROMPT_GENERAL: &str = "You lead the goal below. It is not code: it is research, writing or planning. \
+Call goal_plan once with 2 to 8 items. Each item is one piece of the work a worker can do on its own in its own chat, with \
+the zone's tools (web search, the browser, files, boards): a short `step` title and a `detail` the worker can follow \
+without you, saying what to find out or write. Don't do the items yourself; each worker's result, with its sources, \
+goes on the goal's board, and you judge the whole against the finish line at the end.";
+
+const FINISH_PROMPT: &str = "Every item of the goal is finished; their results are above. Judge them against the \
+goal's finish line. Call goal_finish once: `met: true` with a `summary` (the answer the user wanted, in a few short \
+paragraphs or a list, with the sources that matter), or `met: false` with what is `missing`. If something is missing, \
+also call goal_plan with the items that would fill the gap.";
 
 const CHECKIN_PROMPT: &str = "Goal check-in. Read the board and the user's feedback above. If the plan should change, \
 call goal_plan with the new items still to do (finished items stay). If you need the user to decide something, call \
@@ -82,6 +99,21 @@ pub struct Goal {
     pub last_checkin_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `code` (a git folder) or `general` (research, writing, planning: results go on `board_id`).
+    pub kind: String,
+    /// What the lead judges a general goal done against; the description when empty.
+    pub finish_line: Option<String>,
+    pub board_id: Option<String>,
+    pub finish_checks: i64,
+}
+
+impl Goal {
+    pub fn general(&self) -> bool {
+        self.kind == "general"
+    }
+    fn finish_text(&self) -> &str {
+        self.finish_line.as_deref().filter(|f| !f.trim().is_empty()).unwrap_or(&self.description)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -92,7 +124,7 @@ pub struct GoalItem {
     pub position: i64,
     pub title: String,
     pub detail: Option<String>,
-    /// pending | working | merged | failed | skipped
+    /// pending | working | merged (code) or done (general) | failed | skipped
     pub status: String,
     pub branch: Option<String>,
     pub work_dir: Option<String>,
@@ -129,6 +161,8 @@ pub struct GoalCard {
 pub struct GoalInput {
     pub title: Option<String>,
     pub description: String,
+    /// A code goal's git folder; a general goal has none.
+    #[serde(default)]
     pub folder: String,
     pub base_branch: Option<String>,
     pub lead_zone_id: Option<String>,
@@ -140,6 +174,9 @@ pub struct GoalInput {
     pub checkin_minutes: Option<i64>,
     pub max_workers: Option<i64>,
     pub sandboxed: Option<bool>,
+    /// `code` or `general`; left out, a goal with a folder is code and one without is general.
+    pub kind: Option<String>,
+    pub finish_line: Option<String>,
 }
 
 // ── Pure parts ───────────────────────────────────────────────────────────────
@@ -185,13 +222,92 @@ pub fn slug(s: &str, max: usize) -> String {
     if t.is_empty() { "goal".into() } else { t.to_string() }
 }
 
+/// A plan's items as `(title, detail)`: the plan tool's `step` or the API's `title`, or a bare string;
+/// `acceptance` joins the detail as "Done when: …". Items with no title are dropped.
+pub fn plan_items(raw: &[Value]) -> Vec<(String, Option<String>)> {
+    let raw: Vec<Value> = raw
+        .iter()
+        .map(|v| match v {
+            Value::Object(o) if o.get("step").is_none() && o.contains_key("title") => {
+                let mut o = o.clone();
+                o.insert("step".into(), o["title"].clone());
+                Value::Object(o)
+            }
+            other => other.clone(),
+        })
+        .collect();
+    crate::plans::sanitize_steps(&raw)
+        .into_iter()
+        .map(|s| {
+            let detail = [s.detail, s.acceptance.map(|a| format!("Done when: {a}"))].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            (s.step, (!detail.is_empty()).then_some(detail))
+        })
+        .collect()
+}
+
+/// The lead's judgement of a general goal against its finish line (`goal_finish`'s arguments).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Met(String),
+    NotMet(String),
+}
+
+pub fn finish_verdict(args: &Value) -> Result<Verdict, String> {
+    let text = |k: &str| match args.get(k) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    };
+    let met = match args.get("met") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) if matches!(s.trim().to_lowercase().as_str(), "true" | "yes") => true,
+        Some(Value::String(s)) if matches!(s.trim().to_lowercase().as_str(), "false" | "no") => false,
+        _ => return Err("give `met`: true when the results meet the finish line, false when they don't".into()),
+    };
+    if met {
+        let summary = text("summary");
+        if summary.is_empty() {
+            return Err("give a `summary`: the answer the user wanted, with its sources".into());
+        }
+        Ok(Verdict::Met(summary))
+    } else {
+        let missing = text("missing");
+        Ok(Verdict::NotMet(if missing.is_empty() { "The lead didn't say what is missing.".into() } else { missing }))
+    }
+}
+
+/// The web links in a worker's result, in order, once each.
+pub fn sources(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, _) in text.match_indices("http") {
+        let rest = &text[i..];
+        if !(rest.starts_with("https://") || rest.starts_with("http://")) {
+            continue;
+        }
+        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`')).unwrap_or(rest.len());
+        let mut url = &rest[..end];
+        // Markdown and prose put these after a link; a balanced ")" stays (Wikipedia's links have them).
+        while let Some(c) = url.chars().last().filter(|c| matches!(c, '.' | ',' | ';' | ':' | ']' | ')' | '*')) {
+            if c == ')' && url.matches('(').count() >= url.matches(')').count() {
+                break;
+            }
+            url = &url[..url.len() - 1];
+        }
+        if url.len() > "https://".len() && !out.iter().any(|u| u == url) {
+            out.push(url.to_string());
+        }
+    }
+    out
+}
+
 /// What the lead reads at a check-in: the items, the spend, and the user's answers since the last one.
 pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], spent: f64) -> String {
-    let mut s = format!(
-        "This message was sent by the check-in clock of the goal \"{}\", not typed by the user; they may not be watching.\n\
-         Goal branch: {} (from {}). Status: {}.\n",
-        goal.title, goal.goal_branch, goal.base_branch, goal.status
-    );
+    let mut s = format!("This message was sent by the check-in clock of the goal \"{}\", not typed by the user; they may not be watching.\n", goal.title);
+    s.push_str(&if goal.general() {
+        format!("Not code: workers' results go on the goal's board. Finish line: {}\nStatus: {}.\n", clip(goal.finish_text(), 600), goal.status)
+    } else {
+        format!("Goal branch: {} (from {}). Status: {}.\n", goal.goal_branch, goal.base_branch, goal.status)
+    });
     s.push_str(&match goal.cap_usd {
         Some(cap) => format!("Spent ${spent:.2} of a ${cap:.2} cap.\n"),
         None => format!("Spent ${spent:.2} (no cap).\n"),
@@ -204,6 +320,13 @@ pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], spent:
         }
         s.push('\n');
     }
+    s.push_str(&feedback_note(feedback));
+    s
+}
+
+/// The user's answers on cards, as the lead reads them.
+fn feedback_note(feedback: &[GoalCard]) -> String {
+    let mut s = String::new();
     if feedback.is_empty() {
         s.push_str("\nNo new feedback from the user.\n");
     } else {
@@ -243,7 +366,7 @@ fn clip(s: &str, max: usize) -> String {
 
 const GOAL_COLS: &str = "id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, \
     worker_model, lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, \
-    sandboxed, status, note, last_checkin_at, created_at, updated_at";
+    sandboxed, status, note, last_checkin_at, created_at, updated_at, kind, finish_line, board_id, finish_checks";
 const ITEM_COLS: &str = "id, goal_id, position, title, detail, status, branch, work_dir, chat_id, attempts, note, \
     created_at, updated_at, finished_at";
 const CARD_COLS: &str = "id, goal_id, item_id, kind, title, body, question, rating, ticked, comment, answered_at, \
@@ -319,7 +442,7 @@ pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
     let mut v = serde_json::to_value(goal)?;
     v["spentUsd"] = json!(spent);
     v["itemsTotal"] = json!(all.len());
-    v["itemsMerged"] = json!(all.iter().filter(|i| i.status == "merged").count());
+    v["itemsMerged"] = json!(all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count());
     v["openCards"] = json!(open_cards);
     Ok(v)
 }
@@ -363,19 +486,7 @@ pub async fn add_card(db: &SqlitePool, goal_id: &str, item_id: Option<&str>, kin
 /// Write the lead's (or the user's) plan: the pending items are replaced; working, merged, failed and
 /// skipped ones stay, and an item named again after one of them is not added twice.
 pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppResult<Vec<GoalItem>> {
-    // `title` is what the API and the window call it; the plan tool's `step` is the same field.
-    let raw: Vec<Value> = raw
-        .iter()
-        .map(|v| match v {
-            Value::Object(o) if o.get("step").is_none() && o.contains_key("title") => {
-                let mut o = o.clone();
-                o.insert("step".into(), o["title"].clone());
-                Value::Object(o)
-            }
-            other => other.clone(),
-        })
-        .collect();
-    let steps = crate::plans::sanitize_steps(&raw);
+    let steps = plan_items(raw);
     if steps.is_empty() {
         return Err(AppError::Invalid("give at least one item, each with a `step` (its title)".into()));
     }
@@ -388,19 +499,14 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
         .fetch_one(&mut *tx)
         .await?;
     let now = now_ts();
-    for s in steps.iter().filter(|s| !kept.contains(&s.step.to_lowercase())) {
+    for (title, detail) in steps.iter().filter(|(t, _)| !kept.contains(&t.to_lowercase())) {
         pos += 1;
-        let detail = [s.detail.clone(), s.acceptance.as_ref().map(|a| format!("Done when: {a}"))]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n\n");
         sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, detail, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)")
             .bind(new_id())
             .bind(goal_id)
             .bind(pos)
-            .bind(&s.step)
-            .bind((!detail.is_empty()).then_some(detail))
+            .bind(title)
+            .bind(detail)
             .bind(now)
             .execute(&mut *tx)
             .await?;
@@ -439,9 +545,11 @@ pub async fn for_schedule(db: &SqlitePool, schedule_id: &str) -> Option<String> 
 
 /// The lead chat of a live goal gets the two goal tools.
 pub async fn apply(db: &SqlitePool, chat_id: &str, tools: &mut Vec<Tool>) {
-    if goal_of_lead(db, chat_id).await.is_some_and(|g| !matches!(g.status.as_str(), "done" | "cancelled")) {
-        tools.push(plan_definition());
-        tools.push(card_definition());
+    let Some(g) = goal_of_lead(db, chat_id).await.filter(|g| !matches!(g.status.as_str(), "done" | "cancelled")) else { return };
+    tools.push(plan_definition());
+    tools.push(card_definition());
+    if g.general() {
+        tools.push(finish_definition());
     }
 }
 
@@ -493,6 +601,48 @@ fn card_definition() -> Tool {
                 "required": ["title"]
             }),
         },
+    }
+}
+
+fn finish_definition() -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: ToolFunction {
+            name: FINISH_TOOL.into(),
+            description: "Judge the goal's gathered results against its finish line, once every item is finished. \
+                          Met: the goal ends and your summary goes on its board and a card. Not met: say what is \
+                          missing, and call goal_plan with the items that would fill the gap."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "met": { "type": "boolean", "description": "Whether the results meet the finish line." },
+                    "summary": { "type": "string", "description": "When met: the answer the user wanted, with the sources that matter." },
+                    "missing": { "type": "string", "description": "When not met: what is still missing." }
+                },
+                "required": ["met"]
+            }),
+        },
+    }
+}
+
+/// The verdict a lead's `goal_finish` left for the finish check that is running (by goal id).
+fn verdicts() -> &'static std::sync::Mutex<HashMap<String, Verdict>> {
+    static MAP: OnceLock<std::sync::Mutex<HashMap<String, Verdict>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+pub async fn finish_tool(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    let Some(goal) = goal_of_lead(db, chat_id).await.filter(Goal::general) else {
+        return Ok(json!({ "error": "This chat leads no research, writing or planning goal." }).to_string());
+    };
+    match finish_verdict(args) {
+        Ok(v) => {
+            let met = matches!(v, Verdict::Met(_));
+            verdicts().lock().unwrap().insert(goal.id, v);
+            Ok(json!({ "ok": true, "note": if met { "The goal ends after this turn." } else { "Add the missing items with goal_plan; workers start on them after this turn." } }).to_string())
+        }
+        Err(e) => Ok(json!({ "error": e }).to_string()),
     }
 }
 
@@ -653,27 +803,39 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     if description.is_empty() {
         return Err(bad("describe the goal"));
     }
-    let folder = PathBuf::from(input.folder.trim());
-    if input.folder.trim().is_empty() || !folder.is_dir() {
-        return Err(bad("give `folder`: a git folder on this computer"));
-    }
-    let top = git(&folder, &["rev-parse", "--show-toplevel"])
-        .await
-        .map_err(|_| bad("that folder isn't in a git repository; goals need one in this version"))?;
-    let folder = PathBuf::from(top.trim());
-    let base = match input.base_branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        Some(b) => b.to_string(),
-        None => git(&folder, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_string(),
+    let kind = match input.kind.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k @ ("code" | "general")) => k.to_string(),
+        Some(k) => return Err(bad(&format!("`kind` is code or general, not {k}"))),
+        None => if input.folder.trim().is_empty() { "general" } else { "code" }.to_string(),
     };
-    if base == "HEAD" || git(&folder, &["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")]).await.is_err() {
-        return Err(bad("the repository has no branch to start from; give `baseBranch`"));
-    }
+    let general = kind == "general";
+    // A general goal has no folder of its own: its lead and workers get scratch folders under the goal's.
+    let (folder, base) = if general {
+        (PathBuf::new(), String::new())
+    } else {
+        let folder = PathBuf::from(input.folder.trim());
+        if input.folder.trim().is_empty() || !folder.is_dir() {
+            return Err(bad("give `folder`: a git folder on this computer (or `kind: \"general\"` for a goal that isn't code)"));
+        }
+        let top = git(&folder, &["rev-parse", "--show-toplevel"])
+            .await
+            .map_err(|_| bad("that folder isn't in a git repository; a code goal needs one (or `kind: \"general\"` for a goal that isn't code)"))?;
+        let folder = PathBuf::from(top.trim());
+        let base = match input.base_branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+            Some(b) => b.to_string(),
+            None => git(&folder, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_string(),
+        };
+        if base == "HEAD" || git(&folder, &["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")]).await.is_err() {
+            return Err(bad("the repository has no branch to start from; give `baseBranch`"));
+        }
+        (folder, base)
+    };
     if input.cap_usd.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
         return Err(bad("`capUsd` must be more than 0, or left out for no cap"));
     }
     let checkin = input.checkin_minutes.unwrap_or(60).clamp(5, 7 * 24 * 60);
-    // Phase 1: one or two workers at a time.
-    let max_workers = input.max_workers.unwrap_or(1).clamp(1, 2);
+    // Code: one or two workers at a time (each a worktree and a build). General: up to three.
+    let max_workers = input.max_workers.unwrap_or(1).clamp(1, if general { 3 } else { 2 });
     let title = input
         .title
         .as_deref()
@@ -694,13 +856,23 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     }
 
     let id = new_id();
-    let goal_branch = format!("goal/{}-{}", slug(&title, 30), &id.replace('-', "")[..6]);
-    git(&folder, &["branch", &goal_branch, &base]).await?;
     let dir = goal_root(app, &id)?.join("goal");
-    if let Err(e) = git(&folder, &["worktree", "add", "-q", &dir.to_string_lossy(), &goal_branch]).await {
-        let _ = git(&folder, &["branch", "-D", &goal_branch]).await;
-        return Err(e);
-    }
+    let (goal_branch, board_id) = if general {
+        std::fs::create_dir_all(&dir)?;
+        let finish = input.finish_line.as_deref().map(str::trim).filter(|f| !f.is_empty()).unwrap_or(&description);
+        let head = json!({ "t": "text", "id": new_id(), "c": "ink", "x": 40, "y": 40, "size": 22, "s": format!("Goal: {title}\nDone when: {}", clip(finish, 300)) });
+        let board = crate::commands::boards::create(db, &json!({ "title": format!("Goal: {title}"), "items": [head] })).await?;
+        crate::commands::boards::announce(app, &board.id, false, None);
+        (String::new(), Some(board.id))
+    } else {
+        let goal_branch = format!("goal/{}-{}", slug(&title, 30), &id.replace('-', "")[..6]);
+        git(&folder, &["branch", &goal_branch, &base]).await?;
+        if let Err(e) = git(&folder, &["worktree", "add", "-q", &dir.to_string_lossy(), &goal_branch]).await {
+            let _ = git(&folder, &["branch", "-D", &goal_branch]).await;
+            return Err(e);
+        }
+        (goal_branch, None)
+    };
     let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), None, Some(&format!("Goal: {title}"))).await?;
     sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = ?2").bind(dir.to_string_lossy().as_ref()).bind(&chat.id).execute(db).await?;
     let now = now_ts();
@@ -721,8 +893,8 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     sqlx::query(
         "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, worker_model,
                             lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, sandboxed,
-                            status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18)",
+                            status, created_at, updated_at, kind, finish_line, board_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18, ?19, ?20, ?21)",
     )
     .bind(&id)
     .bind(&title)
@@ -734,7 +906,7 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     .bind(input.worker_zone_id.filter(|z| !z.is_empty()))
     .bind(input.worker_model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()))
     .bind(&chat.id)
-    .bind(input.test_command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()))
+    .bind(input.test_command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty() && !general))
     .bind(input.cap_usd)
     .bind(input.deadline_at)
     .bind(checkin)
@@ -742,6 +914,9 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     .bind(max_workers)
     .bind(input.sandboxed.unwrap_or(true))
     .bind(now)
+    .bind(&kind)
+    .bind(input.finish_line.map(|f| f.trim().to_string()).filter(|f| !f.is_empty()))
+    .bind(&board_id)
     .execute(db)
     .await?;
     let _ = app.emit("chats-changed", json!({}));
@@ -798,7 +973,11 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
             changed(app, id, None);
             return Ok(());
         }
-        return finish_goal(app, &goal).await;
+        if goal.general() {
+            drop(guard);
+            return finish_check(app, &goal).await;
+        }
+        return finish_goal(app, &goal, None).await;
     }
     let (spent, _) = spend(&db, &goal).await;
     match pace(spent, goal.cap_usd, goal.created_at, goal.deadline_at, now_ts()) {
@@ -844,18 +1023,28 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let db = state.db.clone();
     set_note(&db, &goal.id, Some("The lead is writing the plan.")).await;
     changed(app, &goal.id, None);
-    let note = format!(
-        "This message was sent by the goal \"{}\", not typed by the user. Your folder is the goal's own git worktree, \
-         on branch {} (from {}).{}",
-        goal.title,
-        goal.goal_branch,
-        goal.base_branch,
-        goal.test_command.as_deref().map(|c| format!(" The project's check is `{c}`.")).unwrap_or_default(),
-    );
+    let (note, prompt) = if goal.general() {
+        (
+            format!("This message was sent by the goal \"{}\", not typed by the user. The goal is done when: {}", goal.title, goal.finish_text()),
+            PLAN_PROMPT_GENERAL,
+        )
+    } else {
+        (
+            format!(
+                "This message was sent by the goal \"{}\", not typed by the user. Your folder is the goal's own git worktree, \
+                 on branch {} (from {}).{}",
+                goal.title,
+                goal.goal_branch,
+                goal.base_branch,
+                goal.test_command.as_deref().map(|c| format!(" The project's check is `{c}`.")).unwrap_or_default(),
+            ),
+            PLAN_PROMPT,
+        )
+    };
     let parts = vec![
         InputPart::HiddenText { text: note },
         // The goal last: what the lead acts on (and where a mock's script= rides).
-        InputPart::Text { text: format!("{PLAN_PROMPT}\n\nThe goal:\n{}", goal.description) },
+        InputPart::Text { text: format!("{prompt}\n\nThe goal:\n{}", goal.description) },
     ];
     let start = now_ts();
     run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
@@ -872,6 +1061,17 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
 }
 
 fn worker_brief(goal: &Goal, dir: &Path, branch: &str) -> String {
+    if goal.general() {
+        return format!(
+            "You are a worker on the goal \"{}\": {}\n\nDo the one item you are given with your tools (web search, the browser, \
+             files, boards: whatever you have). Nobody is watching, so don't ask; decide sensibly and say what you assumed. If you \
+             write files, write them in {}. Then reply with the result itself (the facts, the draft or the plan the item asks for) \
+             in plain Markdown, and end with a \"Sources:\" list of the links you used, one per line. Your reply goes on the goal's board.",
+            goal.title,
+            clip(&goal.description, 800),
+            dir.display(),
+        );
+    }
     let check = goal
         .test_command
         .as_deref()
@@ -892,7 +1092,9 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
     let folder = Path::new(&goal.folder);
     let branch = it.branch.clone().unwrap_or_else(|| format!("{}--{}-{}", goal.goal_branch, it.position, slug(&it.title, 24)));
     let dir = goal_root(app, &goal.id)?.join(format!("item-{}", it.position));
-    if !dir.join(".git").exists() {
+    if goal.general() {
+        std::fs::create_dir_all(&dir)?;
+    } else if !dir.join(".git").exists() {
         let _ = git(folder, &["worktree", "prune"]).await;
         let path = dir.to_string_lossy().into_owned();
         if git(folder, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() {
@@ -950,7 +1152,7 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
     };
     sqlx::query("UPDATE goal_items SET status = 'working', branch = ?2, work_dir = ?3, chat_id = ?4, attempts = attempts + 1, note = NULL, updated_at = ?5 WHERE id = ?1")
         .bind(&it.id)
-        .bind(&branch)
+        .bind((!goal.general()).then_some(&branch))
         .bind(dir.to_string_lossy().as_ref())
         .bind(&chat)
         .bind(now_ts())
@@ -999,6 +1201,9 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let it = item(&db, item_id).await?;
     if goal.status == "cancelled" || it.status != "working" {
         return Ok(());
+    }
+    if goal.general() {
+        return finish_result(app, &goal, &it, turn_error).await;
     }
     let (Some(dir), Some(branch), Some(chat)) = (it.work_dir.clone(), it.branch.clone(), it.chat_id.clone()) else {
         return Err(AppError::Other("the item has no worktree".into()));
@@ -1065,24 +1270,155 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     Ok(())
 }
 
-async fn finish_goal(app: &AppHandle, goal: &Goal) -> AppResult<()> {
+/// A general goal's worker finished: its reply is the item's result. It goes on the goal's board
+/// with its sources, and a card. A failed turn or an empty reply goes back to the worker.
+async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: Option<String>) -> AppResult<()> {
+    let db = app.state::<AppState>().db.clone();
+    let Some(chat) = it.chat_id.clone() else { return Err(AppError::Other("the item has no worker chat".into())) };
+    let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
+    let reply = reply.trim();
+    if turn_error.is_some() || reply.is_empty() {
+        let back = match &turn_error {
+            Some(e) => format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."),
+            None => "You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(),
+        };
+        if it.attempts < MAX_ATTEMPTS {
+            sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+            changed(app, &goal.id, None);
+            spawn_worker_turn(app, goal, &it.id, &chat, back);
+            return Ok(());
+        }
+        sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+        add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &back, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
+        announce(app, &db, goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
+        return Ok(());
+    }
+    let links = sources(reply);
+    let note = match links.len() {
+        0 => "No sources given".to_string(),
+        1 => "1 source".to_string(),
+        n => format!("{n} sources"),
+    };
+    let now = now_ts();
+    sqlx::query("UPDATE goal_items SET status = 'done', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(&note).bind(now).execute(&db).await?;
+    if let Some(board) = &goal.board_id {
+        add_to_board(app, &db, board, &format!("{}. {}\n\n{}", it.position, it.title, reply), "#bfdbfe").await;
+    }
+    add_card(&db, &goal.id, Some(&it.id), "item", &format!("Done: {}", it.title), &format!("{reply}\n\n{note} · on the goal's board"), None).await?;
+    changed(app, &goal.id, None);
+    Ok(())
+}
+
+/// Put a note on the goal's board: three columns, each new note under the last in its column.
+async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &str, colour: &str) {
+    const W: f64 = 360.0;
+    let Ok(board) = crate::commands::boards::get(db, board_id).await else { return };
+    let items: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let notes = items.iter().filter(|i| i["t"] == "note").count();
+    let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
+    let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
+    let y = items
+        .iter()
+        .filter(|i| i["t"] != "note" || (num(i, "x") - x).abs() < 1.0)
+        .map(|i| if i["t"] == "note" { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 })
+        .fold(40.0f64, f64::max)
+        + 30.0;
+    // shortcut: the height is a guess from the line count at ~44 characters a line; the board grows a note that overflows.
+    let lines: usize = text.lines().map(|l| l.chars().count() / 44 + 1).sum();
+    let h = (24.0 + lines as f64 * 20.0).max(90.0);
+    let mut all = items;
+    all.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": h, "s": text, "bg": colour }));
+    if crate::commands::boards::update(db, board_id, &json!({ "items": all })).await.is_ok() {
+        crate::commands::boards::announce(app, board_id, false, None);
+    }
+}
+
+/// Every item of a general goal is finished: the lead judges the results against the finish line.
+/// Met ends the goal; not met with new items goes on; not met otherwise pauses it for the user.
+async fn finish_check(app: &AppHandle, goal: &Goal) -> AppResult<()> {
+    let Some(lead) = goal.lead_chat_id.clone() else { return Err(AppError::Invalid("the goal has no lead chat".into())) };
+    let Some(busy) = Busy::take(&lead) else { return Ok(()) };
+    let state = app.state::<AppState>();
+    let db = state.db.clone();
+    set_note(&db, &goal.id, Some("The lead is judging the results against the finish line.")).await;
+    changed(app, &goal.id, None);
+    let all = items(&db, &goal.id).await?;
+    let mut note = format!("This message was sent by the goal \"{}\", not typed by the user.\nThe finish line: {}\n\nThe results:\n", goal.title, goal.finish_text());
+    for it in &all {
+        let result = match (&it.chat_id, it.status.as_str()) {
+            (Some(c), "done") => crate::tools::subchat::last_response(&db, c).await.unwrap_or_default(),
+            _ => format!("[{}] {}", it.status, it.note.clone().unwrap_or_default()),
+        };
+        note.push_str(&format!("\n## {}. {}\n{}\n", it.position, it.title, clip(&result, 4000)));
+    }
+    let feedback = new_feedback(&db, &goal.id).await?;
+    note.push_str(&feedback_note(&feedback));
+    verdicts().lock().unwrap().remove(&goal.id);
+    let pending_before = all.iter().filter(|i| i.status == "pending").count();
+    let start = now_ts();
+    let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: FINISH_PROMPT.into() }];
+    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(goal)).await?;
+    drop(busy);
+    fed_back(&db, &feedback).await?;
+    sqlx::query("UPDATE goals SET finish_checks = finish_checks + 1 WHERE id = ?1").bind(&goal.id).execute(&db).await?;
+    let goal = get(&db, &goal.id).await?;
+    if !matches!(goal.status.as_str(), "planning" | "running") {
+        return Ok(());
+    }
+    let verdict = verdicts().lock().unwrap().remove(&goal.id);
+    let added = items(&db, &goal.id).await?.iter().filter(|i| i.status == "pending").count() > pending_before;
+    match verdict {
+        Some(Verdict::Met(summary)) => finish_goal(app, &goal, Some(&summary)).await,
+        Some(Verdict::NotMet(_)) if added && goal.finish_checks < MAX_FINISH_CHECKS => {
+            kick(app, &goal.id);
+            Ok(())
+        }
+        other => {
+            let why = match other {
+                Some(Verdict::NotMet(m)) => format!("The lead judged the results short of the finish line:\n\n{m}"),
+                _ => crate::events::turn_error_since(&db, &lead, start)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map_or_else(|| "The lead didn't judge the results against the finish line.".to_string(), |e| format!("The lead's turn failed: {e}")),
+            };
+            set_status(&db, &goal.id, "paused", Some("Paused: the finish line isn't met yet. Answer the card, then resume.")).await?;
+            enable_schedule(app, &goal, false).await;
+            add_card(&db, &goal.id, None, "question", "The finish line isn't met yet", &why, Some("Add items, change the goal, or resume to let the lead try again.")).await?;
+            announce(app, &db, &goal, Some((format!("{}: the finish line isn't met yet", goal.title), clip(&why, 160)))).await;
+            Ok(())
+        }
+    }
+}
+
+async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     let all = items(&db, &goal.id).await?;
-    let merged = all.iter().filter(|i| i.status == "merged").count();
-    let why = format!(
-        "{merged} of {} items merged into {}. Merge it when you're happy: `git merge {}` in {}.",
-        all.len(),
-        goal.goal_branch,
-        goal.goal_branch,
-        goal.folder
-    );
+    let merged = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count();
+    let why = if goal.general() {
+        format!("{merged} of {} items done. The results and their sources are on the goal's board.", all.len())
+    } else {
+        format!(
+            "{merged} of {} items merged into {}. Merge it when you're happy: `git merge {}` in {}.",
+            all.len(),
+            goal.goal_branch,
+            goal.goal_branch,
+            goal.folder
+        )
+    };
     set_status(&db, &goal.id, "done", Some(&why)).await?;
     enable_schedule(app, goal, false).await;
     // So the user can check the goal branch out in their own folder.
-    if let Ok(root) = goal_root(app, &goal.id) {
-        remove_worktree(Path::new(&goal.folder), &root.join("goal")).await;
+    if !goal.general() {
+        if let Ok(root) = goal_root(app, &goal.id) {
+            remove_worktree(Path::new(&goal.folder), &root.join("goal")).await;
+        }
     }
-    add_card(&db, &goal.id, None, "note", "Goal finished", &why, None).await?;
+    if let (Some(s), Some(board)) = (summary, &goal.board_id) {
+        add_to_board(app, &db, board, &format!("Summary\n\n{s}"), "#fde68a").await;
+    }
+    let body = summary.map_or_else(|| why.clone(), |s| format!("{s}\n\n{why}"));
+    add_card(&db, &goal.id, None, "note", "Goal finished", &body, None).await?;
     announce(app, &db, goal, Some((format!("{}: finished", goal.title), why))).await;
     Ok(())
 }
@@ -1093,6 +1429,26 @@ async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
     let next = on.then(|| now_ts() + goal.checkin_minutes * 60_000);
     let _ = sqlx::query("UPDATE scheduled_runs SET enabled = ?2, next_run_at = ?3 WHERE id = ?1").bind(sid).bind(on).bind(next).execute(&db).await;
     let _ = app.emit("schedules-changed", json!({ "id": sid }));
+}
+
+/// The user's answers the lead hasn't read, and failed items' cards it hasn't seen.
+async fn new_feedback(db: &SqlitePool, id: &str) -> AppResult<Vec<GoalCard>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {CARD_COLS} FROM goal_cards WHERE goal_id = ?1 AND fed_back_at IS NULL
+          AND (answered_at IS NOT NULL OR (kind = 'question' AND item_id IN (SELECT id FROM goal_items WHERE status = 'failed')))
+          ORDER BY created_at"
+    ))
+    .bind(id)
+    .fetch_all(db)
+    .await?)
+}
+
+async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
+    let now = now_ts();
+    for c in cards {
+        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(db).await?;
+    }
+    Ok(())
 }
 
 /// A check-in: the lead reads the board and the user's new answers, may change the plan or ask,
@@ -1111,23 +1467,14 @@ pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<St
         return Ok((lead, None));
     }
     let Some(_busy) = Busy::take(&lead) else { return Ok((lead, None)) };
-    let feedback: Vec<GoalCard> = sqlx::query_as(&format!(
-        "SELECT {CARD_COLS} FROM goal_cards WHERE goal_id = ?1 AND fed_back_at IS NULL
-          AND (answered_at IS NOT NULL OR (kind = 'question' AND item_id IN (SELECT id FROM goal_items WHERE status = 'failed')))
-          ORDER BY created_at"
-    ))
-    .bind(id)
-    .fetch_all(&db)
-    .await?;
+    let feedback = new_feedback(&db, id).await?;
     let (spent, _) = spend(&db, &goal).await;
     let note = board_note(&goal, &items(&db, id).await?, &feedback, spent);
     let start = now_ts();
     let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: CHECKIN_PROMPT.into() }];
     run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
     let now = now_ts();
-    for c in &feedback {
-        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(&db).await?;
-    }
+    fed_back(&db, &feedback).await?;
     sqlx::query("UPDATE goals SET last_checkin_at = ?2, updated_at = ?2 WHERE id = ?1").bind(id).bind(now).execute(&db).await?;
     let failed = crate::events::turn_error_since(&db, &lead, start).await?;
     let reply = crate::tools::subchat::last_response(&db, &lead).await.unwrap_or_default();
@@ -1314,7 +1661,55 @@ mod tests {
             goal_branch: "goal/t".into(), lead_zone_id: None, worker_zone_id: None, worker_model: None, lead_chat_id: None,
             test_command: None, cap_usd: Some(5.0), deadline_at: None, checkin_minutes: 60, schedule_id: None, max_workers: 1,
             sandboxed: true, status: "running".into(), note: None, last_checkin_at: None, created_at: 0, updated_at: 0,
+            kind: "code".into(), finish_line: None, board_id: None, finish_checks: 0,
         }
+    }
+
+    #[test]
+    fn plan_items_take_steps_titles_and_strings() {
+        let got = plan_items(&[
+            json!({ "step": "Compare prices", "detail": "Three shops", "acceptance": "a table with links" }),
+            json!({ "title": "Read reviews" }),
+            json!("Pick one"),
+            json!({ "detail": "no title" }),
+            json!({ "step": "   " }),
+        ]);
+        assert_eq!(
+            got,
+            [
+                ("Compare prices".to_string(), Some("Three shops\n\nDone when: a table with links".to_string())),
+                ("Read reviews".to_string(), None),
+                ("Pick one".to_string(), None),
+            ]
+        );
+        assert!(plan_items(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_finish_line_verdict_is_read_strictly() {
+        assert_eq!(finish_verdict(&json!({ "met": true, "summary": " Buy the X200. " })), Ok(Verdict::Met("Buy the X200.".into())));
+        assert!(finish_verdict(&json!({ "met": true })).is_err(), "met needs a summary");
+        assert!(finish_verdict(&json!({ "summary": "x" })).is_err(), "no verdict without `met`");
+        assert!(finish_verdict(&json!({ "met": "maybe" })).is_err());
+        assert_eq!(finish_verdict(&json!({ "met": "yes", "summary": "ok" })), Ok(Verdict::Met("ok".into())));
+        assert_eq!(finish_verdict(&json!({ "met": false, "missing": ["prices", " ", "warranty"] })), Ok(Verdict::NotMet("- prices\n- warranty".into())));
+        assert!(matches!(finish_verdict(&json!({ "met": false })), Ok(Verdict::NotMet(m)) if m.contains("didn't say")));
+    }
+
+    #[test]
+    fn sources_are_the_links_once_each() {
+        let text = "Cheapest at [Shop](https://shop.example/x200). See https://en.wikipedia.org/wiki/X_(camera), and \
+                    <https://reviews.example/a>.\nSources:\n- https://shop.example/x200\n- http://old.example/p?q=1;\n- https://";
+        assert_eq!(sources(text), ["https://shop.example/x200", "https://en.wikipedia.org/wiki/X_(camera)", "https://reviews.example/a", "http://old.example/p?q=1"]);
+        assert!(sources("no links, just httpish words").is_empty());
+    }
+
+    #[test]
+    fn a_general_goals_board_note_names_the_finish_line() {
+        let g = Goal { kind: "general".into(), finish_line: Some("A shortlist of 3 cameras with prices".into()), ..goal() };
+        let note = board_note(&g, &[], &[], 0.5);
+        assert!(note.contains("Finish line: A shortlist of 3 cameras") && !note.contains("Goal branch"), "{note}");
+        assert_eq!(Goal { finish_line: Some(" ".into()), ..g }.finish_text(), "d", "an empty finish line is the description");
     }
 
     #[test]
