@@ -940,7 +940,7 @@ pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
 const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions made in it and the to-dos it left, \
 the people it names and the subjects it keeps coming back to. \
 A decision is something the user settled on (a choice, a rule, a plan). A to-do is a concrete action someone still has to do. \
-Skip anything only discussed, and skip what was later undone. Take decisions and to-dos from what the user said or agreed to: an assistant's suggestions, checklists and examples are not the user's to-dos, and a task the assistant just did (a page opened, a chart drawn) is not a decision. People are other people named in it (not the user, not the assistant), \
+Skip anything only discussed, and skip what was later undone. Take decisions and to-dos from what the user said or agreed to: an assistant's suggestions, checklists and examples are not the user's to-dos, and a task the assistant just did (a page opened, a chart drawn) is not a decision. A first message that says an automation or trigger sent it was not typed by the user: what the assistant drafted or reported in answer (a reply to review, a triage, a prep note) gives no decisions or to-dos, and a login or address in it is no person. People are other people named in it (not the user, not the assistant), \
 written as in the conversation. Topics: at most 2 per conversation, only lasting subjects (a project, a thing, a place) that could come up again in another conversation, never a one-off action or question; one to three words each, singular, lower case. The messages are numbered [n]. \
 Answer with JSON only: {\"facts\": [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
 \"people\": [{\"name\": \"Sam\", \"ref\": n}], \"topics\": [{\"name\": \"shed\", \"ref\": n}]}, \
@@ -1300,6 +1300,12 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_fact_reader_is_told_automation_chats_are_not_the_users() {
+        // Real model, 13 Dec: a reply draft and a triage in an automation's chat came out as the user's to-dos.
+        assert!(EXTRACT_PROMPT.contains("automation or trigger sent it") && EXTRACT_PROMPT.contains("no decisions or to-dos"));
+    }
+
     use super::*;
 
     fn p(r: &str, at: i64, t: &str) -> Piece {
