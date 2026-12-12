@@ -3056,7 +3056,11 @@ export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: nu
 /** A pasted picture, as a data URL. */
 export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
-export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
+export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string;
+  /** a radius (centre to the circle) or a diameter (across it) instead of a length; read with R or Ø */
+  k?: "r" | "d";
+  /** an end attached to an item: its id and where on its box (fractions of its unturned width and height); the end follows it */
+  ar?: [string, number, number]; br?: [string, number, number] }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
 export interface BoardRuler { t: "ruler"; c: string; x1: number; y1: number; x2: number; y2: number }
 /** A protractor reading: the angle at the vertex (x, y) between the arms to (x1, y1) and (x2, y2). */

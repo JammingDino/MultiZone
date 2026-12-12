@@ -547,3 +547,19 @@ test("junction dots: three wire ends, two wires on a part's terminal, a wire end
   assert.equal(nextName([{ t: "symbol", kind: "resistor", s: "R1" }, { t: "symbol", kind: "resistor", s: "R2 = 4.7k" }], "resistor"), "R3");
   assert.equal(nextName([], "ground"), "");
 });
+
+test("an attached dimension follows what it measures; path length and area", async () => {
+  const { attachDim, relink, moveItem, scaleItem, polyArea, pathLen, fmtArea } = await import("../src/lib/board.ts");
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 };
+  const dim = { t: "dim", c: "ink", w: 2, x1: 0, y1: 50, x2: 100, y2: 50, off: 20 };
+  const tied = attachDim([box, dim], 1, 4);
+  assert.ok(tied[0].id && tied[1].ar && tied[1].br, "both ends tied, the box named");
+  const grown = relink([scaleItem(tied[0], 2, 1, 0, 0), tied[1]]);
+  assert.deepEqual([grown[1].x1, grown[1].x2], [0, 200], "the box twice as wide: the dimension reads it");
+  const moved = relink([moveItem(tied[0], 10, 5), tied[1]]);
+  assert.deepEqual([moved[1].x1, moved[1].y1, moved[1].x2, moved[1].y2], [10, 55, 110, 55]);
+  assert.equal(attachDim([dim], 0, 4)[0], dim, "on bare board: free");
+  assert.equal(polyArea([0, 0, 10, 0, 10, 10, 0, 10]), 100);
+  assert.equal(pathLen([0, 0, 3, 4, 3, 10]), 11);
+  assert.equal(fmtArea(100, { unit: "cm", scale: 0.1 }), "1.00 cm²");
+});

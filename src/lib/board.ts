@@ -436,6 +436,19 @@ export function relink(items: BoardItem[]): BoardItem[] {
   let ids: Map<string, BoardItem> | null = null;
   let out = items;
   items.forEach((it, i) => {
+    if (it.t === "dim" && (it.ar || it.br)) { // a dimension's attached ends sit where they were on what they measure
+      ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
+      const n = { ...it }, A = it.ar && ids.get(it.ar[0]), B = it.br && ids.get(it.br[0]);
+      if (it.ar && !A) delete n.ar;
+      if (it.br && !B) delete n.br;
+      if (A) [n.x1, n.y1] = placeOn(A, it.ar![1], it.ar![2]);
+      if (B) [n.x2, n.y2] = placeOn(B, it.br![1], it.br![2]);
+      if (n.ar !== it.ar || n.br !== it.br || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
+        if (out === items) out = [...items];
+        out[i] = n;
+      }
+      return;
+    }
     if (it.t !== "shape" || !(it.a || it.b)) return;
     ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
     const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
@@ -453,6 +466,53 @@ export function relink(items: BoardItem[]): BoardItem[] {
   });
   return out;
 }
+
+/** The point at fractions (fx, fy) of an item's unturned box, turned with it. */
+export const placeOn = (it: BoardItem, fx: number, fy: number): [number, number] => {
+  const g = geom(it), [cx, cy] = centre(g), [x, y] = [g[0] + fx * (g[2] - g[0]), g[1] + fy * (g[3] - g[1])];
+  if (it.t !== "shape" || !it.rot) return [x, y];
+  const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)];
+  return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
+};
+/** Where (x, y) is on an item's unturned box, as fractions: what `placeOn` takes back. */
+const fractionOn = (it: BoardItem, x: number, y: number): [number, number] => {
+  const g = geom(it), [cx, cy] = centre(g);
+  if (it.t === "shape" && it.rot) { const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)]; [x, y] = [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c]; }
+  return [(x - g[0]) / (g[2] - g[0] || 1), (y - g[1]) / (g[3] - g[1] || 1)];
+};
+
+/**
+ * Dimension `i` with each end attached to the topmost item it lands on (within `tol`; ink and other dimensions are not
+ * attached to, as in the original), so it follows that item. Those items get an `id`. The same array when neither end lands.
+ */
+export function attachDim(items: BoardItem[], i: number, tol: number): BoardItem[] {
+  const d = items[i];
+  if (d?.t !== "dim") return items;
+  const taken = idsOf(items), out = [...items];
+  const land = (x: number, y: number): [string, number, number] | undefined => {
+    for (let j = out.length - 1; j >= 0; j--) {
+      const it = out[j];
+      if (j === i || it.t === "stroke" || it.t === "dim" || it.t === "frame" || it.lk || !(hits(it, x, y, tol) || within(it, x, y, tol))) continue;
+      if (!("id" in it && it.id)) { const id = newId(taken); taken.add(id); out[j] = { ...it, id } as BoardItem; }
+      return [(out[j] as { id: string }).id, ...fractionOn(out[j], x, y)];
+    }
+  };
+  const [ar, br] = [land(d.x1, d.y1), land(d.x2, d.y2)];
+  if (!ar && !br) return items;
+  out[i] = { ...d, ...(ar ? { ar } : {}), ...(br ? { br } : {}) };
+  return out;
+}
+
+/** A flat polygon's area (x, y pairs), by the shoelace formula. */
+export function polyArea(p: number[]): number {
+  let a = 0;
+  for (let i = 0; i + 1 < p.length; i += 2) { const j = (i + 2) % p.length; a += p[i] * p[j + 1] - p[j] * p[i + 1]; }
+  return Math.abs(a) / 2;
+}
+/** A path's length (x, y pairs). */
+export const pathLen = (p: number[]) => { let l = 0; for (let i = 2; i + 1 < p.length; i += 2) l += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); return l; };
+/** An area in the board's unit, squared: "12.50 cm²". */
+export const fmtArea = (a: number, u: Units) => `${(a * u.scale * u.scale).toFixed(PREC[u.unit])} ${u.unit}²`;
 
 const newId = (taken: Set<string>) => {
   for (;;) { const id = Math.random().toString(36).slice(2, 8); if (!taken.has(id)) return id; }

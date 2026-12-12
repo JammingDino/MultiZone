@@ -302,7 +302,7 @@ function paintDim(ctx: CanvasRenderingContext2D, d: BoardDim, ink: string, u: Un
   const side = d.off < 0 ? -1 : 1, over = 6 * side;
   ctx.beginPath();
   // Extension lines, from just off the measured point to a little past the dimension line.
-  for (const [pt, at] of [[g.a, g.p], [g.b, g.q]] as const) {
+  if (!d.k) for (const [pt, at] of [[g.a, g.p], [g.b, g.q]] as const) { // a radius or diameter lies on the circle: no extension lines
     ctx.moveTo(pt[0] + g.n[0] * 3 * side, pt[1] + g.n[1] * 3 * side);
     ctx.lineTo(at[0] + g.n[0] * over, at[1] + g.n[1] * over);
   }
@@ -310,9 +310,9 @@ function paintDim(ctx: CanvasRenderingContext2D, d: BoardDim, ink: string, u: Un
   ctx.lineTo(g.q[0], g.q[1]);
   ctx.stroke();
   const hs = Math.min(9 + d.w, g.len / 3);
-  head(ctx, g.p[0], g.p[1], ang + Math.PI, hs);
+  if (d.k !== "r") head(ctx, g.p[0], g.p[1], ang + Math.PI, hs); // a radius has its one head on the circle
   head(ctx, g.q[0], g.q[1], ang, hs);
-  labelAlong(ctx, d.s || fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4, true);
+  labelAlong(ctx, d.s || (d.k === "r" ? "R " : d.k === "d" ? "Ø " : "") + fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4, true);
 }
 
 function paintRuler(ctx: CanvasRenderingContext2D, r: BoardRuler, ink: string, u: Units) {
