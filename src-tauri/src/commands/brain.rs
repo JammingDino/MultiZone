@@ -84,8 +84,8 @@ pub async fn brain_mail_get(state: State<'_, AppState>, id: String) -> AppResult
 
 /// People and topics found in Everything (`kind`: person | topic), most mentioned first; `hidden` lists the hidden ones.
 #[tauri::command]
-pub async fn brain_entities(state: State<'_, AppState>, kind: Option<String>, q: Option<String>, hidden: Option<bool>) -> AppResult<Vec<Value>> {
-    crate::brain_people::list(&state.db, kind.as_deref().filter(|k| !k.is_empty()), q.as_deref(), hidden.unwrap_or(false)).await
+pub async fn brain_entities(state: State<'_, AppState>, kind: Option<String>, q: Option<String>, hidden: Option<bool>, all: Option<bool>) -> AppResult<Vec<Value>> {
+    crate::brain_people::list(&state.db, kind.as_deref().filter(|k| !k.is_empty()), q.as_deref(), hidden.unwrap_or(false), all.unwrap_or(false)).await
 }
 
 /// One person's or topic's page: decisions, to-dos, chats, boards, emails, notebook lines.

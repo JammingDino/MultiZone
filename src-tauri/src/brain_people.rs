@@ -273,18 +273,23 @@ async fn aliases_of(db: &SqlitePool, id: &str) -> AppResult<(Vec<String>, Vec<St
     Ok((names, emails))
 }
 
-/// People and topics that came up somewhere still visible, most mentioned first.
-pub async fn list(db: &SqlitePool, kind: Option<&str>, q: Option<&str>, hidden: bool) -> AppResult<Vec<Value>> {
-    let rows: Vec<(String, String, String, bool, i64, i64)> = sqlx::query_as(&sql(
-        "SELECT e.id, e.kind, e.name, e.hidden, COUNT(DISTINCT m.src_kind || m.src_id), MAX(m.at)
+/// People and topics that came up somewhere still visible, most mentioned first. A topic seen in only one
+/// source is left out unless `all` (or the user renamed or merged it): the model names a few per chat, most never recur.
+pub async fn list(db: &SqlitePool, kind: Option<&str>, q: Option<&str>, hidden: bool, all: bool) -> AppResult<Vec<Value>> {
+    let rows: Vec<(String, String, String, bool, i64, i64, bool)> = sqlx::query_as(&sql(
+        "SELECT e.id, e.kind, e.name, e.hidden, COUNT(DISTINCT m.src_kind || m.src_id), MAX(m.at), e.renamed
            FROM brain_entities e JOIN brain_mentions m ON m.entity_id = e.id
           WHERE (?1 IS NULL OR e.kind = ?1) AND e.hidden = ?2 AND {visible}
           GROUP BY e.id ORDER BY 5 DESC, 6 DESC",
     )).bind(kind).bind(hidden).fetch_all(db).await?;
     let needle = q.map(name_key).filter(|n| !n.is_empty());
     let mut out = Vec::new();
-    for (id, kind, name, hidden, sources, last) in rows {
+    for (id, kind, name, hidden, sources, last, renamed) in rows {
         let (aliases, emails) = aliases_of(db, &id).await?;
+        // A merge leaves the survivor with 2+ names; a topic made by the model has exactly one.
+        if kind == "topic" && !all && sources < 2 && !renamed && aliases.len() < 2 {
+            continue;
+        }
         if needle.as_ref().is_some_and(|n| !aliases.iter().chain(emails.iter()).any(|a| a.contains(n.as_str())) && !name_key(&name).contains(n.as_str())) {
             continue;
         }
@@ -294,7 +299,7 @@ pub async fn list(db: &SqlitePool, kind: Option<&str>, q: Option<&str>, hidden: 
 }
 
 pub async fn counts(db: &SqlitePool) -> (usize, usize) {
-    let all = list(db, None, None, false).await.unwrap_or_default();
+    let all = list(db, None, None, false, false).await.unwrap_or_default();
     (all.iter().filter(|e| e["kind"] == "person").count(), all.iter().filter(|e| e["kind"] == "topic").count())
 }
 
@@ -531,20 +536,43 @@ mod tests {
         assert_ne!(a, b);
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 0, 0)").execute(&db).await.unwrap();
         store_chat(&db, "c", &[("Sammy".into(), None), ("Samuel Okoro".into(), None)], &[("shed".into(), None)]).await.unwrap();
-        assert_eq!(list(&db, Some("person"), None, false).await.unwrap().len(), 2);
+        assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap().len(), 2);
         merge(&db, &b, &a).await.unwrap();
-        let people = list(&db, Some("person"), None, false).await.unwrap();
+        let people = list(&db, Some("person"), None, false, false).await.unwrap();
         assert_eq!(people.len(), 1);
         assert_eq!(people[0]["sources"], 1, "both mentions are of one chat");
         assert_eq!(person_for(&db, Some("Sammy"), None).await.unwrap().unwrap(), a, "found later under the merged name, it joins");
         update(&db, &a, Some("Sam O."), None).await.unwrap();
         person_for(&db, Some("Samuel Adebayo Okoro"), None).await.unwrap();
-        assert_eq!(list(&db, Some("person"), Some("sammy"), false).await.unwrap()[0]["name"], "Sam O.", "a chosen name is kept; its aliases still find it");
+        assert_eq!(list(&db, Some("person"), Some("sammy"), false, false).await.unwrap()[0]["name"], "Sam O.", "a chosen name is kept; its aliases still find it");
         let topic = topic_for(&db, "shed").await.unwrap().unwrap();
         assert!(merge(&db, &topic, &a).await.is_err(), "a person and a topic do not merge");
         update(&db, &a, None, Some(true)).await.unwrap();
-        assert!(list(&db, Some("person"), None, false).await.unwrap().is_empty());
-        assert_eq!(list(&db, Some("person"), None, true).await.unwrap().len(), 1);
+        assert!(list(&db, Some("person"), None, false, false).await.unwrap().is_empty());
+        assert_eq!(list(&db, Some("person"), None, true, false).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_default_topic_list_hides_single_source_topics_until_renamed_or_merged() {
+        let db = db().await;
+        for id in ["a", "b", "c"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(id).execute(&db).await.unwrap();
+        }
+        // "Shed roof" and "shed roofs" are one topic, seen in two chats; "garden" and "pond" in one each.
+        store_chat(&db, "a", &[], &[("Shed roof".into(), None), ("Garden".into(), None)]).await.unwrap();
+        store_chat(&db, "b", &[], &[("shed roofs".into(), None), ("Pond".into(), None)]).await.unwrap();
+        let names = |v: Vec<Value>| v.iter().map(|e| e["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(list(&db, Some("topic"), None, false, false).await.unwrap()), vec!["shed roof"]);
+        assert_eq!(list(&db, Some("topic"), None, false, true).await.unwrap().len(), 3, "show all lists the single-source ones");
+        let pond = topic_for(&db, "pond").await.unwrap().unwrap();
+        update(&db, &pond, Some("Koi pond"), None).await.unwrap();
+        assert_eq!(names(list(&db, Some("topic"), None, false, false).await.unwrap()), vec!["shed roof", "Koi pond"], "a renamed one shows");
+        let garden = topic_for(&db, "garden").await.unwrap().unwrap();
+        let lawn = topic_for(&db, "lawn").await.unwrap().unwrap();
+        store_chat(&db, "c", &[], &[("lawn".into(), None)]).await.unwrap();
+        assert_eq!(list(&db, Some("topic"), None, false, false).await.unwrap().len(), 2, "one source, not renamed: hidden");
+        merge(&db, &lawn, &garden).await.unwrap();
+        assert_eq!(list(&db, Some("topic"), None, false, false).await.unwrap().len(), 3, "a merged one shows");
     }
 
     #[tokio::test]
@@ -554,11 +582,11 @@ mod tests {
             sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, ?1, ?2, 0, 0)").bind(id).bind(lock).execute(&db).await.unwrap();
             store_chat(&db, id, &[("Sam".into(), None)], &[("shed".into(), None)]).await.unwrap();
         }
-        assert_eq!(list(&db, Some("person"), None, false).await.unwrap()[0]["sources"], 2, "the locked chat is not counted");
+        assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap()[0]["sources"], 2, "the locked chat is not counted");
         brain::set_optout(&db, "chat", "b", true).await.unwrap();
-        assert_eq!(list(&db, Some("person"), None, false).await.unwrap()[0]["sources"], 1);
+        assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap()[0]["sources"], 1);
         brain::set_optout(&db, "chat", "a", true).await.unwrap();
-        assert!(list(&db, None, None, false).await.unwrap().is_empty());
+        assert!(list(&db, None, None, false, false).await.unwrap().is_empty());
     }
 
     #[tokio::test]
