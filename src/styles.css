@@ -989,6 +989,14 @@ html.glass .mz-overlay {
   -webkit-backdrop-filter: blur(6px);
 }
 
+/* The shared text field. Settings also injects this rule while it is open; defined here too (in the
+   components layer, so size utilities still win) for Everything's own search and filter fields,
+   which sit in a pane outside Settings and drew no box at all. */
+@layer components {
+  .input { width: 100%; border: 1px solid var(--color-border); border-radius: 4px; padding: 8px 12px; background: var(--color-panel); font-size: 13px; outline: none; }
+  .input:focus { border-color: var(--color-accent); }
+}
+
 /* Settings' shared text field keeps a near-solid ground: a translucent input on
    a translucent panel over an animated background is not a field you can read.
    Fields that draw no background of their own (the composer) are left alone —

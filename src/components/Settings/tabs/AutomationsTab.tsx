@@ -455,7 +455,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
           )}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
             <span>Only if</span>
-            <select className={`${INLINE} w-auto`} value={s.if?.type ?? ""} aria-label={`Condition for step ${i + 2}`}
+            <select className={`${INLINE} w-auto narrow:w-full`} value={s.if?.type ?? ""} aria-label={`Condition for step ${i + 2}`}
               onChange={(e) => { const v = e.target.value; cond(i, v === "" ? null : v === "model" ? { type: "model", question: "" } : { type: v as "contains" | "notContains", text: "" }); }}>
               <option value="">always</option>
               <option value="contains">the previous answer contains…</option>
