@@ -597,6 +597,16 @@ mod live_fake {
         let tool = run_tool("calendar_list_events", &json!({}), &db, &http).await.unwrap();
         assert!(tool.contains("Standup"), "{tool}");
 
+        // Everything's mail: Gmail is listed, off until opted in, then fetched and found by its text.
+        use crate::brain_mail::{fetch, set_source, sources, SourceInput};
+        assert_eq!(sources(&db).await.unwrap()[0]["id"], "gmail");
+        assert!(fetch(&db, &http).await.0.is_empty());
+        set_source(&db, &SourceInput { id: "gmail".into(), enabled: true, ..Default::default() }).await.unwrap();
+        let (new, errors) = fetch(&db, &http).await;
+        assert_eq!((new.len(), errors.len()), (1, 0), "{errors:?}");
+        assert_eq!(crate::brain_mail::get(&db, &new[0]).await.unwrap()["body"], "Your statement is ready");
+        assert!(fetch(&db, &http).await.0.is_empty(), "already stored mail is not fetched again");
+
         disconnect(&db, &http).await.unwrap();
         assert!(f.lock().unwrap().revoked);
         assert_eq!(status(&db).await.unwrap()["connected"], false);
