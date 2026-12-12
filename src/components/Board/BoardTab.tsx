@@ -21,7 +21,7 @@ import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
-import { followEdge, paintReadout, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
+import { KNOB_R, followEdge, knobAt, paintReadout, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardSound } from "./useBoardSound";
@@ -1129,7 +1129,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const toggleStencil = (kind: StencilKind) => {
     const cv = canvasRef.current;
     if (stencil.current?.kind === kind || !cv) { stencil.current = null; setStencilOn(null); redraw(); return; }
-    const [x, y] = toBoard(view.current, cv.clientWidth / 2, cv.clientHeight / 2);
+    // The ruler's knob sits near its right end: on a narrow pane keep it clear of the style panel, so it can be turned.
+    const panel = wrapRef.current?.querySelector('aside[aria-label="Style"]')?.getBoundingClientRect(), left = cv.getBoundingClientRect().left;
+    const room = (panel?.width ? panel.left - left : cv.clientWidth) - KNOB_R - 16, kx = knobAt({ kind, x: 0, y: 0, ang: 0 })[0];
+    const [x, y] = toBoard(view.current, Math.max(KNOB_R + 16 - kx, Math.min(cv.clientWidth / 2, room - kx)), cv.clientHeight / 2);
     stencil.current = stencil.current ? { ...stencil.current, kind } : { kind, x, y, ang: 0 };
     setStencilOn(kind); redraw();
   };
