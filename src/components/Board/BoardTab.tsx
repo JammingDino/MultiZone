@@ -16,6 +16,7 @@ import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
+import { ExportDialog } from "./ExportDialog";
 import { saveBytesFile } from "@/lib/saveFile";
 import { pdfPages, pdfWithJpeg } from "@/lib/pdfOnePage";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -212,6 +213,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
+  const [exportOn, setExportOn] = useState(false);
   const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null);
   /** A note that goes by itself, as the original's toasts; `act` is its one button (Back after a link). */
   const toast = (m: string, act?: { label: string; run: () => void }) => { setNote(m); setNoteAct(act ?? null); window.setTimeout(() => setNote((n) => (n === m ? null : n)), act ? 6000 : 3500); };
@@ -1505,7 +1507,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
   };
@@ -2502,7 +2504,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           className={`rounded p-1.5 ${pdf ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><FileText size={16} /></button>}
         <button type="button" aria-label="Add a flowchart" title="Add a Mermaid flowchart" aria-pressed={!!flow} onClick={() => setFlow((f) => (f ? null : { code: "flowchart TD\n  A[Start] --> B[Next]" }))}
           className={`rounded p-1.5 ${flow ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><Workflow size={16} /></button>
-        <button type="button" aria-label="Save the board as PDF" title="Save the board as a PDF, a page for each page" onClick={() => void saveBoardPdf()}
+        <button type="button" aria-label="Export" title="Export: PDF, PNG or SVG, with a look first" onClick={() => setExportOn(true)}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ImageDown size={16} /></button>
         {divider}
         <button type="button" aria-label="Units calculator" title="Units calculator" aria-pressed={calc !== null} onClick={() => setCalc((c) => (c === null ? "F = 2 kN\nL = 3 m\nF*L" : null))}
@@ -2541,6 +2543,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
         redraw();
       }} />}
       {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph} onApply={(g) => { const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
+      {exportOn && canvasRef.current && wrapRef.current && createPortal((() => {
+        const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
+        lists.current[cur.current] = strokes.current;
+        return <ExportDialog onClose={() => setExportOn(false)} say={setNote} host={{ pages: lists.current, current: cur.current, selection: chosen(), view: [x0, y0, x1, y1], title: titleRef.current,
+          paper: metaRef.current.paper, background: metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", ink: inkOf(cv, metaRef.current.paperColor), units: metaRef.current }} />;
+      })(), wrapRef.current)}
       {calc !== null && <CalcPanel text={calc} onText={setCalc} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
