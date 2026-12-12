@@ -221,6 +221,9 @@ pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], spent:
             if let Some(m) = c.comment.as_deref().filter(|m| !m.trim().is_empty()) {
                 parts.push(format!("said \"{}\"", clip(m, 1000)));
             }
+            if c.answered_at.is_none() {
+                parts.push("no answer from the user yet".into());
+            }
             s.push_str(&format!("- On \"{}\": {}\n", c.title, parts.join(", ")));
         }
     }
@@ -779,6 +782,21 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         set_status(&db, id, "running", None).await?;
     }
     if !all.iter().any(|i| matches!(i.status.as_str(), "pending" | "working")) {
+        // A failed item's card goes to the lead (answered or not) at a check-in before the goal ends,
+        // so the user's call on it can still become new items.
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM goal_cards c JOIN goal_items i ON i.id = c.item_id
+              WHERE i.goal_id = ?1 AND i.status = 'failed' AND c.kind = 'question' AND c.fed_back_at IS NULL",
+        )
+        .bind(id)
+        .fetch_one(&db)
+        .await?;
+        if waiting > 0 {
+            let note = format!("Waiting for you: {waiting} item(s) couldn't finish. Answer their cards; the lead reads them at the next check-in.");
+            set_note(&db, id, Some(&note)).await;
+            changed(app, id, None);
+            return Ok(());
+        }
         return finish_goal(app, &goal).await;
     }
     let (spent, _) = spend(&db, &goal).await;
@@ -1085,7 +1103,9 @@ pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<St
     }
     let Some(_busy) = Busy::take(&lead) else { return Ok((lead, None)) };
     let feedback: Vec<GoalCard> = sqlx::query_as(&format!(
-        "SELECT {CARD_COLS} FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NOT NULL AND fed_back_at IS NULL ORDER BY created_at"
+        "SELECT {CARD_COLS} FROM goal_cards WHERE goal_id = ?1 AND fed_back_at IS NULL
+          AND (answered_at IS NOT NULL OR (kind = 'question' AND item_id IN (SELECT id FROM goal_items WHERE status = 'failed')))
+          ORDER BY created_at"
     ))
     .bind(id)
     .fetch_all(&db)
