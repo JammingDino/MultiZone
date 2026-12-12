@@ -131,19 +131,19 @@ fn slug(name: &str) -> String {
 }
 
 /// A relative path inside a skill folder, or `None` for one that climbs out or is absolute.
-fn safe_rel(rel: &str) -> Option<&str> {
+pub(super) fn safe_rel(rel: &str) -> Option<&str> {
     let p = Path::new(rel);
     (!rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))).then_some(rel)
 }
 
-fn is_script(rel: &str) -> bool {
+pub(super) fn is_script(rel: &str) -> bool {
     rel.starts_with("scripts/")
         || [".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat", ".cmd"]
             .iter()
             .any(|e| rel.to_lowercase().ends_with(e))
 }
 
-fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+pub(super) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or_default()
 }
 
@@ -340,12 +340,12 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
     })
 }
 
-fn short(s: &str, n: usize) -> String {
+pub(super) fn short(s: &str, n: usize) -> String {
     let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > n { format!("{}…", one.chars().take(n).collect::<String>()) } else { one }
 }
 
-fn keys(json_text: &str) -> Vec<String> {
+pub(super) fn keys(json_text: &str) -> Vec<String> {
     serde_json::from_str::<Map<String, Value>>(json_text).map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
@@ -409,6 +409,9 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Installed {
+    /// The item's id inside the pack (a folder skill's name), for remembering where it came from.
+    #[serde(skip)]
+    pub pack_id: String,
     pub kind: &'static str,
     pub id: String,
     pub name: String,
@@ -420,10 +423,13 @@ pub struct InstallResult {
     pub installed: Vec<Installed>,
     pub renamed: usize,
     pub failures: Vec<String>,
+    /// The pack's MCP server short ids → the ones made here (a library update remaps zones with it).
+    #[serde(skip)]
+    pub mcp_map: HashMap<String, String>,
 }
 
 /// `mcp__<old>__` → `mcp__<new>__` in a zone's tool list, tool config or rules.
-fn remap_mcp(text: &str, map: &HashMap<String, String>) -> String {
+pub(super) fn remap_mcp(text: &str, map: &HashMap<String, String>) -> String {
     map.iter().fold(text.to_string(), |s, (old, new)| s.replace(&format!("mcp__{old}__"), &format!("mcp__{new}__")))
 }
 
@@ -443,9 +449,40 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
         .join("\n")
 }
 
+/// A zone from a pack's zone, MCP ids remapped; provider, model and fallback left for this machine.
+pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>) -> super::zones::ZoneInput {
+    let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
+    super::zones::ZoneInput {
+        id: None,
+        name,
+        provider_id: None,
+        model: String::new(),
+        system_prompt: z.get("systemPrompt").and_then(Value::as_str).map(str::to_string),
+        temperature: z.get("temperature").and_then(Value::as_f64),
+        max_tokens: z.get("maxTokens").and_then(Value::as_i64),
+        top_p: z.get("topP").and_then(Value::as_f64),
+        tools_enabled: text("toolsEnabled"),
+        tool_config: text("toolConfig"),
+        thinking_enabled: z.get("thinkingEnabled").and_then(Value::as_bool),
+        thinking_effort: z.get("thinkingEffort").and_then(Value::as_str).map(str::to_string),
+        include_thinking_in_context: z.get("includeThinkingInContext").and_then(Value::as_bool),
+        icon: z.get("icon").and_then(Value::as_str).map(str::to_string),
+        accent_color: z.get("accentColor").and_then(Value::as_str).map(str::to_string),
+        is_leader: z.get("isLeader").and_then(Value::as_bool),
+        fallback_zone_id: None,
+        approvals: text("approvals"),
+        library_entry_id: None,
+    }
+}
+
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
+    install_seeded(app, pack, HashMap::new()).await
+}
+
+/// [`install`], knowing MCP servers an earlier install of the same pack made.
+pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>) -> AppResult<InstallResult> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
     let preview = preview_against(pack, &taken(&db).await?);
@@ -454,7 +491,7 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
     let mut names = preview.items.iter();
     let mut next = || names.next().map(|i| i.install_as.clone()).unwrap_or_default();
 
-    let mut mcp_map = HashMap::new();
+    let mut mcp_map = seed;
     for s in list("mcpServers") {
         let name = next();
         let id = super::new_id();
@@ -472,7 +509,7 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
         match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
             Ok(_) => {
                 mcp_map.insert(crate::mcp::short_id(str_of(&s, "id")), crate::mcp::short_id(&id));
-                out.installed.push(Installed { kind: "mcpServer", id, name });
+                out.installed.push(Installed { pack_id: pid(&s), kind: "mcpServer", id, name });
             }
             Err(e) => out.failures.push(format!("MCP server \"{name}\": {e}")),
         }
@@ -480,32 +517,11 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
     let mut zone_map = HashMap::new();
     for z in list("zones") {
         let name = next();
-        let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, &mcp_map));
-        let input = super::zones::ZoneInput {
-            id: None,
-            name: name.clone(),
-            provider_id: None,
-            model: String::new(),
-            system_prompt: z.get("systemPrompt").and_then(Value::as_str).map(str::to_string),
-            temperature: z.get("temperature").and_then(Value::as_f64),
-            max_tokens: z.get("maxTokens").and_then(Value::as_i64),
-            top_p: z.get("topP").and_then(Value::as_f64),
-            tools_enabled: text("toolsEnabled"),
-            tool_config: text("toolConfig"),
-            thinking_enabled: z.get("thinkingEnabled").and_then(Value::as_bool),
-            thinking_effort: z.get("thinkingEffort").and_then(Value::as_str).map(str::to_string),
-            include_thinking_in_context: z.get("includeThinkingInContext").and_then(Value::as_bool),
-            icon: z.get("icon").and_then(Value::as_str).map(str::to_string),
-            accent_color: z.get("accentColor").and_then(Value::as_str).map(str::to_string),
-            is_leader: z.get("isLeader").and_then(Value::as_bool),
-            fallback_zone_id: None,
-            approvals: text("approvals"),
-            library_entry_id: None,
-        };
+        let input = zone_input(&z, name.clone(), &mcp_map);
         match super::zones::upsert_zone_in(&db, input).await {
             Ok(zone) => {
                 zone_map.insert(str_of(&z, "id").to_string(), zone.id.clone());
-                out.installed.push(Installed { kind: "zone", id: zone.id, name });
+                out.installed.push(Installed { pack_id: pid(&z), kind: "zone", id: zone.id, name });
             }
             Err(e) => out.failures.push(format!("zone \"{name}\": {e}")),
         }
@@ -520,7 +536,7 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
             enabled: Some(true),
         };
         match super::skills::upsert_skill(app.state(), input).await {
-            Ok(skill) => out.installed.push(Installed { kind: "skill", id: skill.id, name }),
+            Ok(skill) => out.installed.push(Installed { pack_id: pid(&s), kind: "skill", id: skill.id, name }),
             Err(e) => out.failures.push(format!("skill \"{name}\": {e}")),
         }
     }
@@ -549,7 +565,7 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
             Ok(())
         })();
         match written {
-            Ok(()) => out.installed.push(Installed { kind: "skillFolder", id: name.clone(), name }),
+            Ok(()) => out.installed.push(Installed { pack_id: str_of(&s, "name").to_string(), kind: "skillFolder", id: name.clone(), name }),
             Err(e) => out.failures.push(format!("skill \"{name}\": {e}")),
         }
     }
@@ -564,7 +580,7 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
             zone_id: r.get("zoneId").and_then(Value::as_str).and_then(|z| zone_map.get(z).cloned()),
         };
         match super::runs::upsert_saved_run(app.state(), input).await {
-            Ok(run) => out.installed.push(Installed { kind: "savedRun", id: run.id, name }),
+            Ok(run) => out.installed.push(Installed { pack_id: pid(&r), kind: "savedRun", id: run.id, name }),
             Err(e) => out.failures.push(format!("saved run \"{name}\": {e}")),
         }
     }
@@ -579,12 +595,18 @@ pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> 
         match super::boards::create(&db, &body).await {
             Ok(board) => {
                 super::boards::announce(app, &board.id, false, None);
-                out.installed.push(Installed { kind: "board", id: board.id, name });
+                out.installed.push(Installed { pack_id: pid(&b), kind: "board", id: board.id, name });
             }
             Err(e) => out.failures.push(format!("board \"{name}\": {e}")),
         }
     }
+    out.mcp_map = mcp_map;
     Ok(out)
+}
+
+/// An item's id in its pack, or its name when a hand-written pack has none.
+pub(super) fn pid(v: &Value) -> String {
+    Some(str_of(v, "id")).filter(|i| !i.is_empty()).unwrap_or_else(|| if v.get("title").is_some() { str_of(v, "title") } else { str_of(v, "name") }).to_string()
 }
 
 // ─── Commands ────────────────────────────────────────────────────────────────

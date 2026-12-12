@@ -37,6 +37,28 @@ export interface PackInstallResult {
   failures: string[];
 }
 
+export interface LibraryPackRow {
+  id: string;
+  name: string;
+  description: string | null;
+  version: string;
+  installedVersion: string | null;
+  updateAvailable: boolean;
+}
+export interface LibraryView { source: string; name: string | null; packs: LibraryPackRow[]; error: string | null }
+export interface UpdateItem {
+  kind: PackItemKind;
+  packId: string;
+  name: string;
+  status: "added" | "removed" | "changed";
+  lines: string[];
+  /** Edited here and changed in the pack: the user chooses. */
+  edited: boolean;
+  deletedHere: boolean;
+}
+export interface UpdatePreview { packId: string; name: string; fromVersion: string; toVersion: string; upToDate: boolean; items: UpdateItem[]; runsCode: string[] }
+export interface UpdateResult { version: string; updated: string[]; kept: string[]; added: string[]; removedFromPack: string[]; skipped: string[]; failures: string[] }
+
 export const KIND_LABEL: Record<PackItemKind, string> = {
   zone: "Zone",
   skill: "Skill",

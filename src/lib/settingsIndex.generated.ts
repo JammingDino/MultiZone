@@ -1618,6 +1618,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Packs",
     "description": "Share zones, skills, MCP servers, saved runs and boards as one file a friend can install. API keys, tokens and your folder paths are never put in.",
     "keywords": [
+      "Library",
+      "A GitHub repo of packs (yours or a friend’s). Its packs appear in the zone library, with updates. Leave empty for none.",
       "Choose what to share",
       "Pack name (optional)",
       "A zone brings the MCP servers its tools use; a saved run brings its zone.",

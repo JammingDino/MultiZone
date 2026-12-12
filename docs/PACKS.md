@@ -38,5 +38,57 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 
 ## Not yet
 
-- A library others publish to, and updates (phase 2). `multizone://install?url=` links.
+- `multizone://install?url=` links.
 - Packs are JSON, not zip: a folder skill carries its text files only (up to 100); binary files are left out.
+
+## Library
+
+*Sharing phase 2, 12 Dec 2026, w1.* A library is a GitHub repo you control. No server of ours.
+
+### Use one
+
+- Set the address in **Settings → Data → Packs → Library**, or in the zone library under **From your library**. Default: empty (the built-in curated library shows either way). Over the API: `PUT /api/library/source {url}`.
+- Its packs list in the zone library beside the curated zones. **Install** shows the same preview as any pack, then installs; nothing blocks on a prompt.
+- Where each pack came from, its version and what it installed are remembered (table `library_installs`, migration 160).
+- When the repo has a newer version the card says **Update available**. The update screen lists what changed per item: prompt changed (before and after), tools added or removed, an MCP server's command or address, variables to fill in, a skill's files. Added and removed items are named; a part that runs code (an MCP server that starts a program, a skill script) is called out.
+- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, MCP values you filled in, names and on/off are never overwritten. Boards are not updated in place (the old one stays).
+
+### Over the API
+
+| Route | |
+| --- | --- |
+| `GET/PUT /api/library/source` | `{url}` |
+| `GET /api/library/packs` | `{source, name, packs: [{id, name, description, version, installedVersion, updateAvailable}], error}` |
+| `POST /api/library/preview` | `{packId}` → as `/api/packs/preview` |
+| `POST /api/library/install` | `{packId}` → as `/api/packs/install`, and remembered |
+| `POST /api/library/update/preview` | `{packId}` → `{fromVersion, toVersion, items: [{kind, packId, name, status, lines, edited, deletedHere}], runsCode}` |
+| `POST /api/library/update` | `{packId, choices?: {"zone:<packId>": "theirs"}}` → `{updated, kept, added, removedFromPack, skipped, failures}` |
+
+`app_control` (an agent) may not install or update to a pack whose zones carry approval rules.
+
+### Publish your own
+
+Repo layout:
+
+```
+index.json
+packs/research-buddy.mzpack.json
+packs/another.mzpack.json
+```
+
+`index.json`:
+
+```json
+{ "kind": "multizone.library", "version": 1, "name": "My library",
+  "packs": [ { "id": "research-buddy", "name": "Research Buddy", "description": "…",
+               "version": "1.0.0", "path": "packs/research-buddy.mzpack.json", "sha256": "…" } ] }
+```
+
+1. Save packs from Settings → Data → Packs (no keys or tokens go in) into `packs/`.
+2. `node scripts/library-index.mjs path/to/repo --name "My library"` writes `index.json` (new packs start at 1.0.0; `sha256` is filled in).
+3. Commit and push the repo. Put its address in Settings.
+4. To release a change: save the pack over its file, run the script with `--bump research-buddy` (or `--set research-buddy=1.2.0`), commit, push. Everyone who installed it sees **Update available**.
+
+Rules: `path` stays inside the repo; a `sha256` that doesn't match refuses the pack; versions compare as numbers (`1.10.0` is newer than `1.9.0`, `1.2.0-beta` older than `1.2.0`). A GitHub address `https://github.com/you/lib` reads the default branch; `…/tree/branch/folder` reads a branch or folder. Any http(s) folder holding `index.json` also works.
+
+Tested in `commands/library_source.rs` (source URLs, version compare, index parsing, the diff, edit detection) and `scripts/library-index.test.mjs`.

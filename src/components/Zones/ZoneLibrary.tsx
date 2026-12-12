@@ -20,6 +20,7 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
 import { openPacks, packFromText } from "@/lib/packs";
+import { PackLibrary } from "./PackLibrary";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { Popover } from "@/components/common/Popover";
@@ -688,6 +689,8 @@ function LibraryView(props: {
             ))}
           </div>
         )}
+
+        <PackLibrary />
 
         <div className="mt-6"><SectionLabel>Saved by you</SectionLabel></div>
         {p.yours.length === 0 ? (
