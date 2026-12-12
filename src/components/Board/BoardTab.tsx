@@ -219,6 +219,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
+  const [measured, setMeasured] = useState<[number, number, number, number] | null>(null); // the measure tool's last reading, kept on the board until cleared
   const [exportOn, setExportOn] = useState(false);
   const [regionPick, setRegionPick] = useState<((b: Box | null) => void) | null>(null);
   const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null);
@@ -598,6 +599,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, [save, redraw]);
 
   useEffect(() => { setImageLoaded(() => { imgVer.current++; redraw(); }); }, [redraw]);
+  useEffect(() => { if (tool !== "measure") setMeasured((m) => { if (m) shapeDraft.current = null; return null; }); }, [tool]);
   useEffect(() => { if (!POLY_TOOLS.includes(tool) && polyPend.current) { if (polyKind.current === "polyline") finishPoly(); else polyPend.current = shapeDraft.current = null; } }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps -- a polyline left half drawn is kept as it stands
 
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
@@ -2026,8 +2028,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (e.type !== "pointercancel") {
         if (tool === "angle") {
           if (far) { anglePend.current = { x: from[0], y: from[1], x1: to[0], y1: to[1] }; shapeDraft.current = { t: "angle", c: colour, w: 2, x: from[0], y: from[1], x1: to[0], y1: to[1], x2: to[0], y2: to[1] }; }
-        } else if (tool === "measure") { // a reading, not a drawing: nothing is kept
-          if (far) { const [dx, dy] = [to[0] - from[0], to[1] - from[1]]; setNote(`${fmtLen(Math.hypot(dx, dy), metaRef.current)}  at ${((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(1)}°   Δx ${fmtLen(Math.abs(dx), metaRef.current)}  Δy ${fmtLen(Math.abs(dy), metaRef.current)}`); }
+        } else if (tool === "measure") { // a reading, not a drawing: it stays in view with Pin and Calibrate until cleared, as the original's
+          if (far) { const [dx, dy] = [to[0] - from[0], to[1] - from[1]]; setMeasured([from[0], from[1], to[0], to[1]]); shapeDraft.current = s; setNote(`${fmtLen(Math.hypot(dx, dy), metaRef.current)}  at ${((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(1)}°   Δx ${fmtLen(Math.abs(dx), metaRef.current)}  Δy ${fmtLen(Math.abs(dy), metaRef.current)}`); }
         } else if ((tool === "radius" || tool === "diameter") && !far && s?.t === "dim" && circleAt(from[0], from[1])) { // a tap on a circle: its radius or diameter, at 45 degrees
           const [cx, cy] = circleAt(from[0], from[1])!, all = [...strokes.current, makeDraft.current([cx + 1, cy - 1], from)];
           commit(attachDim(all, all.length - 1, 8 / view.current.z));
@@ -2138,7 +2140,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
     if (e.key === "Escape") { // one step at a time, as the original: drop what is in progress and the selection; with nothing to drop, back to select
       const had = sel.current.length || anglePend.current || arcPend.current || polyPend.current;
-      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = polyPend.current = null; setSelN(0);
+      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = polyPend.current = null; setSelN(0); setMeasured(null);
       if (!had && tool !== "select" && tool !== "lasso") setTool("select");
       redraw(); return;
     }
@@ -2248,10 +2250,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const picked = selN ? chosen() : [];
   const pickedIx = selN ? sel.current : [];
-  const lineTools: string[] = ["radius", "diameter", "line", "arrow", "wire", "polyline", "force", "moment", "connector", "elbow", "dim", "angle", "measure"];
+  const lineTools: string[] = ["radius", "diameter", "line", "arrow", "wire", "polyline", "force", "moment", "connector", "elbow", "dim", "angle"];
   const shapeCtx = picked.length ? picked.some((i) => i.t === "shape") : BOX_TOOLS.includes(tool) || lineTools.includes(tool);
   const closedCtx = picked.length ? picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") : BOX_TOOLS.includes(tool) && tool !== "graph" && tool !== "symbol" && tool !== "frame";
-  const inkCtx = picked.length ? picked.some(hasInk) : !["eraser", "pan", "laser", "select", "lasso", "note", "frame"].includes(tool);
+  const inkCtx = picked.length ? picked.some(hasInk) : !["eraser", "pan", "laser", "select", "lasso", "note", "frame", "measure", "mpath", "marea"].includes(tool); // measuring draws nothing
   const sizeCtx = picked.length ? picked.some((i) => i.t === "stroke" || i.t === "shape") : tool === "pen" || tool === "highlighter" || shapeCtx;
   const textCtx = picked.length ? picked.some((i) => i.t === "text") : tool === "text";
   const noteCtx = picked.length ? picked.some((i) => i.t === "note") : tool === "note";
@@ -2264,6 +2266,23 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const panelOpen = !present && chrome && (stylePanel ?? !narrow);
   const foldPanel = (open: boolean) => { setStylePanel(open); try { localStorage.setItem("mz.board.stylePanel", open ? "1" : "0"); } catch { /* private window */ } };
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
+  /** The original's Calibrate: a length on the board is really … (a number, or with mm, cm, m or in) sets the board's scale. */
+  const calibrateForm = (len: number, label: string) => {
+    const m = metaRef.current;
+    const set = (text: string) => {
+      const u = calibrate(len, text, m);
+      if (!u) { setNote("Type the length this line really is"); return; }
+      setBoard(u); setNote(`Scale set: 1 board unit = ${+u.scale.toPrecision(4)} ${u.unit}`);
+    };
+    return (<>
+      {head("Calibrate scale")}
+      <form className="flex flex-col gap-1" onSubmit={(e) => { e.preventDefault(); set(new FormData(e.currentTarget).get("real") as string); }}>
+        <input name="real" aria-label="Its real length" title="Its real length: a number, or with mm, cm, m or in" key={`${len}-${m.unit}-${m.scale}`} defaultValue={m.unit === "px" ? "" : fmtLen(len, m)} placeholder="e.g. 2.5 m"
+          onKeyDown={(e) => e.stopPropagation()} className="w-24 min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
+        <button type="submit" className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">{label}</button>
+      </form>
+    </>);
+  };
   const swatch = (c: string, on: boolean, label: string, pick: () => void) => (
     <button key={c || "none"} type="button" aria-label={label} title={label} aria-pressed={on} onClick={pick}
       className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-[var(--color-accent)]" : "border-transparent"}`}>
@@ -2458,21 +2477,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
-          {picked.length === 1 && ((picked[0]!.t === "shape" && (picked[0]!.k === "line" || picked[0]!.k === "arrow") && !picked[0]!.r) || picked[0]!.t === "dim") && (() => { // the original's Calibrate: this line is really …
-            const it = picked[0] as { x1: number; y1: number; x2: number; y2: number }, len = Math.hypot(it.x2 - it.x1, it.y2 - it.y1), m = metaRef.current;
-            const set = (text: string) => {
-              const u = calibrate(len, text, m);
-              if (!u) { setNote("Type the length this line really is"); return; }
-              setBoard(u); setNote(`Scale set: 1 board unit = ${+u.scale.toPrecision(4)} ${u.unit}`);
-            };
+          {!picked.length && tool === "measure" && measured && (() => { // the original's measure panel: the reading, Pin to board, Clear, and Calibrate from it
+            const [x1, y1, x2, y2] = measured, m = metaRef.current, len = Math.hypot(x2 - x1, y2 - y1);
+            const clear = () => { setMeasured(null); shapeDraft.current = null; setNote(null); redraw(); };
             return (<>
-              {head("Calibrate scale")}
-              <form className="flex flex-col gap-1" onSubmit={(e) => { e.preventDefault(); set(new FormData(e.currentTarget).get("real") as string); }}>
-                <input name="real" aria-label="Its real length" title="Its real length: a number, or with mm, cm, m or in" key={`${len}-${m.unit}-${m.scale}`} defaultValue={m.unit === "px" ? "" : fmtLen(len, m)} placeholder="e.g. 2.5 m"
-                  onKeyDown={(e) => e.stopPropagation()} className="w-24 min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
-                <button type="submit" className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Set scale from this line</button>
-              </form>
+              {head("Result")}
+              <div className="flex flex-col gap-0.5"><b className="text-sm">{fmtLen(len, m)}</b><span className="text-[var(--color-text-muted)]">at {((Math.atan2(-(y2 - y1), x2 - x1) * 180) / Math.PI).toFixed(1)}°</span></div>
+              <div className="mt-1.5 flex gap-1">
+                <button type="button" onClick={() => { commit(attachDim([...strokes.current, { t: "dim", c: "ink", w: 1.5, x1, y1, x2, y2, off: -22 }], strokes.current.length, 8 / view.current.z)); clear(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Pin to board</button>
+                <button type="button" onClick={clear} className="rounded border border-[var(--color-border)] px-2 py-0.5">Clear</button>
+              </div>
+              {calibrateForm(len, "Set scale from this reading")}
             </>);
+          })()}
+          {picked.length === 1 && ((picked[0]!.t === "shape" && (picked[0]!.k === "line" || picked[0]!.k === "arrow") && !picked[0]!.r) || picked[0]!.t === "dim") && (() => { // the original's Calibrate: this line is really …
+            const it = picked[0] as { x1: number; y1: number; x2: number; y2: number };
+            return calibrateForm(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), "Set scale from this line");
           })()}
           {picked.length === 1 && picked[0]!.t === "symbol" && (() => { // the original's symbol panel: its label, and Change to
             const it = picked[0] as Extract<BoardItem, { t: "symbol" }>;
@@ -2550,7 +2570,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
-          {!inkCtx && !picked.length && !noteCtx && tool !== "eraser" && <p className="pr-4 text-[var(--color-text-muted)]">{tool === "select" || tool === "lasso" ? "Pick something to style it. Double-click bare board for text." : tool === "laser" ? "A red dot to point with; nothing is drawn." : "Nothing to set for this tool."}</p>}
+          {!inkCtx && !picked.length && !noteCtx && tool !== "eraser" && !(tool === "measure" && measured) && <p className="pr-4 text-[var(--color-text-muted)]">{tool === "select" || tool === "lasso" ? "Pick something to style it. Double-click bare board for text." : tool === "laser" ? "A red dot to point with; nothing is drawn." : tool === "measure" ? ("Drag between two points. To scale a PDF or picture, measure a length you know, then type its real length under Calibrate.") : tool === "mpath" ? "Tap along the path; tap the last point again, or press Enter, to finish." : tool === "marea" ? "Tap round the outline; tap the last point again, or press Enter, to finish." : "Nothing to set for this tool."}</p>}
         </aside>
       )}
       {chrome && !present && (
