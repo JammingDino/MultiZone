@@ -234,6 +234,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   move_tab: { method: "POST", path: "/api/layout/move", unwrap: "window" },
   notebook_recording_level: { method: "GET", path: "/api/notebooks/:id/record/level" },
   old_mirror_copies: { method: "GET", path: "/api/mirror/old", unwrap: "count" },
+  open_install_link: { method: "POST", path: "/api/packs/link" },
   open_pairing: { method: "POST", path: "/api/pairing" },
   open_window: { method: "POST", path: "/api/layout/windows", unwrap: "window" },
   pairing_status: { method: "GET", path: "/api/pairing" },

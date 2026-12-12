@@ -34,6 +34,7 @@
 ; only expanded where the hook is inserted, after that define exists.
 !define MZ_APP_PATHS "Software\Microsoft\Windows\CurrentVersion\App Paths\multizone.exe"
 !define MZ_DIR_VERB "Software\Classes\Directory\shell\MultiZone"
+!define MZ_URL "Software\Classes\multizone"
 !define MZ_BG_VERB "Software\Classes\Directory\Background\shell\MultiZone"
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -49,10 +50,16 @@
   WriteRegStr HKCU "${MZ_BG_VERB}" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe"
   WriteRegStr HKCU "${MZ_BG_VERB}\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%V"'
 
+  ; multizone://install?url=… opens a pack's install preview (docs/PACKS.md); the link arrives as the one argument.
+  WriteRegStr HKCU "${MZ_URL}" "" "URL:MultiZone"
+  WriteRegStr HKCU "${MZ_URL}" "URL Protocol" ""
+  WriteRegStr HKCU "${MZ_URL}\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  DeleteRegKey HKCU "${MZ_URL}"
   DeleteRegKey HKCU "${MZ_APP_PATHS}"
   DeleteRegKey HKCU "${MZ_DIR_VERB}"
   DeleteRegKey HKCU "${MZ_BG_VERB}"

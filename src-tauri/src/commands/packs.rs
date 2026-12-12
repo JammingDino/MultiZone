@@ -645,6 +645,12 @@ pub async fn preview_pack(state: State<'_, AppState>, pack: Value) -> AppResult<
     Ok(preview_against(&parse(pack)?, &taken(&state.db).await?))
 }
 
+/// An install link (`multizone://install?url=https://…`): fetch the pack, show its preview in the window. Installs nothing.
+#[tauri::command]
+pub async fn open_install_link(app: AppHandle, link: String) -> AppResult<Value> {
+    crate::install_link::open(&app, &link).await
+}
+
 #[tauri::command]
 pub async fn install_pack(app: AppHandle, pack: Value) -> AppResult<InstallResult> {
     install(&app, &parse(pack)?).await

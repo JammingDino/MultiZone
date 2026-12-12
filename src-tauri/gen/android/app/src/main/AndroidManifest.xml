@@ -70,6 +70,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="multizone" android:host="pair" />
             </intent-filter>
+            <!-- multizone://install?url=https://…: a pack's install preview (never installs on its own). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="multizone" android:host="install" />
+            </intent-filter>
         </activity>
 
         <service

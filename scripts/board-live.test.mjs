@@ -104,3 +104,40 @@ test("two editors saving at once: the second is refused as stale, merges, and bo
   assert.deepEqual(host.items, server.items);
   assert.ok(isStale("Error: stale: x") && !isStale("not found"));
 });
+
+const pg = (id, name = id) => ({ id, name });
+const ids = (l) => l.map((p) => p.id);
+
+test("two people adding pages at once keep both, each after the page it followed", () => {
+  const base = [pg("p1")];
+  const out = mergePages(base, [pg("p1"), pg("mine")], [pg("p1"), pg("theirs")]);
+  assert.deepEqual(ids(out), ["p1", "theirs", "mine"]);
+  assert.deepEqual(ids(mergePages(base, [pg("m0"), pg("p1")], [pg("p1"), pg("t1")])), ["m0", "p1", "t1"]);
+});
+
+test("a page reordered by one and a page added by the other both stay; a removal and a rename merge", () => {
+  const base = [pg("a"), pg("b"), pg("c")];
+  assert.deepEqual(ids(mergePages(base, [pg("c"), pg("a"), pg("b")], [...base, pg("t")])), ["c", "a", "b", "t"], "my order, their page");
+  assert.deepEqual(ids(mergePages(base, [...base, pg("m")], [pg("b"), pg("c"), pg("a")])), ["b", "c", "m", "a"], "their order, my page after what it followed");
+  const out = mergePages(base, [pg("a"), pg("b", "Bee"), pg("c")], [pg("a"), pg("c")]);
+  assert.deepEqual(ids(out), ["a", "c"], "they removed b: it goes");
+  assert.equal(mergePages(base, [pg("a", "Ay"), pg("b"), pg("c")], [pg("a"), pg("b"), pg("c", "Sea")]).map((p) => p.name).join(), "Ay,b,Sea");
+});
+
+test("a change of drawing order is kept when the other side added or edited around it", () => {
+  const base = [note("a", "A"), note("b", "B"), note("c", "C")];
+  const front = [base[1], base[2], base[0]]; // I brought a to the front
+  const out = merge3(base, front, [...base, note("t", "T"), ]);
+  assert.deepEqual(us(out), ["b", "c", "a", "t"]);
+  const edited = merge3(base, front, [base[0], note("b", "B theirs"), base[2]]);
+  assert.deepEqual(us(edited), ["b", "c", "a"]);
+  assert.equal(edited[0].s, "B theirs");
+  // Only they reordered: theirs stands. Both reordered: mine.
+  assert.deepEqual(us(merge3(base, base, front)), ["b", "c", "a"]);
+  assert.deepEqual(us(merge3(base, [base[2], base[0], base[1]], front)), ["c", "a", "b"]);
+});
+
+test("a reorder of mine does not bring back what they deleted", () => {
+  const base = [note("a", "A"), note("b", "B"), note("c", "C")];
+  assert.deepEqual(us(merge3(base, [base[2], base[0], base[1]], [base[0], base[2]])), ["c", "a"]);
+});

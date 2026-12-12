@@ -5,7 +5,7 @@
  */
 export interface SharedFile { name: string; mime: string; b64: string }
 export interface ShareIntake {
-  action?: "chat" | "board" | "share" | null;
+  action?: "chat" | "board" | "share" | "install" | null;
   text?: string;
   subject?: string;
   files?: SharedFile[];
@@ -15,6 +15,7 @@ export type IntakePlan =
   | { kind: "none" }
   | { kind: "chat" }
   | { kind: "board" }
+  | { kind: "install"; link: string }
   | { kind: "share"; text: string; files: File[]; note: string };
 
 function toFile(f: SharedFile): File {
@@ -27,6 +28,7 @@ function toFile(f: SharedFile): File {
 export function planIntake(p: ShareIntake | null | undefined): IntakePlan {
   if (!p?.action) return { kind: "none" };
   if (p.action === "chat" || p.action === "board") return { kind: p.action };
+  if (p.action === "install") return p.text ? { kind: "install", link: p.text } : { kind: "none" }; // a multizone://install?url= link
   const text = p.text?.trim() ?? "";
   const subject = p.subject?.trim() ?? "";
   // A link shared from a browser comes with the page's title as the subject.

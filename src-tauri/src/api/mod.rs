@@ -602,6 +602,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/library/update", post(h::library_update))
         .route("/api/packs/export", post(h::export_pack))
         .route("/api/packs/preview", post(h::preview_pack))
+        .route("/api/packs/link", post(h::open_install_link))
         .route("/api/packs/install", post(h::install_pack))
         .route(
             "/api/settings/:key",
@@ -647,6 +648,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/guest/events", get(crate::remote::share::events))
         .route("/api/guest/board", get(crate::remote::share::board).put(crate::remote::share::board_save).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/guest/board/cursor", post(crate::remote::share::board_cursor))
+        .route("/api/guest/board/image", post(crate::remote::share::board_image).layer(axum::extract::DefaultBodyLimit::max(crate::remote::share::MAX_GUEST_IMAGE + 1024)))
         .route_layer(middleware::from_fn_with_state(state.clone(), crate::remote::share::guest_mw));
 
     let mut public = Router::new();

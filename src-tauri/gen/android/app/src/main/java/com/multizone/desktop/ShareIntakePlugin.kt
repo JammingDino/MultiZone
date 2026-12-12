@@ -39,6 +39,8 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
     when (i.action) {
       ACTION_NEW_CHAT -> out.put("action", "chat")
       ACTION_NEW_BOARD -> out.put("action", "board")
+      // multizone://install?url=… (the page checks it and shows the pack's preview); the pairing link is not this.
+      Intent.ACTION_VIEW -> if (i.data?.host == "install") { out.put("action", "install"); out.put("text", i.dataString ?: "") }
       else -> {
         out.put("action", "share")
         out.put("text", i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: "")

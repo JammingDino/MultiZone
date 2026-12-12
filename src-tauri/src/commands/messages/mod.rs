@@ -4023,10 +4023,12 @@ async fn run_participant_turn_inner(
 
             // Check whether this tool needs explicit user approval. MCP tools
             // carry a user-assigned danger level; built-ins use their static one.
-            let tool_safety = mcp_danger
+            // The agent drawing on the board of its own shared room is what the room is for: no prompt.
+            let in_room = tc.function.name == "board_write" && crate::remote::share::room_board(&ctx.db, chat_id).await.is_some();
+            let tool_safety = if in_room { 0 } else { mcp_danger
                 .get(&tc.function.name)
                 .copied()
-                .unwrap_or_else(|| tools::tool_safety_by_name(&tc.function.name));
+                .unwrap_or_else(|| tools::tool_safety_by_name(&tc.function.name)) };
             // A browser step that would submit a form, sign in or pay is the
             // `submit` category's to decide (docs/BROWSER.md); the prompt says what it sends.
             let submit = crate::browser::submit_check(chat_id, &tc.function.name, &tc.function.arguments).await;

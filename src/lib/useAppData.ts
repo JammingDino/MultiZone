@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
 import { createResumeGate } from "@/lib/resumeGate";
 import { planIntake, type ShareIntake } from "@/lib/shareIntake";
@@ -63,7 +64,8 @@ export function useAppData() {
           if (plan.note) reportError("Share to MultiZone")(new Error(plan.note));
         } else s.triggerNewChat(null);
         void s.setActiveChat(null);
-      } else if (plan.kind === "board") void newBoard().catch(reportError("Couldn't make the board"));
+      } else if (plan.kind === "install") void api.openInstallLink(plan.link).then((r) => openPacks({ install: r.pack })).catch(reportError("Couldn't open the pack link"));
+      else if (plan.kind === "board") void newBoard().catch(reportError("Couldn't make the board"));
     };
     const take = () => void import("@tauri-apps/api/core").then((m) => m.invoke<ShareIntake>("take_share_intake")).then(run).catch(reportError("Couldn't open what was shared"));
     const w = window as unknown as { __mzShareIntake?: () => void; __mzShareIntakeWith?: (p: ShareIntake) => void };
@@ -72,6 +74,13 @@ export function useAppData() {
     if (!("__TAURI_INTERNALS__" in window) || isLocalBrowser() || browserRemoteOrigin()) return;
     w.__mzShareIntake = take;
     take();
+  }, []);
+
+  // An install link (multizone://install?url=https://…) opened the app: show the pack's install preview, install nothing.
+  useEffect(() => {
+    const a = api.onPackLink(({ pack }) => openPacks({ install: pack }));
+    const b = api.onPackLinkError(({ error }) => reportError("Couldn't open the pack link")(new Error(error)));
+    return () => { void a.then((f) => f()); void b.then((f) => f()); };
   }, []);
 
   // A preference can now be changed from outside this window — over the HTTP
