@@ -135,6 +135,10 @@ export function bounds(it: BoardItem): Box {
     }
     case "dim": {
       const q = dimGeometry(it), m = 12;
+      if (it.k) { // the leader and its words, beside the circle
+        const l = dimLeader(it), tw = textSize(it.s || "R 000.0 mm", l.size)[0], e = l.s[0] + l.side * (tw + 3);
+        return [Math.min(q.p[0], q.q[0], l.t[0], e) - 4, Math.min(q.p[1], q.q[1], l.t[1] - l.size) - 4, Math.max(q.p[0], q.q[0], l.t[0], e) + 4, Math.max(q.p[1], q.q[1], l.t[1] + l.size * 0.4) + 4];
+      }
       return [Math.min(q.a[0], q.b[0], q.p[0], q.q[0]) - m, Math.min(q.a[1], q.b[1], q.p[1], q.q[1]) - m, Math.max(q.a[0], q.b[0], q.p[0], q.q[0]) + m, Math.max(q.a[1], q.b[1], q.p[1], q.q[1]) + m];
     }
     case "ruler": {
@@ -193,6 +197,13 @@ export function dimGeometry(d: { x1: number; y1: number; x2: number; y2: number;
   const [nx, ny] = [-uy, ux];
   return { len, u: [ux, uy] as [number, number], n: [nx, ny] as [number, number], a: [d.x1, d.y1] as [number, number], b: [d.x2, d.y2] as [number, number],
     p: [d.x1 + nx * d.off, d.y1 + ny * d.off] as [number, number], q: [d.x2 + nx * d.off, d.y2 + ny * d.off] as [number, number] };
+}
+/** A radius's or diameter's leader, as the original's: on past the circle by 1.6 head lengths (`t`), then a short level
+ *  shoulder (`s`) toward the side it leans, where the text starts; `side` is 1 to the right, -1 to the left. */
+export function dimLeader(d: { x1: number; y1: number; x2: number; y2: number; off: number; w: number }) {
+  const g = dimGeometry(d), run = (9 + d.w) * 1.6, size = Math.max(10, 12 + d.w), side = g.u[0] >= 0 ? 1 : -1;
+  const t: [number, number] = [g.q[0] + g.u[0] * run, g.q[1] + g.u[1] * run];
+  return { t, s: [t[0] + side * size * 0.6, t[1]] as [number, number], side, size };
 }
 export const RULER_W = 36;
 /** A ruler's far corners: the strip lies along the line, RULER_W to its left-hand side. */

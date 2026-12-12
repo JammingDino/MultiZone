@@ -635,3 +635,15 @@ test("a page dragged in the Pages list lands where it is let go", () => {
   assert.equal(dropIndex(mids, 1, 32), 1, "barely moved: stays");
   assert.equal(dropIndex(mids, 1, 999), 3);
 });
+
+import { bounds as bounds3, dimLeader } from "../src/lib/board.ts";
+test("a radius reads off a leader past the circle, toward the side it leans, inside its box", () => {
+  const r = { t: "dim", c: "ink", w: 1.5, x1: 100, y1: 100, x2: 135.36, y2: 64.64, off: 0, k: "r" }; // up and to the right, radius 50
+  const l = dimLeader(r);
+  assert.equal(l.side, 1);
+  assert.ok(Math.hypot(l.t[0] - 100, l.t[1] - 100) > 50 + 10, "the leader runs on past the circle");
+  assert.equal(l.s[1], l.t[1], "the shoulder is level");
+  const b = bounds3(r);
+  assert.ok(b[2] > l.s[0] + 20 && b[0] <= 100, "the box takes in the words beyond the shoulder");
+  assert.equal(dimLeader({ ...r, x2: 64.64 }).side, -1, "leaning left, the words go left");
+});

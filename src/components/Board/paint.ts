@@ -1,4 +1,4 @@
-import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
+import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
@@ -315,10 +315,18 @@ function paintDim(ctx: CanvasRenderingContext2D, d: BoardDim, ink: string, u: Un
   }
   ctx.moveTo(g.p[0], g.p[1]);
   ctx.lineTo(g.q[0], g.q[1]);
+  const l = d.k ? dimLeader(d) : null;
+  if (l) { ctx.lineTo(l.t[0], l.t[1]); ctx.lineTo(l.s[0], l.s[1]); } // a radius or diameter reads off a leader outside the circle, as the original's
   ctx.stroke();
   const hs = Math.min(9 + d.w, g.len / 3);
   if (d.k !== "r") head(ctx, g.p[0], g.p[1], ang + Math.PI, hs); // a radius has its one head on the circle
   head(ctx, g.q[0], g.q[1], ang, hs);
+  if (l) {
+    ctx.font = `${l.size}px sans-serif`; ctx.textAlign = l.side > 0 ? "left" : "right"; ctx.textBaseline = "alphabetic";
+    ctx.fillText(d.s || (d.k === "r" ? "R " : "Ø ") + fmtLen(g.len, u), l.s[0] + l.side * 3, l.t[1] + l.size * 0.35);
+    ctx.textAlign = "start";
+    return;
+  }
   labelAlong(ctx, d.s || (d.k === "r" ? "R " : d.k === "d" ? "Ø " : "") + fmtLen(g.len, u), (g.p[0] + g.q[0]) / 2, (g.p[1] + g.q[1]) / 2, ang, size, 4, true);
 }
 
