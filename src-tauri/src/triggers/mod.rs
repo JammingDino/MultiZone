@@ -576,9 +576,29 @@ async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
     }
 }
 
-/// What a chat cost: what the provider said, else its tokens at `modelPrices`
-/// (unpriced counts as free: the cap can only count what it can price).
+/// What a step's chat cost, with the sub-agents it started (a lead's workers
+/// spend too): each chat at what its provider said, else its tokens at `modelPrices`.
 async fn chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE d(id) AS (
+            SELECT ?1
+            UNION ALL
+            SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id WHERE c.initiated_by_zone_id IS NOT NULL
+         ) SELECT id FROM d",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_else(|_| vec![chat_id.to_string()]);
+    let mut total = 0;
+    for id in ids {
+        total += one_chat_cost_micros(db, &id).await;
+    }
+    total
+}
+
+/// One chat's cost (unpriced counts as free: the cap can only count what it can price).
+async fn one_chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     let row: Option<(i64, i64, i64, i64, i64, Option<i64>)> = sqlx::query_as(
         "SELECT input_tokens, cached_input_tokens, output_tokens, COALESCE(cache_write_tokens, 0), COALESCE(cache_write_1h_tokens, 0), reported_cost_micros
            FROM chat_usage WHERE chat_id = ?1",
@@ -688,13 +708,21 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
         let prompt = render(&template, &fields);
         let retries = spec["retries"].as_i64().unwrap_or(t.retries).clamp(0, chain::MAX_RETRIES);
 
+        // A deleted zone fails at once with a plain reason, not five retries of a database error.
+        let gone = match &zone {
+            Some(z) => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zones WHERE id = ?1").bind(z).fetch_one(&db).await? == 0,
+            None => false,
+        };
         let mut attempts: Vec<Value> = vec![];
         let mut cost = 0;
         let (chat_id, answer, failed) = loop {
             let n = attempts.len() as u32 + 1;
-            let (chat, answer, failed) = match run_step(app, t, &run, zone.clone(), &prompt, &event, step, n).await {
-                Ok((c, a, f)) => (Some(c), a, f),
-                Err(e) => (None, String::new(), Some(e.to_string())),
+            let (chat, answer, failed) = match gone {
+                true => (None, String::new(), Some(ZONE_GONE.to_string())),
+                false => match run_step(app, t, &run, zone.clone(), &prompt, &event, step, n).await {
+                    Ok((c, a, f)) => (Some(c), a, f),
+                    Err(e) => (None, String::new(), Some(e.to_string())),
+                },
             };
             let spent = match &chat {
                 Some(c) => chat_cost_micros(&db, c).await,
@@ -705,7 +733,7 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
             if let Some(c) = &chat {
                 first_chat.get_or_insert(c.clone());
             }
-            let again = failed.is_some() && n as i64 <= retries;
+            let again = failed.is_some() && n as i64 <= retries && !gone;
             // Retries cost money too: a failing step can't spend past the cap.
             let broke = again && !manual && match t.daily_cap_micros {
                 Some(cap) => spent_today(&db, &t.id).await + cost >= cap,
@@ -751,6 +779,8 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
     sqlx::query("UPDATE trigger_runs SET status = 'done', finished_at = ?1 WHERE id = ?2").bind(now_ts()).bind(&run.id).execute(&db).await?;
     Ok(())
 }
+
+const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zone in the automation.";
 
 /// One zone run in a chat of its own: the chat, the zone's answer, the
 /// turn's error if it failed. `attempt` 1 is the first try.
@@ -1048,6 +1078,20 @@ mod tests {
         let none = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: Some(0.0), ..Default::default() }).await.unwrap();
         assert_eq!(none.daily_cap_usd, None, "0 is no cap");
         assert!(upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), ..Default::default() }).await.is_err(), "needs a token");
+    }
+
+    #[tokio::test]
+    async fn a_steps_cost_counts_the_sub_agents_it_started() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Lead', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, parent, by) in [("step", None, None), ("worker", Some("step"), Some("z")), ("sub", Some("worker"), Some("z")), ("branch", Some("step"), None)] {
+            sqlx::query("INSERT INTO chats (id, title, zone_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES (?1, 't', 'z', ?2, ?3, 0, 0)")
+                .bind(id).bind(parent).bind(by).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES (?1, 1, 1, 100000, 0)")
+                .bind(id).execute(&db).await.unwrap();
+        }
+        assert_eq!(chat_cost_micros(&db, "step").await, 300_000, "the step, its worker and the worker's sub-agent; a branch is its own chat");
     }
 
     #[test]
