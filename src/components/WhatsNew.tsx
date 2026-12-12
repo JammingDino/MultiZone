@@ -11,10 +11,15 @@ import { tryItems, type TryId } from "@/lib/whatsNewTry";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { newNotebook } from "@/components/Sidebar/BoardList";
 import { openEverything } from "@/lib/everything";
-import { openPacks } from "@/lib/packs";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { reportError } from "@/lib/reportError";
+
+/** Opens Settings at one section, scrolled to it. */
+function openSection(tab: string, heading: string) {
+  const e = SETTINGS_INDEX.find((x) => x.tab === tab && x.heading === heading);
+  if (e) openSettingAt(e); else useApp.getState().openSettings();
+}
 
 /** Opens where a feature lives. Share needs a chat, so without one it opens that feature's help instead. */
 function openTry(id: TryId) {
@@ -25,11 +30,8 @@ function openTry(id: TryId) {
     case "everything": return openEverything();
     case "notebook": return void newNotebook().catch(reportError("Couldn't start the notebook"));
     case "share": return s.activeChatId ? s.openShare(s.activeChatId) : s.openHelp("live-sharing");
-    case "packs": return openPacks();
-    case "browser": {
-      const e = SETTINGS_INDEX.find((x) => x.heading === "Agent browser");
-      return e ? openSettingAt(e) : s.openHelp("the-agent-s-browser");
-    }
+    case "packs": return openSection("data", "Packs");
+    case "browser": return openSection("agents", "Agent browser");
   }
 }
 
