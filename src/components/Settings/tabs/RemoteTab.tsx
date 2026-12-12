@@ -8,6 +8,7 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { ToggleRow } from "@/components/common/Toggle";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
+import { GUEST_SAFE } from "@/lib/zoneGuestSandbox";
 import { isPhoneApp, phoneMode, phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 
 /**
@@ -200,15 +201,6 @@ function OpenIn() {
   );
 }
 
-/** What every shared chat starts with (docs/LIVE_SHARING.md); each share has its own limit too. */
-const GUEST_SAFE: { id: string; label: string }[] = [
-  { id: "smart_search", label: "Web search" },
-  { id: "web_search", label: "Web search (simple)" },
-  { id: "get_current_datetime", label: "Date and time" },
-  { id: "render_chart", label: "Charts" },
-  { id: "plot_function", label: "Function plots" },
-  { id: "draw_diagram", label: "Diagrams" },
-];
 
 function LiveSharing() {
   const cap = useApp((s) => s.appSettings.shareGuestDailyCapUsd);
@@ -225,7 +217,7 @@ function LiveSharing() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Live sharing</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.
+        Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat.
       </p>
       <label className="flex items-center gap-2 text-xs">
         Daily limit per guest, $

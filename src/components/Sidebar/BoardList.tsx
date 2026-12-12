@@ -28,6 +28,25 @@ export async function newNotebook(projectId?: string): Promise<string> {
   return nb.id;
 }
 
+const TRY_NB_KEY = "mz.tryNotebook";
+
+/** What's New's "New notebook": the one it made before if it is still empty, else a new one (it made one per press). */
+export async function tryNotebook(): Promise<string> {
+  try {
+    const id = localStorage.getItem(TRY_NB_KEY);
+    if (id) {
+      const nb = await api.getNotebook(id);
+      if (nb.status === "new" && !nb.hasAudio && !nb.segments?.length) {
+        openBoard(nb.boardId);
+        return nb.id;
+      }
+    }
+  } catch { /* deleted, or no storage: make a new one */ }
+  const id = await newNotebook();
+  try { localStorage.setItem(TRY_NB_KEY, id); } catch { /* fine */ }
+  return id;
+}
+
 /** Pick a Workings .dpo (or .board) file and open it as a new board; what could not come across is noted on the board. */
 export async function importWorkings(projectId?: string): Promise<void> {
   const path = await pickFile({ multiple: false, filters: [{ name: "Workings board", extensions: ["dpo", "board", "json"] }] });

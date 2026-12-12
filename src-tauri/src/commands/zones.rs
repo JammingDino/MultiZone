@@ -62,6 +62,8 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     let now = now_ts();
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    crate::sandbox::check_config(&tool_config, &home).map_err(crate::error::AppError::Invalid)?;
     crate::tools::lead::check(db, &tool_config).await.map_err(crate::error::AppError::Invalid)?;
     // Thinking is on unless a zone says otherwise (0.18.1): the profile turns
     // it into nothing for a model with no reasoning mode, so on costs nothing
@@ -227,6 +229,22 @@ mod tests {
 
     /// The editor no longer shows sampling, thinking-in-history or headless
     /// (0.24); the API still sets them, and a zone keeps what it had.
+    #[tokio::test]
+    async fn a_zone_cannot_allow_the_home_folder_or_the_root() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let home = std::env::var("HOME").unwrap();
+        let with = |f: &str| -> ZoneInput {
+            let cfg = serde_json::json!({ "shell_sandbox_allow": [f] }).to_string();
+            serde_json::from_value(serde_json::json!({ "name": "Fenced", "model": "m", "toolConfig": cfg })).unwrap()
+        };
+        for bad in [home.as_str(), "/", "relative/dir"] {
+            assert!(upsert_zone_in(&db, with(bad)).await.is_err(), "{bad} should be refused");
+        }
+        let z = upsert_zone_in(&db, with(&format!("{home}/proj/out"))).await.unwrap();
+        assert!(z.tool_config.contains("proj/out"));
+    }
+
     #[tokio::test]
     async fn fields_the_editor_hides_still_round_trip() {
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();

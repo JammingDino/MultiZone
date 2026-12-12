@@ -446,7 +446,7 @@ export function AgentsTab() {
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
-            ? "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own."
+            ? "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own, and list extra folders it may write in (Zones, edit a zone, Behaviour)."
             : "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so."}
         </p>
         <OptionCards

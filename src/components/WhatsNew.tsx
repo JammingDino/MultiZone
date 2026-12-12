@@ -9,7 +9,7 @@ import { whatsNewDecision } from "@/lib/whatsNew";
 import { hasReleaseNotes, loadReleaseNotes } from "@/lib/whatsNewNotes";
 import { tryItems, type TryId } from "@/lib/whatsNewTry";
 import { openGoals } from "@/components/Goals/GoalTab";
-import { newNotebook } from "@/components/Sidebar/BoardList";
+import { tryNotebook } from "@/components/Sidebar/BoardList";
 import { openEverything } from "@/lib/everything";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
@@ -28,7 +28,7 @@ function openTry(id: TryId) {
     case "goals": return openGoals();
     case "automations": s.setSettingsTab("automations"); return s.openSettings();
     case "everything": return openEverything();
-    case "notebook": return void newNotebook().catch(reportError("Couldn't start the notebook"));
+    case "notebook": return void tryNotebook().catch(reportError("Couldn't start the notebook"));
     case "share": return s.activeChatId ? s.openShare(s.activeChatId) : s.openHelp("live-sharing");
     case "packs": return openSection("data", "Packs");
     case "browser": return openSection("agents", "Agent browser");
