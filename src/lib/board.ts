@@ -1,4 +1,4 @@
-import type { BoardItem, BoardShape, BoardStroke, BoardUnit } from "./types.ts";
+import type { BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit } from "./types.ts";
 import { SYMBOL_KINDS } from "./symbols.ts";
 
 /**
@@ -65,6 +65,37 @@ export const textSize = (s: string, size: number): [number, number] => {
 export const mathSizes = new Map<string, [number, number]>();
 export const mathKey = (it: { s: string; size: number }) => `${it.size}\n${it.s}`;
 
+const texed = new WeakMap<BoardItem, BoardMath | null>();
+/**
+ * A text box with `$…$` in it, as the maths item that typesets it: the words in KaTeX's sans (\textsf), the maths between
+ * dollars as TeX, a line of the box a row. Null for plain text (and a calc block). Kept per item, so it is worked out once.
+ */
+export function inlineTex(it: BoardItem): BoardMath | null {
+  if (it.t !== "text" || it.calc || !it.s.includes("$")) return null;
+  let m = texed.get(it);
+  if (m !== undefined) return m;
+  const esc = (t: string) => t.replace(/[\\{}#$%&_^~]/g, (c) => (c === "\\" ? "\\textbackslash{}" : c === "^" ? "\\^{}" : c === "~" ? "\\~{}" : `\\${c}`));
+  // The original's (Pandoc's) rule: the opening $ not before a space, the closing one not after a space nor before a digit,
+  // so "$5 and $10" stays money; \$ is a dollar always; $$…$$ is display style.
+  const re = /\\\$|\$\$([^$]+)\$\$|\$(?!\s)([^$]*?[^\s$\\]|[^\s$])\$(?!\d)/g;
+  let ok = false;
+  const rows = it.s.split("\n").map((l) => {
+    let out = "", plain = "", last = 0;
+    for (const m of l.matchAll(re)) {
+      plain += l.slice(last, m.index); last = m.index! + m[0].length;
+      if (m[0] === "\\$") { plain += "$"; continue; }
+      if (plain) out += `\\textsf{${esc(plain)}}`;
+      plain = ""; ok = true;
+      out += m[1] !== undefined ? `\\displaystyle ${m[1]}` : m[2];
+    }
+    plain += l.slice(last);
+    return out + (plain ? `\\textsf{${esc(plain)}}` : "");
+  });
+  m = ok ? { t: "math", c: it.c, x: it.x, y: it.y, size: it.size, s: rows.length > 1 ? `\\begin{array}{${it.al === "c" ? "c" : it.al === "r" ? "r" : "l"}}${rows.join("\\\\")}\\end{array}` : rows[0]! } : null;
+  texed.set(it, m);
+  return m;
+}
+
 /** The box an item covers, width included. */
 export function bounds(it: BoardItem): Box {
   switch (it.t) {
@@ -88,6 +119,8 @@ export function bounds(it: BoardItem): Box {
       return [Math.min(it.x1, it.x2) - h, Math.min(it.y1, it.y2) - h, Math.max(it.x1, it.x2) + h, Math.max(it.y1, it.y2) + h];
     }
     case "text": {
+      const tex = inlineTex(it);
+      if (tex) { const [w, h] = mathSizes.get(mathKey(tex)) ?? textSize(it.s.replace(/\$/g, ""), it.size); return [it.x, it.y, it.x + w, it.y + h]; }
       const [w, h] = textSize(it.s, it.size);
       return [it.x, it.y, it.x + w + (it.calc ? it.size * 9 : 0), it.y + h]; // room for the answers
     }

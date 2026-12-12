@@ -1,4 +1,4 @@
-import { PX, unionBox, type Units } from "@/lib/board";
+import { PX, inlineTex, unionBox, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { paintItem, paintJunctions, paintPaper, startLabels } from "./paint";
 import { mathImage } from "./mathImage";
@@ -15,7 +15,7 @@ export async function boardPng(items: BoardItem[], paper: BoardPaper, background
   const b = frame?.box ?? unionBox(items);
   if (!b) return null;
   const maths = new Map<BoardItem, { img: HTMLImageElement; w: number; h: number }>();
-  await Promise.all(items.map(async (it) => { if (it.t === "math") { const m = await mathImage(it, ink); if (m) maths.set(it, m); } }));
+  await Promise.all(items.map(async (it) => { const tex = it.t === "math" ? it : inlineTex(it); if (tex) { const m = await mathImage(tex, ink); if (m) maths.set(it, m); } }));
   try { return await render(items, b, paper, background, ink, units, maths, frame); } catch (e) {
     if (!maths.size) throw e;
     return render(items, b, paper, background, ink, units, new Map(), frame);
@@ -42,6 +42,6 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   for (const s of items) if (!(s.t === "stroke" && s.e) && !maths.has(s)) paintItem(ctx, s, ink, units);
   paintJunctions(ctx, items, ink);
   startLabels(false);
-  for (const [it, m] of maths) if (it.t === "math") ctx.drawImage(m.img, it.x, it.y, m.w, m.h);
+  for (const [it, m] of maths) if (it.t === "math" || it.t === "text") ctx.drawImage(m.img, it.x, it.y, m.w, m.h);
   return new Promise((res, rej) => { try { cv.toBlob(res, "image/png"); } catch (e) { rej(e); } });
 }

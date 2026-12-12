@@ -6,7 +6,7 @@ import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -433,7 +433,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const x0 = -v.x / v.z - 40, y0 = -v.y / v.z - 40, x1 = (cv.width / dpr - v.x) / v.z + 40, y1 = (cv.height / dpr - v.y) / v.z + 40;
       const seen = (it: BoardItem) => { if (it.t === "dim" || it.t === "ruler") return true; /* their labels nudge each other, so all are painted */ const b = itemBox(it); return b[2] >= x0 && b[0] <= x1 && b[3] >= y0 && b[1] <= y1; };
       for (const s of items) if (s.t === "stroke" && s.e && seen(s)) paintItem(bc, s, ink, m); // highlighter under the ink
-      items.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && i !== editIdx.current && seen(s)) paintItem(bc, s, ink, m); }); // maths is typeset in the layer over the canvas
+      items.forEach((s, i) => { if (!(s.t === "stroke" && s.e) && s.t !== "math" && !inlineTex(s) && i !== editIdx.current && seen(s)) paintItem(bc, s, ink, m); }); // maths is typeset in the layer over the canvas
       paintJunctions(bc, items, ink);
       startLabels(false);
       c = cache.current = { bmp, items, ink, k, img: imgVer.current, edit: editIdx.current, v: { ...v }, ms: performance.now() - t };
@@ -493,8 +493,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!layer) return;
     const seen = new Set<string>();
     let measured = false;
-    items.forEach((it, i) => {
-      if (it.t !== "math" || i === editIdx.current) return;
+    items.forEach((item, i) => {
+      const it = item.t === "math" ? item : inlineTex(item); // a maths item, or text with $…$ in it
+      if (!it || i === editIdx.current) return;
       const key = `${i}|${mathKey(it)}`;
       seen.add(key);
       let el = mathEls.current.get(key);

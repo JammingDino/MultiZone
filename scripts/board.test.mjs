@@ -563,3 +563,14 @@ test("an attached dimension follows what it measures; path length and area", asy
   assert.equal(pathLen([0, 0, 3, 4, 3, 10]), 11);
   assert.equal(fmtArea(100, { unit: "cm", scale: 0.1 }), "1.00 cm²");
 });
+
+test("text with $…$ is typeset: words in sans, maths as TeX, a row a line", async () => {
+  const { inlineTex } = await import("../src/lib/board.ts");
+  const t = (s, more = {}) => ({ t: "text", x: 1, y: 2, s, c: "ink", size: 20, ...more });
+  assert.equal(inlineTex(t("plain words")), null);
+  assert.equal(inlineTex(t("costs $5 and $6")), null, "money, by Pandoc's rule");
+  assert.equal(inlineTex(t("a \\$ sign and $x$")).s, "\\textsf{a \\$ sign and }x");
+  assert.equal(inlineTex(t("so $E = mc^2$ holds")).s, "\\textsf{so }E = mc^2\\textsf{ holds}");
+  assert.equal(inlineTex(t("$a$\n50% & more", { al: "c" })).s, "\\begin{array}{c}a\\\\\\textsf{50\\% \\& more}\\end{array}");
+  assert.equal(inlineTex(t("$x$", { calc: true })), null, "a calc block stays a worksheet");
+});
