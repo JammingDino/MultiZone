@@ -1,4 +1,4 @@
-# Meeting notebook (phases 1 and 2)
+# Meeting notebook (phases 1 to 3)
 
 *12 Dec 2026, w2; bench mode 13 Dec 2026, w1. Design: [designs/notebook.md](designs/notebook.md); decisions: [designs/DECISIONS.md](designs/DECISIONS.md).*
 
@@ -23,6 +23,13 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **The board**: the Summary page gets a Readings table (time, what, value) and a chart for each thing read twice or more; the Transcript page has each photo and reading at its moment between the lines. The timeline in the panel does the same; tap a photo or reading to hear it.
 - **Without a recording** the readings and photos still go in the table, chart and timeline (by clock time), and Write up again writes up the readings alone.
 - **Settings > Dictation > Notebook photos**: the base zone's model reads photos unless you pick a provider and model (it must see pictures).
+
+### Follow-ups (phase 3)
+
+- **Speaker labels from a provider.** When the notebook transcribes with a provider that says who spoke (a `speaker` on each segment, as a string or number), those labels are used instead of the voice-print splitter; numbered in the order first heard, a segment with no label takes the one before. Nothing labelled (local whisper, most providers) falls back to the splitter. Settings > Dictation > Notebook transcription > "Use the provider's speaker labels" (`notebookProviderSpeakers`, on by default). Limit: labels are taken as the same person across the 30 s parts, so a provider that renumbers per request needs a match by voice (not built). The mock labels with `MOCK_SPEAKERS="Ann,Bob,Cy"`.
+- **To-dos on to schedules and automations.** The send icon on a to-do opens: pick a zone and **Make this a schedule** (a scheduled run, once at the to-do's reminder time, with the to-do's text as the prompt), or pick an automation and **Run an automation** (fires it now; its event carries `{{todo}}`, `{{body}}`, `{{due}}`, `{{dueAt}}`, `{{reminderId}}`, `{{boardId}}`, `{{notebookId}}`). The to-do lists where it went (`links`). `POST /api/reminders/:id/schedule` takes `{zoneId?, projectId?, name?, repeat?, runAt?, intervalMinutes?, timeOfDay?, weekdays?}`; a one-time time that has passed is refused; `POST /api/reminders/:id/automation` takes `{automationId, event?}`.
+- **Several recordings on a board.** "Another recording" in the panel (or `POST /api/notebooks {boardId, new: true}`) adds a recording with its own transcript, audio, speakers, write-up and pages (`nb-summary-<id8>`, `nb-transcript-<id8>`; the first keeps the plain names). The panel has a tab for each; every Summary page lists the recordings on the board. Without `new`, asking again still answers the board's first.
+- **A phone's recording on the computer.** A phone on its own has no whisper: with a paired computer saved, Record on the phone records WAV in the page and, on Stop, uploads it to the computer (`src/lib/computerNotebook.ts`: a new recording on the same board when the computer has it, else a board of its own, then the usual `PUT …/audio`). The panel shows "Sent to your computer: Transcribing part 2 of 5…" and syncs when it is ready. Migration **230**: `notebooks.page_tag`, `todo_links`.
 
 ## How it works
 
@@ -68,10 +75,12 @@ POST  /api/notebooks/<id>/process {"writeUp": true}           → the write-up w
 
 **Proved on `ww1`** (13 Dec, the mock transcribing, reading photos and writing up; `pw/bench.mjs` in the harness): a 30 s page recording from a fake microphone, 3 photos of a drawn meter (12.30, 12.47, 12.62 V) and 2 typed readings (Voltage 12.40 V, Current 1.25 A) stamped at 0:03, 0:08, 0:13, 0:18, 0:23; the mock read 12.31 off the first photo, corrected to 12.30; the second confirmed during the recording, the third after it; the table, a Voltage chart of 4 points, the photos between the lines on the Transcript page; tapping the Current reading put the player at 0:18 and the second photo at 0:13; the write-up listed all five readings. Shots in `MultiZone2-shots/bench/`.
 
+**Proved on `ww1`** (13 Dec, mock; `say` Daniel and Samantha, 26 s, 6 turns): with `MOCK_SPEAKERS=Ann,Bob,Cy` the transcript had 3 speakers (labels used; the splitter gave 2 on the same audio with the setting off); a to-do became a schedule (prompt = its text, with a daily one too) and another ran an automation (done, chat made, event held the to-do); a second recording on the board had its own pages and both Summary pages listed both; a browser in `?phone=1` at 390 px recorded and its audio was transcribed and written up on the computer. Shots in `MultiZone2-shots/notebook3/`.
+
 ## Not built yet (from the design)
 
 - Words appearing live while recording (parts are transcribed after Stop).
 - Bench mode: speaking a reading ("pH 7.2" said aloud becomes a reading; today it is typed); a photo's moment when added on a phone recording on its own (it goes by the computer's clock); several numbers read off one photo (one per photo); editing a reading's moment from the panel (`ms` over the API).
-- Several recordings per board; phone audio copied to the computer when the phone records on its own (it sends to the computer it is connected to).
+- Matching a provider's speaker labels across parts by voice; a phone reading its computer's notebook (the notes come back by board sync, the progress by polling); a to-do's schedule or automation updating when the to-do changes.
 - The project's words as a hint to whisper; editing the transcript text.
 - The second brain indexing notebooks.

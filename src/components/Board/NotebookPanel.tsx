@@ -165,7 +165,7 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
   const record = async () => {
     setError(null);
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
-    if (!replaces()) return;
+    if (!computer && !replaces()) return; // a phone adds a new recording on its computer: nothing is replaced
     try {
       if (recordsHere()) { setPage(await recordWav()); setNb(await api.startNotebookRecording(notebookId, null, true)); setSent(null); }
       else setNb(await api.startNotebookRecording(notebookId));
@@ -177,7 +177,7 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
         const src = await page.stop();
         setPage(null);
         void api.stopNotebookRecording(notebookId).then(setNb).catch(() => {}); // this phone only noted the start
-        setSent({ id: (await sendRecordingToComputer(computer, boardIdOf(nb), nb?.title ?? "Phone recording", src)).id, nb: null });
+        setSent({ id: (await sendRecordingToComputer(computer, boardIdOf(nb), `${nb?.title ?? "Notebook"} (phone, ${new Date().toTimeString().slice(0, 5)})`, src)).id, nb: null });
       }
       else if (page) { const src = await page.stop(); setPage(null); setNb(await api.setNotebookAudio(notebookId, { src, name: "recording.wav" })); }
       else setNb(await api.stopNotebookRecording(notebookId));
@@ -309,7 +309,8 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
                 <span className="min-w-0 flex-1">
                   <span className={`block ${r.done ? "line-through text-[var(--color-text-muted)]" : ""}`}>{r.title}</span>
                   <span className="block text-[var(--color-text-muted)]">{r.body}</span>
-                  {r.links.map((l, i) => <span key={i} className="block text-[var(--color-text-muted)]">{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</span>)}
+                  {r.links.slice(-2).map((l, i) => <span key={i} className="block text-[var(--color-text-muted)]">{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</span>)}
+                  {r.links.length > 2 && <span className="block text-[var(--color-text-muted)]">and {r.links.length - 2} earlier</span>}
                 </span>
                 <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
                   onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }}

@@ -1087,6 +1087,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
         Err(e) => Some(format!("the transcript is done; the write-up failed: {e}")),
     };
     render(app, id).await?;
+    render_others(app, &nb.board_id, id).await; // their list of the recordings shows this one's length
     set_status(app, id, "ready", "", note.as_deref()).await?;
     Ok(())
 }
