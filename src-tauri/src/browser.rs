@@ -491,7 +491,13 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
     };
     let h = get(chat_id).await?;
     let s = h.inner.lock().await;
-    let target = if tool == "browser_key" { "document.activeElement".to_string() } else { finder(&args) };
+    let target = match tool {
+        "browser_key" => "document.activeElement".to_string(),
+        // Typing goes to the named field, else the focused one; never to an element labelled with the text.
+        "browser_type" if args.get("ref").is_none() && args.get("field").is_none() => "document.activeElement".to_string(),
+        "browser_type" => finder(&json!({ "ref": args.get("ref"), "field": args.get("field") })),
+        _ => finder(&args),
+    };
     let facts: Facts = serde_json::from_value(s.cdp.eval(&script(&format!("return facts({target});"))).await.ok()?).ok()?;
     let kind = classify(act, &facts)?;
     let what = match kind {
@@ -526,7 +532,8 @@ fn finder(args: &Value) -> String {
         let r = r.as_u64().map(|n| n.to_string()).or_else(|| r.as_str().map(|s| s.trim_start_matches('[').trim_end_matches(']').to_string())).unwrap_or_default();
         return format!("byRef({})", serde_json::to_string(&r).unwrap_or_default());
     }
-    if let Some(t) = args.get("text").and_then(Value::as_str) {
+    // `field` is browser_type's label; `text` there is what it types.
+    if let Some(t) = args.get("field").or(args.get("text")).and_then(Value::as_str) {
         return format!("byText({})", serde_json::to_string(t).unwrap_or_default());
     }
     if let (Some(x), Some(y)) = (args["x"].as_f64(), args["y"].as_f64()) {
