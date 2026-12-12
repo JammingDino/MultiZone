@@ -5,7 +5,7 @@ Every request carries the schema of every tool the zone offers, ahead of the sys
 ## What is sent
 
 - **The core, in full:** files, shell, code, web search and fetch, memory, skills, plans, sub-agents, teamwork, compaction, context, tags, zones, ask_user, http, date.
-- **On demand, one index line each** inside one small `load_tools` function (`{group}`): `render_graph` (charts and diagrams), `terminal`, `browser`, `boards`, `app_control`, `schedule`, `google`, `smart_crawl`. Only the groups the zone enables are listed (`tools::load_tools::summary` picks them).
+- **On demand, one index line each** inside one small `load_tools` function (`{group}`): `render_graph` (charts and diagrams), `terminal`, `browser`, `boards`, `app_control`, `schedule`, `google`, `github` (comment and label, 13 Dec), `smart_crawl`. Only the groups the zone enables are listed (`tools::load_tools::summary` picks them).
 - `load_tools("browser")` adds the group's full schemas from the model's next step, for the rest of the chat. The chat stores its loaded groups (`chats.loaded_tools`, in load order), so a resumed chat or a later turn keeps them. Calling a held-back function directly (a skill or the model's own priors name it) loads its group and asks the model to call again, instead of "not offered".
 
 ## Prompt caching
