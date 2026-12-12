@@ -910,6 +910,10 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     let app_mode = app_settings_str(db, "shellSandbox").await;
     let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);
     crate::sandbox::record(chat_id, on);
+    // The run's log says what was fenced.
+    if on {
+        tracing::info!("shell sandbox on for chat {chat_id}: wrapped {}", crate::sandbox::wrapped_tools().join(", "));
+    }
     // A PDF read returns page images by default, which is only useful to a model
     // that can see them. For a vision-incapable one the tool extracts text
     // instead — the same call attachments make, and for the same reason:

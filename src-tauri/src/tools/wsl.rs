@@ -95,12 +95,61 @@ struct Session {
     /// Set while a command runs: still set later means Stop dropped the call
     /// mid-command, and the shell may still be running it.
     busy: bool,
+    /// Started under the shell sandbox; a run with the other setting gets a new shell.
+    fenced: bool,
+}
+
+/// A sandboxed run: the Windows drives are hidden from WSL except the project
+/// (see `sandbox::wsl_args`).
+struct Fence {
+    project: Option<String>,
+}
+
+/// What follows `wsl.exe`: the command as is, or inside the fence.
+async fn wsl_args(fence: Option<&Fence>, inner: &[&str]) -> Result<Vec<String>, String> {
+    let Some(f) = fence else {
+        return Ok(std::iter::once("-e").chain(inner.iter().copied()).map(String::from).collect());
+    };
+    let mut cmd = tokio::process::Command::new("wsl.exe");
+    cmd.args(["-e", "sh", "-c", "id -u; id -g"]).stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().await.map_err(|e| format!("failed to start WSL: {e}. Is WSL installed (`wsl --status`)?"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut ids = text.lines().filter_map(|l| l.trim().parse::<u32>().ok());
+    let (Some(u), Some(g)) = (ids.next(), ids.next()) else {
+        return Err("could not read the WSL user's id to start the sandboxed shell".into());
+    };
+    Ok(crate::sandbox::wsl_args(f.project.as_deref(), u, g, inner))
+}
+
+/// Say a sandboxed WSL call was fenced, and what a refused write means.
+fn mark(result: String, fenced: bool) -> String {
+    if !fenced {
+        return result;
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(&result) else { return result };
+    v["sandbox"] = json!("on");
+    v["sandbox_tools"] = json!(crate::sandbox::wrapped_tools());
+    v["sandbox_scope"] = json!("Windows drives are hidden (read-only, empty) except the project folder; files inside Linux are not fenced.");
+    if v.get("output").and_then(Value::as_str).is_some_and(|o| o.contains("Read-only file system")) {
+        v["sandbox_blocked"] = json!(
+            "Blocked by the shell sandbox: a write to a Windows drive outside the project was refused (\"Read-only file system\"). \
+             A sandboxed wsl_exec sees only the project folder on the Windows drives. Do not try to get round it. The user can \
+             allow the folder for this zone (POST /api/zones/<zone id>/sandbox-allow) or turn the shell sandbox off for this zone or in Settings, Chat."
+        );
+    }
+    v.to_string()
 }
 
 impl Session {
-    async fn start() -> Result<Self, String> {
+    async fn start(fence: Option<&Fence>) -> Result<Self, String> {
+        let args = wsl_args(fence, &["bash"]).await?;
         let mut cmd = tokio::process::Command::new("wsl.exe");
-        cmd.args(["-e", "bash"])
+        cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -125,6 +174,7 @@ impl Session {
             seq: 0,
             last_used: Instant::now(),
             busy: false,
+            fenced: fence.is_some(),
         };
         // Fold stderr into stdout for the whole session: preserves interleaving
         // and means a single reader can see everything.
@@ -199,7 +249,15 @@ pub async fn close_session(chat_id: &str) {
 
 // ── Entry point ──────────────────────────────────────────────────────────────
 
-pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
+pub async fn run(args: &Value, chat_id: &str, zone_config: &Value, project_dir: Option<&str>) -> AppResult<String> {
+    let fence = crate::sandbox::active(zone_config).then(|| Fence {
+        project: project_dir.map(str::trim).filter(|d| !d.is_empty()).map(String::from),
+    });
+    let fenced = fence.is_some();
+    Ok(mark(run_in(args, chat_id, fence).await?, fenced))
+}
+
+async fn run_in(args: &Value, chat_id: &str, fence: Option<Fence>) -> AppResult<String> {
     let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("").trim();
     if command.is_empty() {
         return Ok(json!({ "error": "command is required", "error_kind": "invalid_args" }).to_string());
@@ -219,7 +277,9 @@ pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
     // A shell whose last command was cut off by Stop would hand its leftover
     // output to this call, or run it behind that command: start a fresh one.
     let cut_off = map.get(chat_id).is_some_and(|s| s.busy);
-    if new_session || cut_off {
+    // The sandbox setting changed since this shell started: a new shell, with a note.
+    let setting_changed = map.get(chat_id).is_some_and(|s| s.fenced != fence.is_some());
+    if new_session || cut_off || setting_changed {
         if let Some(mut old) = map.remove(chat_id) {
             let _ = old.child.start_kill();
         }
@@ -228,14 +288,14 @@ pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
     // Once a chat has a live shell, keep using it even for calls that did not
     // ask to persist -- silently running those in a *different* shell would
     // make cwd appear to flip back and forth between calls.
-    let use_session = persist || cut_off || map.contains_key(chat_id);
+    let use_session = persist || cut_off || setting_changed || map.contains_key(chat_id);
     if !use_session {
-        return Ok(one_shot(command, timeout).await);
+        return Ok(one_shot(command, timeout, fence.as_ref()).await);
     }
 
-    let mut restarted = new_session || cut_off;
+    let mut restarted = new_session || cut_off || setting_changed;
     if !map.contains_key(chat_id) {
-        match Session::start().await {
+        match Session::start(fence.as_ref()).await {
             Ok(s) => {
                 map.insert(chat_id.to_string(), s);
             }
@@ -264,7 +324,7 @@ pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
             })
             .to_string());
         }
-        match Session::start().await {
+        match Session::start(fence.as_ref()).await {
             Ok(s) => {
                 map.insert(chat_id.to_string(), s);
                 restarted = true;
@@ -297,9 +357,13 @@ pub async fn run(args: &Value, chat_id: &str) -> AppResult<String> {
 }
 
 /// One-shot: a fresh `bash -c`, nothing retained.
-async fn one_shot(command: &str, timeout: Duration) -> String {
+async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> String {
+    let args = match wsl_args(fence, &["bash", "-c", command]).await {
+        Ok(a) => a,
+        Err(e) => return json!({ "error": e, "error_kind": "wsl_unavailable" }).to_string(),
+    };
     let mut cmd = tokio::process::Command::new("wsl.exe");
-    cmd.args(["-e", "bash", "-c", command])
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -355,7 +419,7 @@ mod tests {
     use super::*;
 
     async fn call(chat: &str, v: Value) -> Value {
-        serde_json::from_str(&run(&v, chat).await.unwrap()).unwrap()
+        serde_json::from_str(&run(&v, chat, &json!({}), None).await.unwrap()).unwrap()
     }
     fn out(v: &Value) -> String {
         v.get("output").and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
