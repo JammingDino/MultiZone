@@ -782,6 +782,52 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "automations",
+    "tabLabel": "Automations",
+    "heading": "Waiting for you",
+    "description": "These runs stopped at an approval step.",
+    "keywords": []
+  },
+  {
+    "tab": "automations",
+    "tabLabel": "Automations",
+    "heading": "Automations",
+    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives or before a calendar event. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.",
+    "keywords": [
+      "New automation"
+    ]
+  },
+  {
+    "tab": "automations",
+    "tabLabel": "Automations",
+    "heading": "Google (Gmail and Calendar)",
+    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Gmail & Calendar\" in a zone's tools). Read-only: nothing is sent or changed.",
+    "keywords": [
+      "Your Google OAuth client (paste the downloaded JSON or the client ID)",
+      "{\"installed\":{\"client_id\":\"…apps.googleusercontent.com\",\"client_secret\":\"…\"}}",
+      "How to get one (about 5 minutes, once)",
+      "Open console.cloud.google.com and create a project (any name).",
+      "APIs & Services → Library: enable",
+      "Gmail API",
+      "Google Calendar API",
+      "APIs & Services → OAuth consent screen (Google Auth Platform): User type",
+      "External",
+      ", fill in the app name and your email. Under Audience, add your own Gmail address as a test user, or press",
+      "Publish app",
+      "so the sign-in doesn't expire after 7 days.",
+      "Clients (Credentials) → Create OAuth client ID → Application type",
+      "Desktop app",
+      "→ Create →",
+      "Download JSON",
+      "Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).",
+      "Connected",
+      "Disconnect",
+      "Waiting for the browser…",
+      "Reconnect Google",
+      "Connect Google"
+    ]
+  },
+  {
     "tab": "savedRuns",
     "tabLabel": "Saved runs",
     "heading": "Saved runs",

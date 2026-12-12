@@ -4,6 +4,7 @@ import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
+import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { FileViewer } from "@/components/Workspace/FileViewer";
@@ -121,6 +122,7 @@ export function ChatPanel() {
     let unlistenZone: (() => void) | undefined;
     let unlistenLimit: (() => void) | undefined;
     let unlistenChats: (() => void) | undefined;
+    let unlistenTriggers: (() => void) | undefined;
     let unlistenFileSync: (() => void) | undefined;
     let unlistenShow: (() => void) | undefined;
     let unlistenBoards: (() => void) | undefined;
@@ -209,6 +211,15 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenChats = u;
     });
+    // An automation stopped at an approval step (docs/TRIGGERS.md): tell the
+    // user, as a tool approval does. A paired phone hears this over /api/events.
+    api.onTriggersChanged(({ approval }) => {
+      const st = useApp.getState().appSettings;
+      if (approval && st.notifyWhenWaiting) void notifyWaiting(approval.title, st.notifyPreview ? approval.message : "", st.notifyFlashTaskbar);
+    }).then((u) => {
+      if (cancelled) u();
+      else unlistenTriggers = u;
+    });
     api.onShowTab(({ tab, show, fromChatId, source }) => {
       // Over the API, or a sub-agent the model wants watched (0.21.0). A
       // sub-agent opens beside only next to the chat that started it, if that
@@ -276,6 +287,7 @@ export function ChatPanel() {
       unlistenZone?.();
       unlistenLimit?.();
       unlistenChats?.();
+      unlistenTriggers?.();
       unlistenFileSync?.();
       unlistenShow?.();
       unlistenBoards?.();

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -134,6 +134,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   const footer = (
     <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--color-border)] p-2">
       <RailButton icon={<Layers size={16} />} label="Zones" open={sidebarOpen} onClick={() => openZoneLibrary()} />
+      {!phoneStandalone() && <RailButton icon={<Zap size={16} />} label="Automations" open={sidebarOpen} onClick={() => { useApp.setState({ settingsTab: "automations" }); openSettings(); }} />}
       <RailButton icon={<Settings size={16} />} label="Settings" open={sidebarOpen} onClick={openSettings} />
       <RailButton icon={<CircleHelp size={16} />} label="Help" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); useApp.getState().openHelp(); }} />
     </div>

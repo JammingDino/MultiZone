@@ -152,6 +152,28 @@ export const upsertScheduledRun = (run: import("./types").ScheduleInput) =>
   invoke<import("./types").ScheduledRun>("upsert_scheduled_run", { run });
 export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delete_scheduled_run", { id }));
 export const runScheduledNow = (id: string) => invoke<void>("run_scheduled_now", { id });
+
+// Triggers and Google (docs/TRIGGERS.md)
+export const listTriggers = () => invoke<import("./types").Trigger[]>("list_triggers");
+export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
+  invoke<import("./types").Trigger>("upsert_trigger", { trigger });
+export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
+export const setTriggerEnabled = (id: string, enabled: boolean) =>
+  invoke<import("./types").Trigger>("set_trigger_enabled", { id, enabled });
+export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
+  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
+export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
+  invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null });
+export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
+export const googleConnect = (services?: string[]) =>
+  invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
+export const googleDisconnect = () => invoke<void>("google_disconnect");
+/** A trigger changed or fired; `approval` when a run now waits for the user. */
+export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
+  return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
+}
 export const upsertSavedRun = (run: {
   id?: string;
   name: string;

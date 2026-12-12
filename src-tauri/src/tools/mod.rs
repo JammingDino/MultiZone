@@ -178,6 +178,8 @@ pub enum ToolId {
     Schedule,
     /// 0.21 — read and write the user's drawing boards (docs/WORKINGS.md).
     Boards,
+    /// Gmail and Google Calendar, read-only (docs/GOOGLE.md).
+    Google,
 }
 
 impl ToolId {
@@ -219,6 +221,7 @@ impl ToolId {
             "app_control" => Some(Self::AppControl),
             "schedule" => Some(Self::Schedule),
             "boards" => Some(Self::Boards),
+            "google" => Some(Self::Google),
             // `save_output` is the legacy id for this group (briefly shipped as a
             // write+present tool); it now maps to the present-only tool.
             "present_file" | "save_output" => Some(Self::PresentFile),
@@ -255,6 +258,7 @@ impl ToolId {
             Self::AppControl => "app_control",
             Self::Schedule => "schedule",
             Self::Boards => "boards",
+            Self::Google => "google",
         }
     }
 
@@ -298,6 +302,7 @@ impl ToolId {
             Self::AppControl => app_control::definitions(),
             Self::Schedule => schedule::definitions(),
             Self::Boards => boards::definitions(),
+            Self::Google => crate::google::definitions(),
         }
     }
 
@@ -328,7 +333,9 @@ impl ToolId {
             | Self::SmartCrawl | Self::FileSystem | Self::FileSearch
             | Self::SwitchZone | Self::Subchat | Self::Compact
             // Boards add to what the user sees and can undo or delete; nothing leaves the app.
-            | Self::Boards => 1,
+            | Self::Boards
+            // Mail is the most private data on the machine and goes to the model provider.
+            | Self::Google => 1,
             // FileManage contains `delete_file`; the group is dangerous so it never
             // lands in a default toolset, and per-call gating keeps move/copy at
             // moderate while every delete prompts.
@@ -354,7 +361,7 @@ impl ToolId {
 /// Every built-in tool group. The single source of truth for enumerating tools
 /// (e.g. `list_tool_functions`, which flattens each group into the functions the
 /// model actually sees). Keep in step with the `ToolId` variants.
-pub const ALL_TOOL_IDS: [ToolId; 26] = [
+pub const ALL_TOOL_IDS: [ToolId; 27] = [
     ToolId::DateTime,
     ToolId::SmartSearch,
     ToolId::SmartFetch,
@@ -381,6 +388,7 @@ pub const ALL_TOOL_IDS: [ToolId; 26] = [
     ToolId::AppControl,
     ToolId::Schedule,
     ToolId::Boards,
+    ToolId::Google,
 ];
 
 /// Tool ids classified as "safe" (safety level 0). Used as the default toolset
@@ -465,6 +473,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         // the user is shown the moment it exists.
         // Reading a board is a read of the user's own drawing; writing is moderate below.
         | "board_read"
+        // Reading the calendar; mail reads stay moderate (docs/GOOGLE.md §5).
+        | "calendar_list_events"
         | "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress"
         // A research run's notebook (0.22.x): its own row, nothing else.
         | "research_note"
@@ -772,6 +782,7 @@ async fn dispatch_inner(
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
         "board_read" if args["view"] == true => boards::view(args, db, sink.app(), zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true)).await,
         "board_read" => boards::read(args, db).await,
+        "gmail_search" | "gmail_read_message" | "calendar_list_events" => crate::google::run_tool(name, args, db, http).await,
         "board_write" => boards::write(args, db, chat_id, sink.app()).await,
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
@@ -918,7 +929,8 @@ mod tests {
         // 0.18 also adds the `schedule` group: `schedule_run` carries a real
         // schema (when, how often, where), and list/cancel are one line each.
         // 0.24 adds the picture options to `board_read` (view, items, around, rect): ~600 bytes.
-        const BUDGET_BYTES: usize = 48_800;
+        // Triggers add the `google` group (Gmail and Calendar, read-only): three short functions, ~1,000 bytes.
+        const BUDGET_BYTES: usize = 49_800;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),

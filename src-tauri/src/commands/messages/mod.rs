@@ -71,7 +71,7 @@ async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
 }
 
 /// A string from `app_settings`, if set.
-async fn app_settings_str(db: &SqlitePool, key: &str) -> Option<String> {
+pub(crate) async fn app_settings_str(db: &SqlitePool, key: &str) -> Option<String> {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
         .fetch_optional(db)
         .await

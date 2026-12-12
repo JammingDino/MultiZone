@@ -28,6 +28,7 @@ pub mod usage;
 pub mod search;
 pub mod runs;
 pub mod schedules;
+pub mod triggers;
 pub mod study;
 pub mod remote;
 pub mod layout;

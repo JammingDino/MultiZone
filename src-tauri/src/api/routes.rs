@@ -62,6 +62,7 @@ pub const ROUTES: &[RouteDef] = &[
     open("GET", "/api/routes", "Every route this build serves, with a one-line description"),
     open("POST", "/api/pair", "Redeem a pairing code shown on the desktop for a per-device token ({code, name?, platform?})"),
     open("POST", "/api/pair/request", "Ask a waiting desktop to show a pairing code for this device ({name?, platform?}). Refused unless somebody armed it there."),
+    open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on → 202 {runId}; 404 for a wrong id or token"),
 
     // Providers & zones
     r("GET", "/api/providers", "Configured model providers"),
@@ -101,6 +102,16 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/schedules", "Create or update a scheduled run"),
     r("DELETE", "/api/schedules/:id", "Delete a scheduled run"),
     r("POST", "/api/schedules/:id/run", "Fire a scheduled run now"),
+    r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar, zoneId, projectId, prompt, config, steps, enabled, maxPerHour, hookPath (webhooks: POST there, token included), hasPassword (imap), nextRunAt (schedule), lastFiredAt, lastError}"),
+    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config, steps?, enabled?, maxPerHour? (20), password? (imap app password, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}. steps (at most 5, after the run): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt} runs another zone with {{previous}} = the last answer. Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default"),
+    r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password"),
+    r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger"),
+    r("POST", "/api/triggers/:id/fire", "Fire a trigger now, never capped: {event?} fills the prompt's fields → {runId}"),
+    r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped, step, chatId (the run's chat), output (the last answer, cut), error, steps: [{type, status, chatId?, message?, at}], waitingFor (an approval's message), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
+    r("POST", "/api/trigger-runs/:id/answer", "Answer the approval a run waits on: {approve: true|false, note?} → the run; 409 when it isn't waiting"),
+    r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, connectedAt, signingIn, needsReconnect, error}"),
+    r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
+    r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
 
     // Projects the model sets up, and the icons it draws
     r("POST", "/api/projects/:id/setup", "Name a new project, pick its icon and colour, and make its folder, from its opening message ({chatId, prompt, iconIds, colors})"),
@@ -477,6 +488,16 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("schedules::upsert_scheduled_run", Route("POST /api/schedules")),
     ("schedules::delete_scheduled_run", Route("DELETE /api/schedules/:id")),
     ("schedules::run_scheduled_now", Route("POST /api/schedules/:id/run")),
+    ("triggers::list_triggers", Route("GET /api/triggers")),
+    ("triggers::upsert_trigger", Route("POST /api/triggers")),
+    ("triggers::delete_trigger", Route("DELETE /api/triggers/:id")),
+    ("triggers::set_trigger_enabled", Route("POST /api/triggers/:id/enabled")),
+    ("triggers::fire_trigger", Route("POST /api/triggers/:id/fire")),
+    ("triggers::list_trigger_runs", Route("GET /api/trigger-runs")),
+    ("triggers::answer_trigger_approval", Route("POST /api/trigger-runs/:id/answer")),
+    ("triggers::google_status", Route("GET /api/google")),
+    ("triggers::google_connect", Route("POST /api/google/connect")),
+    ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
     ("projects::setup_new_project", Route("POST /api/projects/:id/setup")),
     ("projects::draw_project_icon", Route("POST /api/projects/:id/draw-icon")),
     ("projects::list_generated_icons", Route("GET /api/icons")),
@@ -4235,4 +4256,83 @@ pub async fn sync_now(State(st): State<ApiState>) -> ApiResult<Response> {
 
 pub async fn sync_status(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::sync::status(&st.db).await).into_response())
+}
+
+// ─── Triggers and Google (docs/TRIGGERS.md) ─────────────────────────────────
+
+fn invalid(m: String) -> ApiError {
+    ApiError(crate::error::AppError::Invalid(m))
+}
+
+pub async fn list_triggers(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::list_triggers(app_state(&st)).await?).into_response())
+}
+
+pub async fn upsert_trigger(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let t = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
+    Ok(Json(commands::triggers::upsert_trigger(st.app.clone(), app_state(&st), t).await?).into_response())
+}
+
+pub async fn delete_trigger(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::triggers::delete_trigger(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_trigger_enabled(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let enabled = body["enabled"].as_bool().ok_or_else(|| invalid("'enabled' (true or false) is required".into()))?;
+    Ok(Json(commands::triggers::set_trigger_enabled(st.app.clone(), app_state(&st), id, enabled).await?).into_response())
+}
+
+pub async fn fire_trigger(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::fire_trigger(st.app.clone(), id, body.get("event").cloned()).await?).into_response())
+}
+
+pub async fn list_trigger_runs(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let limit = q.get("limit").and_then(|l| l.parse().ok());
+    let runs = commands::triggers::list_trigger_runs(app_state(&st), q.get("triggerId").cloned(), q.get("status").cloned(), limit).await?;
+    Ok(Json(runs).into_response())
+}
+
+pub async fn answer_trigger_approval(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let approve = body["approve"].as_bool().ok_or_else(|| invalid("'approve' (true or false) is required".into()))?;
+    let note = body["note"].as_str().map(String::from);
+    Ok(Json(commands::triggers::answer_trigger_approval(st.app.clone(), id, approve, note).await?).into_response())
+}
+
+pub async fn google_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::google_status(app_state(&st)).await?).into_response())
+}
+
+pub async fn google_connect(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let services = body.get("services").and_then(|s| serde_json::from_value(s.clone()).ok());
+    let open = body["open"].as_bool();
+    Ok(Json(commands::triggers::google_connect(app_state(&st), services, open).await?).into_response())
+}
+
+pub async fn google_disconnect(State(st): State<ApiState>) -> ApiResult<StatusCode> {
+    commands::triggers::google_disconnect(app_state(&st)).await?;
+    Ok(NO_CONTENT)
+}
+
+/// `POST /api/hooks/:id?token=…` — no bearer token: the hook's own token is
+/// the credential, so any app or script can call it (docs/TRIGGERS.md).
+pub async fn webhook(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+    req: axum::extract::Request,
+) -> ApiResult<Response> {
+    let headers = req.headers().clone();
+    let token = q.get("token").cloned().or_else(|| headers.get("x-hook-token").and_then(|v| v.to_str().ok()).map(String::from)).unwrap_or_default();
+    let mut from: Vec<std::net::IpAddr> = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip()).into_iter().collect();
+    // A tunnel (Tailscale Funnel, cloudflared) connects from this machine and names the caller here.
+    for h in ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"] {
+        if let Some(v) = headers.get(h).and_then(|v| v.to_str().ok()) {
+            from.extend(v.split(',').filter_map(|a| a.trim().parse::<std::net::IpAddr>().ok()));
+        }
+    }
+    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.map_err(|_| invalid("the body is over 1 MB".into()))?;
+    let run_id = crate::triggers::webhook(&st.app, &id, &token, &from, &body, &content_type).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "runId": run_id }))).into_response())
 }

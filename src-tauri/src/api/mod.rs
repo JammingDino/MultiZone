@@ -350,6 +350,15 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/schedules", get(h::list_scheduled_runs).post(h::upsert_scheduled_run))
         .route("/api/schedules/:id", axum::routing::delete(h::delete_scheduled_run))
         .route("/api/schedules/:id/run", post(h::run_scheduled_now))
+        .route("/api/triggers", get(h::list_triggers).post(h::upsert_trigger))
+        .route("/api/triggers/:id", axum::routing::delete(h::delete_trigger))
+        .route("/api/triggers/:id/enabled", post(h::set_trigger_enabled))
+        .route("/api/triggers/:id/fire", post(h::fire_trigger))
+        .route("/api/trigger-runs", get(h::list_trigger_runs))
+        .route("/api/trigger-runs/:id/answer", post(h::answer_trigger_approval))
+        .route("/api/google", get(h::google_status))
+        .route("/api/google/connect", post(h::google_connect))
+        .route("/api/google/disconnect", post(h::google_disconnect))
         .route("/api/projects/:id/setup", post(h::setup_new_project))
         .route("/api/projects/:id/draw-icon", post(h::draw_project_icon))
         .route("/api/icons", get(h::list_generated_icons))
@@ -596,6 +605,9 @@ fn build_router(state: ApiState) -> Router {
         // single-use, it expires, and five wrong answers burn it.
         .route("/api/pair", post(h::pair))
         .route("/api/pair/request", post(h::pair_request))
+        // A webhook carries its own token (docs/TRIGGERS.md), so apps and
+        // scripts that can't hold a bearer token can call it.
+        .route("/api/hooks/:id", post(h::webhook))
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
         .layer(middleware::from_fn(json_errors_mw))
