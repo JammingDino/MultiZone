@@ -20,7 +20,7 @@ export function HistoryPanel({ boardId, onBefore, onRestored }: { boardId: strin
         <button type="button" onClick={() => void keep()} className="shrink-0 rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Keep this</button>
       </div>
       {error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{error}</p>}
-      {list && !list.length && <p className="text-[var(--color-text-muted)]">No versions yet. One is kept before the first save after five quiet minutes, and before a restore.</p>}
+      {list && !list.length && <p className="text-[var(--color-text-muted)]">No versions yet. One is kept before the first save after five quiet minutes, and before a restore; older ones are thinned out (every one from the last hour, one every three hours for a day, one a day for a fortnight, one a week for eight weeks).</p>}
       <ol aria-label="Versions" className="flex flex-col gap-1">
         {list?.map((v) => (
           <li key={v.id} className="flex items-center gap-2 rounded border border-[var(--color-border)] px-1.5 py-1">
