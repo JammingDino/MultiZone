@@ -1846,7 +1846,9 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &
     // Tools on demand (docs/TOOLS_ON_DEMAND.md). A CLI zone keeps every tool:
     // its MCP tool list is fixed when the CLI session starts.
     let on_demand = load_tools::on_demand(&zone.tool_config, super::app_flag(db, "toolsOnDemand", true).await)
-        && !zone_is_cli(db, zone).await;
+        && !zone_is_cli(db, zone).await
+        // A shared chat keeps only the guest-safe tools, which would drop `load_tools` and with it every held-back one (charts).
+        && !crate::remote::share::is_shared(db, chat_id).await;
     let mut tools = Vec::new();
     let mut deferred: Vec<ToolId> = Vec::new();
     for id in &ids {
@@ -2049,6 +2051,21 @@ mod section_tests {
         let zone_full = all(&build_tools_for_zone(&pool, "c2", &full, &ctx).await);
         sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"toolsOnDemand\": false}')").execute(&pool).await.unwrap();
         assert_eq!(all(&build_tools_for_zone(&pool, "c2", &z, &ctx).await), zone_full);
+    }
+
+    /// A shared chat has no `load_tools` (the guest filter would drop it), so the guest-safe charts must be sent in full.
+    #[tokio::test]
+    async fn a_shared_chat_gets_its_chart_tools_in_full() {
+        let pool = pool().await;
+        let mut z = zone();
+        z.tools_enabled = r#"["read","render_graph"]"#.into();
+        let ctx = ToolContext::default();
+        let names = |t: &[Tool]| t.iter().map(|t| t.function.name.clone()).collect::<Vec<_>>();
+        assert!(!names(&build_tools_for_zone(&pool, "c1", &z, &ctx).await).contains(&"render_chart".to_string()));
+        crate::remote::share::start(&pool, "c1", Some(1.0), None).await.unwrap();
+        let mut tools = build_tools_for_zone(&pool, "c1", &z, &ctx).await;
+        crate::remote::share::apply_guest_tools(&pool, "c1", &z.tool_config, &mut tools).await;
+        assert!(names(&tools).contains(&"render_chart".to_string()), "{:?}", names(&tools));
     }
 
     fn ctx_browser_count() -> usize {

@@ -7,7 +7,7 @@ pub fn definition() -> Tool {
         tool_type: "function".into(),
         function: ToolFunction {
             name: "get_current_datetime".into(),
-            description: "Returns the current local date, time, and timezone offset.".into(),
+            description: "Returns the current local date (with its weekday), time, and timezone offset.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {},
@@ -21,6 +21,7 @@ pub async fn run(_args: &Value) -> AppResult<String> {
     let now = chrono::Local::now();
     Ok(json!({
         "iso": now.to_rfc3339(),
+        "weekday": now.format("%A").to_string(),
         "date": now.format("%Y-%m-%d").to_string(),
         "time": now.format("%H:%M:%S").to_string(),
         "timezone": now.format("%:z").to_string(),
