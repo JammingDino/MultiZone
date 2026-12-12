@@ -410,6 +410,7 @@ pub async fn close(chat_id: &str) -> Option<bool> {
     if tokio::time::timeout(Duration::from_secs(3), s.child.wait()).await.is_err() {
         let _ = s.child.kill().await;
     }
+    let _ = std::fs::remove_dir_all(s.profile.join("mz-uploads"));
     let p = s.profile.clone();
     // A zone's kept profile stays; a throwaway goes.
     let gone = !h.persist && tokio::task::spawn_blocking(move || remove_profile(&p)).await.unwrap_or(false);
@@ -798,6 +799,21 @@ impl Session {
                 todo.push((child, out.len() - 1));
             }
         }
+        // A cross-site frame is not in the page's own frame tree; its target id is its frame id.
+        let local: Vec<String> = out.iter().map(|o| o.id.clone()).collect();
+        for (sid, fid) in attached.iter().filter(|(_, f)| !local.contains(f)) {
+            for pi in 0..local.len() {
+                let parent = out[pi].clone();
+                let psess = parent.sess.as_deref();
+                let Ok(owner) = self.cdp.call_in(psess, "DOM.getFrameOwner", json!({ "frameId": fid })).await else { continue };
+                let Ok(bm) = self.cdp.call_in(psess, "DOM.getBoxModel", json!({ "backendNodeId": owner["backendNodeId"] })).await else { continue };
+                let c = &bm["model"]["content"];
+                let off = (parent.off.0 + c[0].as_f64().unwrap_or(0.0), parent.off.1 + c[1].as_f64().unwrap_or(0.0));
+                let url = self.cdp.eval_in(Some(sid), None, "location.href").await.ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+                out.push(Frame { id: fid.clone(), sess: Some(sid.clone()), ctx: None, off, url });
+                break;
+            }
+        }
         out
     }
 
@@ -1130,7 +1146,20 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             }
             let obj = s.cdp.call_in(f.sess.as_deref(), "Runtime.evaluate", p).await?;
             let oid = obj["result"]["objectId"].as_str().ok_or("could not reach the file field")?.to_string();
-            let files: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            // An attachment is stored under its id; the page should see the name the user knows.
+            let mut files = vec![];
+            for (i, (name, path)) in names.iter().zip(&paths).enumerate() {
+                if rows.iter().any(|(n, _)| n == name) {
+                    let leaf = Path::new(name).file_name().map(|n| n.to_owned()).unwrap_or_else(|| "file".into());
+                    let dir = s.profile.join("mz-uploads").join(i.to_string());
+                    let _ = std::fs::remove_dir_all(&dir);
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    std::fs::copy(path, dir.join(&leaf)).map_err(|e| e.to_string())?;
+                    files.push(dir.join(leaf).display().to_string());
+                } else {
+                    files.push(path.display().to_string());
+                }
+            }
             s.cdp.call_in(f.sess.as_deref(), "DOM.setFileInputFiles", json!({ "objectId": oid, "files": files })).await?;
             out = json!({ "uploaded": names });
         }
