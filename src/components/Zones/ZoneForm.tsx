@@ -1193,7 +1193,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           {tools.includes("browser") && (
             <ToggleRow
               label="Keep this zone's browser logged in"
-              description="Cookies and logins stay in a profile for this zone between runs, never yours. Wipe it in Settings → Chat."
+              description="Cookies and logins stay in a profile for this zone between runs, never yours. Wipe it in Settings → Runs."
               checked={browserKept}
               onChange={(on) => {
                 try {
