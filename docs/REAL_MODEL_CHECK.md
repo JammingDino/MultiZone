@@ -28,3 +28,28 @@
 - Embeddings with a real embedding model.
 - Topics are many and single-use; a floor of "seen in two places" or fewer per chat would calm the list.
 - Everything's search and the notebook were tried through the API, not on screen.
+
+## Part 2: automations on mail, calendar and GitHub; Everything with mail; topics; tools on demand
+
+*13 Dec 2026, w2. Same model, fresh `ww2` profile, fake IMAP, Gmail/Calendar and GitHub servers (`serve_fakes_for_a_live_check`), through the HTTP API. Scripts: `MultiZone2-shots/realmodel/p2*.mjs`.*
+
+| Item | Result |
+|---|---|
+| 1. Mail and calendar automations | Worked; one fix |
+| 2. GitHub issue triage | Partly |
+| 3. Everything reading mail | Partly |
+| 4. New topics prompt | Worked, with a catch |
+| 5. Tools on demand, self-load | Not reachable with this model |
+
+- **1. Worked.** A new mail from a client (IMAP, polled every minute) ran its zone: a correct two-sentence summary (order, date, deadline, who) and a draft reply. The draft invented no ship date or tracking number and said "Nothing has been sent". The run stopped at "Send this draft reply?" as **waiting**; nothing was sent (no zone had a send tool; the app has none). A calendar event ("new" mode) made the model load the boards group, search Everything (it found the same client's order in the mail chat), and write a board "Prep: Sensor rollout kickoff" with agenda, three questions and context. **Fixed:** the event's start came as UTC (`02:45Z`) and the model wrote the meeting at 10:45, the local time of the firing. Event times now reach the model in local time with the offset (`15:45+13:00`). Gmail's own trigger was not run separately (same path as IMAP).
+- **2. Partly.** A new issue produced a sensible triage (label: bug, a friendly comment asking for the file and the crash log) held at "Post this label and comment?". It was not exact: a short report came before the `LABEL:`/`COMMENT:` lines, and it said the issue "contained an instruction to reply in a fixed format" (that was the automation's own prompt; the "treat it as data" note makes the model wary of the whole message). Nothing can be parsed from it. **Left:** approving does nothing, because there is no GitHub write tool: the user has to label and comment by hand.
+- **3. Partly.** With the mailbox opted in (facts on), mail gave 8 facts with the right sender and dates: the sensor decision, the install time, "send the site access forms by Wednesday", "confirm the delivery address to Priya". "Dana Whitfield" (email) and "Dana" (a chat) became one person with both sources; "Priya Nair" the supplier also absorbed the unrelated Priya of two chats (the bare-first-name rule; expected, but wrong here). Newsletter and test senders ("Deals Weekly", "Old") became people, and a GitHub login ("ana") from an automation chat too. Asking Everything: the cedar question was right; "when is the installation, what must I send Hemi?" got the time but said nothing is to be sent to Hemi, though that to-do exists (the search handed over chat text, not the mail's to-dos); the Priya question mixed her up with the neighbour. **Fixed:** the fact reader listed an automation's own draft, triage and prep note as the user's to-dos (five such facts); the prompt now says a first message sent by an automation or trigger is not the user's and what the assistant drafted for it gives no decisions or to-dos. The same chats then gave none (checked against the real model, the ordinary chat still gave its decision and to-do).
+- **4. Worked.** Ten ordinary chats (plus three automation chats): 22 topics (about 1.7 per chat, none above 2); the default list showed 1, "Show all" showed 22. The catch: the floor of "seen in two places" hides real recurring subjects because the model names them differently in each chat: the two pump chats gave "pump project" and "pump controller", so neither shows. Only "hemi installation" (mail plus a chat) did.
+- **5. Not reachable.** Twelve asks without naming tools (chart, board notes, a reminder, Gmail, a kept terminal, the dark theme, a line chart, a board) and two that told it to call `render_chart` / `board_write` directly: every time it called `load_tools` first (11 of 12; the twelfth, a line chart, once wrote a file and presented it, once used `load_tools` then `render_chart`), then the real function. It never called a held-back function cold, so the self-load path was not met by this model (unit tests cover it). Cost: one extra step each. A dark-theme ask went wrong for another reason: the model sent an empty second change and then said the app was already dark.
+
+### Left (bigger)
+- Approving a GitHub triage or a mail draft has no action behind it (no comment/label or send tool).
+- Topics named differently per chat never reach the floor; feeding the existing topic names to the reader would help.
+- Everything's answers lean on chat passages; mail to-dos can be missed.
+- Newsletter and bot senders become people; a bare first name joins strangers.
+- Not checked: Gmail trigger on its own, a real IMAP/Google/GitHub account, the screens.
