@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Check, Circle, FileAudio, FileText, Mic, Pencil, Plus, RotateCw, Square, Trash2, X } from "lucide-react";
+import { Camera, Check, Circle, FileAudio, FileText, Mic, Pencil, Plus, RotateCw, Send, Square, Trash2, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { isRemote } from "@/lib/remote/transport";
-import { isPhoneApp } from "@/lib/remote/phone";
-import type { Notebook, NotebookEntry, Reminder } from "@/lib/types";
+import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
+import { activeConnection, listConnections } from "@/lib/remote/connections";
+import { computerNotebook, sendRecordingToComputer } from "@/lib/computerNotebook";
+import type { Notebook, NotebookEntry, Reminder, Trigger, Zone } from "@/lib/types";
 import { recordWav, type WavRecording } from "@/lib/wavRecorder";
 
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -48,8 +50,40 @@ function Photo({ notebookId, entryId, className }: { notebookId: string; entryId
   return src ? <img src={src} alt="Bench photo" className={className} /> : <span className={`${className} bg-[var(--color-panel-hover)]`} />;
 }
 
-/** A board's meeting notebook: record or import, the transcript with speakers (tap a line to hear it), names, the to-dos as reminders, and "delete audio, keep notes". */
-export function NotebookPanel({ notebookId }: { notebookId: string }) {
+/** A board's notebooks: one panel per recording, with a tab for each and a button for another recording on the same board. */
+export function NotebookPanel({ notebookId, boardId }: { notebookId: string; boardId: string }) {
+  const [all, setAll] = useState<Notebook[]>([]);
+  const [cur, setCur] = useState(notebookId);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(() => api.listNotebooks(boardId).then((l) => setAll([...l].sort((a, b) => a.createdAt - b.createdAt))).catch((e) => setError(plainError(e))), [boardId]);
+  useEffect(() => {
+    void reload();
+    const off = api.onNotebooksChanged((e) => { if (e.boardId === boardId) void reload(); });
+    return () => { void off.then((f) => f()); };
+  }, [boardId, reload]);
+  // The shown recording went (deleted, or the list has moved on): show the first.
+  useEffect(() => { if (all.length && !all.some((n) => n.id === cur)) setCur(all[0].id); }, [all, cur]);
+  const another = () => {
+    setError(null);
+    void api.createNotebook({ boardId, new: true }).then((n) => { setCur(n.id); void reload(); }).catch((e) => setError(plainError(e)));
+  };
+  return (
+    <div className="pointer-events-auto flex max-w-full flex-col gap-1">
+      <div role="tablist" aria-label="Recordings on this board" className="flex w-96 max-w-full items-center gap-1 overflow-x-auto text-xs">
+        {all.length > 1 && all.map((n, i) => (
+          <button key={n.id} role="tab" aria-selected={n.id === cur} type="button" onClick={() => setCur(n.id)} title={n.title}
+            className={`max-w-[9rem] shrink-0 truncate rounded-full border px-2 py-0.5 ${n.id === cur ? "border-[var(--color-accent)] bg-[var(--color-panel)] font-medium" : "border-[var(--color-border)] bg-[var(--color-panel)] text-[var(--color-text-muted)]"}`}>{i + 1}. {n.title}</button>
+        ))}
+        <button type="button" onClick={another} title="Another recording on this board, with its own transcript and write-up" className="ml-auto flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-0.5 hover:border-[var(--color-accent)]"><Plus size={11} />Another recording</button>
+      </div>
+      {error && <p role="alert" className="text-xs text-[var(--color-danger,#e5484d)]">{error}</p>}
+      <NotebookBody key={cur} notebookId={cur} />
+    </div>
+  );
+}
+
+/** One recording's notebook: record or import, the transcript with speakers (tap a line to hear it), names, the to-dos as reminders, and "delete audio, keep notes". */
+function NotebookBody({ notebookId }: { notebookId: string }) {
   const [nb, setNb] = useState<Notebook | null>(null);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +94,10 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
   const [consent, setConsent] = useState(false);
   const [typed, setTyped] = useState("");
   const [edits, setEdits] = useState<Record<string, string>>({});
+  /** The recording a standalone phone sent to its computer, and how it is getting on there. */
+  const [sent, setSent] = useState<{ id: string; nb: Notebook | null } | null>(null);
+  /** The to-do whose "send on" menu is open, with what it can be sent to. */
+  const [sendOn, setSendOn] = useState<{ id: string; zones: Zone[]; autos: Trigger[]; zoneId: string; autoId: string; note: string | null } | null>(null);
   const player = useRef<HTMLAudioElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -75,6 +113,37 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
     ];
     return () => { offs.forEach((p) => void p.then((off) => off())); };
   }, [notebookId, load, loadReminders]);
+
+  // A standalone phone has no whisper: it records here and its computer does the rest.
+  const computer = phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null;
+  useEffect(() => {
+    if (!sent || !computer || sent.nb?.status === "ready" || sent.nb?.status === "failed") return;
+    const t = window.setInterval(() => {
+      void computerNotebook(computer, sent.id).then((n) => {
+        setSent({ id: sent.id, nb: n });
+        if (n.status === "ready") void api.syncNow().catch(() => {}); // the write-up is on the board there: bring it here
+      }).catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [sent, computer]);
+
+  const openSendOn = async (r: Reminder) => {
+    if (sendOn?.id === r.id) { setSendOn(null); return; }
+    try {
+      const [zones, autos] = await Promise.all([api.listZones(), api.listTriggers()]);
+      setSendOn({ id: r.id, zones, autos, zoneId: zones[0]?.id ?? "", autoId: autos[0]?.id ?? "", note: null });
+    } catch (e) { fail(e); }
+  };
+  const makeSchedule = (r: Reminder) => {
+    if (!sendOn) return;
+    void api.scheduleReminder(r.id, sendOn.zoneId ? { zoneId: sendOn.zoneId } : {})
+      .then((out) => setSendOn({ ...sendOn, note: `Scheduled for ${new Date(out.schedule.nextRunAt ?? r.dueAt).toLocaleString()}: ${out.schedule.name}` }))
+      .catch((e) => setSendOn({ ...sendOn, note: plainError(e) }));
+  };
+  const runAutomation = (r: Reminder) => {
+    if (!sendOn?.autoId) return;
+    void api.runReminderAutomation(r.id, sendOn.autoId).then(() => setSendOn({ ...sendOn, note: "Started: see its history under Automations." })).catch((e) => setSendOn({ ...sendOn, note: plainError(e) }));
+  };
 
   // The player loads the kept audio once there is some; a new recording reloads it.
   const audioKey = nb?.hasAudio && !busy(nb.status) ? `${nb.audioMs}` : "";
@@ -98,13 +167,19 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
     if (!replaces()) return;
     try {
-      if (recordsHere()) { setPage(await recordWav()); setNb(await api.startNotebookRecording(notebookId, null, true)); }
+      if (recordsHere()) { setPage(await recordWav()); setNb(await api.startNotebookRecording(notebookId, null, true)); setSent(null); }
       else setNb(await api.startNotebookRecording(notebookId));
     } catch (e) { fail(e); }
   };
   const stop = async () => {
     try {
-      if (page) { const src = await page.stop(); setPage(null); setNb(await api.setNotebookAudio(notebookId, { src, name: "recording.wav" })); }
+      if (page && computer) {
+        const src = await page.stop();
+        setPage(null);
+        void api.stopNotebookRecording(notebookId).then(setNb).catch(() => {}); // this phone only noted the start
+        setSent({ id: (await sendRecordingToComputer(computer, boardIdOf(nb), nb?.title ?? "Phone recording", src)).id, nb: null });
+      }
+      else if (page) { const src = await page.stop(); setPage(null); setNb(await api.setNotebookAudio(notebookId, { src, name: "recording.wav" })); }
       else setNb(await api.stopNotebookRecording(notebookId));
     } catch (e) { setPage(null); fail(e); void api.stopNotebookRecording(notebookId).then(setNb).catch(() => {}); }
   };
@@ -139,6 +214,7 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
   };
   const dropAudio = () => { if (window.confirm("Delete the audio? The transcript, write-up, board and reminders stay.")) void api.deleteNotebookAudio(notebookId).then(setNb).catch(fail); };
 
+  function boardIdOf(n: Notebook | null) { return n?.boardId ?? ""; }
   if (!nb) return <div className="pointer-events-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">{error ?? "Loading the notebook…"}</div>;
   const readings = nb.entries.filter((e) => e.state === "ok" && e.value !== null).sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity) || a.at - b.at);
   const names = Array.from({ length: nb.speakerCount }, (_, i) => nb.speakers[String(i)] || `Speaker ${i + 1}`);
@@ -203,6 +279,13 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
       )}
       {error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{error}</p>}
       {nb.error && <p className="text-[var(--color-danger,#e5484d)]">{nb.error}</p>}
+      {sent && (
+        <p role="status" aria-label="On your computer" className="rounded border border-[var(--color-border)] p-1.5">
+          {sent.nb?.status === "ready" ? "Your computer has transcribed and written it up: the notes come to this board when it syncs."
+            : sent.nb?.status === "failed" ? `Your computer could not finish: ${sent.nb.error ?? "see the notebook there"}`
+            : `Sent to your computer. ${sent.nb ? `${STATUS[sent.nb.status]}${sent.nb.progress ? `: ${sent.nb.progress}` : ""}…` : "Starting…"}`}
+        </p>
+      )}
       {audio && <audio ref={player} controls src={audio} className="h-8 w-full" aria-label="The recording" />}
       {nb.audioMs > 0 && !nb.hasAudio && <p className="text-[var(--color-text-muted)]">The audio was deleted; the notes stay.</p>}
       {names.length > 0 && (
@@ -220,16 +303,39 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
         <section aria-label="To-dos" className="flex flex-col gap-1">
           <h4 className="font-medium">To-dos (reminders)</h4>
           {reminders.map((r) => (
-            <label key={r.id} className="flex items-start gap-1.5 rounded border border-[var(--color-border)] px-1.5 py-1">
-              <input type="checkbox" checked={r.done} onChange={(e) => void api.updateReminder(r.id, { done: e.target.checked }).catch(fail)} className="mt-0.5" />
-              <span className="min-w-0 flex-1">
-                <span className={`block ${r.done ? "line-through text-[var(--color-text-muted)]" : ""}`}>{r.title}</span>
-                <span className="block text-[var(--color-text-muted)]">{r.body}</span>
-              </span>
-              <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
-                onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }}
-                className="w-36 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5" />
-            </label>
+            <div key={r.id} className="flex flex-col gap-1">
+              <label className="flex items-start gap-1.5 rounded border border-[var(--color-border)] px-1.5 py-1">
+                <input type="checkbox" checked={r.done} onChange={(e) => void api.updateReminder(r.id, { done: e.target.checked }).catch(fail)} className="mt-0.5" />
+                <span className="min-w-0 flex-1">
+                  <span className={`block ${r.done ? "line-through text-[var(--color-text-muted)]" : ""}`}>{r.title}</span>
+                  <span className="block text-[var(--color-text-muted)]">{r.body}</span>
+                  {r.links.map((l, i) => <span key={i} className="block text-[var(--color-text-muted)]">{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</span>)}
+                </span>
+                <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
+                  onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }}
+                  className="w-36 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5" />
+                <button type="button" onClick={(e) => { e.preventDefault(); void openSendOn(r); }} title="Make this a schedule, or run an automation" aria-label={`Send on: ${r.title}`} aria-expanded={sendOn?.id === r.id}
+                  className="shrink-0 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Send size={12} /></button>
+              </label>
+              {sendOn?.id === r.id && (
+                <div role="group" aria-label="Send this to-do on" className="flex flex-col gap-1 rounded border border-[var(--color-border)] p-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <select aria-label="Zone for the schedule" value={sendOn.zoneId} onChange={(e) => setSendOn({ ...sendOn, zoneId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5">
+                      {sendOn.zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+                    </select>
+                    <button type="button" onClick={() => makeSchedule(r)} title="A scheduled run at the reminder's time, with this to-do as the prompt" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)]">Make this a schedule</button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <select aria-label="Automation to run" value={sendOn.autoId} onChange={(e) => setSendOn({ ...sendOn, autoId: e.target.value })} className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5">
+                      {sendOn.autos.length === 0 && <option value="">No automations yet</option>}
+                      {sendOn.autos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                    <button type="button" disabled={!sendOn.autoId} onClick={() => runAutomation(r)} title="Run it now, passing this to-do's text" className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:border-[var(--color-accent)] disabled:opacity-50">Run an automation</button>
+                  </div>
+                  {sendOn.note && <p role="status" className="text-[var(--color-text-muted)]">{sendOn.note}</p>}
+                </div>
+              )}
+            </div>
           ))}
         </section>
       )}

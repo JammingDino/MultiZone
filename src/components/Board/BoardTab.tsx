@@ -2787,7 +2787,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         )}
       </div>
       )}
-      {panel === "notebook" && notebookId && <NotebookPanel notebookId={notebookId} />}
+      {panel === "notebook" && notebookId && <NotebookPanel notebookId={notebookId} boardId={boardId} />}
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setAll(cleanItems(b.items), b.pages);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });
