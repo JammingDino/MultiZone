@@ -84,6 +84,7 @@ export function bounds(it: BoardItem): Box {
         const hx = Math.abs(ex * c) + Math.abs(ey * s) + h, hy = Math.abs(ex * s) + Math.abs(ey * c) + h;
         return [cx - hx, cy - hy, cx + hx, cy + hy];
       }
+      if (it.pts) { const xs = it.pts.filter((_, i) => i % 2 === 0), ys = it.pts.filter((_, i) => i % 2 === 1); return [Math.min(...xs) - h, Math.min(...ys) - h, Math.max(...xs) + h, Math.max(...ys) + h]; }
       return [Math.min(it.x1, it.x2) - h, Math.min(it.y1, it.y2) - h, Math.max(it.x1, it.x2) + h, Math.max(it.y1, it.y2) + h];
     }
     case "text": {
@@ -233,11 +234,15 @@ export function eraseAt(items: BoardItem[], x: number, y: number, r: number): Bo
 export function moveItem(it: BoardItem, dx: number, dy: number): BoardItem {
   switch (it.t) {
     case "stroke": return { ...it, p: it.p.map((n, i) => (i % 3 === 0 ? n + dx : i % 3 === 1 ? n + dy : n)) };
-    case "shape": case "dim": case "ruler": return { ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
+    case "shape": case "dim": case "ruler": return withPts({ ...it, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy }, (x, y) => [x + dx, y + dy]);
     case "angle": return { ...it, x: it.x + dx, y: it.y + dy, x1: it.x1 + dx, y1: it.y1 + dy, x2: it.x2 + dx, y2: it.y2 + dy };
     default: return { ...it, x: it.x + dx, y: it.y + dy };
   }
 }
+
+/** A polyline's or moment's points (`pts`) carried by the same move as its ends; any other item as it is. */
+export const withPts = <T extends BoardItem>(it: T, f: (x: number, y: number) => [number, number]): T =>
+  it.t === "shape" && it.pts ? { ...it, pts: it.pts.flatMap((v, i, a) => (i % 2 ? [] : f(v, a[i + 1]))) } : it;
 
 /** The item scaled by (sx, sy) about (ox, oy); a text box scales its font and a stroke its width by the mean. */
 export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy: number): BoardItem {
@@ -245,7 +250,7 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
   switch (it.t) {
     case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
     case "shape": {
-      if (!it.rot) return { ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+      if (!it.rot) return withPts({ ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) }, (x, y) => [X(x), Y(y)]);
       // a turned box: its middle moves with the scale; each of its own sides stretches by how much the scale stretches that direction (exact at quarter turns)
       const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], fx = Math.hypot(sx * c, sy * s), fy = Math.hypot(sx * s, sy * c);
       const [cx, cy, ex, ey] = [X((it.x1 + it.x2) / 2), Y((it.y1 + it.y2) / 2), ((it.x2 - it.x1) / 2) * fx, ((it.y2 - it.y1) / 2) * fy];
@@ -302,7 +307,7 @@ export function cleanItems(v: unknown): BoardItem[] {
     if (!i || typeof i !== "object") return false;
     switch (i.t) {
       case "stroke": return str(i.c) && num(i.w) && Array.isArray(i.p) && i.p.length >= 3 && i.p.every(num);
-      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num);
+      case "shape": return ["line", "arrow", "rect", "ellipse", "diamond", "poly"].includes(i.k) && str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2].every(num) && (i.pts === undefined || (Array.isArray(i.pts) && i.pts.length % 2 === 0 && i.pts.every(num)));
       case "text": return [i.x, i.y, i.size].every(num) && str(i.s) && str(i.c);
       case "note": return [i.x, i.y, i.w, i.h].every(num) && str(i.s) && str(i.bg);
       case "image": return [i.x, i.y, i.w, i.h].every(num) && str(i.src);
@@ -409,6 +414,7 @@ function edgeOfBox(it: BoardItem, tx: number, ty: number): [number, number] {
 
 /** A connector's route as x, y pairs: straight, or with right angles through the middle. */
 export function connectorPath(s: BoardShape): number[] {
+  if (s.pts && s.pts.length >= 4) return s.pts;
   if (s.r !== "elbow") return [s.x1, s.y1, s.x2, s.y2];
   return Math.abs(s.x2 - s.x1) >= Math.abs(s.y2 - s.y1)
     ? [s.x1, s.y1, (s.x1 + s.x2) / 2, s.y1, (s.x1 + s.x2) / 2, s.y2, s.x2, s.y2]
@@ -459,7 +465,7 @@ const idsOf = (items: BoardItem[]) => new Set(items.flatMap((x) => ("id" in x &&
  */
 export function bindEnds(items: BoardItem[], i: number, tol: number): BoardItem[] {
   const s = items[i];
-  if (s?.t !== "shape" || (s.k !== "line" && s.k !== "arrow")) return items;
+  if (s?.t !== "shape" || (s.k !== "line" && s.k !== "arrow") || s.pts) return items; // shortcut: a polyline or moment is not tied to what its ends touch; tie it if users ask (relink would then move pts ends too)
   const taken = idsOf(items), out = [...items];
   const land = (x: number, y: number): string | undefined => {
     for (let j = out.length - 1; j >= 0; j--) {

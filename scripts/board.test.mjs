@@ -520,3 +520,17 @@ test("a box drawn over a PDF page picks the ink on it, not the page", async () =
   assert.deepEqual(inBox([page, ink], [50, 50, 200, 200]), [ink]);
   assert.deepEqual(inBox([page, ink], [-10, -10, 700, 900]), [page, ink], "boxed whole, the page comes too");
 });
+
+test("a moment arrow is three quarters of a circle ending at the drag's end; a polyline's points move, scale and flip with it", async () => {
+  const { momentArrow } = await import("../src/lib/boardArc.ts");
+  const { moveItem, scaleItem, bounds } = await import("../src/lib/board.ts");
+  const { flipItems } = await import("../src/lib/boardArrange.ts");
+  const m = momentArrow(0, 0, 50, 0, { c: "ink", w: 2 });
+  assert.deepEqual([m.x2, m.y2], [50, 0], "the head lands where the drag ended");
+  assert.ok(Math.abs(m.x1) < 1e-6 && Math.abs(m.y1 + 50) < 1e-6, "it starts a quarter turn on, at the top (anticlockwise on screen)");
+  assert.deepEqual(bounds(m).map(Math.round), [-51, -51, 51, 51], "its box is the arc's, not its ends'");
+  const p = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 20, y2: 0, pts: [0, 0, 10, 10, 20, 0] };
+  assert.deepEqual(moveItem(p, 5, 1).pts, [5, 1, 15, 11, 25, 1]);
+  assert.deepEqual(scaleItem(p, 2, 2, 0, 0).pts, [0, 0, 20, 20, 40, 0]);
+  assert.deepEqual(flipItems([p], "y", [0, 0, 20, 10])[0].pts, [0, 10, 10, 0, 20, 10]);
+});

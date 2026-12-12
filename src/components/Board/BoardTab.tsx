@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
+import { Activity, ArrowBigRight, RotateCcw, Waypoints, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
-import { arcPoints } from "@/lib/boardArc";
+import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
@@ -68,10 +68,10 @@ const SAVE_MS = 400;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+type Tool = "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 const BOX_TOOLS: string[] = ["rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
-const SHAPE_TOOLS = ["circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
+const SHAPE_TOOLS = ["polyline", "force", "moment", "circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -114,6 +114,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const makeDraft = useRef<(to: [number, number], from?: [number, number]) => BoardItem>(() => ({ t: "ruler", c: "ink", x1: 0, y1: 0, x2: 0, y2: 0 }));
   const findSeq = useRef(0); // a newer search ends an older one still reading PDF pages
   const findRef = useRef<{ q: string; n: number; hits: Hit[] } | null>(null);
+  const polyPend = useRef<number[] | null>(null); // a polyline's corners so far, while it is being drawn
   const arcPend = useRef<{ a: [number, number]; b: [number, number] } | null>(null); // an arc's chord, waiting for the click that sets its bulge
   const anglePend = useRef<{ x: number; y: number; x1: number; y1: number } | null>(null); // a protractor waiting for its second arm
   const mathLayer = useRef<HTMLDivElement>(null);
@@ -578,6 +579,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   }, [save, redraw]);
 
   useEffect(() => { setImageLoaded(() => { imgVer.current++; redraw(); }); }, [redraw]);
+  useEffect(() => { if (tool !== "polyline" && polyPend.current) finishPoly(); }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps -- a polyline left half drawn is kept as it stands
 
   // Load, and reload when another window or the API changes it (unless a save of ours is pending).
   useEffect(() => {
@@ -865,6 +867,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const arcThrough = (a: [number, number], b: [number, number], q: [number, number]): Stroke => {
     const ch = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, sag = ((q[0] - (a[0] + b[0]) / 2) * (b[1] - a[1]) - (q[1] - (a[1] + b[1]) / 2) * (b[0] - a[0])) / ch;
     return { t: "stroke", c: colour, w: size, p: arcPoints(a, b, Math.max(-ch, Math.min(ch, sag)), Math.max(12, Math.round((ch * view.current.z) / 8))) };
+  };
+  /** The polyline drawn so far goes on the board, ending in a filled head as the original's does. */
+  const finishPoly = () => {
+    const pts = polyPend.current;
+    polyPend.current = shapeDraft.current = null;
+    setNote(null);
+    if (pts && pts.length >= 4) commit([...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: shapeW, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], ...(pts.length > 4 ? { pts } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) }]);
+    redraw();
   };
   /** The drawing tools' points land on the ends, corners and middles of what is near. */
   const sp = (t: Tool, pt: [number, number]): [number, number] => (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapPoint(strokes.current, pt[0], pt[1], 8 / view.current.z) : pt;
@@ -1687,7 +1697,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         return;
       }
       gesture.current = "shape";
-      const [sx0, sy0] = sp(tl, [bx, by]);
+      let [sx0, sy0] = sp(tl, [bx, by]);
+      if (tl === "polyline") { const pp = polyPend.current; if (pp) [sx0, sy0] = [pp[pp.length - 2], pp[pp.length - 1]]; else polyPend.current = [sx0, sy0]; } // each corner is dragged out from the last
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [sx0, sy0], moved: false };
       const link = tl === "connector" || tl === "elbow" || tl === "arrow";
       const look = { ...(fillIn && BOX_TOOLS.includes(tl) ? { f: fillIn } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) };
@@ -1699,6 +1710,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (tl === "polygon" || tl === "triangle") return { t: "shape", k: "poly", n: tl === "triangle" ? 3 : 6, c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
         if (tl === "circle") return { t: "shape", k: "ellipse", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look }; // from its centre (the drag keeps it round)
         if (tl === "line") return { t: "shape", k: "line", c: colour, w: shapeW, x1: fx, y1: fy, x2: x, y2: y, ...look };
+        if (tl === "force") return { t: "shape", k: "arrow", he: "closed", c: colour, w: Math.max(4, Math.round(shapeW * 1.6)), x1: fx, y1: fy, x2: x, y2: y, ...look }; // the original's force preset: a heavy arrow
+        if (tl === "moment") return momentArrow(fx, fy, x, y, { c: colour, w: shapeW, ...look });
+        if (tl === "polyline") { const pend = polyPend.current ?? [fx, fy]; return { t: "shape", k: "line", c: colour, w: shapeW, x1: pend[0], y1: pend[1], x2: x, y2: y, pts: [...pend, x, y], ...look }; }
         if (tl === "ruler") return { t: "ruler", c: colour, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "angle") return { t: "shape", k: "line", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y };
         if (tl === "graph") return { t: "graph", c: colour, x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(160, Math.abs(x - fx)), h: Math.max(120, Math.abs(y - fy)), fns: ["sin(x)"], x0: -10, x1: 10 };
@@ -1771,6 +1785,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (!last) {
       const ap = arcPend.current;
       if (ap) { shapeDraft.current = arcThrough(ap.a, ap.b, board(at(e))); redraw(); return; }
+      if (polyPend.current && tool === "polyline") { const b = board(at(e)); shapeDraft.current = makeDraft.current(b, b); redraw(); return; }
       const a = anglePend.current;
       if (a) { const [x, y] = board(at(e)); shapeDraft.current = { t: "angle", c: colour, w: 2, x: a.x, y: a.y, x1: a.x1, y1: a.y1, x2: x, y2: y }; redraw(); }
       return;
@@ -1839,6 +1854,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ? (it: BoardItem) => {
             if (it.t !== "shape") return it;
             const n = d.end === 1 ? { ...it, x1: x, y1: y } : { ...it, x2: x, y2: y };
+            if (n.pts) n.pts = d.end === 1 ? [x, y, ...n.pts.slice(2)] : [...n.pts.slice(0, -2), x, y]; // a polyline's first or last point
             if (d.end === 1) delete n.a; else delete n.b;
             return n;
           }
@@ -1945,6 +1961,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           if (far) { anglePend.current = { x: from[0], y: from[1], x1: to[0], y1: to[1] }; shapeDraft.current = { t: "angle", c: colour, w: 2, x: from[0], y: from[1], x1: to[0], y1: to[1], x2: to[0], y2: to[1] }; }
         } else if (tool === "measure") { // a reading, not a drawing: nothing is kept
           if (far) { const [dx, dy] = [to[0] - from[0], to[1] - from[1]]; setNote(`${fmtLen(Math.hypot(dx, dy), metaRef.current)}  at ${((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(1)}°   Δx ${fmtLen(Math.abs(dx), metaRef.current)}  Δy ${fmtLen(Math.abs(dy), metaRef.current)}`); }
+        } else if (tool === "polyline") { // lift for a corner; a tap back on the last point finishes it
+          const pp = polyPend.current ?? [], last = [pp[pp.length - 2], pp[pp.length - 1]], tap = Math.hypot(to[0] - last[0], to[1] - last[1]) * view.current.z < 12;
+          if (!tap) { polyPend.current = [...pp, to[0], to[1]]; shapeDraft.current = makeDraft.current(to, to); setNote("Drag to the next corner; tap the last point, or press Enter, to finish"); }
+          else if (pp.length > 2) finishPoly();
+          else setNote("Drag to the next corner; tap the last point, or press Enter, to finish");
         } else if (tool === "arc") { // the chord is set; the next click sets how far it bulges
           if (far) { arcPend.current = { a: from, b: to }; shapeDraft.current = arcThrough(from, to, [(from[0] + to[0]) / 2 + (to[1] - from[1]) * 0.3, (from[1] + to[1]) / 2 - (to[0] - from[0]) * 0.3]); setNote("Click where the arc should bulge"); }
         } else if (tool === "symbol") {
@@ -2041,8 +2062,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.key === "Escape" && find) { setFind(null); return; }
     if (e.key === "Escape" && cropOn) { setCropOn(false); redraw(); return; }
     if (e.key === "Escape") { // one step at a time, as the original: drop what is in progress and the selection; with nothing to drop, back to select
-      const had = sel.current.length || anglePend.current || arcPend.current;
-      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = null; setSelN(0);
+      const had = sel.current.length || anglePend.current || arcPend.current || polyPend.current;
+      sel.current = []; anglePend.current = arcPend.current = shapeDraft.current = polyPend.current = null; setSelN(0);
       if (!had && tool !== "select" && tool !== "lasso") setTool("select");
       redraw(); return;
     }
@@ -2061,6 +2082,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const k = e.key.toLowerCase(), cv = canvasRef.current;
     const zoomMid = (f: number) => { if (cv) { view.current = zoomAt(view.current, cv.clientWidth / 2, cv.clientHeight / 2, f); redraw(); } };
     if (e.key === "F5") { e.preventDefault(); startPresent(); return; }
+    if (e.key === "Enter" && polyPend.current) { finishPoly(); return; }
     if (e.key === "F2" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey)) { // edit the one selected thing's words; Enter on a box adds a sibling below
       if (sel.current.length !== 1) return;
       e.preventDefault();
@@ -2123,7 +2145,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railCls = (on: boolean) => `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
     select: [["select", "Rectangle select (V)", MousePointer2], ["lasso", "Lasso select (G)", Lasso]],
-    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
+    shapes: [["rect", "Rectangle (R)", Square], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["polyline", "Polyline: drag to each corner; tap the last point, or Enter, to finish", Waypoints], ["force", "Force: a heavy arrow", ArrowBigRight], ["moment", "Moment: drag from the centre to where the head lands", RotateCcw], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
     link: [["connector", "Connector (C): drag from one item to another", ArrowUpRight], ["elbow", "Elbow connector", CornerDownRight]],
     measure: [["measure", "Measure: drag to read a length and angle; nothing is drawn", Ruler], ["dim", "Dimension: drag along what to measure", MoveHorizontal], ["ruler", "Ruler: drag a ticked strip", Ruler], ["angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass]],
     insert: [["graph", "Graph (Y): drag a box, then type the functions", Activity], ["math", "Typeset maths (TeX)", Sigma], ["symbol", "Symbols (S): circuits, logic, mechanics", Zap], ["frame", "Frame (F): a named page that holds what is inside it", Frame]],
@@ -2149,7 +2171,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const picked = selN ? chosen() : [];
   const pickedIx = selN ? sel.current : [];
-  const lineTools: string[] = ["line", "arrow", "connector", "elbow", "dim", "angle", "measure"];
+  const lineTools: string[] = ["line", "arrow", "polyline", "force", "moment", "connector", "elbow", "dim", "angle", "measure"];
   const shapeCtx = picked.length ? picked.some((i) => i.t === "shape") : BOX_TOOLS.includes(tool) || lineTools.includes(tool);
   const closedCtx = picked.length ? picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") : BOX_TOOLS.includes(tool) && tool !== "graph" && tool !== "symbol" && tool !== "frame";
   const inkCtx = picked.length ? picked.some(hasInk) : !["eraser", "pan", "laser", "select", "lasso", "note", "frame"].includes(tool);

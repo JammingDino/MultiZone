@@ -1,4 +1,4 @@
-import { bounds, isBoxShape, moveItem, scaleItem, unionBox, type Box } from "./board.ts";
+import { bounds, isBoxShape, moveItem, scaleItem, unionBox, withPts, type Box } from "./board.ts";
 import type { BoardItem } from "./types.ts";
 
 // What the right-click menu does to a selection (the original's press menu, plus colour and size): pure functions over the item list.
@@ -144,7 +144,7 @@ export function turnItems(items: BoardItem[], ix: number[]): BoardItem[] {
   return some(items, ix, (it) => {
     switch (it.t) {
       case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1]) : n)) };
-      case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
+      case "shape": case "dim": case "ruler": return withPts({ ...it, x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) }, (x, y) => [X(x, y), Y(x)]);
       case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x), x1: X(it.x1, it.y1), y1: Y(it.x1), x2: X(it.x2, it.y2), y2: Y(it.x2) };
       default: {
         const [x0, y0, x1, y1] = it.t === "frame" ? [it.x, it.y, it.x + it.w, it.y + it.h] : bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], [nx, ny] = [X(mx, my), Y(mx)];
@@ -178,7 +178,7 @@ export function rotateAbout(it: BoardItem, ox: number, oy: number, a: number): B
   }
   switch (it.t) {
     case "stroke": return { ...it, p: it.p.map((n, i, p) => (i % 3 === 0 ? X(n, p[i + 1]) : i % 3 === 1 ? Y(p[i - 1], n) : n)) };
-    case "shape": case "dim": case "ruler": return { ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
+    case "shape": case "dim": case "ruler": return withPts({ ...it, x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) }, (x, y) => [X(x, y), Y(x, y)]);
     case "angle": return { ...it, x: X(it.x, it.y), y: Y(it.x, it.y), x1: X(it.x1, it.y1), y1: Y(it.x1, it.y1), x2: X(it.x2, it.y2), y2: Y(it.x2, it.y2) };
     default: { const [x0, y0, x1, y1] = bounds(it), [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]; return moveItem(it, X(mx, my) - mx, Y(mx, my) - my); }
   }
