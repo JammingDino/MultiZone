@@ -9,6 +9,7 @@ import { reportError } from "@/lib/reportError";
 import { boardTab, GOALS_TAB, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
+import { Modal, ModalTitle } from "@/components/common/Modal";
 
 /** Open the goals list (with the new-goal form), or one goal, in the focused pane. */
 export const openGoals = (id?: string) => useApp.getState().updateTabLayout((l) => openTab(l, id ? goalTab(id) : GOALS_TAB));
@@ -205,6 +206,7 @@ const ITEM_BADGE: Record<GoalItem["status"], string> = {
 function GoalView({ id }: { id: string }) {
   const [goal, setGoal] = useState<GoalDetail | null>(null);
   const [missing, setMissing] = useState(false);
+  const [asking, setAsking] = useState(false);
   const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, () => setMissing(true)); }, [id]);
   useGoalsChanged(reload, id);
   // The tab strip's name for this tab (the store's tab-title map).
@@ -214,6 +216,7 @@ function GoalView({ id }: { id: string }) {
   if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
   if (!goal) return null;
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
+  const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")); };
   const live = goal.status === "planning" || goal.status === "running";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const open = goal.cards.filter(cardOpen).length;
@@ -245,10 +248,22 @@ function GoalView({ id }: { id: string }) {
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} onClick={() => { if (window.confirm("Delete this goal's record? Branches and chats stay.")) { const board = goal.boardId && window.confirm("Also delete its results board? OK deletes it; Cancel keeps it.") ? goal.boardId : null; void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")); } }}><Trash2 size={13} /> Delete</button>
+            <button type="button" className={BTN} onClick={() => setAsking(true)}><Trash2 size={13} /> Delete</button>
           )}
         </div>
       </header>
+      {asking && (
+        <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[380px]">
+          <div className="p-4">
+            <p className="mb-4 text-xs text-[var(--color-text-muted)]">Branches and chats stay. The goal's record goes.</p>
+            <div className="flex flex-col gap-2">
+              <button type="button" autoFocus onClick={() => remove(false)} className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"><span className="text-sm">Delete the goal</span>{goal.boardId && <span className="text-xs text-[var(--color-text-muted)]">Keep its results board</span>}</button>
+              {goal.boardId && <button type="button" onClick={() => remove(true)} className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"><span className="text-sm">Delete the goal and its board</span><span className="text-xs opacity-80">Permanently removes the results board</span></button>}
+            </div>
+            <div className="mt-3 flex justify-end"><button type="button" onClick={() => setAsking(false)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">Cancel</button></div>
+          </div>
+        </Modal>
+      )}
 
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
