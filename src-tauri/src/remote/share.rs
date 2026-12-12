@@ -215,6 +215,17 @@ pub async fn start(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours: 
     if crate::chat_lock::lock_root(db, chat_id).await?.is_some() {
         return Err(AppError::Invalid("a locked chat can't be shared: a guest would read it without the password".into()));
     }
+    // A shared turn gets only the guest tools, so a running goal's lead or worker would lose its own.
+    let goal: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM goals g WHERE g.status NOT IN ('done', 'cancelled')
+           AND (g.lead_chat_id = ?1 OR EXISTS (SELECT 1 FROM goal_items i WHERE i.goal_id = g.id AND i.chat_id = ?1))",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?;
+    if goal.is_some() {
+        return Err(AppError::Invalid("this chat is working on a goal: shared, it would lose the tools the goal needs. Share it once the goal is done or cancelled".into()));
+    }
     let cap = match cap_usd {
         Some(c) => Some(usd_to_micros(c)?),
         None => None,
@@ -1173,6 +1184,10 @@ mod tests {
         assert!(join(&db, &again.code, "Sam").await.is_ok());
         assert!(start(&db, "nope", None, None).await.is_err());
         assert!(start(&db, "c", Some(-1.0), None).await.is_err());
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('g', 'G', 'd', '/x', 'main', 'goal/g', 'other', 'running', 0, 0)").execute(&db).await.unwrap();
+        assert!(start(&db, "other", None, None).await.is_err(), "a running goal's lead keeps its tools");
+        sqlx::query("UPDATE goals SET status = 'done'").execute(&db).await.unwrap();
+        assert!(start(&db, "other", None, None).await.is_ok(), "a finished goal's chat can be shown");
     }
 
     #[test]
