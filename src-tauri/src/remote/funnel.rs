@@ -167,7 +167,9 @@ pub fn explain(out: &str) -> String {
     if lower.contains("failed to connect") || lower.contains("is tailscaled running") || lower.contains("not running") {
         return NOT_RUNNING.into();
     }
-    let first = out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no answer");
+    // A JSON answer ("{" first line) says nothing as a line: take its error text, else say it was unreadable.
+    let json_err = serde_json::from_str::<Value>(out.trim()).ok().map(|v| ["error", "Error", "message", "Message"].iter().find_map(|k| v.get(k).and_then(Value::as_str)).unwrap_or("it gave no readable reason").to_string());
+    let first = json_err.as_deref().unwrap_or_else(|| out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no answer"));
     format!("Tailscale refused the public link: {first}")
 }
 
@@ -496,5 +498,7 @@ mod tests {
         assert_eq!(explain("error: Funnel not available; \"funnel\" node attribute not set."), NOT_ALLOWED);
         assert_eq!(explain("failed to connect to local tailscaled; it doesn't appear to be running"), NOT_RUNNING);
         assert!(explain("weird\nthing").ends_with("weird"));
+        assert!(explain("{\n  \"Version\": \"1\"\n}").ends_with("it gave no readable reason"));
+        assert!(explain(r#"{"error":"nope"}"#).ends_with("nope"));
     }
 }

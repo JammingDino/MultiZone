@@ -212,7 +212,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                 Code: <span className="font-mono" data-share-code>{share.code}</span>
               </div>
               {!share.onNetwork && !share.public && (
-                <div className="mt-1 text-xs text-[var(--color-warning,var(--color-text-muted))]">
+                <div className="mt-1 text-xs text-[var(--color-text-muted)]">
                   This computer isn't on the network yet, so only it can open the link. Turn on remote access in Settings → Phone &amp; remote and pick your
                   network or Tailscale.
                 </div>
@@ -224,7 +224,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
                 Public link, for friends without Tailscale
                 {busy && <Loader2 size={12} className="animate-spin" />}
               </label>
-              <p className={`mt-1 ${share.public ? "text-[var(--color-warning,var(--color-danger))]" : "text-[var(--color-text-muted)]"}`}>
+              <p className={`mt-1 ${share.public ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>
                 {share.public
                   ? "On: anyone with the link can join from the open internet, through Tailscale Funnel. It reaches only this share's guest page, nothing else on your computer. It goes off when you switch this off, stop sharing, or quit."
                   : "Off. On puts this share on the open internet through Tailscale Funnel: anyone with the link can join, not only people on your network. Needs Tailscale signed in, with Funnel allowed in your tailnet. Guests can bring their own API key."}
