@@ -185,6 +185,8 @@ export const setImageLoaded = (f: () => void) => { onImage = f; };
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
 export const hiresKey = (it: { pdf?: string; pn?: number }) => `${it.pdf}|${it.pn}`;
+/** Past the whole-page cap, the part of a PDF page in view at this zoom's pixels (`u0, v0, u1, v1`: fractions of the page), by `pdf|page`; drawn over the page. */
+export const tiles = new Map<string, { c: HTMLCanvasElement; u0: number; v0: number; u1: number; v1: number; px: number }>();
 
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
   let img = images.get(it.src);
@@ -209,6 +211,10 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
       const [sw, sh] = src === img ? [img.naturalWidth, img.naturalHeight] : [(src as HTMLCanvasElement).width, (src as HTMLCanvasElement).height], [l, t, r, b] = it.cr;
       ctx.drawImage(src, l * sw, t * sh, (r - l) * sw, (b - t) * sh, dx, dy, it.w, it.h);
     } else ctx.drawImage(src, dx, dy, it.w, it.h);
+    const tile = it.pdf && !it.cr && !flip ? tiles.get(hiresKey(it)) : undefined; // deep in, the part in view drawn finer still
+    if (tile && Math.max(it.w, it.h) * ctx.getTransform().a > 1.05 * Math.max((src as HTMLCanvasElement).width || img.naturalWidth, (src as HTMLCanvasElement).height || img.naturalHeight)) {
+      ctx.drawImage(tile.c, it.x + tile.u0 * it.w, it.y + tile.v0 * it.h, (tile.u1 - tile.u0) * it.w, (tile.v1 - tile.v0) * it.h);
+    }
     if (flip) ctx.restore();
     if (invert) ctx.restore();
   } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
