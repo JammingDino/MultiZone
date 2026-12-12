@@ -237,7 +237,7 @@ export function NotebookPanel({ notebookId }: { notebookId: string }) {
         <section aria-label="Readings" className="flex flex-col gap-0.5">
           <div className="flex items-center gap-1">
             <h4 className="flex-1 font-medium">Readings</h4>
-            {(nb.summary || nb.segments.length > 0) && <button type="button" disabled={busy(nb.status) || recording} onClick={() => void api.processNotebook(notebookId, true).then(setNb).catch(fail)} title="Write it up again with these readings" className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"><FileText size={12} />Write up again</button>}
+            <button type="button" disabled={busy(nb.status) || recording} onClick={() => void api.processNotebook(notebookId, true).then(setNb).catch(fail)} title="Write it up with these readings" className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50"><FileText size={12} />{nb.summary ? "Write up again" : "Write up"}</button>
           </div>
           <table className="w-full tabular-nums">
             <tbody>
