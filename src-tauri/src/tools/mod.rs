@@ -440,7 +440,7 @@ pub fn needs_computer(name: &str) -> bool {
                 | "app_control" | "app_read"
                 | "schedule_run" | "cancel_scheduled_run" | "list_scheduled_runs"
                 | "compete" | "compete_pick" | "compete_wait"
-                | "goal_plan" | "goal_card"
+                | "goal_plan" | "goal_card" | "goal_finish"
         )
 }
 
@@ -786,6 +786,7 @@ async fn dispatch_inner(
         "compete_wait" => crate::compete::run::wait_tool(args, ctx, sink, chat_id).await,
         "goal_plan" => crate::goals::plan_tool(args, sink.app(), db, chat_id).await,
         "goal_card" => crate::goals::card_tool(args, sink.app(), db, chat_id).await,
+        "goal_finish" => crate::goals::finish_tool(args, db, chat_id).await,
         "spawn_subagent" => subchat::spawn(args, ctx, sink, caller_zone_id, chat_id).await,
         "send_subchat_message" => subchat::send(args, ctx, sink, chat_id).await,
         "collect_subagents" => subchat::collect(args, db, chat_id).await,
