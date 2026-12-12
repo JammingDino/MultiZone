@@ -34,6 +34,7 @@ mod grants;
 mod launch;
 mod instructions;
 mod knowledge;
+mod brain;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;
@@ -360,6 +361,9 @@ pub fn run() {
                 {
                     let st = handle.state::<AppState>();
                     knowledge::watcher::init(st.db.clone(), st.http.clone(), handle.clone());
+                    // The second brain's index, fed by the change log. A phone asks the computer's.
+                    #[cfg(desktop)]
+                    brain::start(st.db.clone(), st.http.clone());
                     // Markdown two-way sync watcher (0.7.2): pulls external `.md`
                     // edits in the mirror folder back into the DB.
                     commands::mirror::init(st.db.clone(), handle.clone());
@@ -485,6 +489,13 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::zones::thinking_profile,
         commands::chats::list_chats,
         commands::search::search_messages,
+        commands::brain::brain_search,
+        commands::brain::brain_ask,
+        commands::brain::brain_status,
+        commands::brain::brain_refresh,
+        commands::brain::brain_facts,
+        commands::brain::brain_delete_fact,
+        commands::brain::brain_set_optout,
         commands::runs::list_saved_runs,
         commands::runs::upsert_saved_run,
         commands::runs::delete_saved_run,

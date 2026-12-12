@@ -358,8 +358,9 @@ pub async fn get_db_stats(state: State<'_, AppState>) -> AppResult<DbStats> {
         .fetch_one(&state.db).await?;
     let (zones,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM zones")
         .fetch_one(&state.db).await?;
-    let (projects,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE id != ?1")
+    let (projects,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE id != ?1 AND id != ?2")
         .bind(crate::knowledge::GLOBAL_KB_ID)
+        .bind(crate::brain::BRAIN_ID)
         .fetch_one(&state.db).await?;
     let (tags,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tags")
         .fetch_one(&state.db).await?;

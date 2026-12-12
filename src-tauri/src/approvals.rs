@@ -127,7 +127,7 @@ pub fn category_for(tool: &str) -> Category {
     match tool {
         // Reads of local state.
         "read" | "glob" | "grep"
-        | "search_local_files" | "search_knowledge" | "read_memory" | "read_subchat"
+        | "search_local_files" | "search_knowledge" | "read_memory" | "ask_everything" | "read_subchat"
         | "list_subchats" | "collect_subagents" | "compete_wait" | "list_zones" | "team_status"
         | "terminal_read" | "terminal_list" | "app_read" | "get_current_datetime"
         | "load_skill" | "present_file" | "plot_function" | "draw_diagram"

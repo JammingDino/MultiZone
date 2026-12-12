@@ -286,6 +286,13 @@ fn build_router(state: ApiState) -> Router {
         // Chats
         .route("/api/chats", get(list_chats).post(create_chat))
         .route("/api/search", get(h::search_messages))
+        .route("/api/brain", get(h::brain_status))
+        .route("/api/brain/search", get(h::brain_search))
+        .route("/api/brain/ask", post(h::brain_ask))
+        .route("/api/brain/refresh", post(h::brain_refresh))
+        .route("/api/brain/facts", get(h::brain_facts))
+        .route("/api/brain/facts/:id", axum::routing::delete(h::brain_delete_fact))
+        .route("/api/brain/optout", post(h::brain_set_optout))
         .route("/api/runs", get(h::list_saved_runs).post(h::upsert_saved_run))
         .route("/api/runs/:id", axum::routing::delete(h::delete_saved_run))
         .route("/api/runs/:id/render", post(h::render_saved_run))
@@ -907,10 +914,11 @@ async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project
     // leave this route failing to decode rows — which it did, from the 0.14.5
     // check commands until study mode noticed.
     let rows = sqlx::query_as::<_, Project>(&format!(
-        "SELECT {} FROM projects WHERE id != ?1 ORDER BY name",
+        "SELECT {} FROM projects WHERE id != ?1 AND id != ?2 ORDER BY name",
         crate::commands::projects::PROJECT_COLS
     ))
     .bind(crate::knowledge::GLOBAL_KB_ID)
+    .bind(crate::brain::BRAIN_ID)
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;

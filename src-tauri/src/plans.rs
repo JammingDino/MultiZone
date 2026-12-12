@@ -521,6 +521,7 @@ pub fn allowed_in_plan_mode(name: &str) -> bool {
             | "get_current_datetime"
             | "load_skill"
             | "read_memory"
+            | "ask_everything"
             | "list_zones"
             | "list_subchats"
             | "read_subchat"
