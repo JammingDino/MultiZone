@@ -485,6 +485,12 @@ export function AgentsTab() {
           checked={appSettings.readLineNumbers}
           onChange={(v) => setAppSettings({ readLineNumbers: v })}
         />
+        <ToggleRow
+          label="Load heavy tools on demand"
+          description="The browser, terminals, charts, boards, schedules, Google, app control and site crawling go to the model as one line each until it asks for them, so every request is smaller. Off sends every tool in full. A zone can override it with tools_on_demand in its tool config."
+          checked={appSettings.toolsOnDemand}
+          onChange={(v) => setAppSettings({ toolsOnDemand: v })}
+        />
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>

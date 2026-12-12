@@ -520,6 +520,7 @@ pub fn allowed_in_plan_mode(name: &str) -> bool {
             | "smart_crawl"
             | "get_current_datetime"
             | "load_skill"
+            | "load_tools"
             | "read_memory"
             | "ask_everything"
             | "list_zones"

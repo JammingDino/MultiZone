@@ -34,6 +34,7 @@ pub mod study;
 pub mod boards;
 pub mod browser;
 pub mod presets;
+pub mod load_tools;
 
 use crate::commands::messages::{EngineCtx, StreamSink};
 use crate::error::AppResult;
@@ -449,6 +450,8 @@ pub fn needs_computer(name: &str) -> bool {
 pub fn tool_safety_by_name(name: &str) -> u8 {
     match name {
         "get_current_datetime" | "ask_user" | "tag_chat"
+        // Only changes which schemas the next request carries.
+        | "load_tools"
         | "plot_function" | "draw_diagram" | "render_chart"
         | "save_memory" | "read_memory" | "delete_memory"
         // Everything (the second brain) is a read of the user's own index.
@@ -704,6 +707,7 @@ async fn dispatch_inner(
 
     match name {
         "get_current_datetime" => datetime::run(args).await,
+        load_tools::NAME => Ok(load_tools::run(args, db, chat_id, caller_zone_id).await),
         // The retired `web_search` / `extract_url` names still route here: they
         // are arg-compatible with their replacements (`query`, and `urls`/`url`
         // respectively), so a model that reaches for an old name — from a skill,
@@ -960,14 +964,24 @@ mod tests {
         // Second brain phase 1 adds `ask_everything` to the memory group: one query, an optional kinds filter, ~330 bytes.
         // The browser group (docs/BROWSER.md) adds ten small functions, ~3 KB,
         // sent only to zones that enable it.
-        const BUDGET_BYTES: usize = 53_000;
+        // That took the full surface to 52,999 of 53,000. Tools on demand
+        // (docs/TOOLS_ON_DEMAND.md) then sent eight heavy, rarely used groups as
+        // one index line each in `load_tools`: the budget now measures what a
+        // zone with every group gets by default (core + index, ~32.6 KB), and
+        // `each_tool_group_stays_under_its_cap` bounds any one group, loaded or not.
+        const BUDGET_BYTES: usize = 35_000;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),
             ..Default::default()
         };
-        let sizes = definition_sizes(&ctx);
+        let full: usize = definition_sizes(&ctx).iter().map(|(_, n)| n).sum();
+        let deferred: Vec<ToolId> = ALL_TOOL_IDS.into_iter().filter(|id| load_tools::summary(*id).is_some()).collect();
+        let mut sizes: Vec<(&str, usize)> =
+            definition_sizes(&ctx).into_iter().filter(|(id, _)| ToolId::from_str(id).and_then(load_tools::summary).is_none()).collect();
+        sizes.push((load_tools::NAME, serde_json::to_string(&load_tools::definition(&deferred)).unwrap().len()));
         let total: usize = sizes.iter().map(|(_, n)| n).sum();
+        eprintln!("full surface (send everything): {full} bytes");
 
         let mut report: Vec<_> = sizes.clone();
         report.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
@@ -991,6 +1005,18 @@ mod tests {
             sizes.len(),
             worst.join(", "),
         );
+    }
+
+    /// No group, loaded on demand or core, may grow past its own cap: loading
+    /// one adds it to every later request of the chat.
+    #[test]
+    fn each_tool_group_stays_under_its_cap() {
+        const GROUP_CAP_BYTES: usize = 6_000;
+        let ctx = ToolContext { project_dir: Some(r"C:\Users\me\project".to_string()), ..Default::default() };
+        for id in ALL_TOOL_IDS {
+            let n: usize = id.definitions(&ctx).iter().map(|t| serde_json::to_string(t).unwrap().len()).sum();
+            assert!(n <= GROUP_CAP_BYTES, "{} is {n} bytes, over the {GROUP_CAP_BYTES} byte cap per group", id.as_str());
+        }
     }
 
     /// Where paths resolve is said once, in the system prompt, never inside a
