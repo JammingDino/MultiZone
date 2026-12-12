@@ -359,6 +359,18 @@ export const getStudyScratchpad = (projectId: string) =>
 export const writeStudyScratchpad = (projectId: string, content: string, title?: string, replace?: boolean) =>
   invoke<StudySetDetail>("write_study_scratchpad", { projectId, content, title, replace });
 
+// Live sharing (docs/LIVE_SHARING.md): guests in one chat over the network or Tailscale.
+type ChatShare = import("./types").ChatShare;
+export const getChatShare = (chatId: string) => invoke<ChatShare>("get_chat_share", { chatId });
+export const startChatShare = (chatId: string, capUsd?: number, hours?: number) => invoke<ChatShare>("start_chat_share", { chatId, capUsd, hours });
+export const updateChatShare = (chatId: string, change: { capUsd?: number; hours?: number; newCode?: boolean }) => invoke<ChatShare>("update_chat_share", { chatId, ...change });
+export const endChatShare = (chatId: string) => invoke<void>("end_chat_share", { chatId });
+export const removeChatGuest = (chatId: string, guestId: string) => invoke<ChatShare>("remove_chat_guest", { chatId, guestId });
+export const chatSharePresence = (chatId: string, typing?: boolean) => invoke<void>("chat_share_presence", { chatId, typing });
+export function onSharePresence(handler: (e: { chatId: string; people: import("./types").SharePerson[] }) => void): Promise<UnlistenFn> {
+  return listen<{ chatId: string; people: import("./types").SharePerson[] }>("share-presence", (e) => handler(e.payload));
+}
+
 // Goals (docs/GOALS.md): multi-day code goals; a lead plans, workers build in git worktrees.
 export const listGoals = () => invoke<import("./goals").GoalSummary[]>("list_goals");
 export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id });

@@ -674,6 +674,8 @@ interface AppStore {
    * one.
    */
   replayChatId: string | null;
+  /** The chat whose Share dialog is open (docs/LIVE_SHARING.md). */
+  shareChatId: string | null;
   defaultZoneId: string | null;
   shortcutsHelpOpen: boolean;
   helpOpen: boolean;
@@ -784,6 +786,7 @@ interface AppStore {
   showSettingsTab: () => void;
   /** Show the session replay for `chatId`. */
   openReplay: (chatId: string) => void;
+  openShare: (chatId: string | null) => void;
   closeReplay: () => void;
   /** Open Settings → Zones on the editor for `id` (null = a new zone). */
   openZoneEditor: (id: string | null) => void;
@@ -1526,6 +1529,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   settingsTab: "providers",
   zoneLibraryNonce: 0,
   replayChatId: null,
+  shareChatId: null,
   defaultZoneId: null,
   shortcutsHelpOpen: false,
   helpOpen: false,
@@ -2783,6 +2787,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     get().updateTabLayout((l) => navigate(l, SETTINGS_TAB, "tab"));
   },
   openReplay: (chatId) => set({ replayChatId: chatId }),
+  openShare: (chatId) => set({ shareChatId: chatId }),
   closeReplay: () => set({ replayChatId: null }),
   // Editing a zone is Settings → Zones opened on its editor (0.18.1): one
   // panel and one rail, from wherever the request comes.

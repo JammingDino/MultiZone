@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { noteHostTyping } from "@/components/Chat/ShareChat";
 import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Minimize2, Zap, Brain, ScanText, AudioLines, Clock, CornerDownRight, ClipboardList, Telescope } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
@@ -750,6 +751,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             value={text}
             onChange={(e) => {
               setText(e.target.value);
+              noteHostTyping(chatId);
               tokens.changed(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
             {...tokens.textareaProps}

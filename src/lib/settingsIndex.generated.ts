@@ -1394,6 +1394,15 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "remote",
+    "tabLabel": "Phone & remote",
+    "heading": "Live sharing",
+    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.",
+    "keywords": [
+      "Daily limit per guest, $"
+    ]
+  },
+  {
     "tab": "api",
     "tabLabel": "API",
     "heading": "Local HTTP API",
