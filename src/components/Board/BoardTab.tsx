@@ -1452,6 +1452,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         { k: "rows", items: [
           ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => setNote("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
             A("Typeset beside it", Sigma, () => { const b = bounds(one); commit([...strokes.current, { t: "text", x: b[2] + 30, y: b[1], s: `$$${latexOf(one)!.replace(/\n/g, " ")}$$`, c: "ink", size: one.t === "text" ? one.size : 18 }]); sel.current = [strokes.current.length - 1]; setSelN(1); redraw(); })] : []),
+          ...(one && one.at !== undefined && sound.ms !== null ? [A("Play from here", Play, () => void sound.play(Math.max(0, one.at! - 2000)))] : []), // as the original's: the sound from a little before this was written
           ...(one?.t === "text" ? [A(one.calc ? "Stop calculating" : "Calculate each line", Calculator, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "text" ? { ...it, calc: !it.calc } : it))))] : []),
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
