@@ -826,6 +826,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     smoothStep(r, s.p, r.length > 3 ? liveAmount(prefs.current.boardSmoothing ?? 0.5, Math.hypot(x - r[n - 3], y - r[n - 2]) * z) : undefined);
     for (let i = s.p.length - 3; i < s.p.length; i++) s.p[i] = round(s.p[i], i % 3 === 2 ? 100 : 1000); // a thousandth of a board unit: a tenth shows as steps at 800%
   };
+  const liftTimer = useRef(0);
   const clearHoldMenu = () => { const h = holdMenu.current; if (h) { window.clearTimeout(h.timer); window.clearTimeout(h.menuTimer); holdMenu.current = null; redraw(); } };
   const armHoldMenu = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     clearHoldMenu();
@@ -1648,6 +1649,22 @@ export function BoardTab({ boardId }: { boardId: string }) {
         marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso" };
         sel.current = [];
         setSelN(0);
+        // A picture or PDF page is what you write on: a quick drag over it gathers the ink, and holding still 300 ms picks the page up to move (the original's PICKUP_MS).
+        const i = pickAt(bx, by), page = strokes.current[i], m0 = marquee.current, p0 = at(e), ev = e;
+        if (page?.t === "image" && !page.lk) {
+          window.clearTimeout(liftTimer.current);
+          liftTimer.current = window.setTimeout(() => {
+            if (gesture.current !== "marquee" || marquee.current !== m0 || !pointers.current.has(ev.pointerId)) return;
+            const q = pointers.current.get(ev.pointerId)!;
+            if (Math.hypot(q.x - p0.x, q.y - p0.y) > 6) return;
+            marquee.current = null;
+            sel.current = withGroups(strokes.current, [i]); setSelN(sel.current.length);
+            gesture.current = "move";
+            drag.current = { box: unionBox(chosen())!, corner: -1, from: [bx, by], moved: false };
+            if (holdMenu.current) armHoldMenu(ev); // the menu waits 300 ms more on what was picked up, so a drag after the lift is a drag
+            redraw();
+          }, 300);
+        }
       }
       redraw();
     } else if ((SHAPE_TOOLS as readonly string[]).includes(tl)) {

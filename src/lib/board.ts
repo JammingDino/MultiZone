@@ -290,7 +290,7 @@ export const inLasso = (items: BoardItem[], poly: [number, number][]) =>
 
 /** The items a rectangle touches. */
 export const inBox = (items: BoardItem[], b: Box) =>
-  items.filter((it) => { const q = bounds(it); if (it.t === "frame") return q[0] >= b[0] && q[2] <= b[2] && q[1] >= b[1] && q[3] <= b[3]; /* a frame only when boxed whole, so a box drawn inside one picks what is in it */ return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
+  items.filter((it) => { const q = bounds(it); if (it.t === "frame" || it.t === "image") return q[0] >= b[0] && q[2] <= b[2] && q[1] >= b[1] && q[3] <= b[3]; /* a frame, picture or PDF page only when boxed whole, so a box drawn over one picks what is written on it */ return q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1]; });
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const str = (v: unknown) => typeof v === "string";

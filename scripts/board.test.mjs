@@ -513,3 +513,10 @@ test("an arrow tied to a turned box meets its turned edge", () => {
   const [x2, y2] = edgePoint(box, 500, 0); // across: only 20 wide now
   assert.ok(Math.abs(x2 - 20) < 1e-6 && Math.abs(y2) < 1e-6, `${x2}, ${y2}`);
 });
+
+test("a box drawn over a PDF page picks the ink on it, not the page", async () => {
+  const { inBox } = await import("../src/lib/board.ts");
+  const page = { t: "image", x: 0, y: 0, w: 600, h: 800, src: "x" }, ink = { t: "stroke", c: "ink", w: 2, p: [100, 100, 0.5, 120, 110, 0.5] };
+  assert.deepEqual(inBox([page, ink], [50, 50, 200, 200]), [ink]);
+  assert.deepEqual(inBox([page, ink], [-10, -10, 700, 900]), [page, ink], "boxed whole, the page comes too");
+});
