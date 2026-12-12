@@ -706,6 +706,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setPageList(ps, order, order.indexOf(cur.current));
   };
   const movePage = (by: -1 | 1) => reorderPage(cur.current, cur.current + by);
+  /** A frame as a small picture's URL, for the Frames list, as the original's Pages list shows each sheet. */
+  const frameThumb = async (f: Extract<BoardItem, { t: "frame" }>) => {
+    const cv = canvasRef.current, b: Box = [f.x, f.y, f.x + f.w, f.y + f.h];
+    if (!cv) return null;
+    const inside = strokes.current.filter((it) => { const q = bounds(it); return q[2] >= b[0] && q[0] <= b[2] && q[3] >= b[1] && q[1] <= b[3]; });
+    const png = await boardPng(inside, metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current, { box: b, maxSide: 112 });
+    return png ? URL.createObjectURL(png) : null;
+  };
   const pageThumb = async (i: number) => {
     const cv = canvasRef.current;
     if (!cv) return null;
@@ -1532,7 +1540,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const tl = (label: string, to: Tool, Icon: MenuItem["Icon"]): MenuItem => A(label, Icon, () => setTool(to), { on: tool === to });
     const fr = framesOf(strokes.current).slice(0, 16);
     const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) { view.current = fitView([f], cv.clientWidth, cv.clientHeight, 24, 4); redraw(); } };
-    return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}` })) }] }, main: [
+    return { title: "Board", subs: { frames: [{ k: "title", text: "Go to a frame" }, { k: "rows", items: fr.map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => toFrame(f), { hint: `${Math.round(f.w)}×${Math.round(f.h)}`, pic: () => frameThumb(f) })) }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => { pasteClip([c.bx, c.by]); }, { off: !clip.items.length }), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
       { k: "title", text: "Tool" },
       { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
