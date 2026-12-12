@@ -265,6 +265,10 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
         ty += n * 22.0 + 12.0;
     }
     items.extend(notes);
+    // Ids, so an Everything hit (it cites an item id) opens at the line, not the board's top.
+    for (n, it) in items.iter_mut().enumerate() {
+        it["id"] = json!(format!("{id}-{n}"));
+    }
     items
 }
 
@@ -800,6 +804,8 @@ mod tests {
         let summary = json!({"summary": "Short.", "decisions": ["Go"], "todos": [{"text": "Write it", "who": "Speaker 1", "due": "2026-12-15"}]});
         let items = board_items("nb1", "Standup", 0, &segs, Some(&summary), &json!({"0": "Ana"}));
         assert!(items.iter().all(|i| i["nb"] == "nb1"));
+        let ids: std::collections::HashSet<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
+        assert_eq!(ids.len(), items.len(), "every item has its own id");
         let texts: Vec<&str> = items.iter().filter_map(|i| i["s"].as_str()).collect();
         assert!(texts.contains(&"0:00 Ana: Hi."));
         assert!(texts.contains(&"1:05 Speaker 2: Bye."));
