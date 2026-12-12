@@ -11,7 +11,9 @@
 //!   started with `--inference-path /v1/audio/transcriptions`, which makes it
 //!   answer the exact OpenAI request `stt_api` already sends — no second client.
 //!   Prebuilt binaries exist for Windows x64 and Linux; elsewhere (macOS) a
-//!   `whisper-server` on PATH is used, e.g. from `brew install whisper-cpp`.
+//!   `whisper-server` on PATH is used, e.g. from `brew install whisper-cpp`. The
+//!   macOS release bundles one it builds from the same tag (release.yml), so
+//!   there only the model is downloaded.
 //! - **Models** come from the whisper.cpp model repository, pinned to a commit
 //!   and verified by hash, so a file that changes upstream is refused rather
 //!   than run.
@@ -151,7 +153,8 @@ async fn nvidia_gpu() -> Option<String> {
 }
 
 /// The server to run: the downloaded CUDA build if there is one (it runs on
-/// the CPU too), then the CPU build, then one already on PATH.
+/// the CPU too), then the CPU build, then one bundled beside the app (the macOS
+/// release builds whisper.cpp's server and ships it in `Contents/MacOS`), then one on PATH.
 fn server_path(data_dir: &Path) -> Option<PathBuf> {
     if let Some(p) = cuda_server(data_dir).or_else(|| cpu_server(data_dir)) {
         return Some(p);
@@ -160,6 +163,10 @@ fn server_path(data_dir: &Path) -> Option<PathBuf> {
         return None;
     }
     let exe = if cfg!(windows) { "whisper-server.exe" } else { "whisper-server" };
+    let bundled = std::env::current_exe().ok().and_then(|me| me.parent().map(|d| d.join(exe))).filter(|p| p.is_file());
+    if bundled.is_some() {
+        return bundled;
+    }
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).map(|d| d.join(exe)).find(|p| p.is_file()))
         .flatten()
@@ -594,6 +601,15 @@ mod tests {
         assert_eq!(on_gpu, Some(gpu), "the server reports where it is running");
         assert!(out.text.to_lowercase().contains("ask not what your country"), "{}", out.text);
         assert!(!out.text.contains('\n'), "segments are joined into one line: {:?}", out.text);
+    }
+
+    #[test]
+    fn the_macos_release_bundles_the_pinned_server() {
+        let wf = include_str!("../../.github/workflows/release.yml");
+        assert!(wf.contains(&format!("WHISPER_TAG: {WHISPER_RELEASE}")), "release.yml builds another whisper.cpp than the one pinned here");
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.bundled-whisper.conf.json")).unwrap();
+        assert_eq!(conf["bundle"]["externalBin"][0], "binaries/whisper-server");
+        assert!(wf.contains("binaries/whisper-server-aarch64-apple-darwin") && wf.contains("--config src-tauri/tauri.bundled-whisper.conf.json"));
     }
 
     #[test]
