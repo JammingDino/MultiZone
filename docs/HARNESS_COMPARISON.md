@@ -1473,3 +1473,25 @@ sympy-17630 failed on both sides in both reps (the patch did not apply to the ch
 Nothing to separate: the baseline did not loop-fail on sympy-13878 in any of its three reps (the one guard stop in 1212f did not repeat), and sympy-17630 cannot pass either way. The variant's faster times are two long baseline cells (2283 s) against noise this wide. **Not kept**, reverted (8d0f0f7, then 9aecd1e); no app change, and the full checks were not run since nothing ships.
 
 **Not checked:** the guard on a task where it reliably ends a turn (none found: 13878 recovered on its own in 5 of 6 cells); the step cap (django-13344 hit 100 steps twice, the CLI needed 64-107 calls: a higher default or a model-scaled one is the likelier gain, untested here); django-14011's give-up; sympy-17630's patch failure (the fix edits a file the patch builder cannot apply; the CLI hit it too); Sonnet on these tasks; more than 2 reps. Rounds `1212f`, `1212v` in `swe/results.jsonl`.
+
+## Local model: step cap 100 against 250 (2026-12-12, w2)
+
+The question: was the 100-step cap what cost mz its misses in 1212f, and should local models get a higher default? First, the setting itself: the app default is already `maxToolSteps` 200 (ceiling 1000, `continuity::DEFAULT_MAX_STEPS`, since 9 Dec); nothing scales it by model or zone. The 100 in the bench was set by hand on the bench instances (`PATCH /api/settings/app_settings`), so a real install on the default would not have hit the cap in 1212f.
+
+A/B, round `1212s`: same local model, ww2 at `maxToolSteps` 100 against ww2p at 250, side by side, 6 tasks x 3 reps (`ab-w2.sh`).
+
+| Task | 100: solved, median time, median calls | 250: solved, median time, median calls |
+|---|---|---|
+| django-13344 | 2/3, 877 s, 105 | 2/3, 947 s, 68 |
+| sympy-13878 | 3/3, 652 s, 56 | 3/3, 1583 s, 106 |
+| django-14011 | 3/3, 472 s, 53 | 3/3, 572 s, 59 |
+| django-15128 | 2/3, 392 s, 48 | 3/3, 622 s, 80 |
+| sympy-13852 | 3/3, 427 s, 37 | 3/3, 452 s, 45 |
+| django-12325 | 3/3, 377 s, 71 | 2/3, 1108 s, 253 |
+| **All 18** | **16/18, 198 min total, median 494 s** | **16/18, 314 min total, median 790 s** |
+
+- Solved is level (16/18 each). The extra room bought nothing: django-13344 rep 1 and 2 both solved under 100 steps with the 100 cap (the earlier two failures were not repeated), and rep 3 failed on both arms (106 calls at 100, 253 at 250). The 250 arm's one extra solve (15128 rep 2) is noise; its one extra loss (12325 rep 2) spent all 253 calls.
+- Time and calls go up with the cap: 250 took 59 % longer in total (314 min against 198), because the cells that would have stopped at 100 keep going without getting there.
+- **Decision: no change to the default.** The default is 200 already, higher than the 100 tested, and a 250 arm did not beat 100. No per-model scaling was added.
+
+**Not checked:** cap values between 100 and 250, other local models, whether a failing cell ever solves late (none did: all 250-arm failures ran to the cap with no progress); the 1212f django-13344 failures did not reproduce, so the 3-rep sample says the cap is not the main cause there. Round `1212s` in `swe/results.jsonl`.
