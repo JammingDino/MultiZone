@@ -19,6 +19,7 @@ const nameInk = (accent: string) => ({ "--zone": accent, "--ink-dark": `${inkMix
 import { resolveBaseProvider } from "@/lib/baseZone";
 import { installEntry, installTeam, saveZoneToLibrary, importEntryFromJson } from "@/lib/zoneLibrary";
 import { ZoneForm } from "./ZoneForm";
+import { openPacks, packFromText } from "@/lib/packs";
 import { InstalledZones, useZoneActions } from "./InstalledZones";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { Popover } from "@/components/common/Popover";
@@ -346,6 +347,9 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   async function importFile(file: File) {
     try {
       const text = await file.text();
+      // A pack goes to its own preview (Settings → Data → Packs), not into the library.
+      const pack = packFromText(text);
+      if (pack) return openPacks({ install: pack });
       const name = file.name.replace(/\.json$/i, "").replace(/[-_]/g, " ");
       const e = await importEntryFromJson(text, name);
       await load();
@@ -365,6 +369,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       // a file that was fetched but isn't a zone said the link couldn't be fetched.
       if (!res?.ok) return flash(`Couldn't fetch that link${res ? ` (HTTP ${res.status})` : ""}`, false);
       const text = await res.text();
+      const pack = packFromText(text);
+      if (pack) return openPacks({ install: pack });
       const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported Zone";
       const e = await importEntryFromJson(text, name);
       await load();

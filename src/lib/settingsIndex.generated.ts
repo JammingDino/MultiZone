@@ -1565,6 +1565,37 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Packs",
+    "description": "Share zones, skills, MCP servers, saved runs and boards as one file a friend can install. API keys, tokens and your folder paths are never put in.",
+    "keywords": [
+      "Choose what to share",
+      "Pack name (optional)",
+      "A zone brings the MCP servers its tools use; a saved run brings its zone.",
+      "Zones",
+      "zoneIds",
+      "Skills",
+      "skillIds",
+      "Skill folders",
+      "skillFolders",
+      "mcpServerIds",
+      "Saved runs",
+      "savedRunIds",
+      "Boards",
+      "boardIds",
+      "Save pack…",
+      "Install a pack…",
+      "Install “",
+      "Skills arrive switched on; zones use the chat's model.",
+      "Install",
+      "Cancel",
+      "Installed",
+      "item",
+      "Not installed:"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Import chats",
     "description": "From ChatGPT (Settings → Data controls → Export), Claude.ai (Settings → Privacy → Export data), or a Claude Code or Codex session file. Pick the zip as it came, or the conversations.json inside it. Importing a file twice adds nothing.",
     "keywords": [

@@ -1041,6 +1041,10 @@ export const planSettingsImport = (bundle: import("./settingsBundle").SettingsBu
   invoke<import("./settingsBundle").ImportPlan>("plan_settings_import", { bundle });
 export const importSettings = (bundle: import("./settingsBundle").SettingsBundle) =>
   invoke<import("./settingsBundle").ImportResult>("import_settings", { bundle });
+// Packs (docs/PACKS.md): share zones, skills, MCP servers, saved runs and boards as one file.
+export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
+export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
+export const installPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackInstallResult>("install_pack", { pack });
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");

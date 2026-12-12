@@ -1,4 +1,5 @@
 import { HelpLink } from "@/components/common/HelpModal";
+import { onComputer } from "@/lib/remote/transport";
 import { X, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -264,12 +265,14 @@ export function ChatTab() {
       <section>
         <h3 className="mb-3 text-sm font-medium">Default file directory</h3>
         <div className="flex items-center gap-2">
-          <button
+          {onComputer() && (
+<button
             onClick={pickDefaultDir}
             className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             <FolderOpen size={13} /> Choose folder…
           </button>
+)}
           {appSettings.defaultDirectory ? (
             <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5">
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />

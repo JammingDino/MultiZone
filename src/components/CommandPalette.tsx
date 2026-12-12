@@ -23,8 +23,10 @@ import {
   Zap,
   Flag,
   Library,
+  Package,
 } from "lucide-react";
 import { openGoals } from "@/components/Goals/GoalTab";
+import { openPacks } from "@/lib/packs";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -160,6 +162,8 @@ function Palette() {
         run: go(() => { useApp.setState({ settingsTab: "data" }); s.openSettings(); setTimeout(() => document.getElementById("import-chats")?.scrollIntoView(), 300); }) },
       ...(phoneStandalone() ? [] : [{ id: "act:automations", label: "Automations", detail: "Runs that start on a file, webhook, schedule, email or calendar event", group: "Actions" as const, icon: <Zap size={14} />,
         run: go(() => { useApp.setState({ settingsTab: "automations" }); s.openSettings(); }) }]),
+      { id: "act:packs", label: "Share or install a pack…", detail: "Zones, skills, MCP servers, saved runs and boards as one file", group: "Actions", icon: <Package size={14} />,
+        run: go(() => openPacks()) },
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },
