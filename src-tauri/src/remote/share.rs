@@ -374,6 +374,12 @@ async fn guest_live(db: &SqlitePool, guest_id: &str) -> bool {
     .is_some()
 }
 
+/// A guest's open stream stays only while they may still read the chat: not
+/// removed, the share not ended, and the chat not locked since.
+async fn still_in(db: &SqlitePool, ctx: &GuestCtx) -> bool {
+    guest_live(db, &ctx.guest.id).await && crate::chat_lock::lock_root(db, &ctx.chat_id).await.ok().flatten().is_none()
+}
+
 // ─── Spend ──────────────────────────────────────────────────────────────────
 
 /// The guest whose message each running turn answers, by chat.
@@ -1011,7 +1017,8 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
             tokio::select! {
                 ev = rx.recv() => match ev {
                     Ok(ev) => {
-                        if ev.name == "share-presence" && !guest_live(&db, &ctx.guest.id).await {
+                        // Locking emits chats-changed: the guest must be out at once, not at the next tick.
+                        if (ev.name == "share-presence" || ev.name == "chats-changed") && !still_in(&db, &ctx).await {
                             yield Ok(Event::default().event("ended").data("{}"));
                             break;
                         }
@@ -1025,7 +1032,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 _ = tick.tick() => {
-                    if !guest_live(&db, &ctx.guest.id).await {
+                    if !still_in(&db, &ctx).await {
                         yield Ok(Event::default().event("ended").data("{}"));
                         break;
                     }
