@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
-const RUN_COLS: &str = "id, name, description, template, params, zone_id, created_at, updated_at";
+pub const RUN_COLS: &str = "id, name, description, template, params, zone_id, created_at, updated_at";
 
 #[tauri::command]
 pub async fn list_saved_runs(state: State<'_, AppState>) -> AppResult<Vec<SavedRun>> {

@@ -538,6 +538,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/settings/export", get(h::export_settings).post(h::export_settings_selected))
         .route("/api/settings/import", post(h::import_settings))
         .route("/api/settings/import/plan", post(h::plan_settings_import))
+        .route("/api/packs/export", post(h::export_pack))
+        .route("/api/packs/preview", post(h::preview_pack))
+        .route("/api/packs/install", post(h::install_pack))
         .route(
             "/api/settings/:key",
             get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),

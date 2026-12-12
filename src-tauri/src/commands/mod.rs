@@ -39,6 +39,7 @@ pub mod reviews;
 pub mod boards;
 pub mod dpo_import;
 pub mod settings_bundle;
+pub mod packs;
 
 pub fn now_ts() -> i64 {
     chrono::Utc::now().timestamp_millis()

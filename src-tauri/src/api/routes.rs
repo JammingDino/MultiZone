@@ -366,6 +366,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
     r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
+    r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
+    r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
+    r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH. On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
@@ -713,6 +716,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings_bundle::export_settings", Route("POST /api/settings/export")),
     ("settings_bundle::plan_settings_import", Route("POST /api/settings/import/plan")),
     ("settings_bundle::import_settings", Route("POST /api/settings/import")),
+    ("packs::export_pack", Route("POST /api/packs/export")),
+    ("packs::preview_pack", Route("POST /api/packs/preview")),
+    ("packs::install_pack", Route("POST /api/packs/install")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
@@ -3264,6 +3270,35 @@ pub async fn import_settings(
         }
     }
     Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
+}
+
+/// `POST /api/packs/export {selection}` (or the selection itself).
+pub async fn export_pack(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let raw = match body.get("selection") {
+        Some(s) if !s.is_null() => s.clone(),
+        _ => body,
+    };
+    let sel: commands::packs::PackSelection =
+        serde_json::from_value(raw).map_err(|e| ApiError(crate::error::AppError::Invalid(e.to_string())))?;
+    Ok(Json(commands::packs::build(&st.db, &sel, Some(st.app.package_info().version.to_string())).await?).into_response())
+}
+
+pub async fn preview_pack(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let pack = commands::packs::parse(body)?;
+    Ok(Json(commands::packs::preview_against(&pack, &commands::packs::taken(&st.db).await?)).into_response())
+}
+
+pub async fn install_pack(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let pack = commands::packs::parse(body)?;
+    let rules = |z: &Value| z.get("approvals").is_some_and(|a| !a.is_null() && a.as_str() != Some(""));
+    if agent.is_some() && pack["zones"].as_array().is_some_and(|zs| zs.iter().any(rules)) {
+        return Err(agent_rules_refused("A zone's approval rules"));
+    }
+    Ok(Json(commands::packs::install(&st.app, &pack).await?).into_response())
 }
 
 /// Merge fields into a JSON settings row — the one-call form of "change this
