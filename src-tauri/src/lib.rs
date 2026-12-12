@@ -42,6 +42,10 @@ mod mcp;
 mod ocr;
 mod plans;
 mod project_setup;
+// Meeting notebook (docs/NOTEBOOK.md): recordings, transcripts with speakers, write-ups and reminders.
+mod diarise;
+mod notebook;
+mod reminders;
 mod preview;
 mod remote;
 mod repomap;
@@ -330,6 +334,9 @@ pub fn run() {
                 schedule::start(handle.clone());
                 // Continues chats that stopped at a usage limit, at its reset (0.23.0).
                 limit_resume::start(handle.clone());
+                // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
+                reminders::start(handle.clone());
+                notebook::sweep(&handle);
                 // Encrypts locked chats nobody has open (0.21), first of all
                 // any a crash left decrypted.
                 chat_lock::start_sealer(handle.clone());
@@ -661,6 +668,22 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::boards::save_board_version,
         commands::boards::restore_board_version,
         commands::boards::get_board_audio,
+        notebook::list_notebooks,
+        notebook::get_notebook,
+        notebook::create_notebook,
+        notebook::update_notebook,
+        notebook::delete_notebook,
+        notebook::set_notebook_audio,
+        notebook::get_notebook_audio,
+        notebook::delete_notebook_audio,
+        notebook::process_notebook,
+        notebook::start_notebook_recording,
+        notebook::stop_notebook_recording,
+        notebook::notebook_recording_level,
+        notebook::list_reminders,
+        notebook::create_reminder,
+        notebook::update_reminder,
+        notebook::delete_reminder,
         commands::boards::set_board_audio,
         commands::boards::delete_board_audio,
         commands::tool_usage::get_tool_usage,

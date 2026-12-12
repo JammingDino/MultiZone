@@ -209,6 +209,8 @@ pub fn run() {
                         // agent sets this phone up, as on a computer.
                         crate::commands::api::start_if_enabled(&handle).await;
                         crate::sync::kick(&handle);
+                        // Reminders synced from the computer notify on the phone too.
+                        crate::reminders::start(handle.clone());
                     }
                     Err(e) => tracing::error!("phone backend failed to start, remote mode only: {e}"),
                 }

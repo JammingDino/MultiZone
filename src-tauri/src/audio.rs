@@ -219,7 +219,7 @@ pub const WHISPER_SAMPLE_RATE: u32 = 16_000;
 /// as clean as a proper sinc resampler, but it's a small amount of dependency-
 /// free code and is adequate for speech (the accuracy-sensitive content is
 /// well below the Nyquist frequency at either rate).
-fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+pub(crate) fn resample_linear(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
     if from_rate == to_rate || input.is_empty() {
         return input.to_vec();
     }

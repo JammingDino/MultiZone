@@ -90,6 +90,11 @@ fn root(data_dir: &Path) -> PathBuf {
     data_dir.join("whisper")
 }
 
+/// Whether model `id` has been downloaded here.
+pub fn installed(data_dir: &Path, id: &str) -> bool {
+    model_path(data_dir, id).is_file()
+}
+
 fn model_path(data_dir: &Path, id: &str) -> PathBuf {
     root(data_dir).join("models").join(format!("ggml-{id}.bin"))
 }

@@ -59,6 +59,9 @@ pub const FORWARDED: &[&str] = &[
     "study-changed",
     // A board was made, renamed, drawn on or deleted (Workings phase 1).
     "boards-changed",
+    "notebooks-changed",
+    "reminders-changed",
+    "reminder-fired",
     // A board was put into, or taken out of, Present mode over the API (Workings phase 6).
     "board-present",
     // A picture of a board is wanted; a browser tab or phone draws it as the window does and answers with a command.
