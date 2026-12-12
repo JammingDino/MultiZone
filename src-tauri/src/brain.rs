@@ -597,6 +597,7 @@ pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -
         reindex_project(db, id).await?;
         if excluded {
             sqlx::query("DELETE FROM brain_facts WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
+            sqlx::query("DELETE FROM brain_extracted WHERE chat_id IN (SELECT id FROM chats WHERE project_id = ?1)").bind(id).execute(db).await?;
         }
     }
     // Vectors for what came back in: the next pass sees the hash without them.
@@ -706,7 +707,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         let sql = format!("{} SELECT rid FROM shown ORDER BY at DESC LIMIT ?5", src_sql());
         sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(limit as i64).fetch_all(db).await?
     } else {
-        let keyword: Vec<i64> = match knowledge::keyword_query(words) {
+        let keyword: Vec<i64> = match stem_query(words) {
             Some(m) => {
                 let sql = format!(
                     "{} SELECT shown.rid FROM kb_chunks_fts JOIN shown ON shown.rid = kb_chunks_fts.rowid
@@ -746,6 +747,29 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
     Ok(hits)
 }
 
+/// A question as an FTS5 query that cannot throw and finds other forms of each
+/// word: every word quoted, cut to a rough stem and prefix-matched ("decide" and
+/// "conflicts" find "decided" and "conflict"), OR-ed for bm25 to rank. FTS5's
+/// tokenizer here has no stemmer, and a question rarely uses the passage's form.
+pub fn stem_query(query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.')
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| w.chars().count() > 1 && !STOP.contains(&w.as_str()))
+        .map(|w| {
+            let mut stem = w.as_str();
+            for suffix in ["ing", "ies", "es", "ed", "s", "e", "y"] {
+                if stem.len() > suffix.len() + 3 && stem.ends_with(suffix) {
+                    stem = &stem[..stem.len() - suffix.len()];
+                    break;
+                }
+            }
+            format!("\"{}\"*", stem.replace('"', "\"\""))
+        })
+        .collect();
+    if words.is_empty() { None } else { Some(words.join(" OR ")) }
+}
+
 /// The brain's chunks by cosine to the question, when a local model is set and
 /// answers in the index's width; empty otherwise (keyword search alone).
 async fn semantic_order(db: &SqlitePool, http: &reqwest::Client, words: &str, kinds: &str, q: &Query, project: &Option<String>) -> Vec<i64> {
@@ -769,7 +793,10 @@ async fn semantic_order(db: &SqlitePool, http: &reqwest::Client, words: &str, ki
     let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(&sql).bind(kinds).bind(q.from).bind(q.to).bind(project).fetch_all(db).await.unwrap_or_default();
     let mut scored: Vec<(i64, f32)> = rows.into_iter().map(|(id, b)| (id, knowledge::cosine(&qv, &knowledge::blob_to_vec(&b)))).collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    scored.into_iter().take(DEPTH as usize).map(|(id, _)| id).collect()
+    // Every chunk has some cosine; keep those near the best, so a query about one thing does not list everything.
+    // shortcut: a relative cut (60% of the best), not a calibrated one per model; tune if real models list too much or too little.
+    let floor = scored.first().map_or(0.0, |b| b.1 * 0.6);
+    scored.into_iter().take_while(|(_, c)| *c > 0.0 && *c >= floor).take(DEPTH as usize).map(|(id, _)| id).collect()
 }
 
 /// About 400 characters of a chunk, starting a little before the first word
@@ -836,8 +863,9 @@ pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppR
     if words.is_empty() {
         return Ok(all);
     }
+    // The chat's title counts: "sync conflicts" finds the decisions of the chat named so.
     Ok(all.into_iter().filter(|f| {
-        let t = f.text.to_lowercase();
+        let t = format!("{} {}", f.text, f.chat_title).to_lowercase();
         words.iter().any(|w| t.contains(w.as_str()))
     }).collect())
 }
@@ -1032,6 +1060,16 @@ async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, String)> {
     Some((provider.id.clone(), crate::llm::cli::side_model(&provider.base_url, &zone.model)))
 }
 
+/// Decisions and to-dos for a question: those whose words match, and those of the chats the passages came from.
+async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit]) -> AppResult<Vec<Fact>> {
+    let chats: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "chat").map(|h| h.source_id.as_str()).collect();
+    let matched: std::collections::HashSet<String> = facts(db, None, Some(question)).await?.into_iter().map(|f| f.id).collect();
+    let mut out: Vec<Fact> = facts(db, None, None).await?.into_iter().filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str())).collect();
+    out.sort_by_key(|f| (!matched.contains(&f.id), f.kind != "decision"));
+    out.truncate(8);
+    Ok(out)
+}
+
 /// A question asked of everything: the matching decisions and passages as
 /// numbered sources, and an answer citing them when a model is at hand.
 pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str) -> AppResult<Value> {
@@ -1039,8 +1077,8 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str) -> App
     if question.is_empty() {
         return Err(AppError::Invalid("question is required".into()));
     }
-    let facts = facts(db, None, Some(question)).await?.into_iter().take(8).collect::<Vec<_>>();
     let hits = search(db, http, &Query { q: question.to_string(), limit: Some(8), ..Default::default() }).await?;
+    let facts = related_facts(db, question, &hits).await?;
     let mut sources: Vec<Value> = Vec::new();
     for f in &facts {
         sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": "chat", "sourceId": f.chat_id, "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
@@ -1080,8 +1118,9 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
         return Ok(json!({ "error": "query is required" }).to_string());
     }
     let kinds: Vec<String> = args["kinds"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default();
-    let facts = if kinds.is_empty() || kinds.iter().any(|k| k == "chat") { facts(db, None, Some(query)).await? } else { Vec::new() };
+    let with_facts = kinds.is_empty() || kinds.iter().any(|k| k == "chat");
     let hits = search(db, http, &Query { q: query.into(), kinds, limit: Some(8), ..Default::default() }).await?;
+    let facts = if with_facts { related_facts(db, query, &hits).await? } else { Vec::new() };
     let mut results: Vec<Value> = Vec::new();
     for f in facts.iter().take(6) {
         results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("chat \"{}\"", f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "message_id": f.message_id }));
@@ -1175,6 +1214,13 @@ mod tests {
         assert_eq!(parse_facts(a, 3), vec![("decision".into(), "Use last-write-wins".into(), Some(1)), ("todo".into(), "Write the test".into(), None)]);
         assert!(parse_facts("none", 3).is_empty());
         assert!(parse_facts("] [", 3).is_empty());
+    }
+
+    #[test]
+    fn a_question_finds_other_forms_of_its_words() {
+        assert_eq!(stem_query("What did I decide about sync conflicts?").as_deref(), Some("\"sync\"* OR \"conflict\"*"), "the framing words go");
+        assert_eq!(stem_query("planning \"x\" AND decided-ish"), Some("\"plann\"* OR \"decided-ish\"*".to_string()));
+        assert_eq!(stem_query("? a what"), None);
     }
 
     #[test]
@@ -1295,7 +1341,7 @@ mod tests {
         let app = axum::Router::new().route(
             "/chat/completions",
             axum::routing::post(|| async {
-                axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": "[{\"kind\":\"decision\",\"text\":\"Sync uses last-write-wins\",\"ref\":2},{\"kind\":\"todo\",\"text\":\"Write the conflict test\",\"ref\":1}]" }, "finish_reason": "stop" }] }))
+                axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": "[{\"kind\":\"decision\",\"text\":\"Use last-write-wins\",\"ref\":2},{\"kind\":\"todo\",\"text\":\"Write the conflict test\",\"ref\":1}]" }, "finish_reason": "stop" }] }))
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1308,14 +1354,15 @@ mod tests {
         chat(&db, "a", "Sync", None, &[("user", "Remember to test conflicts"), ("assistant", "Agreed: last-write-wins.")]).await;
         let s = pass(&db, &reqwest::Client::new()).await.unwrap();
         assert_eq!(s.extracted, 1, "{s:?}");
-        let f = facts(&db, None, Some("what did I decide about sync?")).await.unwrap();
-        assert_eq!(f.len(), 1);
+        let f = facts(&db, Some("decision"), Some("what did I decide about sync?")).await.unwrap();
+        assert_eq!(f.len(), 1, "found by the chat's title, though the decision never says sync");
+        assert!(facts(&db, None, Some("pottery")).await.unwrap().is_empty());
         assert_eq!((f[0].kind.as_str(), f[0].message_id.as_deref()), ("decision", Some("a-m1")));
         let todos = facts(&db, Some("todo"), None).await.unwrap();
         assert_eq!((todos[0].text.as_str(), todos[0].message_id.as_deref()), ("Write the conflict test", Some("a-m0")));
         assert_eq!(pass(&db, &reqwest::Client::new()).await.unwrap().extracted, 0, "unchanged chats are not read again");
         let a = ask(&db, &reqwest::Client::new(), "what did I decide about sync?").await.unwrap();
-        assert_eq!(a["sources"][0]["text"], "Sync uses last-write-wins");
+        assert_eq!(a["sources"][0]["text"], "Use last-write-wins", "decisions first");
         assert_eq!(a["sources"][0]["ref"], "a-m1");
         set_optout(&db, "chat", "a", true).await.unwrap();
         assert!(facts(&db, None, None).await.unwrap().is_empty(), "leaving a chat out takes its facts with it");

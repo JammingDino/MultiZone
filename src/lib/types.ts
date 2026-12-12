@@ -1580,6 +1580,13 @@ export interface AppSettings {
    */
   reviewDefault: ReviewSetting;
   /**
+   * Everything, the second brain (docs/SECOND_BRAIN.md): one index over chats,
+   * boards, memories and files. On by default; embeddings only from a local
+   * model (keyword search without one); decisions and to-dos read out of quiet
+   * chats by `extractProviderId`/`extractModel`, else each chat's own provider.
+   */
+  brain: BrainSetting;
+  /**
    * How the replies of a multi-zone chat are laid out.
    * "chronological" — one column, in the order the replies arrived (default)
    * "stacked"       — one column, the chat's own zone first, then the others
@@ -2008,6 +2015,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   zoneAsk: "concurrent",
   agentsDefault: "auto",
   reviewDefault: { enabled: false },
+  brain: { enabled: true, extract: true, quietMinutes: 10, perHour: 20 },
   zoneLayout: "chronological",
   baseZoneId: null,
   memoryScopeLimit: 50,
@@ -2179,6 +2187,73 @@ export interface ReviewSetting {
   enabled: boolean;
   providerId?: string;
   model?: string;
+}
+
+export interface BrainSetting {
+  enabled: boolean;
+  embedProviderId?: string | null;
+  embedModel?: string | null;
+  extract: boolean;
+  extractProviderId?: string | null;
+  extractModel?: string | null;
+  quietMinutes: number;
+  perHour: number;
+}
+
+export type BrainKind = "chat" | "board" | "memory" | "file";
+
+/** One passage found in Everything. `ref` is where to open it: a message id or a board item id. */
+export interface BrainHit {
+  kind: BrainKind;
+  sourceId: string;
+  title: string;
+  ref: string | null;
+  at: number;
+  text: string;
+  projectId: string | null;
+  path: string | null;
+}
+
+/** A decision or to-do taken from a chat. */
+export interface BrainFact {
+  id: string;
+  kind: "decision" | "todo";
+  text: string;
+  chatId: string;
+  chatTitle: string;
+  messageId: string | null;
+  at: number;
+}
+
+export interface BrainSource {
+  n: number;
+  kind: "decision" | "todo" | BrainKind;
+  sourceKind: BrainKind;
+  sourceId: string;
+  ref: string | null;
+  title: string;
+  at: number;
+  text: string;
+  path?: string | null;
+}
+
+export interface BrainAnswer {
+  answer: string | null;
+  sources: BrainSource[];
+  note?: string;
+}
+
+export interface BrainStatus {
+  enabled: boolean;
+  sources: Partial<Record<BrainKind, { documents: number; chunks: number }>>;
+  pendingChanges: number;
+  embedding: { providerId: string; model: string } | null;
+  embeddingNote: string | null;
+  search: string;
+  waitingForVectors: number;
+  extract: boolean;
+  facts: Partial<Record<"decision" | "todo", number>>;
+  optedOut: { chats: string[]; projects: string[] };
 }
 
 export interface ReviewFinding {

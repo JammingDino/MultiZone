@@ -58,8 +58,10 @@ export const isPanelTab = (tab: string) => tab === SIDEBAR_TAB || tab.startsWith
  * brings it forward.
  */
 export const SETTINGS_TAB = "@settings";
+/** Everything, the second brain (docs/SECOND_BRAIN.md): search, ask, decisions, timeline. Opens like Settings. */
+export const EVERYTHING_TAB = "@everything";
 export const isFileTab = (tab: string) =>
-  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !isPanelTab(tab);
+  tab !== HOME_TAB && tab !== SETTINGS_TAB && tab !== EVERYTHING_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !isPanelTab(tab);
 /**
  * A tab that is not a chat but belongs to one — a file, a study set. Bringing
  * it forward keeps the chat it was opened from as the active one, so the
@@ -274,7 +276,7 @@ const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** A tab id as the window names them: the rule `is_tab_id` in commands/layout.rs keeps for the API. */
 /** Every `@` tab and workspace section; commands/layout.rs keeps the same two lists (a test compares them). */
-export const AT_TABS = [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB];
+export const AT_TABS = [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, EVERYTHING_TAB];
 // A Record, so a Section added to the type and not here fails to compile.
 const SECTION_SET: Record<Section, true> = { chat: true, plan: true, study: true, terminals: true, files: true, context: true, research: true, review: true };
 export const WS_SECTIONS = Object.keys(SECTION_SET) as Section[];

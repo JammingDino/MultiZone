@@ -11,6 +11,7 @@ import type { GlobalKbView, IndexSummary, KbDocument, Provider } from "@/lib/typ
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
+import { EverythingSettings } from "@/components/Everything/EverythingSettings";
 
 export function KnowledgeTab() {
   const [ask, askDialog] = useConfirmDelete();
@@ -251,6 +252,7 @@ export function KnowledgeTab() {
         )}
       </section>
       )}
+      {!phoneStandalone() && <EverythingSettings />}
     </div>
   );
 }

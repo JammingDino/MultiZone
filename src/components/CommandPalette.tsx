@@ -1,3 +1,4 @@
+import { openEverything } from "@/lib/everything";
 import { HELP_TOPICS } from "@/lib/help";
 import { phoneNow } from "@/lib/mobileLayout";
 import { createPortal } from "react-dom";
@@ -16,8 +17,7 @@ import {
   Keyboard,
   CornerDownLeft,
   Telescope,
-  Download,
-} from "lucide-react";
+  Download, Library } from "lucide-react";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -140,6 +140,7 @@ function Palette() {
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
+      { id: "act:everything", label: "Everything", detail: "Search and ask across chats, boards, memories and files; decisions and to-dos", group: "Actions", icon: <Library size={14} />, run: go(openEverything) },
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },

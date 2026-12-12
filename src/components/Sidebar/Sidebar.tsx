@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Library } from "lucide-react";
+import { openEverything } from "@/lib/everything";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -164,6 +165,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           />
           <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
+          <RailButton icon={<Library size={16} />} label="Everything" open={false} onClick={() => openEverything()} />
         </div>
         {footer}
       </aside>
