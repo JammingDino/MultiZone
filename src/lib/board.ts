@@ -391,7 +391,7 @@ export function cleanItems(v: unknown): BoardItem[] {
       case "dim": return str(i.c) && [i.w, i.x1, i.y1, i.x2, i.y2, i.off].every(num);
       case "ruler": return str(i.c) && [i.x1, i.y1, i.x2, i.y2].every(num);
       case "angle": return str(i.c) && [i.w, i.x, i.y, i.x1, i.y1, i.x2, i.y2].every(num);
-      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1));
+      case "graph": return str(i.c) && [i.x, i.y, i.w, i.h, i.x0, i.x1].every(num) && Array.isArray(i.fns) && i.fns.length > 0 && i.fns.length <= 6 && i.fns.every((f: unknown) => typeof f === "string" && f.length <= 200) && (i.y0 === undefined || num(i.y0)) && (i.y1 === undefined || num(i.y1)) && (i.dim === undefined || i.dim === 3);
       case "math": return str(i.c) && str(i.s) && [i.x, i.y, i.size].every(num);
       case "frame": return [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.s === undefined || str(i.s));
       case "symbol": return str(i.c) && SYMBOL_KINDS.includes(i.kind) && [i.x, i.y, i.w, i.h].every(num);
@@ -445,7 +445,7 @@ export function itemsText(items: BoardItem[], units: Units = PX): string {
     else if (it.t === "dim") lines.push(`- dimension ${it.s || fmtLen(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), units)} from ${Math.round(it.x1)},${Math.round(it.y1)} to ${Math.round(it.x2)},${Math.round(it.y2)}`);
     else if (it.t === "ruler") lines.push(`- ruler ${fmtLen(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), units)} at ${r(bounds(it))}`);
     else if (it.t === "angle") lines.push(`- angle ${angleDeg([it.x, it.y], [it.x1, it.y1], [it.x2, it.y2]).toFixed(1)}° at ${Math.round(it.x)},${Math.round(it.y)}`);
-    else if (it.t === "graph") lines.push(`- graph of ${it.fns.map((f) => `y = ${f}`).join("; ")} over x ${it.x0} to ${it.x1}${it.y0 !== undefined ? `, y ${it.y0} to ${it.y1}` : ""} at ${r(bounds(it))}`);
+    else if (it.t === "graph") lines.push(`- ${it.dim === 3 ? "3D " : ""}graph of ${it.fns.map((f) => `${it.dim === 3 ? "z" : "y"} = ${f}`).join("; ")} over x ${it.x0} to ${it.x1}${it.y0 !== undefined ? `, y ${it.y0} to ${it.y1}` : ""} at ${r(bounds(it))}`);
     else if (it.t === "math") lines.push(`- maths at ${r(bounds(it))}: ${one(it.s)}`);
     else if (it.t === "symbol") lines.push(`- ${it.kind} symbol at ${r(bounds(it))}${it.s ? `: ${one(it.s)}` : ""}`);
     else lines.push(`- picture at ${r(bounds(it))}`);

@@ -81,3 +81,17 @@ test("Up and Down on the last line walk back through the lines above, as a shell
   assert.equal(walkLines(t, null, false), null, "Down with no walk moves the caret");
   assert.equal(walkLines("5 + 3", null, true), null, "nothing above");
 });
+
+test("a 3D graph is a shaded surface in an open box, far quads first", async () => {
+  const { surface3, sampleSurface } = await import("../src/lib/graph.ts");
+  const g = { fns: ["sin(x)*cos(y)"], x0: -3, x1: 3, y0: -3, y1: 3, x: 0, y: 0, w: 400, h: 300 };
+  const s = sampleSurface(g);
+  assert.ok(s.z0 < -0.9 && s.z1 > 0.9, "z follows the surface");
+  const p = surface3(g);
+  assert.equal(p.quads.length, 32 * 32);
+  assert.equal(p.edges.length, 9, "twelve edges less the three at the corner nearest the eye");
+  assert.ok(p.quads.every((q, i) => i === 0 || q.depth >= p.quads[i - 1].depth), "painted far to near");
+  assert.ok(p.quads.every((q) => q.pts.every((v, i) => (i % 2 ? v >= 0 && v <= 300 : v >= 0 && v <= 400))), "inside the graph's box");
+  assert.deepEqual(p.axes.map((a) => a.text), ["x", "y", "z"]);
+  assert.equal(surface3({ ...g, w: 20 }), null, "too small to draw");
+});

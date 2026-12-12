@@ -33,6 +33,7 @@ import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunc
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
+import { VIEW3 } from "@/lib/graph";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -219,6 +220,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
+  const graphBase = useRef<BoardItem[] | null>(null); // the items before a 3D graph's view was turned live; one undo step when let go
   const [measured, setMeasured] = useState<[number, number, number, number] | null>(null); // the measure tool's last reading, kept on the board until cleared
   const [exportOn, setExportOn] = useState(false);
   const [regionPick, setRegionPick] = useState<((b: Box | null) => void) | null>(null);
@@ -2659,7 +2661,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
         setNote("Restored. The board as it was a moment ago is in History too.");
         redraw();
       }} onCopied={(b) => { useApp.getState().updateTabLayout((l) => openTab(l, boardTab(b.id), true)); setNote(`Made "${b.title}", in a tab beside this one`); }} />}
-      {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph} onApply={(g) => { const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
+      {selN === 1 && chosen()[0]?.t === "graph" && <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph}
+        onPreview={(g) => { const next = [...strokes.current]; graphBase.current ??= strokes.current; next[sel.current[0]!] = g; strokes.current = next; redraw(); }}
+        onApply={(g) => { if (graphBase.current) { strokes.current = graphBase.current; graphBase.current = null; } const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />}
       {exportOn && canvasRef.current && wrapRef.current && createPortal((() => {
         const cv = canvasRef.current, v = view.current, [x0, y0] = toBoard(v, 0, 0), [x1, y1] = toBoard(v, cv.clientWidth, cv.clientHeight);
         lists.current[cur.current] = strokes.current;
@@ -3004,7 +3008,26 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
 }
 
 /** What a selected graph plots: its functions, one a line, and its ranges (a blank y range follows the curves). */
-function GraphPanel({ g, onApply }: { g: BoardGraph; onApply: (g: BoardGraph) => void }) {
+function GraphPanel({ g, onApply, onPreview }: { g: BoardGraph; onApply: (g: BoardGraph) => void; onPreview: (g: BoardGraph) => void }) {
+  const three = g.dim === 3, rad = Math.PI / 180;
+  // The original's 2D / 3D switch: a 3D graph starts on a square floor, with z following the surface.
+  const setDim = (d: 2 | 3) => {
+    if ((d === 3) === three) return;
+    if (d === 2) { const { dim: _d, z0: _a, z1: _b, az: _c, el: _e, y0: _f, y1: _g, ...rest } = g; onApply(rest); return; }
+    const [x0, x1] = g.x0 === -10 && g.x1 === 10 ? [-2 * Math.PI, 2 * Math.PI] : [g.x0, g.x1]; // ±10 is a lot of waves in 3D
+    onApply({ ...g, dim: 3, x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +x0.toFixed(4), y1: +x1.toFixed(4), fns: g.fns.length === 1 && /^\s*sin\(x\)\s*$/.test(g.fns[0]!) ? ["sin(x)*cos(y)"] : g.fns });
+  };
+  const turn = (k: "az" | "el", label: string, min: number, max: number) => {
+    const now = Math.round(((g[k] ?? VIEW3[k]) / rad));
+    let v = now;
+    return (
+      <label className="flex items-center gap-1.5">{label}
+        <input type="range" aria-label={label} min={min} max={max} step={1} defaultValue={now} className="flex-1"
+          onInput={(e) => { v = +e.currentTarget.value; onPreview({ ...g, [k]: v * rad }); }}
+          onPointerUp={() => v !== now && onApply({ ...g, [k]: v * rad })} onKeyUp={() => v !== now && onApply({ ...g, [k]: v * rad })} />
+      </label>
+    );
+  };
   const num = (v: FormDataEntryValue | null) => { const n = typeof v === "string" && v.trim() !== "" ? Number(v) : NaN; return Number.isFinite(n) ? n : undefined; };
   const field = "w-16 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 outline-none focus:border-[var(--color-accent)]";
   return (
@@ -3013,18 +3036,24 @@ function GraphPanel({ g, onApply }: { g: BoardGraph; onApply: (g: BoardGraph) =>
         e.preventDefault();
         const f = new FormData(e.currentTarget);
         const fns = String(f.get("fns") ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
-        const [x0, x1, y0, y1] = ["x0", "x1", "y0", "y1"].map((k) => num(f.get(k)));
-        const { y0: _a, y1: _b, deg: _c, ...rest } = g;
-        onApply({ ...rest, fns: fns.length ? fns : g.fns, x0: x0 ?? g.x0, x1: x1 !== undefined && x1 > (x0 ?? g.x0) ? x1 : g.x1, ...(y0 !== undefined && y1 !== undefined && y1 > y0 ? { y0, y1 } : {}), ...(f.get("deg") ? { deg: true } : {}) });
+        const [x0, x1, y0, y1, z0, z1] = ["x0", "x1", "y0", "y1", "z0", "z1"].map((k) => num(f.get(k)));
+        const { y0: _a, y1: _b, deg: _c, z0: _d, z1: _e, ...rest } = g;
+        onApply({ ...rest, fns: fns.length ? fns : g.fns, x0: x0 ?? g.x0, x1: x1 !== undefined && x1 > (x0 ?? g.x0) ? x1 : g.x1, ...(y0 !== undefined && y1 !== undefined && y1 > y0 ? { y0, y1 } : {}), ...(three && z0 !== undefined && z1 !== undefined && z1 > z0 ? { z0, z1 } : {}), ...(f.get("deg") ? { deg: true } : {}) });
       }}>
-      <label className="flex flex-col gap-0.5">y = (one function a line)
+      <div role="radiogroup" aria-label="Dimensions" className="flex gap-1">
+        {([[2, "2D", "y = f(x), a curve"], [3, "3D", "z = f(x, y), a surface"]] as const).map(([d, l, t]) => <button key={d} type="button" role="radio" aria-checked={(d === 3) === three} title={t} onClick={() => setDim(d)}
+          className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
+      </div>
+      <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one function a line)"}
         <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => e.stopPropagation()}
           className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
       </label>
       <div className="flex flex-wrap items-center gap-1.5" onKeyDown={(e) => e.stopPropagation()}>
         x <input name="x0" aria-label="x from" type="number" step="any" defaultValue={g.x0} className={field} /> to <input name="x1" aria-label="x to" type="number" step="any" defaultValue={g.x1} className={field} />
         y <input name="y0" aria-label="y from" type="number" step="any" placeholder="auto" defaultValue={g.y0} className={field} /> to <input name="y1" aria-label="y to" type="number" step="any" placeholder="auto" defaultValue={g.y1} className={field} />
+        {three && <>z <input name="z0" aria-label="z from" type="number" step="any" placeholder="auto" defaultValue={g.z0} className={field} /> to <input name="z1" aria-label="z to" type="number" step="any" placeholder="auto" defaultValue={g.z1} className={field} /></>}
       </div>
+      {three && <>{turn("az", "Turn", -180, 180)}{turn("el", "Tilt", 0, 90)}</>}
       <label className="flex items-center gap-1.5"><input name="deg" type="checkbox" defaultChecked={!!g.deg} /> sin, cos and tan take degrees</label>
       <button type="submit" className="self-end rounded bg-[var(--color-accent)] px-2.5 py-1 text-[var(--color-accent-text,#fff)]">Plot</button>
     </form>

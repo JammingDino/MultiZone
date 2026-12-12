@@ -3092,7 +3092,11 @@ export interface BoardAngle { t: "angle"; c: string; w: number; x: number; y: nu
 /** A drawing symbol (a resistor, a gate, a spring…) from the palette, stretched to the box; `s` is its label. */
 export interface BoardSymbol { t: "symbol"; id?: string; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string; /** turned about its middle, radians clockwise (a part laid along a slanted drag) */ rot?: number }
 /** A plot of y = f(x) for each of `fns` over x0 to x1, in the box; the y range follows the curves unless y0 and y1 are set. `deg`: trig takes degrees. */
-export interface BoardGraph { t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean }
+export interface BoardGraph {
+  t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean;
+  /** 3 for a surface z = f(x, y), as the original's: then y0, y1 are the y range, z0, z1 the height (following the surface when absent), and az, el the view, turned about the upright and tilted down (radians) */
+  dim?: 3; z0?: number; z1?: number; az?: number; el?: number;
+}
 /** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */
 export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */

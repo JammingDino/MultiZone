@@ -1,7 +1,7 @@
 import { PX, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, taperAt, tickStep, toBoard, widthAt, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
-import { CURVES, GRAPH_PAD, niceTicks, sampleGraph } from "@/lib/graph";
+import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
 import type { BoardAngle, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
@@ -410,7 +410,30 @@ function paintSymbol(ctx: CanvasRenderingContext2D, s: BoardSymbol, ink: string)
 /** A part's label size, in board units (the original's M). */
 export const SYMBOL_LABEL = 14;
 
+/** A 3D graph (`dim: 3`): its open box and floor grid, the surface as shaded quads far to near, ticks, and the formulas. */
+function paintGraph3(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
+  const c = colourOf(g.c, ink), fs = 11, P = surface3(g, fs);
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = c; ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.25; ctx.strokeRect(g.x, g.y, g.w, g.h);
+  const lines = (ls: number[][]) => { ctx.beginPath(); for (const [a, b, d, e] of ls) { ctx.moveTo(a!, b!); ctx.lineTo(d!, e!); } ctx.stroke(); };
+  if (P) {
+    ctx.globalAlpha = 0.14; lines(P.grid);
+    ctx.globalAlpha = 0.6; lines(P.edges);
+    ctx.globalAlpha = 1; ctx.lineWidth = 0.5; ctx.lineJoin = "round";
+    for (const q of P.quads) { ctx.beginPath(); ctx.moveTo(q.pts[0]!, q.pts[1]!); for (let i = 2; i < 8; i += 2) ctx.lineTo(q.pts[i]!, q.pts[i + 1]!); ctx.closePath(); ctx.fillStyle = q.fill; ctx.fill(); ctx.strokeStyle = q.stroke; ctx.stroke(); }
+    ctx.fillStyle = c; ctx.font = `${fs - 1}px sans-serif`; ctx.textBaseline = "alphabetic";
+    for (const l of P.labels) { ctx.textAlign = l.align; ctx.fillText(l.text, l.x, l.y); }
+    ctx.font = `italic 600 ${fs}px sans-serif`; ctx.textAlign = "center";
+    for (const a of P.axes) ctx.fillText(a.text, a.x, a.y);
+  }
+  ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = `600 ${fs}px sans-serif`;
+  g.fns.forEach((f, k) => { ctx.fillStyle = CURVES[k % CURVES.length]!; ctx.fillText(`z = ${f.replace(/^\s*z\s*=\s*/i, "")}`, g.x + fs * 0.8, g.y + fs * (0.6 + k * 1.35)); });
+  ctx.restore();
+}
+
 function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
+  if (g.dim === 3) { paintGraph3(ctx, g, ink); return; }
   const c = colourOf(g.c, ink), P = GRAPH_PAD;
   const [px, py, pw, ph] = [g.x + P.l, g.y + P.t, Math.max(10, g.w - P.l - P.r), Math.max(10, g.h - P.t - P.b)];
   const { curves, y0, y1 } = sampleGraph(g);

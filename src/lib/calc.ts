@@ -627,9 +627,9 @@ export function calcLatex(text: string): string {
 }
 
 /** What Copy as LaTeX copies for an item, as the original's: a calc block's lines, a graph's functions, a maths item's TeX; null for anything else. */
-export function latexOf(it: { t: string; calc?: boolean; s?: string; fns?: string[] }): string | null {
+export function latexOf(it: { t: string; calc?: boolean; s?: string; fns?: string[]; dim?: number }): string | null {
   if (it.t === "text" && it.calc && it.s?.trim()) return calcLatex(it.s);
-  if (it.t === "graph" && it.fns?.length) return it.fns.map((f) => `y = ${texOf(f, new Set(["x"]))}`).join(",\\quad ");
+  if (it.t === "graph" && it.fns?.length) return it.fns.map((f) => (it.dim === 3 ? `z = ${texOf(f, new Set(["x", "y"]))}` : `y = ${texOf(f, new Set(["x"]))}`)).join(",\\quad ");
   if (it.t === "math" && it.s?.trim()) return it.s;
   return null;
 }
