@@ -60,6 +60,10 @@ pub enum MessageContent {
     Parts(Vec<ContentPart>),
 }
 
+impl From<String> for MessageContent {
+    fn from(s: String) -> Self { MessageContent::Text(s) }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: String,

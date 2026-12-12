@@ -11,6 +11,8 @@
 //   MOCK_DUMP=requests.jsonl appends every request body, one per line
 //   MOCK_EMBED_DIMS=128 embeds with 128 dimensions instead of 256
 //   MOCK_EMBED_DELAY=5000 holds each embeddings reply that long
+//   MOCK_VISION='[{"label":"Voltage","value":12.31,"unit":"V"}, …]' what the notebook's photo
+//                  reader answers, one per photo in turn (cycling); the default is three Voltage readings
 //   MOCK_REASONING=1 lists the model with OpenRouter's supported_parameters
 //                  ("reasoning"), plus a "mock-plain" model without it
 //
@@ -162,11 +164,28 @@ export function notebookReply(body) {
   const day = (add) => { const d = new Date(); d.setDate(d.getDate() + add); return d.toISOString().slice(0, 10); };
   const due = (s) => (/\bfriday\b/i.test(s) ? day((5 - new Date().getDay() + 7) % 7 || 7) : /\btomorrow\b/i.test(s) ? day(1) : null);
   const speakers = [...new Set(lines.map((l) => l.who))];
+  const readings = (text.split("\nReadings (")[1] ?? "").split("\n").slice(1).map((l) => l.match(/^\[([^\]]+)\] (.+)$/)).filter(Boolean).map((m) => `${m[2]} at ${m[1]}`);
   return JSON.stringify({
-    summary: `A meeting between ${speakers.join(" and ")} (${lines.length} turns). It opened with: "${lines[0]?.said ?? ""}"`,
+    summary: `A meeting between ${speakers.join(" and ")} (${lines.length} turns). It opened with: "${lines[0]?.said ?? ""}"${readings.length ? ` Readings taken: ${readings.join(", ")}.` : ""}`,
     decisions: lines.filter((l) => /\b(decide|decided|agree|agreed|go with)\b/i.test(l.said)).map((l) => l.said),
     todos: lines.filter((l) => /\b(i will|i'll|will you|can you|please)\b/i.test(l.said)).map((l) => ({ text: l.said, who: l.who, due: due(l.said) })),
   });
+}
+
+let visionTurn = 0;
+/**
+ * The notebook's photo reader (bench mode, docs/NOTEBOOK.md): a request whose system prompt carries
+ * `[notebook-vision]` and that sends a picture gets the next scripted reading (MOCK_VISION), as JSON.
+ */
+export function visionReply(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  if (!messages.some((m) => m?.role === "system" && textOf(m).includes("[notebook-vision]"))) return null;
+  const sawImage = messages.some((m) => Array.isArray(m?.content) && m.content.some((p) => p?.type === "image_url" && String(p.image_url?.url ?? "").startsWith("data:image/")));
+  if (!sawImage) return JSON.stringify({ value: null });
+  let script = [{ label: "Voltage", value: 12.31, unit: "V" }, { label: "Voltage", value: 12.47, unit: "V" }, { label: "Voltage", value: 12.62, unit: "V" }];
+  try { if (process.env.MOCK_VISION) script = JSON.parse(process.env.MOCK_VISION); } catch { /* keep the default */ }
+  const r = script[visionTurn++ % script.length];
+  return typeof r === "string" ? r : JSON.stringify(r);
 }
 
 /** Requests already failed per scripted step, for `status` + `count`. */
@@ -381,6 +400,22 @@ export function meaninglessVector(text) {
   return out;
 }
 
+const SAID = ["Starting the bench test on the power supply.", "Taking a photo of the meter now.", "The voltage is coming up slowly.",
+  "I will note the reading in the table.", "That looks steady, about twelve and a half volts.", "Let's stop there and write it up."];
+/** A verbose_json transcript for a multipart upload holding a WAV: one scripted line per 5 s of audio. */
+export function transcriptFor(body) {
+  const at = body.indexOf("RIFF");
+  let secs = 5;
+  if (at >= 0) {
+    const rate = body.readUInt32LE(at + 28); // byte rate
+    const data = body.indexOf("data", at + 12);
+    if (rate > 0 && data > 0) secs = body.readUInt32LE(data + 4) / rate;
+  }
+  const segments = [];
+  for (let t = 0, i = 0; t + 1 < secs; t += 5, i++) segments.push({ start: t, end: Math.min(t + 2.5, secs), text: ` ${SAID[i % SAID.length]}` });
+  return { text: segments.map((s) => s.text).join(""), segments };
+}
+
 export function createMockProvider() {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -411,6 +446,15 @@ export function createMockProvider() {
       const body = `<p>${name}: the mock page's finding about ${name.replace(/-/g, " ")}.</p>`.repeat(60);
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return void res.end(`<html><head><title>${name}</title></head><body><article>${body}</article></body></html>`);
+    }
+
+    // Speech to text (OpenAI's /audio/transcriptions, verbose_json), so a notebook can be transcribed with no
+    // whisper: the WAV's length is read from the upload and a scripted line is said every 5 s of it.
+    if (url.pathname.endsWith("/audio/transcriptions")) {
+      const chunks = [];
+      req.on("data", (d) => chunks.push(d));
+      req.on("end", () => json(res, 200, transcriptFor(Buffer.concat(chunks))));
+      return;
     }
 
     // Embeddings, so a project's sources can be indexed and searched with no
@@ -464,6 +508,8 @@ export function createMockProvider() {
             usage: { prompt_tokens: 8, completion_tokens: 20, total_tokens: 28 },
           });
         }
+        const seen = visionReply(body);
+        if (seen) return json(res, 200, { id: "chatcmpl-mock", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: MODEL_ID, choices: [{ index: 0, message: { role: "assistant", content: seen }, finish_reason: "stop" }], usage: { prompt_tokens: 8, completion_tokens: 12, total_tokens: 20 } });
         const notes = notebookReply(body);
         if (notes) return json(res, 200, { id: "chatcmpl-mock", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: MODEL_ID, choices: [{ index: 0, message: { role: "assistant", content: notes }, finish_reason: "stop" }], usage: { prompt_tokens: 8, completion_tokens: 50, total_tokens: 58 } });
         if (opts.mix) {

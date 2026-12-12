@@ -1,0 +1,29 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { notebookReply, visionReply } from "./mock-provider.mjs";
+
+const sys = { role: "system", content: "You read the number shown on an instrument's display… [notebook-vision]" };
+const photo = { role: "user", content: [{ type: "text", text: "What does the display read?" }, { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAAA" } }] };
+
+test("the photo reader answers scripted readings in turn, and nothing without a picture", () => {
+  assert.equal(visionReply({ messages: [{ role: "user", content: "hi" }] }), null);
+  assert.deepEqual(JSON.parse(visionReply({ messages: [sys, { role: "user", content: "no picture" }] })), { value: null });
+  const a = JSON.parse(visionReply({ messages: [sys, photo] })), b = JSON.parse(visionReply({ messages: [sys, photo] }));
+  assert.equal(a.unit, "V");
+  assert.notEqual(a.value, b.value);
+});
+
+test("the write-up mentions the readings", () => {
+  const prompt = "You are the meeting notebook's note-taker.\n\nTranscript:\n[0:01] Speaker 1: Starting.\n\nReadings (time into the recording, or the clock time):\n[0:05] Voltage 12.3 V\n[0:09] pH 7.1";
+  const s = JSON.parse(notebookReply({ messages: [{ role: "user", content: prompt }] })).summary;
+  assert.match(s, /Readings taken: Voltage 12.3 V at 0:05, pH 7.1 at 0:09\./);
+});
+
+test("the transcriber says a line per 5 s of the uploaded WAV", async () => {
+  const { transcriptFor } = await import("./mock-provider.mjs");
+  const wav = Buffer.alloc(44);
+  wav.write("RIFF", 0); wav.write("WAVE", 8); wav.write("fmt ", 12); wav.writeUInt32LE(32000, 28); wav.write("data", 36); wav.writeUInt32LE(32000 * 12, 40);
+  const t = transcriptFor(Buffer.concat([Buffer.from("--x\r\nContent-Type: audio/wav\r\n\r\n"), wav]));
+  assert.deepEqual(t.segments.map((s) => s.start), [0, 5, 10]);
+  assert.equal(t.segments[2].end, 12);
+});

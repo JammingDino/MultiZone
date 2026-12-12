@@ -1,6 +1,6 @@
-# Meeting notebook (phase 1)
+# Meeting notebook (phases 1 and 2)
 
-*12 Dec 2026, w2. Design: [designs/notebook.md](designs/notebook.md); decisions: [designs/DECISIONS.md](designs/DECISIONS.md).*
+*12 Dec 2026, w2; bench mode 13 Dec 2026, w1. Design: [designs/notebook.md](designs/notebook.md); decisions: [designs/DECISIONS.md](designs/DECISIONS.md).*
 
 Record a meeting (or bring in an audio file). You get the transcript with who said what and when, a write-up on a board (summary, decisions, to-dos), the audio kept and playable from any line, and each to-do as a reminder.
 
@@ -15,6 +15,15 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **Delete audio, keep notes** removes the recording; the transcript, board and reminders stay.
 - **Settings > Dictation > Notebook transcription**: this computer's whisper (default) or a provider and model.
 
+### At the bench (phase 2)
+
+- **Type a reading** in the panel ("pH 7.2", "14.3 V", "Voltage: 12.3V") and press Add, or **Photo** to take one (on a phone it opens the camera) or choose a file. Each is stamped when you add it; while recording, also with its moment in the recording.
+- **A photo's number** is read by a vision model and shown under "Read off the photos: check each" with the photo. Press OK if it is right, or type over it and press Enter. Only then does it go in the table. A photo it can't read says so; type the number.
+- **Readings** list in the panel in time order; tap one to hear that moment. **Write up again** puts readings confirmed after the write-up into it.
+- **The board**: the Summary page gets a Readings table (time, what, value) and a chart for each thing read twice or more; the Transcript page has each photo and reading at its moment between the lines. The timeline in the panel does the same; tap a photo or reading to hear it.
+- **Without a recording** the readings and photos still go in the table, chart and timeline (by clock time), and Write up again writes up the readings alone.
+- **Settings > Dictation > Notebook photos**: the base zone's model reads photos unless you pick a provider and model (it must see pictures).
+
 ## How it works
 
 - **Audio**: any WAV is read directly (other formats need ffmpeg, as dictation's uploads do), kept as 16 kHz mono WAV in `<data>/notebooks/<id>.wav` (about 1.9 MB a minute). A file left by a deleted board is removed at the next start.
@@ -26,10 +35,15 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **Board**: the notebook's items carry `nb: <id>` and live on the pages `nb-summary` and `nb-transcript`; a redraw (after transcribing, writing up, or a rename) replaces only those, so anything you add stays.
 - **Reminders** (`src-tauri/src/reminders.rs`): a to-do with a date reminds that day at 9:00, with a time at that time, without one (or with a past or unreadable one) at the next 9:00. Re-running the write-up replaces the notebook's open reminders and keeps done ones. Every device checks every 20 s; the window shows a card and notifies (`reminder-fired`); a phone's backend notifies itself. The `reminders` table syncs; which ones a device has shown (`reminders_fired`) does not, so both devices tell you.
 - **Migration 120**: `notebooks`, `reminders` (with sync triggers), `reminders_fired`.
+- **Bench entries** (`entries` on the notebook): `{id, at (ms since 1970), ms (its moment in the recording, or null), photo, label, value, unit, text, state, note}`. `state` is `ok`, `reading` (the vision model is on it), `check` (a number read off the photo, waiting for you) or `failed` (`note` says why). Only `ok` with a value is a reading. A typed reading is parsed by `parse_reading`: the first number that starts a word (so "CH2 3.3V" is CH2, 3.3, V), the words before it as the label, the word after as the unit; a time of day ("at 14:05") is skipped; "1,234.5" is a thousand, "7,2" is 7.2.
+- **Moments**: Record (the computer's microphone, or `{inPage: true}` when a phone or browser page records) notes when it began (`recStartedAt`); an entry added while recording gets `ms` = now minus that, on the computer's clock whichever device added it. A new recording clears earlier entries' moments. `timeline` merges entries into the lines by `ms` (a line before an entry at the same moment); entries with none come last, in the order added.
+- **Photos** are kept apart from the notebook row (`notebook_photos`, data URLs, deleted with the notebook); the panel sends them at most 1600 px across as JPEG, and the API takes any picture up to 16 MB. The vision model gets the photo and a prompt for `{label, value, unit}` JSON (read leniently: words like "it reads 4.98 V" work too).
+- **Write-up**: the confirmed readings go after the transcript with their moments, and the model is asked to say what was read and how it changed.
+- **Migration 200**: `notebooks.entries`, `notebooks.rec_started_at`, `notebook_photos`.
 
 ## API
 
-`GET/POST /api/notebooks`, `GET/PATCH/DELETE /api/notebooks/:id`, `PUT/GET/DELETE /api/notebooks/:id/audio`, `POST /api/notebooks/:id/process`, `POST /api/notebooks/:id/record`, `POST /api/notebooks/:id/record/stop`, `GET /api/notebooks/:id/record/level`, `GET/POST /api/reminders`, `PATCH/DELETE /api/reminders/:id`. Each is described in `GET /api/routes`. Events: `notebooks-changed`, `reminders-changed`, `reminder-fired`. Settings: `notebookSttProviderId`, `notebookSttModel`.
+`GET/POST /api/notebooks`, `GET/PATCH/DELETE /api/notebooks/:id`, `PUT/GET/DELETE /api/notebooks/:id/audio`, `POST /api/notebooks/:id/process` (`{writeUp: true}`: only the write-up), `POST /api/notebooks/:id/record` (`{inPage: true}`), `POST /api/notebooks/:id/entries`, `PATCH/DELETE /api/notebooks/:id/entries/:entryId`, `GET /api/notebooks/:id/entries/:entryId/photo`, `POST /api/notebooks/:id/record/stop`, `GET /api/notebooks/:id/record/level`, `GET/POST /api/reminders`, `PATCH/DELETE /api/reminders/:id`. Each is described in `GET /api/routes`. Events: `notebooks-changed`, `reminders-changed`, `reminder-fired`. Settings: `notebookSttProviderId`, `notebookSttModel`, `notebookVisionProviderId`, `notebookVisionModel`.
 
 Example, from a file to a named, written-up meeting:
 
@@ -41,10 +55,23 @@ GET  /api/reminders?notebookId=<id>
 DELETE /api/notebooks/<id>/audio                              → hasAudio false, notes kept
 ```
 
-## Not in phase 1 (from the design)
+At the bench:
+
+```
+POST  /api/notebooks/<id>/record {"inPage": true}             → recording; entries get their moment
+POST  /api/notebooks/<id>/entries {"text": "Voltage 12.40 V"} → state ok, ms 8900
+POST  /api/notebooks/<id>/entries {"photo": "data:image/jpeg;base64,…"} → state reading → check
+PATCH /api/notebooks/<id>/entries/<entry> {"text": "Voltage 12.30 V"}   → corrected, state ok
+PATCH /api/notebooks/<id>/entries/<entry> {"confirm": true}             → as read, state ok
+POST  /api/notebooks/<id>/process {"writeUp": true}           → the write-up with the readings
+```
+
+**Proved on `ww1`** (13 Dec, the mock transcribing, reading photos and writing up; `pw/bench.mjs` in the harness): a 30 s page recording from a fake microphone, 3 photos of a drawn meter (12.30, 12.47, 12.62 V) and 2 typed readings (Voltage 12.40 V, Current 1.25 A) stamped at 0:03, 0:08, 0:13, 0:18, 0:23; the mock read 12.31 off the first photo, corrected to 12.30; the second confirmed during the recording, the third after it; the table, a Voltage chart of 4 points, the photos between the lines on the Transcript page; tapping the Current reading put the player at 0:18 and the second photo at 0:13; the write-up listed all five readings. Shots in `MultiZone2-shots/bench/`.
+
+## Not built yet (from the design)
 
 - Words appearing live while recording (parts are transcribed after Stop).
-- Bench mode: photos and readings stamped in time, a readings table and chart (phase 2).
+- Bench mode: speaking a reading ("pH 7.2" said aloud becomes a reading; today it is typed); a photo's moment when added on a phone recording on its own (it goes by the computer's clock); several numbers read off one photo (one per photo); editing a reading's moment from the panel (`ms` over the API).
 - Several recordings per board; phone audio copied to the computer when the phone records on its own (it sends to the computer it is connected to).
 - The project's words as a hint to whisper; editing the transcript text.
 - The second brain indexing notebooks.

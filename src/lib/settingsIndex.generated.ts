@@ -946,6 +946,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "voice",
     "tabLabel": "Dictation",
+    "heading": "Notebook photos",
+    "description": "What reads the numbers off bench photos (a meter, a display). It needs a model that sees pictures; you check each number before it goes in the table.",
+    "keywords": [
+      "The base zone's model",
+      "Model (blank: the provider's default)"
+    ]
+  },
+  {
+    "tab": "voice",
+    "tabLabel": "Dictation",
     "heading": "Audio uploads",
     "description": "Audio dropped into the composer is transcribed for models that can't hear.",
     "keywords": [

@@ -930,13 +930,13 @@ Answer with JSON only: [{\"kind\": \"decision\" | \"todo\", \"text\": \"one shor
 where ref is the message it comes from. Answer [] when there are none. [brain-extract]";
 
 /// One completion from a provider and model, as plain text.
-pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: String) -> AppResult<String> {
+pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: impl Into<crate::llm::types::MessageContent>) -> AppResult<String> {
     use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
     let provider = knowledge::load_provider(db, provider_id).await?;
-    let msg = |role: &str, text: String| ChatMessage { role: role.into(), content: Some(MessageContent::Text(text)), tool_calls: None, tool_call_id: None, name: None };
+    let msg = |role: &str, content: MessageContent| ChatMessage { role: role.into(), content: Some(content), tool_calls: None, tool_call_id: None, name: None };
     let req = ChatRequest {
         model: model.to_string(),
-        messages: vec![msg("system", system.to_string()), msg("user", user)],
+        messages: vec![msg("system", MessageContent::Text(system.to_string())), msg("user", user.into())],
         temperature: Some(0.1),
         max_tokens: Some(2000),
         top_p: None,

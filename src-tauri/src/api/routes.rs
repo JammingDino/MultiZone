@@ -410,8 +410,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/notebooks/:id/audio", "Give it audio and start transcribing: {path} (an audio file on this computer) or {src: a data URL, name?}. WAV of any rate is read directly; other formats need ffmpeg. Kept as 16 kHz mono WAV (~1.9 MB a minute) until DELETE …/audio. Transcribed in parts of ~30 s by this computer's whisper (or notebookSttProviderId when set), speakers told apart on this computer, then the base zone's model writes summary, decisions and to-dos onto the board's Summary page, the transcript onto Transcript, and each to-do becomes a reminder (GET /api/reminders). Watch `status`; answers the notebook at once. At most 400 MB"),
     r("GET", "/api/notebooks/:id/audio", "The kept audio: {mime: \"audio/wav\", ms, src (a data URL)}. 404 once deleted"),
     r("DELETE", "/api/notebooks/:id/audio", "Delete the audio and keep the notes (transcript, write-up, board, reminders). Answers the notebook (hasAudio false)"),
-    r("POST", "/api/notebooks/:id/process", "Transcribe and write up again from the kept audio (after changing the transcriber, say). Answers the notebook; 400 when the audio is gone"),
-    r("POST", "/api/notebooks/:id/record", "Record from this computer's microphone into the notebook ({deviceName?}, as dictation); status becomes recording. 400 while dictation or another notebook records"),
+    r("POST", "/api/notebooks/:id/process", "Transcribe and write up again from the kept audio (after changing the transcriber, say). {writeUp: true} only writes it up again from the transcript and the confirmed readings (after confirming readings; works with no audio). Answers the notebook; 400 when the audio is gone"),
+    r("POST", "/api/notebooks/:id/record", "Record from this computer's microphone into the notebook ({deviceName?}, as dictation); status becomes recording, and photos and readings added meanwhile are stamped with their moment. {inPage: true}: a phone or browser page records and sends the audio with PUT …/audio when it stops (no microphone here). 400 while dictation or another notebook records"),
+    r("POST", "/api/notebooks/:id/entries", "Bench mode: add a reading, a photo, or both: {text?: \"pH 7.2\" | \"14.3 V\" | \"Voltage: 12.3V at 14:05\" (read into label, value, unit), photo?: an image data URL (≤16 MB), label?, value?, unit?, ms? (its moment in the recording; while recording it is the time since Record), read? (false: don't read the photo)}. Stamped now (`at`). A photo without a number is read by the vision model (notebookVisionProviderId/notebookVisionModel, else the base zone's): state reading → check (its label/value/unit wait for PATCH {confirm: true} or an edit) or failed (note says why). Only state ok with a value is a reading: the Summary page's Readings table and a chart per thing read twice or more, the Transcript page at its moment (with the photo), and the write-up. Each: {id, at, ms, photo, label, value, unit, text, state: ok|reading|check|failed, note}; the notebook's `timeline` merges them with the lines. Answers the notebook. 201"),
+    r("PATCH", "/api/notebooks/:id/entries/:entryId", "Confirm or change an entry: {confirm: true}, {text: \"12.3 V\"} (read again), {label?, value? (a number or null), unit?} (an edit confirms it too), {ms: n | null} (its moment in the recording), {read: true} (read the photo again). Answers the notebook"),
+    r("DELETE", "/api/notebooks/:id/entries/:entryId", "Remove a photo or reading. Answers the notebook"),
+    r("GET", "/api/notebooks/:id/entries/:entryId/photo", "An entry's photo: {src (a data URL)}"),
     r("POST", "/api/notebooks/:id/record/stop", "Stop recording: the audio is kept and transcribed as with PUT …/audio"),
     r("GET", "/api/notebooks/:id/record/level", "The microphone's level while recording, 0-1 (0 when not recording)"),
     r("GET", "/api/reminders", "Reminders, soonest first: [{id, title, body, dueAt (ms), done, boardId, notebookId, firedAt (when this device showed it, else null)}]. ?notebookId= for one notebook's, ?pending=true for those not done. A notebook's to-dos become reminders: at the day and time said, a day alone at 9:00, none said at the next 9:00. When one comes due the window notifies (`reminder-fired`) and a phone that synced it notifies too"),
@@ -738,6 +742,10 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("notebook::start_notebook_recording", Route("POST /api/notebooks/:id/record")),
     ("notebook::stop_notebook_recording", Route("POST /api/notebooks/:id/record/stop")),
     ("notebook::notebook_recording_level", Route("GET /api/notebooks/:id/record/level")),
+    ("notebook::add_notebook_entry", Route("POST /api/notebooks/:id/entries")),
+    ("notebook::update_notebook_entry", Route("PATCH /api/notebooks/:id/entries/:entryId")),
+    ("notebook::delete_notebook_entry", Route("DELETE /api/notebooks/:id/entries/:entryId")),
+    ("notebook::get_notebook_photo", Route("GET /api/notebooks/:id/entries/:entryId/photo")),
     ("notebook::list_reminders", Route("GET /api/reminders")),
     ("notebook::create_reminder", Route("POST /api/reminders")),
     ("notebook::update_reminder", Route("PATCH /api/reminders/:id")),
@@ -3181,13 +3189,31 @@ pub async fn delete_notebook_audio(State(st): State<ApiState>, Path(id): Path<St
     Ok(Json(crate::notebook::delete_audio(&st.app, &id).await?).into_response())
 }
 
-pub async fn process_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(crate::notebook::start_processing(&st.app, &id).await?).into_response())
+pub async fn process_notebook(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let write_up = body.is_some_and(|b| b.0["writeUp"].as_bool() == Some(true));
+    Ok(Json(crate::notebook::start_processing(&st.app, &id, write_up).await?).into_response())
 }
 
 pub async fn start_notebook_recording(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
-    let device = body.and_then(|b| b.0.get("deviceName").and_then(Value::as_str).map(str::to_string));
-    Ok(Json(crate::notebook::record_start(&st.app, &id, device).await?).into_response())
+    let b = body.map_or(json!({}), |b| b.0);
+    let device = b.get("deviceName").and_then(Value::as_str).map(str::to_string);
+    Ok(Json(crate::notebook::record_start(&st.app, &id, device, b["inPage"].as_bool() == Some(true)).await?).into_response())
+}
+
+pub async fn add_notebook_entry(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok((StatusCode::CREATED, Json(crate::notebook::add_entry(&st.app, &id, &body).await?)).into_response())
+}
+
+pub async fn update_notebook_entry(State(st): State<ApiState>, Path((id, entry)): Path<(String, String)>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::update_entry(&st.app, &id, &entry, &body).await?).into_response())
+}
+
+pub async fn delete_notebook_entry(State(st): State<ApiState>, Path((id, entry)): Path<(String, String)>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::delete_entry(&st.app, &id, &entry).await?).into_response())
+}
+
+pub async fn get_notebook_photo(State(st): State<ApiState>, Path((id, entry)): Path<(String, String)>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::get_photo(&st.db, &id, &entry).await?).into_response())
 }
 
 pub async fn stop_notebook_recording(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {

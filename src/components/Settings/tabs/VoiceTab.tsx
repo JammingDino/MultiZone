@@ -115,6 +115,33 @@ export function VoiceTab() {
       </section>
 
       <section>
+        <h3 className="mb-1 text-sm font-medium">Notebook photos</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          What reads the numbers off bench photos (a meter, a display). It needs a model that sees pictures; you check each number before it goes in the table.
+        </p>
+        <div className="flex flex-col gap-2">
+          <SettingSelect
+            value={appSettings.notebookVisionProviderId ?? ""}
+            onChange={(v) => setAppSettings({ notebookVisionProviderId: v || null, notebookVisionModel: "" })}
+          >
+            <option value="">The base zone's model</option>
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </SettingSelect>
+          {appSettings.notebookVisionProviderId && (
+            <ModelCombobox
+              value={appSettings.notebookVisionModel}
+              onChange={(v) => setAppSettings({ notebookVisionModel: v })}
+              options={[]}
+              placeholder="Model (blank: the provider's default)"
+              className="input"
+            />
+          )}
+        </div>
+      </section>
+
+      <section>
         <h3 className="mb-1 text-sm font-medium">Audio uploads</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Audio dropped into the composer is transcribed for models that can't hear.</p>
         {(!appSettings.sttProviderId || !appSettings.sttModel) && (

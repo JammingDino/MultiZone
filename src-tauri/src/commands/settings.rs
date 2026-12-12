@@ -76,9 +76,9 @@ pub async fn restore_from_backup_if_empty(db: &SqlitePool, backup_path: &Path) -
 /// setup either. Those flags and the ids of rows that are gone are dropped
 /// (`default_zone_id` is skipped for the same reason).
 fn for_an_empty_database(app_settings: &str) -> String {
-    const ABOUT_THE_OLD_ROWS: [&str; 11] = [
+    const ABOUT_THE_OLD_ROWS: [&str; 12] = [
         "seededStarterZones", "seededLibrary", "seededSkills", "seededSkillsVersion", "libraryCuratedVersion",
-        "onboardingSkipped", "onboardingStarted", "baseZoneId", "sttProviderId", "ttsProviderId", "notebookSttProviderId",
+        "onboardingSkipped", "onboardingStarted", "baseZoneId", "sttProviderId", "ttsProviderId", "notebookSttProviderId", "notebookVisionProviderId",
     ];
     match serde_json::from_str::<serde_json::Value>(app_settings) {
         Ok(serde_json::Value::Object(mut m)) => {
