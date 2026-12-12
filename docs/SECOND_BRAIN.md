@@ -25,7 +25,7 @@ Where to find it: the palette ("Everything"), the sidebar search ("Search everyt
 - **Kept fresh by the change log**: the phone-sync `sync_log` (089, 093) logs every write to chats, messages, boards and memories by trigger, deletes included. Every 30 s the brain reads what changed since its cursor and re-indexes only those sources (unchanged text is skipped by hash). An embedding failure keeps the passage searchable by words and retries later.
 - **Search**: keyword ranking (FTS5, bm25) over every index, fused by reciprocal rank with cosine ranking over the brain's own vectors when a local model is set.
 - **Branches and sub-agents** are not indexed separately (they repeat their parent).
-- **A phone** asks the computer over the API; it keeps no index of its own (a standalone phone without the computer gets nothing yet; phase 3).
+- **A phone** asks the computer over the API; it keeps no index of its own (see Phase 3).
 
 ## API
 
@@ -35,6 +35,18 @@ Where to find it: the palette ("Everything"), the sidebar search ("Search everyt
 
 ## Not yet (later phases)
 
-- Email; a standalone phone asking the computer; people and topics.
+- People and topics (phase 4).
 - A minimum similarity: with a local model every passage gets a cosine rank, so a query with no real match still lists the nearest ones.
 - Chat attachments are not indexed on their own (their text is hidden text, left out like message search does).
+
+## Phase 3: email and the phone
+
+*12 Dec 2026, w3.*
+
+- **Email is off until you tick a mailbox.** Settings → Knowledge → Everything (or the Everything tab's settings) lists each connected mailbox: the account of each "New email (IMAP)" automation, and Gmail once Google is connected (Settings → Automations). Passwords and the Google sign-in are the ones the automations already keep in the keychain. Per mailbox: a folder (IMAP; default INBOX) or label (Gmail; default all mail), "Only mail from" a date, and "Find decisions and to-dos in this mail" (off by default; it sends each new message to the model set under Find decisions and to-dos, and does nothing until one is set).
+- **What is indexed:** subject, sender, recipients, date, body text (HTML turned to text), and the text of attachments that are text or PDF and under 200 KB (each cut at 20,000 characters). Images, archives and bigger files are left out. Kind `email`: the Email chip, the timeline and `kinds=email` on search; `ask_everything` and Ask cite them. A hit opens a read view in the Everything tab (headers, text, attachment text; the mailbox itself is never opened).
+- **Kept fresh:** on the 30 s pass, up to 40 new messages per mailbox (a big backlog takes several passes; IMAP starts from the "from" date with `SEARCH SINCE`, Gmail lists the newest 300 matches). Messages are stored as text in `brain_mail`, so the read view and a re-index never go back to the server. Embeddings are local-only as before.
+- **Opting out** (untick, or `POST /api/brain/mail/sources {id, enabled: false}`) deletes that mailbox's stored mail, its index entries and its mail facts at once. Changing the folder or date starts it over.
+- **The phone:** a phone paired with the computer has the Everything tab (palette, sidebar search, menu) and searches and asks through the computer's API, the same screen as on the desktop at phone width. A standalone phone shows "Connect to your computer to search everything" with a "Connect to my computer" button (the switch in Phone & remote) instead of an empty index.
+- **API:** `GET /api/brain/mail` (mailboxes and their settings), `POST /api/brain/mail/sources {id, enabled, folder?, fromDate? (ms), facts?}`, `GET /api/brain/mail/:id` (one email). Migration **190** (`brain_mail_sources`, `brain_mail`, `brain_mail_facts`).
+- **Checked:** unit tests for the mail text, attachments, from date, off by default, fetch-then-next-pass and opt-out (IMAP fake) and Gmail opt-in (Google fake); live on `ww3` with the fakes and the mock (ask "what did Sam say about the invoice", open the email, a new mail on the next pass, opt-out); the Everything tab at 390 px paired, and the standalone state. **Not checked:** a real mailbox (TLS, big folders, odd MIME), PDF attachments, email facts with a real model, the phone app on a device.
