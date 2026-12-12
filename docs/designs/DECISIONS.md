@@ -19,6 +19,7 @@ Ticked = agreed as written. Unticked = not agreed; the line under it is the plan
 - Agreed: email over IMAP with an app password first.
 - The user added: **put the Google connections (Gmail, Calendar) in here, and do as much of that autonomously as possible.** See GOOGLE.md for the earlier plan.
 - Not agreed: read-only tools unless a trigger is trusted. Plan: triggered runs get the zone's normal tools and approval rules.
+- Approved actions: Gmail drafts (not send), GitHub comment and label; always asks. (13 Dec, w3; [TRIGGERS.md](../TRIGGERS.md).)
 - Not agreed: webhooks only on this computer / network / Tailscale. Plan: local and Tailscale by default, with an optional public link (secret URL token) the user can switch on.
 
 ## Second brain
