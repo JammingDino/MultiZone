@@ -9,6 +9,7 @@ import { AgentVisual } from "./AgentVisual";
 import { BoardVisual, ConflictRefusal } from "./BoardVisual";
 import { WebVisual } from "./WebVisual";
 import { HttpVisual } from "./HttpVisual";
+import { BrowserVisual } from "./BrowserVisual";
 import { MemoryVisual, SkillVisual, ChangeVisual } from "./StateVisual";
 
 /**
@@ -73,6 +74,8 @@ export function ToolVisual({
       return record ? <WebVisual name={name} args={args} result={record} /> : null;
     case "http":
       return record ? <HttpVisual name={name} args={args} result={record} /> : null;
+    case "browser":
+      return record ? <BrowserVisual name={name} args={args} result={record} /> : null;
     case "memory":
       return record ? <MemoryVisual name={name} args={args} result={record} /> : null;
     case "skill":

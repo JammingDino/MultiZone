@@ -101,6 +101,7 @@
   "off"
  ],
  "brain": "object",
+ "browserPath": "string",
  "changedFilesShow": [
   "dropdown",
   "tool"

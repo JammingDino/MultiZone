@@ -887,6 +887,33 @@ export function previewUrl(path: string): string | null {
   return base + segments.join("/").replace(/^\/+/, "");
 }
 
+// The agent's browser (docs/BROWSER.md).
+export interface BrowserView {
+  open: boolean;
+  url: string;
+  title: string;
+  takenOver: boolean;
+  browser: string;
+  profile: string;
+  /** The page now, a JPEG data URL. */
+  image: string | null;
+}
+export type BrowserInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; dy: number }
+  | { kind: "open"; url: string }
+  | { kind: "back" };
+export const browserView = (chatId: string, image = true) => invoke<BrowserView>("browser_view", { chatId, image });
+export const browserShot = (id: string) => invoke<string>("browser_shot", { id });
+export const browserTakeOver = (chatId: string, on: boolean) => invoke<void>("browser_take_over", { chatId, on });
+export const browserInput = (chatId: string, input: BrowserInput) => invoke<void>("browser_input", { chatId, input });
+export const browserClose = (chatId: string) => invoke<{ closed: boolean; profileDeleted: boolean }>("browser_close", { chatId });
+export function onBrowserChanged(handler: (chatId: string) => void): Promise<UnlistenFn> {
+  return listen<{ chatId: string }>("browser-changed", (e) => handler(e.payload.chatId));
+}
+
 // Terminals (0.17.9): the chat's long-lived processes, shared with the agent.
 export const listTerminals = (chatId: string) =>
   invoke<TerminalInfo[]>("list_terminals", { chatId });

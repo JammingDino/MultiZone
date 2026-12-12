@@ -2237,6 +2237,10 @@ async fn run_agentic_loop(
         consult_note: ov.note.clone(),
     };
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
+    // An unattended run's browser goes with it, profile and all (docs/BROWSER.md).
+    if ov.autonomous {
+        crate::browser::close(chat_id).await;
+    }
     // Refused on the plan's usage limit: wait for the reset and continue (0.23.0).
     if let Err(e) = &result {
         if !cancel.load(Ordering::Relaxed) {
@@ -4007,12 +4011,29 @@ async fn run_participant_turn_inner(
                 .get(&tc.function.name)
                 .copied()
                 .unwrap_or_else(|| tools::tool_safety_by_name(&tc.function.name));
-            let decision = policy.decide(
-                &tc.function.name,
-                &tc.function.arguments,
-                tool_safety,
-                project_dir.as_deref(),
-            );
+            // A browser step that would submit a form, sign in or pay is the
+            // `submit` category's to decide (docs/BROWSER.md); the prompt says what it sends.
+            let submit = crate::browser::submit_check(chat_id, &tc.function.name, &tc.function.arguments).await;
+            let decision = match &submit {
+                Some(_) => policy.decide_submit(),
+                None => policy.decide(
+                    &tc.function.name,
+                    &tc.function.arguments,
+                    tool_safety,
+                    project_dir.as_deref(),
+                ),
+            };
+            let shown_arguments = match &submit {
+                Some(why) => {
+                    let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("submits".into(), Value::String(why.clone()));
+                    }
+                    crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "browser_submit", why.clone(), Some(serde_json::json!({ "tool": tc.function.name, "decision": if decision == crate::approvals::Decision::Auto { "auto" } else { "ask" } }))).await;
+                    v.to_string()
+                }
+                None => tc.function.arguments.clone(),
+            };
 
             // A denied shell prefix or edit path is refused here, on the same
             // path plan mode uses: the user already answered this question by
@@ -4113,7 +4134,7 @@ async fn run_participant_turn_inner(
                         chat_id: chat_id.to_string(),
                         zone_id: persp.map(str::to_string),
                         tool: tc.function.name.clone(),
-                        arguments: tc.function.arguments.clone(),
+                        arguments: shown_arguments.clone(),
                         diff: diff.clone(),
                         requested_at: now_ts(),
                         timeout_secs,
@@ -4125,7 +4146,7 @@ async fn run_participant_turn_inner(
                 sink.emit_for(chat_id, persp, StreamPayload::ToolApprovalRequired {
                     index: 0,
                     name: tc.function.name.clone(),
-                    arguments: tc.function.arguments.clone(),
+                    arguments: shown_arguments.clone(),
                     diff,
                 });
 

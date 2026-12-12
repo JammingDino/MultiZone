@@ -107,7 +107,7 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
 }
 
 const SECTION_NAMES: Record<Section, string> = {
-  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review",
+  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review", browser: "Browser",
 };
 
 /**
@@ -417,7 +417,7 @@ function sectionMenu(): MenuEntry[] {
   const study = open.has(sectionTab("study")) || inStudyProject(s);
   // Review only when it is open or the review queue is on (edits staged without it are rare and open it themselves).
   const review = open.has(sectionTab("review")) || s.appSettings.reviewQueue;
-  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), ...(review ? ["review" as const] : []), "research" as const];
+  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), ...(review ? ["review" as const] : []), "research" as const, "browser" as const];
   return [
     ...boardEntries(),
     ...shown.map((section): MenuEntry => {

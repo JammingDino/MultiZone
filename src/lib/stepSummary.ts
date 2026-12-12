@@ -32,6 +32,16 @@ const VISUAL_TOOLS = new Set([
  * map going out of date degrades to "Wsl exec" rather than to nothing.
  */
 const TOOL_LABELS: Record<string, string> = {
+  browser_open: "Opening a page",
+  browser_look: "Looking at the page",
+  browser_read: "Reading the page",
+  browser_click: "Clicking",
+  browser_type: "Typing",
+  browser_key: "Pressing a key",
+  browser_scroll: "Scrolling",
+  browser_wait: "Waiting for the page",
+  browser_back: "Going back",
+  browser_close: "Closing the browser",
   ask_user: "Asking a question",
   make_flashcards: "Making flashcards",
   make_quiz: "Making a quiz",

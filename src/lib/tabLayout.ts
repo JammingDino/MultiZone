@@ -50,7 +50,7 @@ export function studyOf(tab: string): { kind: "set" | "review"; id: string } | n
  * file opens.
  */
 export const SIDEBAR_TAB = "@sidebar";
-export type Section = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review";
+export type Section = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review" | "browser";
 /** The sections the workspace opens with; Study joins when it is asked for. */
 export const DEFAULT_SECTIONS: Section[] = ["files", "plan", "chat", "terminals", "context"];
 export const sectionTab = (s: Section) => `@ws:${s}`;
@@ -283,7 +283,7 @@ const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Every `@` tab and workspace section; commands/layout.rs keeps the same two lists (a test compares them). */
 export const AT_TABS = [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, EVERYTHING_TAB];
 // A Record, so a Section added to the type and not here fails to compile.
-const SECTION_SET: Record<Section, true> = { chat: true, plan: true, study: true, terminals: true, files: true, context: true, research: true, review: true };
+const SECTION_SET: Record<Section, true> = { chat: true, plan: true, study: true, terminals: true, files: true, context: true, research: true, review: true, browser: true };
 export const WS_SECTIONS = Object.keys(SECTION_SET) as Section[];
 
 export function isTabId(t: string): boolean {

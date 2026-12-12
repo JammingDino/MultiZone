@@ -59,6 +59,9 @@ pub enum Category {
     /// Changing the app itself or its durable state: settings, memories, skills,
     /// zones, tags.
     State,
+    /// A browser step that submits a form, signs in or pays (docs/BROWSER.md).
+    /// Unset asks, whatever the old slider says.
+    Submit,
 }
 
 impl Category {
@@ -71,6 +74,7 @@ impl Category {
             "mcp" => Category::Mcp,
             "spawn" => Category::Spawn,
             "state" => Category::State,
+            "submit" => Category::Submit,
             _ => return None,
         })
     }
@@ -146,6 +150,8 @@ pub fn category_for(tool: &str) -> Category {
         // The network.
         "web_search" | "smart_search" | "smart_fetch" | "smart_crawl" | "extract_url"
         | "http_request" => Category::Web,
+        // The browser reaches the network; its submits are `Submit`, decided per call.
+        t if t.starts_with("browser_") => Category::Web,
 
         // Sub-agents.
         "spawn_subagent" | "send_subchat_message" | "compete" => Category::Spawn,
@@ -274,7 +280,7 @@ pub fn check_config(v: &Value) -> Result<(), String> {
                 for (cat, auto) in cats {
                     if Category::from_key(cat).is_none() {
                         return Err(format!(
-                            "unknown approval category `{cat}`: use read, edit, shell, web, mcp, spawn or state"
+                            "unknown approval category `{cat}`: use read, edit, shell, web, mcp, spawn, state or submit"
                         ));
                     }
                     if !auto.is_boolean() {
@@ -510,6 +516,16 @@ impl Policy {
                     Decision::Auto
                 }
             }
+        }
+    }
+
+    /// A browser step that submits a form, signs in or pays: the `submit`
+    /// category alone decides, and unset asks.
+    pub fn decide_submit(&self) -> Decision {
+        if self.categories.get(&Category::Submit) == Some(&true) {
+            Decision::Auto
+        } else {
+            Decision::Ask
         }
     }
 
@@ -1345,6 +1361,17 @@ mod tests {
         assert_eq!(p.decide("bash", &bash("make test"), 2, None), Decision::Auto);
         assert!(matches!(p.decide("bash", &bash("git push"), 2, None), Decision::Deny { .. }));
         assert!(matches!(p.decide("write", &json!({ "path": "/r/.git/config", "content": "x" }).to_string(), 1, Some("/r")), Decision::Deny { .. }));
+    }
+
+    /// A goal or trigger run is autonomous, but a browser submit, sign-in or payment still
+    /// follows the zone's `submit` setting: autonomy answers prompts, it does not pay.
+    #[test]
+    fn an_autonomous_chat_still_asks_before_a_submit() {
+        let mut p = policy(&[], &[], &[]);
+        p.autonomous = true;
+        assert_eq!(p.decide_submit(), Decision::Ask);
+        p.categories.insert(Category::Submit, true);
+        assert_eq!(p.decide_submit(), Decision::Auto);
     }
 
     /// A compete pick writes into the project: under a `{project}` boundary it runs like any

@@ -458,6 +458,23 @@ export function AgentsTab() {
         />
       </section>
       <section>
+        <h3 className="mb-1 text-sm font-medium">Agent browser</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Zones with the "Use a browser" tools drive this browser in a throwaway profile with none of your logins,
+          deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed.
+          Submitting a form, signing in or paying follows the Submit approval rule.
+        </p>
+        <input
+          type="text"
+          aria-label="Browser program"
+          spellCheck={false}
+          value={appSettings.browserPath ?? ""}
+          placeholder={IS_MAC ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "Found automatically"}
+          onChange={(e) => setAppSettings({ browserPath: e.target.value })}
+          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
+        />
+      </section>
+      <section>
         <h3 className="mb-1 text-sm font-medium">Reading files</h3>
         <ToggleRow
           label="Number the lines the read tool returns"

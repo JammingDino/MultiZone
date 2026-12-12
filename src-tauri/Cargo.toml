@@ -57,6 +57,10 @@ futures-util = "0.3"
 http = "1"
 
 axum = "0.7"
+# The agent's browser (docs/BROWSER.md) speaks the DevTools protocol to the
+# user's own Chrome or Edge over a localhost WebSocket. No TLS: the socket never
+# leaves 127.0.0.1. Nothing else in the tree is a WebSocket client.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
 tower-http = { version = "0.6", features = ["cors"] }
 # `ServiceExt::oneshot`, so the `app_control` tool can serve a request through
 # the same axum router the socket does instead of re-implementing the surface.

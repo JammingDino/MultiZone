@@ -57,6 +57,8 @@ pub const FORWARDED: &[&str] = &[
     "knowledge-updated",
     // A study deck or quiz was made or answered (study mode).
     "study-changed",
+    // The agent's browser in a chat opened, moved, was taken over or closed (docs/BROWSER.md).
+    "browser-changed",
     // A board was made, renamed, drawn on or deleted (Workings phase 1).
     "boards-changed",
     "notebooks-changed",

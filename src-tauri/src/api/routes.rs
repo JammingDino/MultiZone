@@ -223,6 +223,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
     r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal ({input, submit?}); submit: false sends no newline"),
     r("DELETE", "/api/chats/:id/terminals/:terminalId", "Stop a terminal and everything it started"),
+    r("GET", "/api/chats/:id/browser", "The agent's browser in this chat (docs/BROWSER.md): {open, url, title, takenOver, browser, profile, image}; image is a JPEG data URL of the page now, left out with ?image=false"),
+    r("GET", "/api/chats/:id/browser/steps", "Every browser step in the chat, oldest first: [{id, action, url, title, createdAt}]; each step's screenshot is GET /api/browser/shots/:id"),
+    r("GET", "/api/browser/shots/:id", "One browser step's screenshot: {image} as a JPEG data URL"),
+    r("POST", "/api/chats/:id/browser/take-over", "Take over the chat's browser ({on: true}: the agent's next browser step waits) or hand it back ({on: false})"),
+    r("POST", "/api/chats/:id/browser/input", "Drive the browser while taken over: {input: {kind: \"click\", x, y} | {kind: \"type\", text} | {kind: \"key\", key} | {kind: \"scroll\", dy} | {kind: \"open\", url} | {kind: \"back\"}}; x/y are page pixels of the 1280×800 view"),
+    r("DELETE", "/api/chats/:id/browser", "Close the chat's browser and delete its throwaway profile: {closed, profileDeleted}"),
     r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
     r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn"),
@@ -715,6 +721,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("terminals::read_terminal", Route("GET /api/chats/:id/terminals/:terminalId")),
     ("terminals::write_terminal", Route("POST /api/chats/:id/terminals/:terminalId/input")),
     ("terminals::stop_terminal", Route("DELETE /api/chats/:id/terminals/:terminalId")),
+    ("browser::browser_view", Route("GET /api/chats/:id/browser")),
+    ("browser::browser_steps", Route("GET /api/chats/:id/browser/steps")),
+    ("browser::browser_shot", Route("GET /api/browser/shots/:id -> image")),
+    ("browser::browser_take_over", Route("POST /api/chats/:id/browser/take-over")),
+    ("browser::browser_input", Route("POST /api/chats/:id/browser/input")),
+    ("browser::browser_close", Route("DELETE /api/chats/:id/browser")),
     ("workspace::chat_working_dir", Route("GET /api/chats/:id/working-dir -> directory")),
     ("workspace::list_chat_paths", Route("GET /api/chats/:id/paths")),
     ("workspace::grant_chat_path", Route("POST /api/chats/:id/paths")),
@@ -2035,6 +2047,41 @@ pub async fn stop_terminal(
 ) -> ApiResult<StatusCode> {
     commands::terminals::stop_terminal(app_state(&st), chat_id, terminal_id).await?;
     Ok(NO_CONTENT)
+}
+
+// ── The agent's browser (docs/BROWSER.md) ────────────────────────────────────
+
+pub async fn browser_view(
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let image = q.get("image").map(|v| v != "false");
+    Ok(Json(commands::browser::browser_view(id, image).await?).into_response())
+}
+
+pub async fn browser_steps(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_steps(app_state(&st), id).await?).into_response())
+}
+
+pub async fn browser_shot(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let image = commands::browser::browser_shot(app_state(&st), id).await?;
+    Ok(Json(json!({ "image": image })).into_response())
+}
+
+pub async fn browser_take_over(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let on = b(&body, "on").ok_or_else(|| ApiError(crate::error::AppError::Invalid("`on` (true or false) is required".into())))?;
+    commands::browser::browser_take_over(id, on).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn browser_input(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let input = body.get("input").cloned().ok_or_else(|| ApiError(crate::error::AppError::Invalid("`input` is required".into())))?;
+    commands::browser::browser_input(id, input).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn browser_close(Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_close(id).await?).into_response())
 }
 
 pub async fn chat_working_dir(

@@ -157,7 +157,7 @@ pub async fn set_layout(app: AppHandle, layout: Value, window: Option<String>) -
 /// The `@` tabs and the workspace sections, as the window's tabLayout.ts lists
 /// them (AT_TABS, WS_SECTIONS); scripts/tab-layout.test.mjs reads these lines.
 const AT_TABS: [&str; 4] = ["home", "sidebar", "settings", "everything"];
-const WS_SECTIONS: [&str; 8] = ["chat", "plan", "study", "terminals", "files", "context", "research", "review"];
+const WS_SECTIONS: [&str; 9] = ["chat", "plan", "study", "terminals", "files", "context", "research", "review", "browser"];
 
 /// A tab id as the window names them; anything else would open as a file that
 /// does not exist (a bare chat id did, 0.22).

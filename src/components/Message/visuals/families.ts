@@ -23,6 +23,7 @@ export type Family =
   | "http"
   | "agent"
   | "board"
+  | "browser"
   | "memory"
   | "skill"
   | "state"
@@ -60,6 +61,17 @@ export const FAMILY: Record<string, Family> = {
   smart_crawl: "page",
   // 8 · http
   http_request: "http",
+  // The agent's browser: each step with its screenshot (docs/BROWSER.md).
+  browser_open: "browser",
+  browser_look: "browser",
+  browser_read: "browser",
+  browser_click: "browser",
+  browser_type: "browser",
+  browser_key: "browser",
+  browser_scroll: "browser",
+  browser_wait: "browser",
+  browser_back: "browser",
+  browser_close: "browser",
   // 9 · agent
   spawn_subagent: "agent",
   consult_lead: "agent",

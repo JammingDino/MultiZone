@@ -441,6 +441,11 @@ fn build_router(state: ApiState) -> Router {
             get(h::read_terminal).delete(h::stop_terminal),
         )
         .route("/api/chats/:id/terminals/:terminalId/input", post(h::write_terminal))
+        .route("/api/chats/:id/browser", get(h::browser_view).delete(h::browser_close))
+        .route("/api/chats/:id/browser/steps", get(h::browser_steps))
+        .route("/api/chats/:id/browser/take-over", post(h::browser_take_over))
+        .route("/api/chats/:id/browser/input", post(h::browser_input))
+        .route("/api/browser/shots/:id", get(h::browser_shot))
         .route("/api/chats/:id/working-dir", get(h::chat_working_dir))
         .route(
             "/api/chats/:id/paths",

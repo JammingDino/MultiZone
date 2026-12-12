@@ -20,6 +20,7 @@ pub mod mirror;
 pub mod chat_import;
 pub mod pending;
 pub mod terminals;
+pub mod browser;
 pub mod workspace;
 pub mod plans;
 pub mod voice;

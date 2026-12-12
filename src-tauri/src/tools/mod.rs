@@ -32,6 +32,7 @@ pub mod terminal;
 pub mod app_control;
 pub mod study;
 pub mod boards;
+pub mod browser;
 pub mod presets;
 
 use crate::commands::messages::{EngineCtx, StreamSink};
@@ -180,6 +181,8 @@ pub enum ToolId {
     Boards,
     /// Gmail and Google Calendar, read-only (docs/GOOGLE.md).
     Google,
+    /// The agent's own browser in a throwaway profile (docs/BROWSER.md).
+    Browser,
 }
 
 impl ToolId {
@@ -222,6 +225,7 @@ impl ToolId {
             "schedule" => Some(Self::Schedule),
             "boards" => Some(Self::Boards),
             "google" => Some(Self::Google),
+            "browser" => Some(Self::Browser),
             // `save_output` is the legacy id for this group (briefly shipped as a
             // write+present tool); it now maps to the present-only tool.
             "present_file" | "save_output" => Some(Self::PresentFile),
@@ -259,6 +263,7 @@ impl ToolId {
             Self::Schedule => "schedule",
             Self::Boards => "boards",
             Self::Google => "google",
+            Self::Browser => "browser",
         }
     }
 
@@ -303,6 +308,7 @@ impl ToolId {
             Self::Schedule => schedule::definitions(),
             Self::Boards => boards::definitions(),
             Self::Google => crate::google::definitions(),
+            Self::Browser => browser::definitions(ctx.vision_capable),
         }
     }
 
@@ -335,7 +341,10 @@ impl ToolId {
             // Boards add to what the user sees and can undo or delete; nothing leaves the app.
             | Self::Boards
             // Mail is the most private data on the machine and goes to the model provider.
-            | Self::Google => 1,
+            | Self::Google
+            // Browsing reaches the network like smart_fetch; a submit, sign-in or
+            // payment is asked about per call (the `submit` approval category).
+            | Self::Browser => 1,
             // FileManage contains `delete_file`; the group is dangerous so it never
             // lands in a default toolset, and per-call gating keeps move/copy at
             // moderate while every delete prompts.
@@ -361,7 +370,7 @@ impl ToolId {
 /// Every built-in tool group. The single source of truth for enumerating tools
 /// (e.g. `list_tool_functions`, which flattens each group into the functions the
 /// model actually sees). Keep in step with the `ToolId` variants.
-pub const ALL_TOOL_IDS: [ToolId; 27] = [
+pub const ALL_TOOL_IDS: [ToolId; 28] = [
     ToolId::DateTime,
     ToolId::SmartSearch,
     ToolId::SmartFetch,
@@ -389,6 +398,7 @@ pub const ALL_TOOL_IDS: [ToolId; 27] = [
     ToolId::Schedule,
     ToolId::Boards,
     ToolId::Google,
+    ToolId::Browser,
 ];
 
 /// Tool ids classified as "safe" (safety level 0). Used as the default toolset
@@ -420,6 +430,7 @@ pub fn safe_tool_ids() -> Vec<&'static str> {
 /// phone offers the rest: chat, the web, memory, knowledge, plans and research.
 pub fn needs_computer(name: &str) -> bool {
     crate::mcp::is_mcp_tool(name)
+        || name.starts_with("browser_")
         || matches!(
             canonical_name(name),
             "execute_code" | "bash" | "wsl_exec" | "read" | "write" | "edit" | "glob" | "grep"
@@ -792,6 +803,7 @@ async fn dispatch_inner(
         "board_write" => boards::write(args, db, chat_id, sink.app()).await,
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
+        n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id).await,
         "team_status" => teamwork::status(db, chat_id).await,
         "claim_files" | "release_files" => Ok(teamwork::retired_claim()),
         "post_note" => teamwork::note(args, db, chat_id, caller_zone_id).await,
@@ -937,7 +949,9 @@ mod tests {
         // 0.24 adds the picture options to `board_read` (view, items, around, rect): ~600 bytes.
         // Triggers add the `google` group (Gmail and Calendar, read-only): three short functions, ~1,000 bytes.
         // Second brain phase 1 adds `ask_everything` to the memory group: one query, an optional kinds filter, ~330 bytes.
-        const BUDGET_BYTES: usize = 50_200;
+        // The browser group (docs/BROWSER.md) adds ten small functions, ~3 KB,
+        // sent only to zones that enable it.
+        const BUDGET_BYTES: usize = 53_000;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),
