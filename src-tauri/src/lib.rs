@@ -294,6 +294,8 @@ pub fn run() {
             if let Ok(dir) = util::data_dir(&handle) {
                 let _ = std::fs::create_dir_all(&dir);
                 util::children::init(&dir);
+                // A public link (Tailscale Funnel) the last run left on when it died.
+                remote::funnel::clean_up_after_crash(&dir);
             }
             tauri::async_runtime::block_on(async move {
                 // `setup()` runs after the window exists, so panicking here shows
@@ -497,6 +499,8 @@ pub fn run() {
                     tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
                 }
                 local_stt::shutdown();
+                // A public link must not outlive the app.
+                remote::funnel::off_on_exit();
             }
         });
 }

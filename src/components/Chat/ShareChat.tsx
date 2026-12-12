@@ -164,7 +164,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
   const capOk = cap.trim() !== "" && Number.isFinite(capUsd) && capUsd >= 0;
   // Off the network, a browser window's own address (this computer's) still works; the app window has none.
   const here = currentSession()?.baseUrl;
-  const link = share?.active ? (share.onNetwork || !here ? share.link : `${here}${share.path}`) : null;
+  const link = share?.active ? (share.public || share.onNetwork || !here ? share.link : `${here}${share.path}`) : null;
 
   return (
     <Modal onClose={onClose} header={<ModalTitle>Share “{title}”</ModalTitle>} size="dialog" className="w-[460px]">
@@ -211,12 +211,24 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               <div className="mt-1 text-xs">
                 Code: <span className="font-mono" data-share-code>{share.code}</span>
               </div>
-              {!share.onNetwork && (
+              {!share.onNetwork && !share.public && (
                 <div className="mt-1 text-xs text-[var(--color-warning,var(--color-text-muted))]">
                   This computer isn't on the network yet, so only it can open the link. Turn on remote access in Settings → Phone &amp; remote and pick your
                   network or Tailscale.
                 </div>
               )}
+            </div>
+            <div className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs" data-share-public={share.public ? "on" : "off"}>
+              <label className="flex items-center gap-2 font-medium">
+                <input type="checkbox" checked={!!share.public} disabled={busy} onChange={(e) => { const on = e.target.checked; void run(() => api.updateChatShare(chatId, { public: on })); }} />
+                Public link, for friends without Tailscale
+                {busy && <Loader2 size={12} className="animate-spin" />}
+              </label>
+              <p className={`mt-1 ${share.public ? "text-[var(--color-warning,var(--color-danger))]" : "text-[var(--color-text-muted)]"}`}>
+                {share.public
+                  ? "On: anyone with the link can join from the open internet, through Tailscale Funnel. It reaches only this share's guest page, nothing else on your computer. It goes off when you switch this off, stop sharing, or quit."
+                  : "Off. On puts this share on the open internet through Tailscale Funnel: anyone with the link can join, not only people on your network. Needs Tailscale signed in, with Funnel allowed in your tailnet. Guests can bring their own API key."}
+              </p>
             </div>
             <div>
               <div className="mb-1 text-xs font-medium">Guests</div>

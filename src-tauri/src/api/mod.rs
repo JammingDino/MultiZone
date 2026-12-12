@@ -256,6 +256,58 @@ pub(crate) struct FromAgent;
 
 const BOARD_BODY: usize = 32 << 20;
 
+/// A guest's few routes, each pinned to their one chat by their own token,
+/// which `auth_mw` never accepts — so every other route answers them 401.
+fn guest_routes(state: &ApiState) -> Router<ApiState> {
+    Router::new()
+        .route("/api/guest/me", get(crate::remote::share::me))
+        .route("/api/guest/messages", get(crate::remote::share::messages).post(crate::remote::share::say))
+        .route("/api/guest/typing", post(crate::remote::share::typing))
+        .route("/api/guest/key", post(crate::remote::share::set_key_route).delete(crate::remote::share::forget_key_route))
+        .route("/api/guest/events", get(crate::remote::share::events))
+        .route("/api/guest/board", get(crate::remote::share::board).put(crate::remote::share::board_save).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
+        .route("/api/guest/board/cursor", post(crate::remote::share::board_cursor))
+        .route("/api/guest/board/image", post(crate::remote::share::board_image).layer(axum::extract::DefaultBodyLimit::max(crate::remote::share::MAX_GUEST_IMAGE + 1024)))
+        .route_layer(middleware::from_fn_with_state(state.clone(), crate::remote::share::guest_mw))
+}
+
+/// The public listener's router (live sharing phase 3, `remote::funnel`): the
+/// guest pages and the guest routes, nothing else. No app files, no pairing,
+/// no webhooks, no discovery, no host route; `funnel::allow_only` refuses any
+/// other path before routing as well, and marks the request so a guest joins
+/// and signs in only to a public share.
+pub(crate) fn build_public_router(state: ApiState) -> Router {
+    Router::new()
+        .route("/guest", get(crate::remote::share::page))
+        .route("/guest/board", get(crate::remote::share::board_page))
+        .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
+        .merge(guest_routes(&state))
+        .fallback(crate::remote::funnel::public_asset)
+        .layer(middleware::from_fn(json_errors_mw))
+        .layer(middleware::from_fn(crate::remote::funnel::allow_only))
+        .with_state(state)
+}
+
+/// The public listener: loopback on a port the OS picks, for Tailscale Funnel
+/// to forward to. Its static token is a random one nobody is told, and no
+/// route on it reads that token anyway.
+pub(crate) async fn start_public(app: &AppHandle) -> crate::error::AppResult<ApiHandle> {
+    use tauri::Manager;
+    let st = app.state::<crate::state::AppState>();
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let state = ApiState {
+        db: st.db.clone(),
+        http: st.http.clone(),
+        active_streams: st.active_streams.clone(),
+        tool_approvals: st.tool_approvals.clone(),
+        events: Arc::new(events::EventBridge::start(app.clone())),
+        app: app.clone(),
+        token: new_id(),
+        local_port: None,
+    };
+    Ok(serve(listener, build_public_router(state)))
+}
+
 fn build_router(state: ApiState) -> Router {
     use tower_http::cors::CorsLayer;
     use routes as h;
@@ -639,17 +691,7 @@ fn build_router(state: ApiState) -> Router {
         .route_layer(middleware::from_fn_with_state(state.db.clone(), chat_lock_mw))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth_mw));
 
-    // A guest's few routes, each pinned to their one chat by their own token,
-    // which `auth_mw` never accepts — so every other route answers them 401.
-    let guest = Router::new()
-        .route("/api/guest/me", get(crate::remote::share::me))
-        .route("/api/guest/messages", get(crate::remote::share::messages).post(crate::remote::share::say))
-        .route("/api/guest/typing", post(crate::remote::share::typing))
-        .route("/api/guest/events", get(crate::remote::share::events))
-        .route("/api/guest/board", get(crate::remote::share::board).put(crate::remote::share::board_save).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
-        .route("/api/guest/board/cursor", post(crate::remote::share::board_cursor))
-        .route("/api/guest/board/image", post(crate::remote::share::board_image).layer(axum::extract::DefaultBodyLimit::max(crate::remote::share::MAX_GUEST_IMAGE + 1024)))
-        .route_layer(middleware::from_fn_with_state(state.clone(), crate::remote::share::guest_mw));
+    let guest = guest_routes(&state);
 
     let mut public = Router::new();
     if state.local_port.is_some() {

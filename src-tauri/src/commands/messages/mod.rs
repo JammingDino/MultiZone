@@ -498,7 +498,11 @@ impl StreamSink {
         let _ = self.app.emit("stream", env);
     }
 
-    pub(crate) fn emit(&self, chat_id: &str, payload: StreamPayload) {
+    pub(crate) fn emit(&self, chat_id: &str, mut payload: StreamPayload) {
+        // A provider's error may quote the key a guest's turn sent (live sharing phase 3).
+        if let StreamPayload::Error { message } = &mut payload {
+            crate::remote::share::scrub_key(chat_id, message);
+        }
         self.dispatch(serde_json::json!({ "chatId": chat_id, "event": payload }));
     }
 
@@ -1994,7 +1998,7 @@ async fn route_zone_id(
     };
 
     let client =
-        LlmClient::new(http, &provider.base_url, provider.api_key.as_deref()).for_chat(chat_id);
+        LlmClient::new(http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref()).for_chat(chat_id);
     let resp = client.chat_completion(&req).await?;
     crate::llm::tokens::record_request(db, chat_id, &provider.id, &req.model, &measure, resp.usage.as_ref()).await;
     let raw = resp
@@ -2990,7 +2994,7 @@ async fn run_participant_turn_inner(
 
     // With a fallback still to hand the turn to, a refused connection fails
     // over at once instead of spending the retry budget on a dead host.
-    let mut client = LlmClient::new(&ctx.http, &provider.base_url, provider.api_key.as_deref())
+    let mut client = LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref())
         .for_chat(chat_id)
         .in_dir(project_dir.as_deref())
         .fail_fast(!routed_to_fallback && zone.fallback_zone_id.is_some());
@@ -3404,7 +3408,7 @@ async fn run_participant_turn_inner(
                     .unwrap_or(Value::Object(Default::default()));
                 inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
                 client =
-                    LlmClient::new(&ctx.http, &provider.base_url, provider.api_key.as_deref())
+                    LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref())
                         .for_chat(chat_id);
                 sink.emit_event(
                     "chat-zone-updated",
@@ -4682,7 +4686,7 @@ async fn run_participant_turn_inner(
                         client = LlmClient::new(
                             &ctx.http,
                             &provider.base_url,
-                            provider.api_key.as_deref(),
+                            crate::remote::share::key_for(chat_id, &provider).as_deref(),
                         )
                         .for_chat(chat_id);
                         sink.emit_event(

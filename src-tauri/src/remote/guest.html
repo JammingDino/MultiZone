@@ -41,6 +41,11 @@
   #notice { margin: 0 16px; padding: 10px 12px; border-radius: 10px; background: var(--warn); color: var(--warn-text); font-size: 14px; }
   form#say { display: flex; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); background: var(--panel); }
   form#say textarea { resize: none; height: 44px; max-height: 160px; }
+  #keyBox { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  #keyBox summary { cursor: pointer; }
+  #keyForm { display: flex; gap: 6px; margin-top: 6px; }
+  #keyForm input { padding: 6px 10px; font-size: 13px; }
+  #keyForm button, #keyOff { padding: 6px 12px; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -62,6 +67,13 @@
     <h1 id="title">Shared chat</h1>
     <div id="people" aria-live="polite"></div>
     <div id="spend"></div>
+    <details id="keyBox" class="hidden">
+      <summary>Use my own API key</summary>
+      <p id="keyFor"></p>
+      <form id="keyForm"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key" aria-label="Your API key"><button type="submit">Use it</button></form>
+      <button id="keyOff" type="button" class="hidden">Stop using my key</button>
+      <div class="err" id="keyErr" role="alert"></div>
+    </details>
   </header>
   <div id="log" role="log" aria-live="polite"></div>
   <div id="notice" class="hidden" role="status"></div>
@@ -139,9 +151,29 @@
     }
   }
   function spend(v) {
+    if (v.ownKey) { $("spend").textContent = "Your own API key pays for your messages"; return; }
     $("spend").textContent = `Your use today: $${(v.spentUsd || 0).toFixed(2)} of $${(v.capUsd || 0).toFixed(2)}, paid by the host`;
     if (v.capped) notice(`You've reached today's limit of $${v.capUsd.toFixed(2)} for this shared chat, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.`);
   }
+  // The key is sent once and kept only in the host app's memory for this visit; this page never stores it.
+  function keyBox(v) {
+    $("keyBox").classList.toggle("hidden", !v.keyFor && !v.ownKey);
+    if (v.keyFor) $("keyFor").textContent = `Pay for your own messages with your ${v.keyFor.provider} key. It goes only to ${v.keyFor.host}, is held in memory for this visit, and is never saved.`;
+    $("keyForm").classList.toggle("hidden", !!v.ownKey);
+    $("keyOff").classList.toggle("hidden", !v.ownKey);
+  }
+  $("keyForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const key = $("key").value.trim(); $("key").value = ""; $("keyErr").textContent = "";
+    if (!key) return;
+    const r = await call("/api/guest/key", { method: "POST", body: JSON.stringify({ key }) });
+    if (!r.ok) { $("keyErr").textContent = (r.body && r.body.error) || "Couldn't use that key."; return; }
+    notice(""); const m = await call("/api/guest/me"); if (m.ok) { spend(m.body); keyBox(m.body); }
+  });
+  $("keyOff").addEventListener("click", async () => {
+    await call("/api/guest/key", { method: "DELETE" });
+    const m = await call("/api/guest/me"); if (m.ok) { spend(m.body); keyBox(m.body); }
+  });
   function setBusy(b) { busy = b; $("sendBtn").disabled = b || ended; }
 
   async function loadAll() {
@@ -150,7 +182,7 @@
     me = r.body.me;
     $("title").textContent = r.body.chat.title || "Shared chat";
     document.title = (r.body.chat.title || "Shared chat") + " · shared";
-    people(r.body.people); spend(r.body);
+    people(r.body.people); spend(r.body); keyBox(r.body);
     const m = await call("/api/guest/messages");
     if (m.ok) { $("log").innerHTML = ""; live.clear(); m.body.forEach(showMessage); stick(); }
     return true;

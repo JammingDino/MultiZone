@@ -369,7 +369,7 @@ export const writeStudyScratchpad = (projectId: string, content: string, title?:
 type ChatShare = import("./types").ChatShare;
 export const getChatShare = (chatId: string) => invoke<ChatShare>("get_chat_share", { chatId });
 export const startChatShare = (chatId: string, capUsd?: number, hours?: number) => invoke<ChatShare>("start_chat_share", { chatId, capUsd, hours });
-export const updateChatShare = (chatId: string, change: { capUsd?: number; hours?: number; newCode?: boolean }) => invoke<ChatShare>("update_chat_share", { chatId, ...change });
+export const updateChatShare = (chatId: string, change: { capUsd?: number; hours?: number; newCode?: boolean; public?: boolean }) => invoke<ChatShare>("update_chat_share", { chatId, ...change });
 export const endChatShare = (chatId: string) => invoke<void>("end_chat_share", { chatId });
 export const removeChatGuest = (chatId: string, guestId: string) => invoke<ChatShare>("remove_chat_guest", { chatId, guestId });
 export const chatSharePresence = (chatId: string, typing?: boolean) => invoke<void>("chat_share_presence", { chatId, typing });

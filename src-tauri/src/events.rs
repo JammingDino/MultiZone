@@ -51,8 +51,13 @@ pub async fn record(
     label: impl Into<String>,
     detail: Option<Value>,
 ) {
-    let label = label.into();
-    let detail = detail.map(|d| d.to_string());
+    let mut label = label.into();
+    let mut detail = detail.map(|d| d.to_string());
+    // A guest's own key a provider's error quoted never reaches the database (live sharing phase 3).
+    crate::remote::share::scrub_key(chat_id, &mut label);
+    if let Some(d) = detail.as_mut() {
+        crate::remote::share::scrub_key(chat_id, d);
+    }
     if let Err(e) = sqlx::query(
         "INSERT INTO session_events (id, chat_id, turn_id, zone_id, kind, label, detail, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

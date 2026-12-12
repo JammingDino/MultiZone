@@ -15,18 +15,33 @@ pub async fn get_chat_share(state: State<'_, AppState>, chat_id: String) -> AppR
 
 /// Share the chat (or change the live share): `cap_usd` per guest per day, `hours` the link works for.
 #[tauri::command]
-pub async fn start_chat_share(app: AppHandle, state: State<'_, AppState>, chat_id: String, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Value> {
+pub async fn start_chat_share(app: AppHandle, state: State<'_, AppState>, chat_id: String, cap_usd: Option<f64>, hours: Option<i64>, public: Option<bool>) -> AppResult<Value> {
     share::start(&state.db, &chat_id, cap_usd, hours).await?;
     share::touch(&app, &chat_id, "host", "Host", "host", None);
+    set_public(&app, &chat_id, public).await?;
     share::status(&state.db, &chat_id).await
 }
 
 /// Change the cap or the link's lifetime, or replace the code (`new_code`).
 #[tauri::command]
-pub async fn update_chat_share(app: AppHandle, state: State<'_, AppState>, chat_id: String, cap_usd: Option<f64>, hours: Option<i64>, new_code: Option<bool>) -> AppResult<Value> {
+pub async fn update_chat_share(app: AppHandle, state: State<'_, AppState>, chat_id: String, cap_usd: Option<f64>, hours: Option<i64>, new_code: Option<bool>, public: Option<bool>) -> AppResult<Value> {
     share::update(&state.db, &chat_id, cap_usd, hours, new_code.unwrap_or(false)).await?;
+    set_public(&app, &chat_id, public).await?;
     share::changed(&app, &chat_id, false);
     share::status(&state.db, &chat_id).await
+}
+
+/// The public link (phase 3, `remote::funnel`): on starts Tailscale Funnel for
+/// this share, off lets it go (the last public share turns Funnel off).
+async fn set_public(app: &AppHandle, chat_id: &str, public: Option<bool>) -> AppResult<()> {
+    match public {
+        Some(true) => {
+            crate::remote::funnel::enable(app, chat_id).await?;
+        }
+        Some(false) => crate::remote::funnel::release(chat_id).await,
+        None => {}
+    }
+    Ok(())
 }
 
 /// Stop sharing: every guest is out and the link is dead.
@@ -67,9 +82,10 @@ pub async fn get_board_share(state: State<'_, AppState>, board_id: String) -> Ap
 
 /// Share a board (or change its live share): guests draw on it and ask the agent in its room chat.
 #[tauri::command]
-pub async fn start_board_share(app: AppHandle, state: State<'_, AppState>, board_id: String, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Value> {
+pub async fn start_board_share(app: AppHandle, state: State<'_, AppState>, board_id: String, cap_usd: Option<f64>, hours: Option<i64>, public: Option<bool>) -> AppResult<Value> {
     let s = share::start_board(&state.db, &board_id, cap_usd, hours).await?;
     share::touch(&app, &s.chat_id, "host", "Host", "host", None);
+    set_public(&app, &s.chat_id, public).await?;
     crate::commands::boards::announce(&app, &board_id, false, None);
     let _ = app.emit("chats-changed", serde_json::json!({}));
     share::status(&state.db, &s.chat_id).await
