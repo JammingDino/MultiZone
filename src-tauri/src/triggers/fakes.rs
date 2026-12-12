@@ -3,6 +3,9 @@
 //! serve_fakes_for_a_live_check -- --ignored --nocapture` serves both until
 //! stopped; `POST /fake/mail {from, subject, body}` delivers a message to
 //! both mailboxes, `POST /fake/event {summary, inMinutes}` adds an event.
+//! A fake GitHub (FAKE_GITHUB_PORT, token "ghtoken") serves a repo's issues,
+//! issue events and comments; `POST /fake/issue {title, body, pr?}`,
+//! `/fake/label {number, label}` and `/fake/comment {number, body}` add to it.
 
 use axum::{
     extract::{Path, Query, State},
@@ -27,6 +30,9 @@ pub struct Shared {
     pub challenge: String,
     pub revoked: bool,
     pub refreshes: u32,
+    pub issues: Vec<Value>,
+    pub gh_events: Vec<Value>,
+    pub gh_comments: Vec<Value>,
 }
 
 pub type Fake = Arc<Mutex<Shared>>;
@@ -37,6 +43,33 @@ pub fn add_mail(f: &Fake, from: &str, subject: &str, body: &str) -> u32 {
     let raw = format!("From: {from}\r\nTo: me@example.com\r\nSubject: {subject}\r\nDate: Sat, 12 Dec 2026 10:00:00 +1300\r\nMessage-ID: <{uid}@fake>\r\n\r\n{body}");
     s.mail.push((uid, raw));
     uid
+}
+
+/// A new issue (or PR) in the repo; its number is the next free one.
+pub fn add_issue(f: &Fake, title: &str, body: &str, pr: bool) -> u64 {
+    let mut s = f.lock().unwrap();
+    let number = s.issues.len() as u64 + 1;
+    let mut i = json!({ "number": number, "title": title, "body": body, "state": "open", "user": { "login": "ana" }, "labels": [], "html_url": format!("https://github.example/o/r/issues/{number}") });
+    if pr {
+        i["pull_request"] = json!({ "url": "x" });
+    }
+    s.issues.push(i);
+    number
+}
+
+pub fn add_label(f: &Fake, number: u64, label: &str) {
+    let mut s = f.lock().unwrap();
+    let id = s.gh_events.len() as u64 + 100;
+    let Some(issue) = s.issues.iter_mut().find(|i| i["number"] == number) else { return };
+    issue["labels"].as_array_mut().unwrap().push(json!({ "name": label }));
+    let issue = issue.clone();
+    s.gh_events.push(json!({ "id": id, "event": "labeled", "label": { "name": label }, "actor": { "login": "ana" }, "issue": issue }));
+}
+
+pub fn add_comment(f: &Fake, number: u64, body: &str) {
+    let mut s = f.lock().unwrap();
+    let id = s.gh_comments.len() as u64 + 500;
+    s.gh_comments.push(json!({ "id": id, "body": body, "user": { "login": "bo" }, "issue_url": format!("https://api.github.example/repos/o/r/issues/{number}"), "html_url": format!("https://github.example/o/r/issues/{number}#c{id}") }));
 }
 
 pub fn add_event(f: &Fake, summary: &str, in_minutes: i64) {
@@ -204,6 +237,38 @@ pub async fn serve_google(f: Fake, port: u16) -> String {
     format!("http://{addr}")
 }
 
+fn gh_list(h: &HeaderMap, items: Vec<Value>) -> Response {
+    if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ghtoken") {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "message": "Bad credentials" }))).into_response();
+    }
+    // Newest first, as GitHub's lists are.
+    Json(items.into_iter().rev().collect::<Vec<_>>()).into_response()
+}
+
+/// A fake GitHub over HTTP: one repo's issues, issue events and comments.
+pub async fn serve_github(f: Fake, port: u16) -> String {
+    let app = Router::new()
+        .route("/repos/:owner/:repo/issues", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().issues.clone(); gh_list(&h, v) }))
+        .route("/repos/:owner/:repo/issues/events", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().gh_events.clone(); gh_list(&h, v) }))
+        .route("/repos/:owner/:repo/issues/comments", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().gh_comments.clone(); gh_list(&h, v) }))
+        .route("/fake/issue", post(|State(f): State<Fake>, Json(b): Json<Value>| async move {
+            Json(json!({ "number": add_issue(&f, b["title"].as_str().unwrap_or("Issue"), b["body"].as_str().unwrap_or(""), b["pr"].as_bool().unwrap_or(false)) }))
+        }))
+        .route("/fake/label", post(|State(f): State<Fake>, Json(b): Json<Value>| async move {
+            add_label(&f, b["number"].as_u64().unwrap_or(1), b["label"].as_str().unwrap_or("bug"));
+            StatusCode::NO_CONTENT
+        }))
+        .route("/fake/comment", post(|State(f): State<Fake>, Json(b): Json<Value>| async move {
+            add_comment(&f, b["number"].as_u64().unwrap_or(1), b["body"].as_str().unwrap_or(""));
+            StatusCode::NO_CONTENT
+        }))
+        .with_state(f);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
 pub const CLIENT_JSON: &str = r#"{"installed":{"client_id":"fake-client.apps.googleusercontent.com","client_secret":"fake-secret"}}"#;
 
 #[tokio::test]
@@ -214,7 +279,9 @@ async fn serve_fakes_for_a_live_check() {
     let port = |k: &str, d: u16| std::env::var(k).ok().and_then(|p| p.parse().ok()).unwrap_or(d);
     let imap = serve_imap(f.clone(), port("FAKE_IMAP_PORT", 8911)).await;
     let google = serve_google(f.clone(), port("FAKE_GOOGLE_PORT", 8912)).await;
-    println!("fake IMAP on 127.0.0.1:{imap} (password \"secret\"), fake Google at {google}; client JSON: {CLIENT_JSON}");
+    add_issue(&f, "Already here", "Before the trigger", false);
+    let github = serve_github(f.clone(), port("FAKE_GITHUB_PORT", 8913)).await;
+    println!("fake IMAP on 127.0.0.1:{imap} (password \"secret\"), fake Google at {google}; client JSON: {CLIENT_JSON}; fake GitHub at {github} (token \"ghtoken\", repo any owner/name)");
     let minutes = port("FAKE_MINUTES", 60) as u64;
     tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)).await;
 }

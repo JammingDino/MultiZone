@@ -52,6 +52,8 @@
 //                  itself. Logs how many copies went out before a hang-up.
 //                  "also": [{"tool","args"},...] adds more calls to the same round (parallel tool calls).
 //                  e.g. script=[{"tool":"read_file","args":{"path":"a.txt"}},{"text":"done"}]
+//   judge=yes|no   in a trigger's model-judged condition (docs/TRIGGERS.md): the
+//                  one-word answer it gets back
 //   review={...}   what the app's reviewer (0.24) replies about this message,
 //                  one line of JSON put before any script=: a request whose
 //                  system prompt is the reviewer's answers with it, else with
@@ -450,6 +452,10 @@ export function createMockProvider() {
       if (step) return void streamStep(res, step, `${step.round}:${JSON.stringify(step)}`).catch(() => { try { res.destroy(); } catch { /* already gone */ } });
 
       if (body.stream === false) {
+        // A trigger's model-judged condition: answers what the text says, `judge=yes` or `judge=no`.
+        const asked = textOf([...(body.messages ?? [])].reverse().find((m) => m?.role === "user"));
+        const judge = asked.includes("[trigger-condition]") && asked.match(/\bjudge=(yes|no)\b/i);
+        if (judge) return json(res, 200, { id: "chatcmpl-mock", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: MODEL_ID, choices: [{ index: 0, message: { role: "assistant", content: judge[1] }, finish_reason: "stop" }], usage: { prompt_tokens: 8, completion_tokens: 1, total_tokens: 9 } });
         const brain = brainReply(body);
         if (brain !== null) {
           return json(res, 200, {

@@ -45,7 +45,7 @@ pub async fn set_trigger_enabled(app: AppHandle, state: State<'_, AppState>, id:
 #[tauri::command]
 pub async fn fire_trigger(app: AppHandle, id: String, event: Option<Value>) -> AppResult<Value> {
     let event = event.filter(|e| e.is_object()).unwrap_or_else(|| json!({}));
-    let run_id = triggers::fire(&app, &id, "it was run by hand".into(), event, true).await?;
+    let run_id = triggers::fire(&app, &id, triggers::BY_HAND.into(), event, true).await?;
     Ok(json!({ "runId": run_id }))
 }
 
