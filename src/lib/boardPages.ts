@@ -57,3 +57,10 @@ export function replayFrame(lists: BoardItem[][], pages: BoardPage[], events: Re
   const back = events.flatMap((e) => (e.k === "erase" && e.page === (pages[page]?.id ?? "") && ms < e.at ? [e.item] : []));
   return { page, items: replayAt([...(lists[page] ?? []), ...back], ms) };
 }
+
+/** Where a row let go at `y` lands, among rows whose middles are `mids` (top to bottom), moving row `from`. */
+export function dropIndex(mids: number[], from: number, y: number): number {
+  let to = mids.filter((m) => y > m).length; // rows above the pointer
+  if (to > from) to -= 1; // the row itself is out of the list while it moves
+  return Math.max(0, Math.min(mids.length - 1, to));
+}

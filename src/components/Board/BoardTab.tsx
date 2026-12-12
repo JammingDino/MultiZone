@@ -693,11 +693,21 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setPageList(ps, order, at);
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
-  const movePage = (by: -1 | 1) => {
-    const to = cur.current + by, order = idx(), ps = [...pagesRef.current];
-    [order[cur.current], order[to]] = [order[to], order[cur.current]];
-    [ps[cur.current], ps[to]] = [ps[to], ps[cur.current]];
-    setPageList(ps, order, to);
+  /** Page `from` moved to place `to`; the page in front stays in front, wherever it lands. */
+  const reorderPage = (from: number, to: number) => {
+    if (from === to) return;
+    const order = idx(), ps = [...pagesRef.current];
+    order.splice(to, 0, order.splice(from, 1)[0]!);
+    ps.splice(to, 0, ps.splice(from, 1)[0]!);
+    setPageList(ps, order, order.indexOf(cur.current));
+  };
+  const movePage = (by: -1 | 1) => reorderPage(cur.current, cur.current + by);
+  const pageThumb = async (i: number) => {
+    const cv = canvasRef.current;
+    if (!cv) return null;
+    lists.current[cur.current] = strokes.current;
+    const png = await boardPng(lists.current[i] ?? [], metaRef.current.paper, metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff", inkOf(cv, metaRef.current.paperColor), metaRef.current, { maxSide: 112 });
+    return png ? URL.createObjectURL(png) : null;
   };
   const deletePage = () => {
     if (pagesRef.current.length < 2) return;
@@ -2777,7 +2787,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       )}
       </div>
-      {!present && <PageStrip right={midW && !narrow} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onDelete={deletePage} />}
+      {!present && <PageStrip right={midW && !narrow} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} />}
       {present && (
         <div role="toolbar" aria-label="Presenting"
           className="pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs opacity-70 shadow-md transition-opacity focus-within:opacity-100 hover:opacity-100">

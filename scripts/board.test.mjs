@@ -626,3 +626,12 @@ test("calibrate: a line of known length sets the scale, in the unit typed", () =
   assert.equal(calibrate(200, "", { unit: "mm", scale: 1 }), null);
   assert.equal(calibrate(0, "5", { unit: "mm", scale: 1 }), null);
 });
+
+import { dropIndex } from "../src/lib/boardPages.ts";
+test("a page dragged in the Pages list lands where it is let go", () => {
+  const mids = [10, 30, 50, 70]; // four rows, 20 apart
+  assert.equal(dropIndex(mids, 0, 55), 2, "the first, let go past the third's middle, is third");
+  assert.equal(dropIndex(mids, 3, 5), 0, "the last, let go above everything, is first");
+  assert.equal(dropIndex(mids, 1, 32), 1, "barely moved: stays");
+  assert.equal(dropIndex(mids, 1, 999), 3);
+});
