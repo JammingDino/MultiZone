@@ -122,6 +122,8 @@
  "memoryScopeLimit": "number",
  "memoryTopicLimit": "number",
  "modelPrices": "object",
+ "notebookSttModel": "string",
+ "notebookSttProviderId": "string",
  "notifyFlashTaskbar": "boolean",
  "notifyPreview": "boolean",
  "notifyWhenFinished": "boolean",

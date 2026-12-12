@@ -895,6 +895,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "voice",
     "tabLabel": "Dictation",
+    "heading": "Notebook transcription",
+    "description": "What meeting notebooks transcribe with. This computer keeps recordings here; a provider sends the audio to it.",
+    "keywords": [
+      "This computer (whisper)",
+      "Model, e.g. whisper-1"
+    ]
+  },
+  {
+    "tab": "voice",
+    "tabLabel": "Dictation",
     "heading": "Audio uploads",
     "description": "Audio dropped into the composer is transcribed for models that can't hear.",
     "keywords": [

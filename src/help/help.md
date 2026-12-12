@@ -13,6 +13,9 @@ For a big task, ask the zone to plan first. A plan is a list of steps you can re
 ## Boards
 A board is a free canvas for drawing, notes, shapes and PDFs. Make one from the sidebar (New board). Send a board to a chat as a picture, and agents can look at a board themselves. On a phone one finger draws and two fingers move and zoom.
 
+## Meeting notebook
+Record a meeting, or bring in an audio file, and get the transcript with who said what, a summary, the decisions and the to-dos on a board. Start one from the sidebar (the notebook button next to New board), the command palette (New notebook), or a board's notebook button. Ask everyone before you record; a red badge shows while it records. It transcribes on this computer's whisper (download a model in Settings > Dictation) unless you pick a provider under Notebook transcription. Speakers start as Speaker 1, Speaker 2: tap one to give the name, and it changes everywhere. Tap a line to hear that moment. Each to-do becomes a reminder (on its day at 9:00, or the next morning) that notifies here and on a synced phone. Delete audio, keep notes frees the space and keeps the rest.
+
 ## Sub-agents
 A zone can start helper agents for parts of a job. Under Settings > Chat you choose Automatically (they start when useful, faster but uses more of your quota) or Only when I ask (type /agents to allow them in a chat). Each helper shows as its own row under the chat.
 

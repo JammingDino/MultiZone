@@ -13,6 +13,7 @@ import {
   Sparkles,
   Plus,
   PenLine,
+  NotebookPen,
   Play,
   PanelLeft,
   Keyboard,
@@ -36,7 +37,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
-import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
+import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
@@ -146,6 +147,8 @@ function Palette() {
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
       { id: "act:goal", label: "New goal…", detail: "A multi-day code goal: a lead plans, workers build on branches, you review cards", group: "Actions", icon: <Flag size={14} />,
         run: go(() => openGoals()) },
+      { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
+        run: go(() => void newNotebook().catch(reportError("Couldn't start the notebook"))) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
       { id: "act:everything", label: "Everything", detail: "Search and ask across chats, boards, memories and files; decisions and to-dos", group: "Actions", icon: <Library size={14} />, run: go(openEverything) },

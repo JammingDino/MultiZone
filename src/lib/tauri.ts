@@ -10,6 +10,8 @@ import type { PdfReadPage } from "@/lib/pdf";
 import type { RecEvent } from "@/lib/boardPages";
 import type {
   Board,
+  Notebook,
+  Reminder,
   BoardItem,
   BoardPaper,
   BoardUnit,
@@ -399,6 +401,33 @@ export const importDpoBoard = (path: string, projectId?: string) =>
 /** The API asked for a board to go into, or out of, Present mode. */
 export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
   return listen<{ id: string; on: boolean; page: number | null }>("board-present", (e) => handler(e.payload));
+}
+// Meeting notebooks (docs/NOTEBOOK.md) and the reminders their to-dos become.
+export const listNotebooks = (boardId?: string) => invoke<Notebook[]>("list_notebooks", { boardId });
+export const getNotebook = (notebookId: string) => invoke<Notebook>("get_notebook", { notebookId });
+export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string }) => invoke<Notebook>("create_notebook", opts);
+export const updateNotebook = (notebookId: string, patch: { title?: string; speakers?: Record<string, string> }) => invoke<Notebook>("update_notebook", { notebookId, ...patch });
+export const deleteNotebook = (notebookId: string) => invoke<void>("delete_notebook", { notebookId });
+/** `path` (a file on this computer) or `src` (a data URL) with the file's `name`. */
+export const setNotebookAudio = (notebookId: string, audio: { path?: string; src?: string; name?: string }) => invoke<Notebook>("set_notebook_audio", { notebookId, ...audio });
+export const getNotebookAudio = (notebookId: string) => invoke<{ mime: string; ms: number; src: string }>("get_notebook_audio", { notebookId });
+export const deleteNotebookAudio = (notebookId: string) => invoke<Notebook>("delete_notebook_audio", { notebookId });
+export const processNotebook = (notebookId: string) => invoke<Notebook>("process_notebook", { notebookId });
+export const startNotebookRecording = (notebookId: string, deviceName?: string | null) => invoke<Notebook>("start_notebook_recording", { notebookId, deviceName });
+export const stopNotebookRecording = (notebookId: string) => invoke<Notebook>("stop_notebook_recording", { notebookId });
+export const notebookRecordingLevel = (notebookId: string) => invoke<number>("notebook_recording_level", { notebookId });
+export const listReminders = (opts: { notebookId?: string; pending?: boolean } = {}) => invoke<Reminder[]>("list_reminders", opts);
+export const updateReminder = (reminderId: string, patch: { title?: string; body?: string; dueAt?: number; done?: boolean }) => invoke<Reminder>("update_reminder", { reminderId, ...patch });
+export const deleteReminder = (reminderId: string) => invoke<void>("delete_reminder", { reminderId });
+export function onNotebooksChanged(handler: (e: { id: string; boardId: string; status?: string; deleted?: boolean }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; boardId: string; status?: string; deleted?: boolean }>("notebooks-changed", (e) => handler(e.payload));
+}
+export function onRemindersChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("reminders-changed", () => handler());
+}
+/** A reminder came due on this device. */
+export function onReminderFired(handler: (e: { id: string; title: string; body: string; boardId: string | null; notebookId: string | null }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; title: string; body: string; boardId: string | null; notebookId: string | null }>("reminder-fired", (e) => handler(e.payload));
 }
 /** A board was made, renamed, drawn on or deleted, here or over the API. */
 export function onBoardsChanged(handler: (e: { id: string; deleted: boolean; source: string | null }) => void): Promise<UnlistenFn> {

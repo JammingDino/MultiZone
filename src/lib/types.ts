@@ -1865,6 +1865,10 @@ export interface AppSettings {
   sttModel: string;
   /** BCP-47-ish language code (e.g. "en"), or "" for auto-detect. */
   sttLanguage: string;
+  /** Meeting notebook (docs/NOTEBOOK.md): the provider it transcribes with; null = this computer's whisper (the default, so recordings stay here). */
+  notebookSttProviderId: string | null;
+  /** The notebook's transcription model; "" = dictation's when it uses the same provider, else the first local model downloaded. */
+  notebookSttModel: string;
   /** Remembered input device by name; null = system default. */
   sttInputDevice: string | null;
   /** "hold" = push-to-talk (mic button must be held); "toggle" = click to start/stop. */
@@ -2137,6 +2141,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   whatsNewSeenVersion: "",
   sttProviderId: null,
   sttModel: "",
+  notebookSttProviderId: null,
+  notebookSttModel: "",
   sttLanguage: "",
   sttInputDevice: null,
   sttActivationMode: "toggle",
@@ -3260,7 +3266,46 @@ export interface Board {
   pages: { id: string; name: string }[];
   /** Length of the sound recorded with the board, when there is one. */
   recordingMs?: number;
+  /** The meeting notebook on this board, if it has one. */
+  notebookId?: string;
   items?: BoardItem[];
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];
+}
+
+/** One stretch of a notebook's transcript: ms into the audio, the speaker (0 is "Speaker 1"). */
+export interface NotebookSeg { start: number; end: number; speaker: number; text: string }
+/** A to-do as the notebook's write-up has it. */
+export interface NotebookTodo { text: string; who: string | null; due: string | null }
+/** A meeting notebook (docs/NOTEBOOK.md): a recording on a board, its transcript with speakers, and a write-up. */
+export interface Notebook {
+  id: string;
+  boardId: string;
+  title: string;
+  status: "new" | "recording" | "transcribing" | "summarising" | "ready" | "failed";
+  progress: string;
+  error: string | null;
+  hasAudio: boolean;
+  audioMs: number;
+  segments: NotebookSeg[];
+  /** Names given to speakers, by number from 0. */
+  speakers: Record<string, string>;
+  lines: (NotebookSeg & { name: string })[];
+  speakerCount: number;
+  summary: { summary: string; decisions: string[]; todos: NotebookTodo[] } | null;
+  createdAt: number;
+  updatedAt: number;
+}
+/** A reminder: a notebook's to-do (or one made over the API) that notifies at `dueAt`. */
+export interface Reminder {
+  id: string;
+  title: string;
+  body: string;
+  dueAt: number;
+  done: boolean;
+  boardId: string | null;
+  notebookId: string | null;
+  firedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
 }

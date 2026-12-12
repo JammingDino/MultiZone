@@ -37,6 +37,9 @@ pub struct Board {
     /// Length in ms of the sound recorded with the board, if any (`GET /api/boards/:id/audio` has it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recording_ms: Option<i64>,
+    /// The meeting notebook on this board, if it has one (`GET /api/notebooks/:id`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notebook_id: Option<String>,
     /// Left out of lists: only `get` and writes carry items and strokes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Value>,
@@ -45,10 +48,10 @@ pub struct Board {
     pub strokes: Option<Value>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>);
+type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>);
 
 fn board(r: Row, with_items: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms) = r;
+    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms, notebook_id) = r;
     let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
@@ -74,12 +77,13 @@ fn board(r: Row, with_items: bool) -> Board {
         scale,
         pages: serde_json::from_str(&pages).unwrap_or_else(|_| json!([])),
         recording_ms,
+        notebook_id,
         strokes: if with_items { strokes.map(Value::Array) } else { None },
         items: with_items.then_some(items),
     }
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id)";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id LIMIT 1)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
+import { Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -26,6 +26,7 @@ import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingS
 import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
 import { HistoryPanel } from "./HistoryPanel";
+import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
@@ -233,7 +234,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
-  const [panel, setPanel] = useState<"history" | null>(null);
+  const [panel, setPanel] = useState<"history" | "notebook" | null>(null);
+  /** The meeting notebook on this board (docs/NOTEBOOK.md); its panel opens with the board. */
+  const [notebookId, setNotebookId] = useState<string | null>(null);
   // Presenting: one page full-window, a laser and ink that fades.
   const [present, setPresent] = useState(false);
   const presenting = useRef(false);
@@ -615,6 +618,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           } catch { /* nothing kept, or private window */ }
         }
         sound.setMs(b.recordingMs ?? null);
+        setNotebookId((had) => { if (!had && b.notebookId) setPanel("notebook"); return b.notebookId ?? null; });
         metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
         setMeta(metaRef.current);
         undo.current = [];
@@ -1539,9 +1543,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
+      { k: "rows", items: [...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []), A("New calc block here", Calculator, () => addCalcBlock(c.bx, c.by)), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }), A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), ...unlockAll, A("Present", Presentation, () => startPresent())] },
       redoUndo,
     ] };
+  };
+  /** Open the board's notebook, making one first: record or import a meeting, its write-up lands on this board. */
+  const openNotebook = async () => {
+    try {
+      if (!notebookId) setNotebookId((await api.createNotebook({ boardId })).id);
+      setPanel("notebook");
+    } catch (e) { setNote(plainError(e)); }
   };
   /** The chosen items scaled about their middle. */
   const scaleSel = (k: number) => applyAll((all, ix) => scaleBy(all, ix, k));
@@ -2614,6 +2625,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
             <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 size={13} /></button>
           </span>
         )}
+        <button type="button" aria-label="Notebook" title={notebookId ? "The meeting notebook: recording, transcript, speakers, to-dos" : "Record a meeting: transcript, speakers, a write-up with decisions and to-dos on this board"} aria-pressed={panel === "notebook"} onClick={() => (panel === "notebook" ? setPanel(null) : void openNotebook())}
+          className={`rounded p-1.5 ${panel === "notebook" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><NotebookPen size={16} /></button>
         <button type="button" aria-label="History" title="Versions of this board: step back, restore (Ctrl+Shift+H)" aria-pressed={panel === "history"} onClick={() => setPanel((p) => (p ? null : "history"))}
           className={`rounded p-1.5 ${panel === "history" ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><History size={16} /></button>
         <button type="button" aria-label="Present" title="Present this page full-window (F5; Esc leaves)" onClick={() => startPresent()}
@@ -2622,6 +2635,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         )}
       </div>
       )}
+      {panel === "notebook" && notebookId && <NotebookPanel notebookId={notebookId} />}
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setAll(cleanItems(b.items), b.pages);
         undo.current = []; redo.current = []; setHist({ u: 0, r: 0 });

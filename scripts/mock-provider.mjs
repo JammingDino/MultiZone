@@ -146,6 +146,26 @@ export function brainReply(body) {
   return null;
 }
 
+/**
+ * The meeting notebook's write-up (docs/NOTEBOOK.md), when this request is the notebook's
+ * note-taker: decisions are lines that decide or agree, to-dos are lines that say someone
+ * will do something (due Friday or tomorrow when the line says so).
+ */
+export function notebookReply(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const text = messages.map(textOf).join("\n");
+  if (!text.includes("You are the meeting notebook's note-taker")) return null;
+  const lines = [...text.matchAll(/^\[(\d+:\d+)\] (.+?): (.+)$/gm)].map((m) => ({ who: m[2], said: m[3] }));
+  const day = (add) => { const d = new Date(); d.setDate(d.getDate() + add); return d.toISOString().slice(0, 10); };
+  const due = (s) => (/\bfriday\b/i.test(s) ? day((5 - new Date().getDay() + 7) % 7 || 7) : /\btomorrow\b/i.test(s) ? day(1) : null);
+  const speakers = [...new Set(lines.map((l) => l.who))];
+  return JSON.stringify({
+    summary: `A meeting between ${speakers.join(" and ")} (${lines.length} turns). It opened with: "${lines[0]?.said ?? ""}"`,
+    decisions: lines.filter((l) => /\b(decide|decided|agree|agreed|go with)\b/i.test(l.said)).map((l) => l.said),
+    todos: lines.filter((l) => /\b(i will|i'll|will you|can you|please)\b/i.test(l.said)).map((l) => ({ text: l.said, who: l.who, due: due(l.said) })),
+  });
+}
+
 /** Requests already failed per scripted step, for `status` + `count`. */
 const failedSoFar = new Map();
 
@@ -435,6 +455,8 @@ export function createMockProvider() {
             usage: { prompt_tokens: 8, completion_tokens: 20, total_tokens: 28 },
           });
         }
+        const notes = notebookReply(body);
+        if (notes) return json(res, 200, { id: "chatcmpl-mock", object: "chat.completion", created: Math.floor(Date.now() / 1000), model: MODEL_ID, choices: [{ index: 0, message: { role: "assistant", content: notes }, finish_reason: "stop" }], usage: { prompt_tokens: 8, completion_tokens: 50, total_tokens: 58 } });
         if (opts.mix) {
           return json(res, 200, {
             id: "chatcmpl-mock",

@@ -367,6 +367,22 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/boards/:id/audio", "Set a board's recording: {src: a data URL (data:audio/webm;base64,…), ms, events?: [{at, k: \"page\", id} | {at, k: \"erase\", page, item}] (page changes and erased items during the recording, for the replay)}. At most 24 MB. Answers the board (`recordingMs`)"),
     r("DELETE", "/api/boards/:id/audio", "Drop the recording and the strokes' `at` times. Answers the board"),
     r("POST", "/api/boards/:id/present", "Show a board full-window in Present mode in the open window: {page?: 1-based, default the one in front, on?: false to leave Present mode}. The board's tab has to be open (POST /api/layout/show first). 409 when no window is open"),
+    r("GET", "/api/notebooks", "Meeting notebooks (docs/NOTEBOOK.md), newest first (?boardId= for the one on a board). Each: {id, boardId, title, status: new|recording|transcribing|summarising|ready|failed, progress (\"part 2 of 5\"), error, hasAudio, audioMs, segments: [{start, end (ms), speaker (0-based), text}], speakers: {\"0\": \"Ana\"} (names given), lines (the transcript as read: one speaker's run joined, with `name`), speakerCount, summary: {summary, decisions: [..], todos: [{text, who, due}]} with names in place}"),
+    r("POST", "/api/notebooks", "Start a notebook: {title?, boardId?, projectId?}. Without boardId it makes a board of its own (pages Summary and Transcript); with one it adds those pages there (a board has one notebook; asking again answers it). Open it with POST /api/layout/show {tab: \"board:<boardId>\"}. 201"),
+    r("GET", "/api/notebooks/:id", "One notebook (as in the list)"),
+    r("PATCH", "/api/notebooks/:id", "Rename it ({title}) or name speakers ({speakers: {\"0\": \"Ana\", \"1\": \"Tom\"}}, by number from 0; \"\" gives \"Speaker N\" back). A name applies to every line, the write-up, the board and the reminders' words"),
+    r("DELETE", "/api/notebooks/:id", "Delete the notebook, its audio and its open reminders; the board and its notes stay. 204"),
+    r("PUT", "/api/notebooks/:id/audio", "Give it audio and start transcribing: {path} (an audio file on this computer) or {src: a data URL, name?}. WAV of any rate is read directly; other formats need ffmpeg. Kept as 16 kHz mono WAV (~1.9 MB a minute) until DELETE …/audio. Transcribed in parts of ~30 s by this computer's whisper (or notebookSttProviderId when set), speakers told apart on this computer, then the base zone's model writes summary, decisions and to-dos onto the board's Summary page, the transcript onto Transcript, and each to-do becomes a reminder (GET /api/reminders). Watch `status`; answers the notebook at once. At most 400 MB"),
+    r("GET", "/api/notebooks/:id/audio", "The kept audio: {mime: \"audio/wav\", ms, src (a data URL)}. 404 once deleted"),
+    r("DELETE", "/api/notebooks/:id/audio", "Delete the audio and keep the notes (transcript, write-up, board, reminders). Answers the notebook (hasAudio false)"),
+    r("POST", "/api/notebooks/:id/process", "Transcribe and write up again from the kept audio (after changing the transcriber, say). Answers the notebook; 400 when the audio is gone"),
+    r("POST", "/api/notebooks/:id/record", "Record from this computer's microphone into the notebook ({deviceName?}, as dictation); status becomes recording. 400 while dictation or another notebook records"),
+    r("POST", "/api/notebooks/:id/record/stop", "Stop recording: the audio is kept and transcribed as with PUT …/audio"),
+    r("GET", "/api/notebooks/:id/record/level", "The microphone's level while recording, 0-1 (0 when not recording)"),
+    r("GET", "/api/reminders", "Reminders, soonest first: [{id, title, body, dueAt (ms), done, boardId, notebookId, firedAt (when this device showed it, else null)}]. ?notebookId= for one notebook's, ?pending=true for those not done. A notebook's to-dos become reminders: at the day and time said, a day alone at 9:00, none said at the next 9:00. When one comes due the window notifies (`reminder-fired`) and a phone that synced it notifies too"),
+    r("POST", "/api/reminders", "Make one: {title, body?, dueAt (ms), boardId?, notebookId?}. 201"),
+    r("PATCH", "/api/reminders/:id", "Change one: any of {title, body, dueAt, done}. A new dueAt lets it fire again"),
+    r("DELETE", "/api/reminders/:id", "Delete a reminder. 204"),
     r("POST", "/api/calc", "The boards' units calculator ({text}: a sum a line, `name = sum` keeps a variable, `ans` is the last answer, `#` a comment) → {lines: [{src, out, err?}]}. `5 km + 300 m` is `5.3 km`; `1 h to min` is `60 min`; `F = 2 kN` then `F*3 m` is `6 kN·m`; a wrong unit says so. No temperatures, complex numbers or matrices"),
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is on that page: {mermaid, page?: 1-based, default the first}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
@@ -651,6 +667,22 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("compete::pick_compete", Route("POST /api/compete/:id/pick")),
     ("reviews::list_reviews", Route("GET /api/chats/:id/reviews")),
     ("reviews::get_review", Route("GET /api/reviews/:id")),
+    ("notebook::list_notebooks", Route("GET /api/notebooks")),
+    ("notebook::create_notebook", Route("POST /api/notebooks")),
+    ("notebook::get_notebook", Route("GET /api/notebooks/:id")),
+    ("notebook::update_notebook", Route("PATCH /api/notebooks/:id")),
+    ("notebook::delete_notebook", Route("DELETE /api/notebooks/:id")),
+    ("notebook::set_notebook_audio", Route("PUT /api/notebooks/:id/audio")),
+    ("notebook::get_notebook_audio", Route("GET /api/notebooks/:id/audio")),
+    ("notebook::delete_notebook_audio", Route("DELETE /api/notebooks/:id/audio")),
+    ("notebook::process_notebook", Route("POST /api/notebooks/:id/process")),
+    ("notebook::start_notebook_recording", Route("POST /api/notebooks/:id/record")),
+    ("notebook::stop_notebook_recording", Route("POST /api/notebooks/:id/record/stop")),
+    ("notebook::notebook_recording_level", Route("GET /api/notebooks/:id/record/level")),
+    ("notebook::list_reminders", Route("GET /api/reminders")),
+    ("notebook::create_reminder", Route("POST /api/reminders")),
+    ("notebook::update_reminder", Route("PATCH /api/reminders/:id")),
+    ("notebook::delete_reminder", Route("DELETE /api/reminders/:id")),
     ("boards::list_boards", Route("GET /api/boards")),
     ("boards::create_board", Route("POST /api/boards")),
     ("boards::get_board", Route("GET /api/boards/:id")),
@@ -2905,6 +2937,81 @@ pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Js
 pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
     commands::boards::delete(&st.db, &id).await?;
     commands::boards::announce(&st.app, &id, true, None);
+    Ok(NO_CONTENT)
+}
+
+// ─── Notebooks and reminders (docs/NOTEBOOK.md) ──────────────────────────────
+
+pub async fn list_notebooks(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::list(&st.db, q.get("boardId").map(String::as_str)).await?).into_response())
+}
+
+pub async fn create_notebook(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let nb = crate::notebook::create(&st.app, &body.map_or(json!({}), |b| b.0)).await?;
+    Ok((StatusCode::CREATED, Json(nb)).into_response())
+}
+
+pub async fn get_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::get(&st.db, &id).await?).into_response())
+}
+
+pub async fn update_notebook(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::update(&st.app, &id, &body).await?).into_response())
+}
+
+pub async fn delete_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    crate::notebook::delete(&st.app, &id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_notebook_audio(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::set_audio(&st.app, &id, &body).await?).into_response())
+}
+
+pub async fn get_notebook_audio(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::get_audio(&st.app, &id).await?).into_response())
+}
+
+pub async fn delete_notebook_audio(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::delete_audio(&st.app, &id).await?).into_response())
+}
+
+pub async fn process_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::start_processing(&st.app, &id).await?).into_response())
+}
+
+pub async fn start_notebook_recording(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let device = body.and_then(|b| b.0.get("deviceName").and_then(Value::as_str).map(str::to_string));
+    Ok(Json(crate::notebook::record_start(&st.app, &id, device).await?).into_response())
+}
+
+pub async fn stop_notebook_recording(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::record_stop(&st.app, &id).await?).into_response())
+}
+
+pub async fn notebook_recording_level(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(json!(crate::notebook::record_level(&st.app, &id).await)).into_response())
+}
+
+pub async fn list_reminders(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(crate::reminders::list(&st.db, q.get("notebookId").map(String::as_str), q.get("pending").is_some_and(|p| p == "true")).await?).into_response())
+}
+
+pub async fn create_reminder(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let r = crate::reminders::create(&st.db, &body).await?;
+    let _ = st.app.emit("reminders-changed", json!({ "id": r.id }));
+    Ok((StatusCode::CREATED, Json(r)).into_response())
+}
+
+pub async fn update_reminder(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let r = crate::reminders::update(&st.db, &id, &body).await?;
+    let _ = st.app.emit("reminders-changed", json!({ "id": r.id }));
+    Ok(Json(r).into_response())
+}
+
+pub async fn delete_reminder(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    crate::reminders::delete(&st.db, &id).await?;
+    let _ = st.app.emit("reminders-changed", json!({ "id": id }));
     Ok(NO_CONTENT)
 }
 

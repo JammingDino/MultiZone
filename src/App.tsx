@@ -17,6 +17,7 @@ import { HelpModal } from "./components/common/HelpModal";
 import { AppContextMenu } from "@/components/common/AppContextMenu";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ErrorToasts } from "@/components/common/ErrorToasts";
+import { ReminderToasts } from "@/components/common/ReminderToasts";
 import { PairingScreen } from "@/components/Remote/PairingScreen";
 import { ConnectionBanner } from "@/components/Remote/ConnectionBanner";
 import { ApprovalQueue } from "@/components/Remote/ApprovalQueue";
@@ -335,6 +336,7 @@ export default function App() {
       <AppContextMenu />
       {/* Failures of one-off actions that have no panel to show them in. */}
       <ErrorToasts />
+      <ReminderToasts />
     </div>
   );
 }
