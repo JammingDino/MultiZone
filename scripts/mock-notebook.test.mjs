@@ -27,3 +27,12 @@ test("the transcriber says a line per 5 s of the uploaded WAV", async () => {
   assert.deepEqual(t.segments.map((s) => s.start), [0, 5, 10]);
   assert.equal(t.segments[2].end, 12);
 });
+
+test("the transcriber labels speakers only when MOCK_SPEAKERS says so", async () => {
+  const { transcriptFor } = await import("./mock-provider.mjs");
+  const wav = Buffer.alloc(44);
+  wav.write("RIFF", 0); wav.write("WAVE", 8); wav.write("fmt ", 12); wav.writeUInt32LE(32000, 28); wav.write("data", 36); wav.writeUInt32LE(32000 * 21, 40);
+  const body = Buffer.concat([Buffer.from("--x\r\n\r\n"), wav]);
+  assert.deepEqual(transcriptFor(body, "").segments.map((s) => s.speaker), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(transcriptFor(body, "Ann, Bob,Cy").segments.map((s) => s.speaker), ["Ann", "Bob", "Cy", "Ann"]);
+});

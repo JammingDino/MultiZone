@@ -331,6 +331,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/notebooks/:id/entries/:entryId/photo", get(h::get_notebook_photo))
         .route("/api/reminders", get(h::list_reminders).post(h::create_reminder))
         .route("/api/reminders/:id", axum::routing::patch(h::update_reminder).delete(h::delete_reminder))
+        .route("/api/reminders/:id/schedule", post(h::schedule_reminder))
+        .route("/api/reminders/:id/automation", post(h::run_reminder_automation))
         .route("/api/boards/:id/desk", post(h::board_desk))
         .route("/api/boards/:id/flowchart", post(h::board_flowchart))
         .route("/api/boards/:id/pdf", post(h::board_pdf))

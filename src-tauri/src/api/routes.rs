@@ -403,11 +403,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/boards/:id/audio", "Drop the recording and the strokes' `at` times. Answers the board"),
     r("POST", "/api/boards/:id/present", "Show a board full-window in Present mode in the open window: {page?: 1-based, default the one in front, on?: false to leave Present mode}. The board's tab has to be open (POST /api/layout/show first). 409 when no window is open"),
     r("GET", "/api/notebooks", "Meeting notebooks (docs/NOTEBOOK.md), newest first (?boardId= for the one on a board). Each: {id, boardId, title, status: new|recording|transcribing|summarising|ready|failed, progress (\"part 2 of 5\"), error, hasAudio, audioMs, segments: [{start, end (ms), speaker (0-based), text}], speakers: {\"0\": \"Ana\"} (names given), lines (the transcript as read: one speaker's run joined, with `name`), speakerCount, summary: {summary, decisions: [..], todos: [{text, who, due}]} with names in place}"),
-    r("POST", "/api/notebooks", "Start a notebook: {title?, boardId?, projectId?}. Without boardId it makes a board of its own (pages Summary and Transcript); with one it adds those pages there (a board has one notebook; asking again answers it). Open it with POST /api/layout/show {tab: \"board:<boardId>\"}. 201"),
+    r("POST", "/api/notebooks", "Start a notebook (one recording): {title?, boardId?, projectId?, new?}. Without boardId it makes a board of its own (pages Summary and Transcript); with one it adds those pages there. A board can hold several recordings: with {boardId, new: true} it adds another with pages of its own (each summary page lists them all); without `new`, asking again answers the board's first. Open it with POST /api/layout/show {tab: \"board:<boardId>\"}. 201"),
     r("GET", "/api/notebooks/:id", "One notebook (as in the list)"),
     r("PATCH", "/api/notebooks/:id", "Rename it ({title}) or name speakers ({speakers: {\"0\": \"Ana\", \"1\": \"Tom\"}}, by number from 0; \"\" gives \"Speaker N\" back). A name applies to every line, the write-up, the board and the reminders' words"),
     r("DELETE", "/api/notebooks/:id", "Delete the notebook, its audio and its open reminders; the board and its notes stay. 204"),
-    r("PUT", "/api/notebooks/:id/audio", "Give it audio and start transcribing: {path} (an audio file on this computer) or {src: a data URL, name?}. WAV of any rate is read directly; other formats need ffmpeg. Kept as 16 kHz mono WAV (~1.9 MB a minute) until DELETE …/audio. Transcribed in parts of ~30 s by this computer's whisper (or notebookSttProviderId when set), speakers told apart on this computer, then the base zone's model writes summary, decisions and to-dos onto the board's Summary page, the transcript onto Transcript, and each to-do becomes a reminder (GET /api/reminders). Watch `status`; answers the notebook at once. At most 400 MB"),
+    r("PUT", "/api/notebooks/:id/audio", "Give it audio and start transcribing: {path} (an audio file on this computer) or {src: a data URL, name?}. WAV of any rate is read directly; other formats need ffmpeg. Kept as 16 kHz mono WAV (~1.9 MB a minute) until DELETE …/audio. Transcribed in parts of ~30 s by this computer's whisper (or notebookSttProviderId when set), speakers told apart on this computer (or by the provider's own speaker labels, when it gives them and notebookProviderSpeakers is not false), then the base zone's model writes summary, decisions and to-dos onto the board's Summary page, the transcript onto Transcript, and each to-do becomes a reminder (GET /api/reminders). Watch `status`; answers the notebook at once. At most 400 MB"),
     r("GET", "/api/notebooks/:id/audio", "The kept audio: {mime: \"audio/wav\", ms, src (a data URL)}. 404 once deleted"),
     r("DELETE", "/api/notebooks/:id/audio", "Delete the audio and keep the notes (transcript, write-up, board, reminders). Answers the notebook (hasAudio false)"),
     r("POST", "/api/notebooks/:id/process", "Transcribe and write up again from the kept audio (after changing the transcriber, say). {writeUp: true} only writes it up again from the transcript and the confirmed readings (after confirming readings; works with no audio). Answers the notebook; 400 when the audio is gone"),
@@ -421,6 +421,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/reminders", "Reminders, soonest first: [{id, title, body, dueAt (ms), done, boardId, notebookId, firedAt (when this device showed it, else null)}]. ?notebookId= for one notebook's, ?pending=true for those not done. A notebook's to-dos become reminders: at the day and time said, a day alone at 9:00, none said at the next 9:00. When one comes due the window notifies (`reminder-fired`) and a phone that synced it notifies too"),
     r("POST", "/api/reminders", "Make one: {title, body?, dueAt (ms), boardId?, notebookId?}. 201"),
     r("PATCH", "/api/reminders/:id", "Change one: any of {title, body, dueAt, done}. A new dueAt lets it fire again"),
+    r("POST", "/api/reminders/:id/schedule", "Make a to-do a schedule: a scheduled run with the to-do's text as the prompt (docs/NOTEBOOK.md). {zoneId?, projectId?, name?, repeat? (once by default | interval | daily | weekly), runAt? (ms; the to-do's own time by default), intervalMinutes?, timeOfDay? \"HH:MM\", weekdays? [0-6]}. A one-time run needs a time that has not passed (set runAt). Answers {schedule, reminder}; the reminder's `links` says it was sent"),
+    r("POST", "/api/reminders/:id/automation", "Run an automation for a to-do: {automationId, event?}. Fires it now (never capped), its event carrying the to-do: {{todo}} (the text), {{body}}, {{due}} (local time), {{dueAt}}, {{reminderId}}, {{boardId}}, {{notebookId}}, plus anything in `event`. Answers {runId, reminder}"),
     r("DELETE", "/api/reminders/:id", "Delete a reminder. 204"),
     r("POST", "/api/calc", "The boards' units calculator ({text}: a sum a line, `name = sum` keeps a variable, `ans` is the last answer, `#` a comment) → {lines: [{src, out, err?}]}. `5 km + 300 m` is `5.3 km`; `1 h to min` is `60 min`; `F = 2 kN` then `F*3 m` is `6 kN·m`; a wrong unit says so. No temperatures, complex numbers or matrices"),
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
@@ -749,6 +751,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("notebook::list_reminders", Route("GET /api/reminders")),
     ("notebook::create_reminder", Route("POST /api/reminders")),
     ("notebook::update_reminder", Route("PATCH /api/reminders/:id")),
+    ("notebook::schedule_reminder", Route("POST /api/reminders/:id/schedule")),
+    ("notebook::run_reminder_automation", Route("POST /api/reminders/:id/automation")),
     ("notebook::delete_reminder", Route("DELETE /api/reminders/:id")),
     ("boards::list_boards", Route("GET /api/boards")),
     ("boards::create_board", Route("POST /api/boards")),
@@ -3238,6 +3242,14 @@ pub async fn update_reminder(State(st): State<ApiState>, Path(id): Path<String>,
     let r = crate::reminders::update(&st.db, &id, &body).await?;
     let _ = st.app.emit("reminders-changed", json!({ "id": r.id }));
     Ok(Json(r).into_response())
+}
+
+pub async fn schedule_reminder(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    Ok(Json(crate::reminders::make_schedule(&st.app, &id, &body.map_or(json!({}), |b| b.0)).await?).into_response())
+}
+
+pub async fn run_reminder_automation(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::reminders::run_automation(&st.app, &id, &body).await?).into_response())
 }
 
 pub async fn delete_reminder(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {

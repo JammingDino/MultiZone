@@ -13,6 +13,8 @@
 //   MOCK_EMBED_DELAY=5000 holds each embeddings reply that long
 //   MOCK_VISION='[{"label":"Voltage","value":12.31,"unit":"V"}, …]' what the notebook's photo
 //                  reader answers, one per photo in turn (cycling); the default is three Voltage readings
+//   MOCK_SPEAKERS="Ann,Bob,Cy" the transcriber labels speakers: segment i of an upload gets name i % n (the
+//                  names as a segment's `speaker`), as a provider that tells speakers apart does. Unset: no labels
 //   MOCK_REASONING=1 lists the model with OpenRouter's supported_parameters
 //                  ("reasoning"), plus a "mock-plain" model without it
 //
@@ -403,7 +405,7 @@ export function meaninglessVector(text) {
 const SAID = ["Starting the bench test on the power supply.", "Taking a photo of the meter now.", "The voltage is coming up slowly.",
   "I will note the reading in the table.", "That looks steady, about twelve and a half volts.", "Let's stop there and write it up."];
 /** A verbose_json transcript for a multipart upload holding a WAV: one scripted line per 5 s of audio. */
-export function transcriptFor(body) {
+export function transcriptFor(body, speakers = process.env.MOCK_SPEAKERS) {
   const at = body.indexOf("RIFF");
   let secs = 5;
   if (at >= 0) {
@@ -412,7 +414,10 @@ export function transcriptFor(body) {
     if (rate > 0 && data > 0) secs = body.readUInt32LE(data + 4) / rate;
   }
   const segments = [];
-  for (let t = 0, i = 0; t + 1 < secs; t += 5, i++) segments.push({ start: t, end: Math.min(t + 2.5, secs), text: ` ${SAID[i % SAID.length]}` });
+  const names = (speakers ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+  for (let t = 0, i = 0; t + 1 < secs; t += 5, i++) {
+    segments.push({ start: t, end: Math.min(t + 2.5, secs), text: ` ${SAID[i % SAID.length]}`, ...(names.length ? { speaker: names[i % names.length] } : {}) });
+  }
   return { text: segments.map((s) => s.text).join(""), segments };
 }
 

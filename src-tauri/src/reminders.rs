@@ -30,6 +30,9 @@ pub struct Reminder {
     pub fired_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Where it was sent on: `{kind: "schedule" | "automation", targetId, name, at}`, oldest first.
+    #[sqlx(skip)]
+    pub links: Vec<Value>,
 }
 
 const SELECT: &str = "SELECT r.id, r.title, r.body, r.due_at, r.done, r.board_id, r.notebook_id, f.fired_at, r.created_at, r.updated_at \
@@ -59,15 +62,23 @@ pub fn reminder_time(due: Option<&str>, now: DateTime<Local>) -> i64 {
 }
 
 pub async fn list(db: &SqlitePool, notebook_id: Option<&str>, pending: bool) -> AppResult<Vec<Reminder>> {
-    Ok(sqlx::query_as(&format!("{SELECT} WHERE (?1 IS NULL OR r.notebook_id = ?1) AND (?2 = 0 OR r.done = 0) ORDER BY r.due_at"))
+    let mut rs: Vec<Reminder> = sqlx::query_as(&format!("{SELECT} WHERE (?1 IS NULL OR r.notebook_id = ?1) AND (?2 = 0 OR r.done = 0) ORDER BY r.due_at"))
         .bind(notebook_id)
         .bind(pending)
         .fetch_all(db)
-        .await?)
+        .await?;
+    let links: Vec<(String, String, String, String, i64)> = sqlx::query_as("SELECT reminder_id, kind, target_id, target_name, created_at FROM todo_links ORDER BY created_at").fetch_all(db).await?;
+    for r in &mut rs {
+        r.links = links.iter().filter(|l| l.0 == r.id).map(|l| json!({ "kind": l.1, "targetId": l.2, "name": l.3, "at": l.4 })).collect();
+    }
+    Ok(rs)
 }
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Reminder> {
-    sqlx::query_as(&format!("{SELECT} WHERE r.id = ?1")).bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("reminder {id}")))
+    let mut r: Reminder = sqlx::query_as(&format!("{SELECT} WHERE r.id = ?1")).bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("reminder {id}")))?;
+    let links: Vec<(String, String, String, i64)> = sqlx::query_as("SELECT kind, target_id, target_name, created_at FROM todo_links WHERE reminder_id = ? ORDER BY created_at").bind(id).fetch_all(db).await?;
+    r.links = links.into_iter().map(|l| json!({ "kind": l.0, "targetId": l.1, "name": l.2, "at": l.3 })).collect();
+    Ok(r)
 }
 
 fn title_of(v: &Value) -> AppResult<Option<String>> {
@@ -115,7 +126,62 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
         return Err(AppError::NotFound(format!("reminder {id}")));
     }
     sqlx::query("DELETE FROM reminders_fired WHERE reminder_id = ?").bind(id).execute(db).await?;
+    sqlx::query("DELETE FROM todo_links WHERE reminder_id = ?").bind(id).execute(db).await?;
     Ok(())
+}
+
+// ─── A to-do sent on: to a schedule or to an automation ──────────────────────
+
+/// The scheduled run for a to-do: its text is the prompt. `v` is any of `{zoneId, projectId, name, repeat (once by
+/// default), runAt (ms; the to-do's time by default), intervalMinutes, timeOfDay, weekdays}`.
+pub fn schedule_for(r: &Reminder, v: &Value) -> AppResult<crate::schedule::ScheduleInput> {
+    let mut o = serde_json::Map::new();
+    o.insert("name".into(), json!(v["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| format!("To-do: {}", r.title.chars().take(60).collect::<String>()), str::to_string)));
+    o.insert("prompt".into(), json!(r.title));
+    for k in ["zoneId", "projectId", "intervalMinutes", "timeOfDay", "weekdays"] { if !v[k].is_null() { o.insert(k.into(), v[k].clone()); } }
+    let repeat = v["repeat"].as_str().unwrap_or("once");
+    o.insert("repeat".into(), json!(repeat));
+    // A one-time run (and an interval's first firing) is at the to-do's time unless the caller says.
+    if matches!(repeat, "once" | "interval") { o.insert("runAt".into(), v.get("runAt").filter(|x| !x.is_null()).cloned().unwrap_or(json!(r.due_at))); }
+    serde_json::from_value(Value::Object(o)).map_err(|e| AppError::Invalid(format!("not a schedule: {e}")))
+}
+
+/// What an automation's run is told about the to-do: its prompt template can use `{{todo}}`, `{{body}}`, `{{due}}`.
+pub fn automation_event(r: &Reminder) -> Value {
+    let due = chrono::DateTime::from_timestamp_millis(r.due_at).map(|t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+    json!({ "todo": r.title, "text": r.title, "body": r.body, "due": due, "dueAt": r.due_at, "done": r.done, "reminderId": r.id, "boardId": r.board_id, "notebookId": r.notebook_id })
+}
+
+async fn link(db: &SqlitePool, reminder_id: &str, kind: &str, target_id: &str, name: &str) -> AppResult<()> {
+    sqlx::query("INSERT INTO todo_links (id, reminder_id, kind, target_id, target_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        .bind(new_id()).bind(reminder_id).bind(kind).bind(target_id).bind(name).bind(now_ts()).execute(db).await?;
+    Ok(())
+}
+
+/// "Make this a schedule": a scheduled run in a zone with the to-do as its prompt → `{schedule, reminder}`.
+pub async fn make_schedule(app: &AppHandle, id: &str, v: &Value) -> AppResult<Value> {
+    let db = &app.state::<AppState>().db;
+    let r = get(db, id).await?;
+    let run = crate::schedule::upsert(db, schedule_for(&r, v)?).await?;
+    link(db, id, "schedule", &run.id, &run.name).await?;
+    let _ = app.emit("schedules-changed", json!({}));
+    let _ = app.emit("reminders-changed", json!({ "id": id }));
+    Ok(json!({ "schedule": run.presented(), "reminder": get(db, id).await? }))
+}
+
+/// "Run an automation": fire the picked one now (`{automationId, event?}`), the to-do's fields (and `event`'s) in
+/// its event → `{runId, reminder}`.
+pub async fn run_automation(app: &AppHandle, id: &str, v: &Value) -> AppResult<Value> {
+    let db = &app.state::<AppState>().db;
+    let r = get(db, id).await?;
+    let tid = v["automationId"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| AppError::Invalid("pick the automation to run: {automationId}".into()))?;
+    let t = crate::triggers::get(db, tid).await?.ok_or_else(|| AppError::NotFound(format!("automation {tid}")))?;
+    let mut event = automation_event(&r);
+    if let (Some(e), Some(x)) = (event.as_object_mut(), v["event"].as_object()) { for (k, val) in x { e.insert(k.clone(), val.clone()); } }
+    let run_id = crate::triggers::fire(app, tid, "a to-do".into(), event, true).await?;
+    link(db, id, "automation", tid, &t.name).await?;
+    let _ = app.emit("reminders-changed", json!({ "id": id }));
+    Ok(json!({ "runId": run_id, "reminder": get(db, id).await? }))
 }
 
 /// A to-do as the notebook keeps it: `{text, who?, due?}`.
@@ -211,6 +277,42 @@ mod tests {
         let r = todo_reminder(&json!({"text": "Book the room"}), "Pump meeting", now).unwrap();
         assert_eq!(r["body"], "Pump meeting");
         assert!(todo_reminder(&json!({"text": "  "}), "x", now).is_none());
+    }
+
+    fn todo(due_at: i64) -> Reminder {
+        Reminder { id: "r1".into(), title: "Order the pump seals".into(), body: "Ana · Pump meeting".into(), due_at, done: false, board_id: Some("b".into()), notebook_id: Some("nb".into()), fired_at: None, created_at: 0, updated_at: 0, links: vec![] }
+    }
+
+    #[test]
+    fn a_todo_becomes_a_scheduled_run_with_its_text_as_the_prompt() {
+        let run = schedule_for(&todo(1_800_000_000_000), &json!({"zoneId": "z1"})).unwrap();
+        assert_eq!((run.prompt.as_str(), run.name.as_str(), run.zone_id.as_deref(), run.repeat.as_deref(), run.run_at), ("Order the pump seals", "To-do: Order the pump seals", Some("z1"), Some("once"), Some(1_800_000_000_000)));
+        // The caller's own time, name and repeat win; a daily run has no runAt.
+        let run = schedule_for(&todo(5), &json!({"name": "Seals", "repeat": "daily", "timeOfDay": "08:30", "runAt": 9})).unwrap();
+        assert_eq!((run.name.as_str(), run.repeat.as_deref(), run.time_of_day.as_deref(), run.run_at), ("Seals", Some("daily"), Some("08:30"), None));
+        assert_eq!(schedule_for(&todo(5), &json!({"repeat": "weekly", "weekdays": [1, 3]})).unwrap().weekdays, Some(vec![1, 3]));
+        assert!(schedule_for(&todo(5), &json!({"weekdays": "mon"})).is_err());
+    }
+
+    #[test]
+    fn an_automation_is_told_the_todo() {
+        let e = automation_event(&todo(1_800_000_000_000));
+        assert_eq!((e["todo"].as_str(), e["body"].as_str(), e["reminderId"].as_str(), e["notebookId"].as_str()), (Some("Order the pump seals"), Some("Ana · Pump meeting"), Some("r1"), Some("nb")));
+        assert_eq!(crate::triggers::render("Do: {{todo}} ({{body}})", &e), "Do: Order the pump seals (Ana · Pump meeting)");
+    }
+
+    #[tokio::test]
+    async fn a_todo_remembers_where_it_was_sent_and_forgets_when_deleted() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let r = create(&db, &json!({"title": "Call", "dueAt": 5})).await.unwrap();
+        link(&db, &r.id, "schedule", "s1", "To-do: Call").await.unwrap();
+        link(&db, &r.id, "automation", "t1", "Mail it").await.unwrap();
+        let got = get(&db, &r.id).await.unwrap();
+        assert_eq!(got.links.iter().map(|l| l["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["schedule", "automation"]);
+        assert_eq!(list(&db, None, false).await.unwrap()[0].links.len(), 2);
+        delete(&db, &r.id).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM todo_links").fetch_one(&db).await.unwrap(), 0);
     }
 
     #[tokio::test]

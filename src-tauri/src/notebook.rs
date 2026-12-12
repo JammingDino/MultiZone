@@ -45,6 +45,9 @@ pub struct Seg {
     #[serde(default)]
     pub speaker: usize,
     pub text: String,
+    /// Who the transcribing provider said spoke (when it labels speakers); `speaker` is its label's number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -62,6 +65,7 @@ struct Row {
     summary: Option<String>,
     entries: String,
     rec_started_at: Option<i64>,
+    page_tag: String,
     created_at: i64,
     updated_at: i64,
 }
@@ -94,6 +98,8 @@ pub struct Notebook {
     pub timeline: Vec<Value>,
     /// When the current recording began (ms since 1970), to stamp what is added during it.
     pub rec_started_at: Option<i64>,
+    /// The ids of its two pages on the board: `nb-summary{tag}` and `nb-transcript{tag}`.
+    pub page_tag: String,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -126,6 +132,7 @@ fn view(r: Row) -> Notebook {
         timeline,
         entries,
         rec_started_at: r.rec_started_at,
+        page_tag: r.page_tag,
         created_at: r.created_at,
         updated_at: r.updated_at,
     }
@@ -185,9 +192,23 @@ pub fn place_segments(segs: &[crate::stt_api::TranscriptSegment], offset_ms: i64
             if text.is_empty() || noise.is_match(text) { return None; }
             let start = offset_ms + ((s.start * 1000.0) as i64).clamp(0, slice_ms);
             let end = offset_ms + ((s.end * 1000.0) as i64).clamp(0, slice_ms);
-            Some(Seg { start, end: end.max(start), speaker: 0, text: text.to_string() })
+            Some(Seg { start, end: end.max(start), speaker: 0, text: text.to_string(), label: s.speaker.clone() })
         })
         .collect()
+}
+
+/// Speaker numbers from the labels a transcribing provider gave (any spelling: "A", "SPEAKER_00", a name; case and
+/// spaces ignored), numbered in the order first heard. A segment with no label takes the one before it (a leading
+/// one the first label heard). None when the provider labelled nothing, so the voice-print splitter is used instead.
+/// shortcut: labels are taken as the same speaker across slices; a provider that renumbers per request needs a match by voice.
+pub fn provider_speakers(labels: &[Option<&str>]) -> Option<Vec<usize>> {
+    let key = |l: &str| l.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut seen: Vec<String> = vec![];
+    let mut ids: Vec<Option<usize>> = labels.iter().map(|l| l.map(key).filter(|k| !k.is_empty()).map(|k| seen.iter().position(|s| *s == k).unwrap_or_else(|| { seen.push(k); seen.len() - 1 }))).collect();
+    let first = ids.iter().flatten().next().copied()?;
+    let mut last = first;
+    for i in &mut ids { last = *i.get_or_insert(last); }
+    Some(ids.into_iter().flatten().collect())
 }
 
 /// The transcript as read: consecutive segments by one speaker, less than `JOIN_GAP_MS` apart, are one line.
@@ -330,27 +351,28 @@ fn wrap(text: &str, width: usize) -> String {
 /// The notebook's items for its two pages, each marked `nb` with its id so a redraw replaces only them.
 /// `photos`: each photo's data URL, width and height, by entry id.
 #[allow(clippy::too_many_arguments)]
-pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary: Option<&Value>, names: &Value, entries: &[Entry], photos: &HashMap<String, (String, u32, u32)>) -> Vec<Value> {
+pub fn board_items(id: &str, tag: &str, title: &str, created_at: i64, segs: &[Seg], summary: Option<&Value>, names: &Value, entries: &[Entry], photos: &HashMap<String, (String, u32, u32)>, recordings: &[Recording]) -> Vec<Value> {
+    let (sp, tp) = (&*format!("{SUMMARY_PAGE}{tag}"), &*format!("{TRANSCRIPT_PAGE}{tag}"));
     let mut items = vec![];
     let mut extra: Vec<Value> = vec![];
-    let shape = |k: &str, c: &str, w: f64, (x1, y1, x2, y2): (f64, f64, f64, f64)| json!({ "t": "shape", "nb": id, "pg": SUMMARY_PAGE, "k": k, "c": c, "w": w, "x1": x1, "y1": y1, "x2": x2, "y2": y2 });
+    let shape = |k: &str, c: &str, w: f64, (x1, y1, x2, y2): (f64, f64, f64, f64)| json!({ "t": "shape", "nb": id, "pg": sp, "k": k, "c": c, "w": w, "x1": x1, "y1": y1, "x2": x2, "y2": y2 });
     let mut text = |pg: &str, x: f64, y: f64, s: String, size: f64| items.push(json!({ "t": "text", "nb": id, "pg": pg, "x": x, "y": y, "s": s, "c": "ink", "size": size }));
     let when = chrono::DateTime::from_timestamp_millis(created_at).map(|t| t.with_timezone(&chrono::Local).format("%a %-d %b %Y, %H:%M").to_string()).unwrap_or_default();
-    text(SUMMARY_PAGE, 0.0, 0.0, title.to_string(), 30.0);
-    text(SUMMARY_PAGE, 0.0, 44.0, when, 15.0);
+    text(sp, 0.0, 0.0, title.to_string(), 30.0);
+    text(sp, 0.0, 44.0, when, 15.0);
     let mut y = 90.0;
     let mut notes: Vec<Value> = vec![];
     if let Some(s) = summary.map(|s| named_value(s, names)) {
         let body = wrap(s["summary"].as_str().unwrap_or(""), 90);
         if !body.is_empty() {
             let n = body.lines().count() as f64;
-            text(SUMMARY_PAGE, 0.0, y, body, 17.0);
+            text(sp, 0.0, y, body, 17.0);
             y += n * 24.0 + 30.0;
         }
         for (heading, key, bg) in [("Decisions", "decisions", "#bbf7d0"), ("To-dos", "todos", "#fed7aa")] {
             let list = s[key].as_array().cloned().unwrap_or_default();
             if list.is_empty() { continue; }
-            text(SUMMARY_PAGE, 0.0, y, heading.into(), 22.0);
+            text(sp, 0.0, y, heading.into(), 22.0);
             y += 40.0;
             let mut row_h: f64 = 0.0;
             for (i, it) in list.iter().enumerate() {
@@ -362,7 +384,7 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
                 let (col, x) = (i % 3, (i % 3) as f64 * 290.0);
                 if col == 0 && i > 0 { y += row_h + 20.0; row_h = 0.0; }
                 row_h = row_h.max(h);
-                notes.push(json!({ "t": "note", "nb": id, "pg": SUMMARY_PAGE, "x": x, "y": y, "w": 270, "h": h, "s": s, "bg": bg }));
+                notes.push(json!({ "t": "note", "nb": id, "pg": sp, "x": x, "y": y, "w": 270, "h": h, "s": s, "bg": bg }));
             }
             y += row_h + 40.0;
         }
@@ -370,12 +392,12 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
     // Readings: a table in time order, then a chart for each thing read more than once.
     let readings: Vec<&Entry> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_reading() => Some(e), _ => None }).collect();
     if !readings.is_empty() {
-        text(SUMMARY_PAGE, 0.0, y, "Readings".into(), 22.0);
+        text(sp, 0.0, y, "Readings".into(), 22.0);
         y += 40.0;
         let rows = std::iter::once(["Time".to_string(), "What".into(), "Reading".into()])
             .chain(readings.iter().map(|e| [when_added(e), if e.label.is_empty() { "-".into() } else { e.label.clone() }, format!("{} {}", e.value.unwrap_or_default(), e.unit).trim().to_string()]));
         for row in rows {
-            for (x, cell) in [0.0, 110.0, 330.0].into_iter().zip(row) { text(SUMMARY_PAGE, x, y, cell, 16.0); }
+            for (x, cell) in [0.0, 110.0, 330.0].into_iter().zip(row) { text(sp, x, y, cell, 16.0); }
             y += 26.0;
         }
         y += 24.0;
@@ -393,7 +415,7 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
             let (fx, fy, fw, fh) = (70.0, y + 34.0, 520.0, 200.0);
             let at = |(t, v): (f64, f64)| (fx + if t1 > t0 { (t - t0) / (t1 - t0) * fw } else { fw / 2.0 }, fy + fh - (v - v0) / (v1 - v0) * fh);
             let name = if lab.is_empty() { "Readings" } else { lab };
-            text(SUMMARY_PAGE, fx, y, if unit.is_empty() { name.to_string() } else { format!("{name} ({unit})") }, 17.0);
+            text(sp, fx, y, if unit.is_empty() { name.to_string() } else { format!("{name} ({unit})") }, 17.0);
             extra.push(shape("rect", "ink", 1.5, (fx, fy, fx + fw, fy + fh)));
             let xy: Vec<(f64, f64)> = pts.iter().map(|p| at(*p)).collect();
             let mut line = shape("line", "#2563eb", 2.5, (xy[0].0, xy[0].1, xy[xy.len() - 1].0, xy[xy.len() - 1].1));
@@ -406,15 +428,25 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
             }
             let num = |v: f64| format!("{:.3}", v).trim_end_matches('0').trim_end_matches('.').to_string();
             let tick = |t: f64| if by_ms { clock(t as i64) } else { local_hm(t as i64) };
-            text(SUMMARY_PAGE, 0.0, fy - 8.0, num(v1), 13.0);
-            text(SUMMARY_PAGE, 0.0, fy + fh - 10.0, num(v0), 13.0);
-            text(SUMMARY_PAGE, fx, fy + fh + 6.0, tick(t0), 13.0);
-            text(SUMMARY_PAGE, fx + fw - 40.0, fy + fh + 6.0, tick(t1), 13.0);
+            text(sp, 0.0, fy - 8.0, num(v1), 13.0);
+            text(sp, 0.0, fy + fh - 10.0, num(v0), 13.0);
+            text(sp, fx, fy + fh + 6.0, tick(t0), 13.0);
+            text(sp, fx + fw - 40.0, fy + fh + 6.0, tick(t1), 13.0);
             y = fy + fh + 50.0;
         }
     }
+    // Several recordings on the board: each summary page lists them all.
+    if recordings.len() > 1 {
+        text(sp, 0.0, y, "Recordings on this board".into(), 22.0);
+        y += 40.0;
+        for r in recordings {
+            let line = format!("{}{} · {} · {}", if r.id == id { "> " } else { "- " }, r.title, local_day(r.created_at), if r.audio_ms > 0 { clock(r.audio_ms) } else { "no audio".into() });
+            text(sp, 0.0, y, line, 16.0);
+            y += 26.0;
+        }
+    }
     let mut ty = 0.0;
-    text(TRANSCRIPT_PAGE, 0.0, ty, format!("Transcript · {title}"), 24.0);
+    text(tp, 0.0, ty, format!("Transcript · {title}"), 24.0);
     ty += 50.0;
     let read = lines(segs);
     for m in timeline(&read, entries) {
@@ -422,7 +454,7 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
             Moment::Line(l) => {
                 let s = wrap(&format!("{} {}: {}", clock(l.start), label(l.speaker, names), l.text), 100);
                 let n = s.lines().count() as f64;
-                text(TRANSCRIPT_PAGE, 0.0, ty, s, 16.0);
+                text(tp, 0.0, ty, s, 16.0);
                 ty += n * 22.0 + 12.0;
             }
             Moment::Entry(e) => {
@@ -431,11 +463,11 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
                     (false, _) => format!("Reading: {}", e.reading()),
                     (true, false) => "Photo".into(),
                 };
-                text(TRANSCRIPT_PAGE, 0.0, ty, format!("{} {what}", when_added(e)), 16.0);
+                text(tp, 0.0, ty, format!("{} {what}", when_added(e)), 16.0);
                 ty += 30.0;
                 if let Some((src, w, h)) = photos.get(&e.id).filter(|_| e.photo) {
                     let (iw, ih) = (240.0, 240.0 * *h as f64 / (*w).max(1) as f64);
-                    extra.push(json!({ "t": "image", "nb": id, "pg": TRANSCRIPT_PAGE, "x": 0.0, "y": ty, "w": iw, "h": ih, "src": src }));
+                    extra.push(json!({ "t": "image", "nb": id, "pg": tp, "x": 0.0, "y": ty, "w": iw, "h": ih, "src": src }));
                     ty += ih + 16.0;
                 }
             }
@@ -457,6 +489,14 @@ pub fn board_items(id: &str, title: &str, created_at: i64, segs: &[Seg], summary
     items
 }
 
+/// One recording on a board, for the list on each summary page.
+#[derive(Debug, Clone)]
+pub struct Recording { pub id: String, pub title: String, pub created_at: i64, pub audio_ms: i64 }
+
+fn local_day(at: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at).map(|t| t.with_timezone(&chrono::Local).format("%-d %b %H:%M").to_string()).unwrap_or_default()
+}
+
 /// When an entry was added: its moment in the recording, else the clock time.
 fn when_added(e: &Entry) -> String { e.ms.map_or_else(|| local_hm(e.at), clock) }
 
@@ -469,7 +509,7 @@ const ORIGIN: (f64, f64) = (80.0, 180.0);
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 
-const COLS: &str = "id, board_id, title, status, progress, error, has_audio, audio_ms, segments, speakers, summary, entries, rec_started_at, created_at, updated_at";
+const COLS: &str = "id, board_id, title, status, progress, error, has_audio, audio_ms, segments, speakers, summary, entries, rec_started_at, page_tag, created_at, updated_at";
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Notebook> {
     let r: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE id = ?")).bind(id).fetch_optional(db).await?;
@@ -477,7 +517,7 @@ pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Notebook> {
 }
 
 pub async fn list(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> {
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE ?1 IS NULL OR board_id = ?1 ORDER BY created_at DESC")).bind(board_id).fetch_all(db).await?;
+    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE ?1 IS NULL OR board_id = ?1 ORDER BY created_at DESC, id")).bind(board_id).fetch_all(db).await?;
     Ok(rows.into_iter().map(view).collect())
 }
 
@@ -497,36 +537,55 @@ async fn set_status(app: &AppHandle, id: &str, status: &str, progress: &str, err
     Ok(nb)
 }
 
-/// The notebook's two pages on its board, added after any it has.
-fn with_pages(pages: &Value) -> Value {
+/// The notebook's two pages on its board, added after any it has; a second recording's pages carry its title.
+fn with_pages(pages: &Value, tag: &str, title: &str) -> Value {
     let mut p = pages.as_array().cloned().unwrap_or_default();
     if p.is_empty() { p.push(json!({ "id": "p1", "name": "" })); }
+    let short: String = title.chars().take(24).collect();
     for (id, name) in [(SUMMARY_PAGE, "Summary"), (TRANSCRIPT_PAGE, "Transcript")] {
-        if !p.iter().any(|x| x["id"] == id) { p.push(json!({ "id": id, "name": name })); }
+        let (id, name) = (format!("{id}{tag}"), if tag.is_empty() { name.to_string() } else { format!("{name}: {short}") });
+        match p.iter_mut().find(|x| x["id"] == id.as_str()) {
+            Some(x) => { if !tag.is_empty() { x["name"] = json!(name); } }
+            None => p.push(json!({ "id": id, "name": name })),
+        }
     }
     Value::Array(p)
 }
 
-/// `{title?, boardId?, projectId?}`: a notebook on that board (one a board; asking again answers the one it has),
-/// or on a new board of its own whose first page is the write-up.
+/// `{title?, boardId?, projectId?, new?}`: a notebook on that board (asking again answers the one it has, unless
+/// `new: true`, which adds another recording with pages of its own), or on a new board of its own whose first page
+/// is the write-up.
 pub async fn create(app: &AppHandle, v: &Value) -> AppResult<Notebook> {
     let db = &app.state::<AppState>().db;
     let title = v["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
         .unwrap_or_else(|| format!("Notebook {}", chrono::Local::now().format("%-d %b %H:%M")));
-    let board = match v["boardId"].as_str().filter(|b| !b.is_empty()) {
+    let id = new_id();
+    let (board, tag) = match v["boardId"].as_str().filter(|b| !b.is_empty()) {
         Some(b) => {
-            if let Some(nb) = list(db, Some(b)).await?.into_iter().next() { return Ok(nb); }
+            let have = list(db, Some(b)).await?;
+            if v["new"].as_bool() != Some(true) { if let Some(nb) = have.last() { return Ok(nb.clone()); } } // the earliest
+            // The first recording's pages are the plain ones; a later one's carry its id.
+            let tag = if have.iter().any(|n| n.page_tag.is_empty()) { format!("-{}", &id[..8.min(id.len())]) } else { String::new() };
             let board = boards::get(db, b).await?;
-            boards::update(db, b, &json!({ "pages": with_pages(&board.pages) })).await?
+            (boards::update(db, b, &json!({ "pages": with_pages(&board.pages, &tag, &title) })).await?, tag)
         }
-        None => boards::create(db, &json!({ "title": title, "projectId": v["projectId"], "pages": [{ "id": SUMMARY_PAGE, "name": "Summary" }, { "id": TRANSCRIPT_PAGE, "name": "Transcript" }] })).await?,
+        None => (boards::create(db, &json!({ "title": title, "projectId": v["projectId"], "pages": [{ "id": SUMMARY_PAGE, "name": "Summary" }, { "id": TRANSCRIPT_PAGE, "name": "Transcript" }] })).await?, String::new()),
     };
-    let (id, now) = (new_id(), now_ts());
-    sqlx::query("INSERT INTO notebooks (id, board_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)").bind(&id).bind(&board.id).bind(&title).bind(now).execute(db).await?;
+    let now = now_ts();
+    sqlx::query("INSERT INTO notebooks (id, board_id, title, page_tag, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").bind(&id).bind(&board.id).bind(&title).bind(&tag).bind(now).execute(db).await?;
     render(app, &id).await?;
+    render_others(app, &board.id, &id).await;
     let nb = get(db, &id).await?;
     announce(app, &nb);
     Ok(nb)
+}
+
+/// Redraw the board's other notebooks (their lists of the recordings on it changed).
+async fn render_others(app: &AppHandle, board_id: &str, except: &str) {
+    let Ok(all) = list(&app.state::<AppState>().db, Some(board_id)).await else { return };
+    for n in all.into_iter().filter(|n| n.id != except) {
+        if let Err(e) = render(app, &n.id).await { tracing::warn!("notebook {}: redraw: {e}", n.id); }
+    }
 }
 
 /// Redraw the notebook's items on its board, keeping everything else there.
@@ -540,8 +599,10 @@ async fn render(app: &AppHandle, id: &str) -> AppResult<()> {
     items.retain(|i| i["nb"] != id);
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, src FROM notebook_photos WHERE notebook_id = ?").bind(id).fetch_all(db).await?;
     let photos = rows.into_iter().filter_map(|(e, src)| photo_size(&src).map(|(w, h)| (e, (src, w, h)))).collect();
-    items.extend(board_items(id, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos));
-    boards::update(db, &nb.board_id, &json!({ "items": items, "pages": with_pages(&board.pages) })).await?;
+    let mut recs: Vec<Recording> = list(db, Some(&nb.board_id)).await?.into_iter().map(|n| Recording { id: n.id, title: n.title, created_at: n.created_at, audio_ms: n.audio_ms }).collect();
+    recs.sort_by_key(|r| r.created_at);
+    items.extend(board_items(id, &nb.page_tag, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos, &recs));
+    boards::update(db, &nb.board_id, &json!({ "items": items, "pages": with_pages(&board.pages, &nb.page_tag, &nb.title) })).await?;
     boards::announce(app, &nb.board_id, false, None);
     Ok(())
 }
@@ -583,6 +644,7 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     }
     sqlx::query("UPDATE notebooks SET updated_at = ? WHERE id = ?").bind(now_ts()).bind(id).execute(db).await?;
     render(app, id).await?;
+    if v.get("title").is_some() { render_others(app, &before.board_id, id).await; }
     let nb = get(db, id).await?;
     announce(app, &nb);
     Ok(nb)
@@ -596,6 +658,7 @@ pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
     sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
     sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
     let _ = app.emit("notebooks-changed", json!({ "id": id, "boardId": nb.board_id, "deleted": true }));
+    render_others(app, &nb.board_id, id).await;
     Ok(())
 }
 
@@ -981,17 +1044,23 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
         };
         let mut placed = place_segments(&t.segments, offset, len);
         if placed.is_empty() && t.segments.is_empty() && !t.text.trim().is_empty() {
-            placed.push(Seg { start: offset, end: offset + len, speaker: 0, text: t.text.trim().to_string() });
+            placed.push(Seg { start: offset, end: offset + len, speaker: 0, text: t.text.trim().to_string(), label: None });
         }
         segs.extend(placed);
         save_segments(db, id, &segs).await?; // words appear part by part
     }
-    set_status(app, id, "transcribing", "telling speakers apart", None).await?;
-    let prints: Vec<Option<Vec<f64>>> = segs.iter().map(|s| {
-        let (a, b) = ((s.start as usize * RATE / 1000).min(samples.len()), (s.end as usize * RATE / 1000).min(samples.len()));
-        diarise::voice_print(&samples[a..b])
-    }).collect();
-    for (s, who) in segs.iter_mut().zip(diarise::speakers_for(&prints)) { s.speaker = who; }
+    let by_provider = crate::limit_resume::app_setting(db, "notebookProviderSpeakers").await.as_bool().unwrap_or(true)
+        .then(|| provider_speakers(&segs.iter().map(|s| s.label.as_deref()).collect::<Vec<_>>())).flatten();
+    if let Some(who) = by_provider {
+        for (s, w) in segs.iter_mut().zip(who) { s.speaker = w; }
+    } else {
+        set_status(app, id, "transcribing", "telling speakers apart", None).await?;
+        let prints: Vec<Option<Vec<f64>>> = segs.iter().map(|s| {
+            let (a, b) = ((s.start as usize * RATE / 1000).min(samples.len()), (s.end as usize * RATE / 1000).min(samples.len()));
+            diarise::voice_print(&samples[a..b])
+        }).collect();
+        for (s, who) in segs.iter_mut().zip(diarise::speakers_for(&prints)) { s.speaker = who; }
+    }
     save_segments(db, id, &segs).await?;
     render(app, id).await?;
     write_up(app, id).await
@@ -1062,8 +1131,8 @@ pub async fn get_notebook(state: tauri::State<'_, AppState>, notebook_id: String
 }
 
 #[tauri::command]
-pub async fn create_notebook(app: AppHandle, title: Option<String>, board_id: Option<String>, project_id: Option<String>) -> AppResult<Notebook> {
-    create(&app, &obj(&[("title", json!(title)), ("boardId", json!(board_id)), ("projectId", json!(project_id))])).await
+pub async fn create_notebook(app: AppHandle, title: Option<String>, board_id: Option<String>, project_id: Option<String>, new: Option<bool>) -> AppResult<Notebook> {
+    create(&app, &obj(&[("title", json!(title)), ("boardId", json!(board_id)), ("projectId", json!(project_id)), ("new", json!(new))])).await
 }
 
 #[tauri::command]
@@ -1153,6 +1222,19 @@ pub async fn update_reminder(app: AppHandle, state: tauri::State<'_, AppState>, 
     Ok(r)
 }
 
+/// "Make this a schedule": `{zoneId?, projectId?, name?, repeat?, runAt?, intervalMinutes?, timeOfDay?, weekdays?}`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn schedule_reminder(app: AppHandle, reminder_id: String, zone_id: Option<String>, project_id: Option<String>, name: Option<String>, repeat: Option<String>, run_at: Option<i64>, interval_minutes: Option<i64>, time_of_day: Option<String>, weekdays: Option<Vec<u32>>) -> AppResult<Value> {
+    crate::reminders::make_schedule(&app, &reminder_id, &obj(&[("zoneId", json!(zone_id)), ("projectId", json!(project_id)), ("name", json!(name)), ("repeat", json!(repeat)), ("runAt", json!(run_at)), ("intervalMinutes", json!(interval_minutes)), ("timeOfDay", json!(time_of_day)), ("weekdays", json!(weekdays))])).await
+}
+
+/// "Run an automation": `{automationId, event?}`.
+#[tauri::command]
+pub async fn run_reminder_automation(app: AppHandle, reminder_id: String, automation_id: String, event: Option<Value>) -> AppResult<Value> {
+    crate::reminders::run_automation(&app, &reminder_id, &obj(&[("automationId", json!(automation_id)), ("event", json!(event))])).await
+}
+
 #[tauri::command]
 pub async fn delete_reminder(app: AppHandle, state: tauri::State<'_, AppState>, reminder_id: String) -> AppResult<()> {
     crate::reminders::delete(&state.db, &reminder_id).await?;
@@ -1165,7 +1247,7 @@ mod tests {
     use super::*;
     use crate::stt_api::TranscriptSegment;
 
-    fn seg(start: i64, end: i64, speaker: usize, text: &str) -> Seg { Seg { start, end, speaker, text: text.into() } }
+    fn seg(start: i64, end: i64, speaker: usize, text: &str) -> Seg { Seg { start, end, speaker, text: text.into(), label: None } }
     fn ts(start: f64, end: f64, text: &str) -> TranscriptSegment { serde_json::from_value(json!({"start": start, "end": end, "text": text})).unwrap() }
 
     #[test]
@@ -1190,6 +1272,41 @@ mod tests {
         let s = named_value(&json!({"todos": [{"text": "Call", "who": "Speaker 1", "due": null}]}), &names);
         assert_eq!(s["todos"][0]["who"], "Ana");
         assert_eq!(s["todos"][0]["due"], Value::Null);
+    }
+
+    #[test]
+    fn a_providers_labels_are_numbered_in_the_order_heard() {
+        let who = |l: &[Option<&str>]| provider_speakers(l);
+        assert_eq!(who(&[Some("A"), Some("B"), Some("a "), Some("C"), Some("b")]), Some(vec![0, 1, 0, 2, 1]));
+        assert_eq!(who(&[Some("SPEAKER_01"), Some("Speaker_00"), Some(" speaker_01 ")]), Some(vec![0, 1, 0]));
+        // A segment with no label takes the one before; leading ones take the first label heard.
+        assert_eq!(who(&[None, Some("Ana"), None, Some("Tom"), Some("")]), Some(vec![0, 0, 0, 1, 1]));
+        // Nothing labelled: the voice-print splitter decides.
+        assert_eq!(who(&[None, Some("  ")]), None);
+        assert_eq!(who(&[]), None);
+    }
+
+    #[test]
+    fn a_label_travels_with_its_segment() {
+        let t: TranscriptSegment = serde_json::from_value(json!({"start": 0.0, "end": 2.0, "text": " Hi.", "speaker": "B"})).unwrap();
+        assert_eq!(place_segments(&[t], 5_000, 30_000)[0].label.as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn a_second_recording_has_pages_of_its_own_and_the_board_lists_them() {
+        let pages = with_pages(&with_pages(&json!([]), "", "First"), "-ab12cd34", "Lab visit, Tuesday afternoon");
+        let ids: Vec<&str> = pages.as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();
+        assert_eq!(ids, ["p1", "nb-summary", "nb-transcript", "nb-summary-ab12cd34", "nb-transcript-ab12cd34"]);
+        assert_eq!(pages[3]["name"], "Summary: Lab visit, Tuesday after");
+        assert_eq!(with_pages(&pages, "", "First").as_array().unwrap().len(), 5, "no page twice");
+        let recs = [Recording { id: "a".into(), title: "First".into(), created_at: 0, audio_ms: 65_000 }, Recording { id: "b".into(), title: "Second".into(), created_at: 1, audio_ms: 0 }];
+        let items = board_items("b", "-x", "Second", 1, &[seg(0, 1000, 0, "Hi.")], None, &json!({}), &[], &HashMap::new(), &recs);
+        let texts: Vec<&str> = items.iter().filter_map(|i| i["s"].as_str()).collect();
+        assert!(texts.iter().any(|t| t.starts_with("- First") && t.ends_with("1:05")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.starts_with("> Second") && t.ends_with("no audio")));
+        assert!(items.iter().all(|i| i["pg"].as_str().unwrap().ends_with("-x")), "every item on this recording's own pages");
+        let alone = board_items("a", "", "First", 0, &[], None, &json!({}), &[], &HashMap::new(), &recs[..1]);
+        assert!(!alone.iter().any(|i| i["s"] == "Recordings on this board"), "one recording lists nothing");
     }
 
     #[test]
@@ -1219,7 +1336,7 @@ mod tests {
     fn the_board_shows_names_and_marks_its_own_items() {
         let segs = [seg(0, 2000, 0, "Hi."), seg(65_000, 66_000, 1, "Bye.")];
         let summary = json!({"summary": "Short.", "decisions": ["Go"], "todos": [{"text": "Write it", "who": "Speaker 1", "due": "2026-12-15"}]});
-        let items = board_items("nb1", "Standup", 0, &segs, Some(&summary), &json!({"0": "Ana"}), &[], &HashMap::new());
+        let items = board_items("nb1", "", "Standup", 0, &segs, Some(&summary), &json!({"0": "Ana"}), &[], &HashMap::new(), &[]);
         assert!(items.iter().all(|i| i["nb"] == "nb1"));
         let ids: std::collections::HashSet<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
         assert_eq!(ids.len(), items.len(), "every item has its own id");
@@ -1293,7 +1410,7 @@ mod tests {
         let es = [entry("r1", 1, Some(1000), "Voltage 12.3 V"), entry("p1", 2, Some(5000), ""), check, entry("r2", 4, Some(9800), "Voltage 12.6 V"), entry("r3", 5, Some(9900), "pH 7.1")];
         let mut ph = HashMap::new();
         ph.insert("p1".to_string(), ("data:image/png;base64,AAAA".to_string(), 400u32, 300u32));
-        let items = board_items("nb1", "Bench", 0, &segs, None, &json!({}), &es, &ph);
+        let items = board_items("nb1", "", "Bench", 0, &segs, None, &json!({}), &es, &ph, &[]);
         let texts: Vec<&str> = items.iter().filter_map(|i| i["s"].as_str()).collect();
         for t in ["Readings", "Time", "0:01", "12.3 V", "12.6 V", "pH", "7.1", "Voltage (V)", "0:05 Photo", "0:01 Reading: Voltage 12.3 V"] {
             assert!(texts.contains(&t), "{t} on the board: {texts:?}");
