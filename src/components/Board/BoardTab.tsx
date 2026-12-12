@@ -12,7 +12,7 @@ import { growTree, snapPoint, GRID_STEP, flipItems, frameAround, framesOf, guide
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
 import { findText, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
-import { openBeside } from "@/lib/tabLayout";
+import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
 import { MAX_PENS, cleanPens, isPen, savePen } from "@/lib/boardPens";
 import { BoardMenu, type MenuItem, type MenuModel, type MenuSection } from "./BoardMenu";
 import { boardPng } from "./exportPng";
@@ -42,6 +42,14 @@ const boxes = new WeakMap<BoardItem, Box>();
 /** The locked items of a list, found once per list (a frame must not walk 20,000 strokes for a padlock). */
 const lockedLists = new WeakMap<BoardItem[], BoardItem[]>();
 const lockedOf = (items: BoardItem[]) => { let l = lockedLists.get(items); if (!l) lockedLists.set(items, (l = items.filter((i) => i.lk))); return l; };
+const linkedLists = new WeakMap<BoardItem[], BoardItem[]>();
+const linkedOf = (items: BoardItem[]) => { let l = linkedLists.get(items); if (!l) linkedLists.set(items, (l = items.filter((i) => i.ln))); return l; };
+const BADGE_R = 11; // the link badge's radius, screen px
+/** Where a linked item's badge sits on screen (just off its top right corner), or null when the item is too small there to wear one. */
+const badgeAt = (it: BoardItem, v: View): [number, number] | null => {
+  const b = itemBox(it);
+  return (b[2] - b[0]) * v.z < 18 && (b[3] - b[1]) * v.z < 18 ? null : [b[2] * v.z + v.x + 4, b[1] * v.z + v.y - 4];
+};
 const itemBox = (it: BoardItem) => { let b = boxes.get(it); if (!b) boxes.set(it, (b = bounds(it))); return b; };
 const inkOf = (cv: HTMLElement, paperColor: string) => {
   const light = isLight(paperColor);
@@ -200,7 +208,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
-  const toast = (m: string) => { setNote(m); window.setTimeout(() => setNote((n) => (n === m ? null : n)), 3500); }; // a note that goes by itself, as the original's toasts
+  const [noteAct, setNoteAct] = useState<{ label: string; run: () => void } | null>(null);
+  /** A note that goes by itself, as the original's toasts; `act` is its one button (Back after a link). */
+  const toast = (m: string, act?: { label: string; run: () => void }) => { setNote(m); setNoteAct(act ?? null); window.setTimeout(() => setNote((n) => (n === m ? null : n)), act ? 6000 : 3500); };
   const titleRef = useRef("board");
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const [state, setState] = useState<"loading" | "ready" | string>("loading");
@@ -290,6 +300,15 @@ export function BoardTab({ boardId }: { boardId: string }) {
     for (const it of lockedOf(shown)) { // a small padlock at the top right of what is locked
       const b = itemBox(it), s = 9 / v.z, x = b[2] - s * 0.6, y = b[1] - s * 0.4;
       ctx.setLineDash([]); ctx.lineWidth = 1.4 / v.z; ctx.fillRect(x, y + s * 0.45, s, s * 0.7); ctx.beginPath(); ctx.arc(x + s / 2, y + s * 0.45, s * 0.3, Math.PI, 0); ctx.stroke();
+    }
+    for (const it of linkedOf(shown)) { // the original's chain badge at the top right of what links somewhere; a tap on it follows the link
+      const p = badgeAt(it, v);
+      if (!p) continue;
+      ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.setLineDash([]);
+      ctx.fillStyle = "#4f6bff"; ctx.beginPath(); ctx.arc(p[0], p[1], BADGE_R, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.7; ctx.translate(p[0], p[1]); ctx.rotate(-Math.PI / 4);
+      ctx.beginPath(); ctx.roundRect(-6.5, -2.6, 7.5, 5.2, 2.6); ctx.roundRect(-1, -2.6, 7.5, 5.2, 2.6); ctx.stroke();
+      ctx.restore();
     }
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     const sb = unionBox(sel.current.map((i) => strokes.current[i]).filter(Boolean));
@@ -1232,8 +1251,31 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const openFind = () => setFind((f) => f ?? { q: "", n: 0, hits: [] });
   /** The board a linked item points to, and a way to open it beside this one. */
   const followLink = (id: string) => {
-    if (!useApp.getState().boards.some((b) => b.id === id)) { setNote("That board is gone."); return; }
+    if (id.startsWith("@")) { // another page of this board
+      const pi = pagesRef.current.findIndex((pg) => pg.id === id.slice(1));
+      if (pi < 0) { toast("That page is not on this board any more."); return; }
+      const back = { page: cur.current, v: view.current };
+      goPage(pi);
+      toast(`Went to ${pageName(pagesRef.current[pi], pi)}`, { label: "Back", run: () => { goPage(back.page); view.current = back.v; redraw(); } });
+      return;
+    }
+    if (id.startsWith("#")) { // a page (frame) on this board: go there, and Back comes back to this view
+      lists.current[cur.current] = strokes.current;
+      const pi = lists.current.findIndex((l) => l.some((it) => (it as { id?: string }).id === id.slice(1))), cv = canvasRef.current;
+      if (pi < 0 || !cv) { toast("That page is not on this board any more."); return; }
+      const back = { page: cur.current, v: view.current };
+      goPage(pi);
+      const f = strokes.current.find((it) => (it as { id?: string }).id === id.slice(1))!;
+      view.current = fitView([f], cv.clientWidth, cv.clientHeight, 24, 4);
+      redraw();
+      toast(`Went to ${(f.t === "frame" && f.s) || "the page"}`, { label: "Back", run: () => { goPage(back.page); view.current = back.v; redraw(); } });
+      return;
+    }
+    const to = useApp.getState().boards.find((b) => b.id === id);
+    if (!to) { setNote("That board is gone."); return; }
+    const was = isShowing(useApp.getState().tabLayout, boardTab(id));
     useApp.getState().updateTabLayout((l) => openBeside(l, boardTab(id)));
+    toast(`Opened ${to.title || "the board"}`, { label: "Back", run: () => useApp.getState().updateTabLayout((l) => (was ? l : closeTab(l, boardTab(id)))) });
   };
   /** The picture of what is chosen (a frame: what it frames), and its size in board units. */
   const pictureOf = async () => {
@@ -1339,7 +1381,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),
           ...(one?.t === "frame" ? [{ label: "Paper size…", Icon: Frame, sub: "paper" } as MenuItem, { label: "Ruling…", Icon: Frame, sub: "rule" } as MenuItem] : []),
-          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to a board…", Icon: Link2, sub: "link" } as MenuItem] : []),
+          ...(one ? [{ label: one.ln ? "Link: change…" : "Link to…", Icon: Link2, sub: "link" } as MenuItem] : []),
           ...(one?.ln ? [A("Follow the link", Link2, () => followLink(one.ln!)), A("Remove the link", Link2Off, () => applyAll((all, k) => all.map((it, i) => { if (!k.includes(i)) return it; const { ln: _l, ...rest } = it; return rest as BoardItem; })))] : []),
           A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
@@ -1393,7 +1435,18 @@ export function BoardTab({ boardId }: { boardId: string }) {
           { k: "rows", items: [...PAPERS_SIZE.map(([n, w, h]) => A(n, Frame, () => sized(w, h), { hint: `${w}×${h}` })), A("Turn sideways", Frame, () => { const f = one as { w: number; h: number }; sized(f.h, f.w); })] },
         ],
         link: [
-          { k: "title", text: "Link this to a board" },
+          ...(framesOf(strokes.current).filter((f) => f !== one).length || pagesRef.current.length > 1 ? [
+            { k: "title", text: "A page on this board" } as MenuSection,
+            { k: "rows", items: [
+              ...pagesRef.current.flatMap((pg, i) => (i === cur.current ? [] : [A(pageName(pg, i), FileText, () => applyAll((all, k) => all.map((it, j) => (k.includes(j) ? { ...it, ln: `@${pg.id}` } : it))), { on: one?.ln === `@${pg.id}` })])),
+              ...framesOf(strokes.current).filter((f) => f !== one).map((f, n) => A(f.s || `Frame ${n + 1}`, Frame, () => {
+                const [withId, id] = ensureId(strokes.current, strokes.current.indexOf(f));
+                strokes.current = withId;
+                applyAll((all, k) => all.map((it, j) => (k.includes(j) ? { ...it, ln: `#${id}` } : it)));
+              }, { on: !!one?.ln && one.ln === `#${(f as { id?: string }).id}` })),
+            ] } as MenuSection,
+          ] : []),
+          { k: "title", text: "Another board" },
           { k: "rows", items: boards.length ? boards.map((b) => A(b.title || "Untitled", Link2, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) ? { ...it, ln: b.id } : it))), { on: one?.ln === b.id })) : [A("No other boards yet", Link2, () => undefined, { off: true })] },
         ],
         align: [
@@ -1492,6 +1545,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
+    if (e.button === 0) { // a link's badge takes the tap before the tool does
+      const p = at(e), it = linkedOf(strokes.current).find((it) => { const q = badgeAt(it, view.current); return q && Math.hypot(p.x - q[0], p.y - q[1]) <= BADGE_R + 5; });
+      if (it?.ln) { followLink(it.ln); return; }
+    }
     const zb = stripBox.current;
     if (zb && e.button === 0) { // the zoom pad box's tab drags the box
       const p = at(e), v = view.current, ax = zb.x * v.z + v.x, ay = zb.y * v.z + v.y;
@@ -2490,7 +2547,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
       , wrapRef.current)}
       {note && (
-        <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}</p>
+        <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}
+          {noteAct && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={(e) => { e.stopPropagation(); setNote(null); noteAct.run(); }}>{noteAct.label}</button>}</p>
       )}
       {find && (
         <div role="search" aria-label="Search the board" className="pointer-events-auto flex w-80 max-w-full items-center gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs shadow-md">
