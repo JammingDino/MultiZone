@@ -78,6 +78,8 @@ pub const FORWARDED: &[&str] = &[
     "files-changed",
     "mcp-status-changed",
     "schedules-changed",
+    // A trigger changed or fired, or a run waits for an approval (docs/TRIGGERS.md).
+    "triggers-changed",
     // Layout asked for over the API or by a model (0.21.0). A browser tab is
     // the app's only window when it opens in the browser, so agent control of
     // the layout has to reach it; a phone applies them to its one pane (0.22).

@@ -179,6 +179,11 @@ pub fn machine_name() -> &'static str {
 }
 
 pub async fn lan_host_check(req: Request, next: Next) -> Response {
+    // A webhook carries its own token, which a rebound page can't know, and
+    // arrives under whatever name a tunnel gives it (docs/TRIGGERS.md).
+    if req.uri().path().starts_with("/api/hooks/") {
+        return next.run(req).await;
+    }
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok());
     if !lan_host_allowed(host, machine_name(), crate::commands::remote::mdns_instance()) {
         return (StatusCode::MISDIRECTED_REQUEST, "wrong host").into_response();
@@ -187,6 +192,9 @@ pub async fn lan_host_check(req: Request, next: Next) -> Response {
 }
 
 pub async fn host_check(State(st): State<ApiState>, req: Request, next: Next) -> Response {
+    if req.uri().path().starts_with("/api/hooks/") {
+        return next.run(req).await;
+    }
     let port = st.local_port.unwrap_or(0);
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok());
     if !host_allowed(host, port) {

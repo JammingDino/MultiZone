@@ -108,6 +108,7 @@
  "fontFamily": "string",
  "fontSize": "number",
  "fontSizeLinked": "boolean",
+ "googleOAuthClient": "string",
  "knowledgeDefaultEnabled": "boolean",
  "libraryCuratedVersion": "number",
  "markdownMirrorDir": "string",

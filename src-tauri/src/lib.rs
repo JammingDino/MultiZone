@@ -47,6 +47,9 @@ mod remote;
 mod repomap;
 mod runs;
 mod schedule;
+mod triggers;
+mod google;
+mod secret_store;
 mod limit_resume;
 mod sync;
 mod wake;
@@ -329,6 +332,8 @@ pub fn run() {
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
+                // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
+                triggers::start(handle.clone());
                 // Continues chats that stopped at a usage limit, at its reset (0.23.0).
                 limit_resume::start(handle.clone());
                 // Encrypts locked chats nobody has open (0.21), first of all
@@ -494,6 +499,16 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::schedules::upsert_scheduled_run,
         commands::schedules::delete_scheduled_run,
         commands::schedules::run_scheduled_now,
+        commands::triggers::list_triggers,
+        commands::triggers::upsert_trigger,
+        commands::triggers::delete_trigger,
+        commands::triggers::set_trigger_enabled,
+        commands::triggers::fire_trigger,
+        commands::triggers::list_trigger_runs,
+        commands::triggers::answer_trigger_approval,
+        commands::triggers::google_status,
+        commands::triggers::google_connect,
+        commands::triggers::google_disconnect,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,

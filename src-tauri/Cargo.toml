@@ -117,6 +117,11 @@ regex = "1.11"
 notify = "6.1"
 notify-debouncer-mini = "0.4"
 
+# Email triggers (docs/TRIGGERS.md): IMAP over TLS. Both already in the tree
+# under reqwest; ring is the provider rustls already uses here.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+
 # OCR fallback for vision-incapable models (0.4.0). Pure-Rust engine — no native
 # libtesseract — keeping the cross-platform build clean. Needs `.rten` models at
 # runtime (see ocr.rs); degrades gracefully when absent.
@@ -195,6 +200,9 @@ tauri-plugin-global-shortcut = "~2.3"
 tauri-plugin-window-state = "~2.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The login keychain, for IMAP app passwords and the Google refresh token
+# (`secret_store`). Already in the tree under rustls-native-certs.
+security-framework = "3"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
 # Already in the build through tauri: its 2.11 clears window effects on Windows only.
