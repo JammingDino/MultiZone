@@ -36,9 +36,13 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 
 `app_control` (an agent) may not install a pack whose zones carry approval rules.
 
+## Install links
+
+`multizone://install?url=https://example.com/name.mzpack.json` opens MultiZone on the same install preview as a dropped file, and installs nothing until you press **Install**. The address must be `https` (and carry no user name or password), the file at most 8 MB; anything else (another scheme, `http`, another `multizone://` link) is refused. Registered: macOS in `src-tauri/Info.plist` (the app gets it as `RunEvent::Opened`), Windows by the installer's registry keys (`installer-hooks.nsh`; the link arrives as the program's argument, also when the app is already running), Android by an intent filter for `multizone://install` (the share intake hands the link to the page). Not Linux packages yet. A debug build also takes `http://127.0.0.1/…` so a test can serve a pack.
+`POST /api/packs/link {link}` does what the OS does (fetch, then show the preview in the window) and returns `{url, preview, pack}`; the window hears it as `pack-link`.
+
 ## Not yet
 
-- `multizone://install?url=` links.
 - Packs are JSON, not zip: a folder skill carries its text files only (up to 100); binary files are left out.
 
 ## Library

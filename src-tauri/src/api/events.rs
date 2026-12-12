@@ -81,6 +81,9 @@ pub const FORWARDED: &[&str] = &[
     "share-presence",
     // Where each person on a shared board is pointing, and what they have selected (phase 2).
     "board-cursor",
+    // An install link was opened: the fetched pack, to show its preview (docs/PACKS.md).
+    "pack-link",
+    "pack-link-error",
     // A device paired or was revoked.
     "devices-changed",
     // Files under a granted folder, MCP servers' status, scheduled runs.

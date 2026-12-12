@@ -1119,6 +1119,14 @@ export const libraryUpdatePreview = (packId: string) => invoke<import("./packs")
 export const libraryUpdate = (packId: string, choices: Record<string, string>) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices });
 export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
 export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
+export const openInstallLink = (link: string) => invoke<{ url: string; preview: import("./packs").PackPreview; pack: import("./packs").Pack }>("open_install_link", { link });
+/** An install link was opened (docs/PACKS.md): the fetched pack, to show its preview. Never installed without it. */
+export function onPackLink(handler: (e: { url: string; pack: import("./packs").Pack }) => void): Promise<UnlistenFn> {
+  return listen<{ url: string; pack: import("./packs").Pack }>("pack-link", (e) => handler(e.payload));
+}
+export function onPackLinkError(handler: (e: { error: string }) => void): Promise<UnlistenFn> {
+  return listen<{ error: string }>("pack-link-error", (e) => handler(e.payload));
+}
 export const installPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackInstallResult>("install_pack", { pack });
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */

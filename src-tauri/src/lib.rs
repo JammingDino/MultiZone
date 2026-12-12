@@ -14,6 +14,7 @@
 mod mobile;
 
 mod api;
+mod install_link;
 mod approvals;
 mod questions;
 mod help;
@@ -237,6 +238,10 @@ pub fn run() {
                 }
                 // `multizone <path>` while already running opens a chat on it.
                 launch::on_second_instance(app, &args, &cwd);
+                // Windows and Linux hand a `multizone://install?url=…` link over as an argument.
+                if let Some(link) = install_link::from_args(&args) {
+                    install_link::handle(app, link);
+                }
             }))
     };
     builder
@@ -452,6 +457,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
+            // macOS hands a clicked `multizone://install?url=…` link over here.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                if _app.try_state::<AppState>().is_some() {
+                    for u in urls {
+                        if install_link::parse(u.as_str()).is_some() {
+                            install_link::handle(_app, u.to_string());
+                        }
+                    }
+                }
+            }
             // macOS: clicking the Dock icon brings the window back from the
             // tray, the way the menu-bar icon and a second launch do.
             #[cfg(target_os = "macos")]
@@ -837,6 +853,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::library_source::library_update,
         commands::packs::export_pack,
         commands::packs::preview_pack,
+        commands::packs::open_install_link,
         commands::packs::install_pack,
         commands::settings::get_db_stats,
         commands::settings::vacuum_database,

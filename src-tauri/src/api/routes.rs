@@ -461,6 +461,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"theirs\"}}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\", items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures}. Your provider and model, MCP values you filled in, names and on/off are kept"),
     r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
     r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
+    r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
     r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH. On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
@@ -888,6 +889,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("library_source::library_update", Route("POST /api/library/update")),
     ("packs::export_pack", Route("POST /api/packs/export")),
     ("packs::preview_pack", Route("POST /api/packs/preview")),
+    ("packs::open_install_link", Route("POST /api/packs/link")),
     ("packs::install_pack", Route("POST /api/packs/install")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
@@ -3832,6 +3834,10 @@ pub async fn export_pack(State(st): State<ApiState>, Json(body): Json<Value>) ->
     let sel: commands::packs::PackSelection =
         serde_json::from_value(raw).map_err(|e| ApiError(crate::error::AppError::Invalid(e.to_string())))?;
     Ok(Json(commands::packs::build(&st.db, &sel, Some(st.app.package_info().version.to_string())).await?).into_response())
+}
+
+pub async fn open_install_link(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::install_link::open(&st.app, &s(&body, "link").unwrap_or_default()).await?).into_response())
 }
 
 pub async fn preview_pack(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
