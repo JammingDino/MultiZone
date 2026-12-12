@@ -1,0 +1,398 @@
+//! Email in Everything (docs/SECOND_BRAIN.md, phase 3). Off for every mailbox
+//! until the user opts it in (`brain_mail_sources`). A mailbox is an IMAP
+//! automation's account or the Google sign-in; this module only reuses their
+//! connections and keychain secrets. Mail is fetched in small batches on the
+//! brain's 30 s pass, kept as text in `brain_mail`, and indexed by
+//! `brain::index_one` as kind `email`.
+
+use crate::commands::{new_id, now_ts};
+use crate::error::{AppError, AppResult};
+use crate::triggers::{imap, mail};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+/// Messages fetched per mailbox per pass; a big backlog takes several passes.
+const BATCH: usize = 40;
+/// Gmail ids listed per pass (newest first), among which the unseen are fetched.
+const GMAIL_WINDOW: usize = 300;
+
+/// A message ready to store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mail {
+    pub ext_id: String,
+    pub subject: String,
+    pub sender: String,
+    pub recipients: String,
+    pub at: i64,
+    pub body: String,
+    pub attachments: Vec<(String, String)>,
+}
+
+/// A raw message as what is indexed: headers, body, small attachments' text.
+pub fn extract(ext_id: String, raw: &[u8]) -> Mail {
+    let m = mail::parse(raw);
+    let s = |k: &str| m[k].as_str().unwrap_or("").to_string();
+    let at = chrono::DateTime::parse_from_rfc2822(s("date").split('(').next().unwrap_or("").trim()).map(|d| d.timestamp_millis()).unwrap_or_else(|_| now_ts());
+    Mail { ext_id, subject: s("subject"), sender: s("from"), recipients: s("to"), at, body: s("body"), attachments: mail::attachment_texts(raw) }
+}
+
+/// The text the index sees for one message.
+pub fn indexed_text(subject: &str, sender: &str, recipients: &str, at: i64, body: &str, attachments: &[(String, String)]) -> String {
+    let day = chrono::DateTime::from_timestamp_millis(at).map(|d| d.format("%a %d %b %Y").to_string()).unwrap_or_default();
+    let mut t = format!("Email from {sender} to {recipients}, {day}. Subject: {subject}\n\n{body}");
+    for (name, text) in attachments {
+        t.push_str(&format!("\n\nAttachment {name}:\n{text}"));
+    }
+    t
+}
+
+/// Whether a message is wanted: not older than the source's "from date".
+pub fn wanted(at: i64, from_date: Option<i64>) -> bool {
+    from_date.map_or(true, |f| at >= f)
+}
+
+/// IMAP's `SINCE` day (`01-Dec-2026`), or empty for no limit.
+fn since(from_date: Option<i64>) -> String {
+    from_date.and_then(chrono::DateTime::from_timestamp_millis).map(|d| d.format("%d-%b-%Y").to_string()).unwrap_or_default()
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct Source {
+    id: String,
+    folder: Option<String>,
+    from_date: Option<i64>,
+    state: String,
+}
+
+// ── opt-in ───────────────────────────────────────────────────────────────────
+
+/// The mailboxes that could be opted in (each IMAP automation's account, and
+/// Google once connected) with their opt-in settings and how much is indexed.
+pub async fn sources(db: &SqlitePool) -> AppResult<Value> {
+    let mut out = Vec::new();
+    let triggers: Vec<(String, String, String)> = sqlx::query_as("SELECT id, name, config FROM triggers WHERE kind = 'imap' ORDER BY created_at").fetch_all(db).await?;
+    for (tid, name, config) in triggers {
+        let c: Value = serde_json::from_str(&config).unwrap_or_default();
+        let label = format!("{} ({})", c["username"].as_str().unwrap_or("mailbox"), c["host"].as_str().unwrap_or(""));
+        out.push(json!({ "id": format!("imap:{tid}"), "kind": "imap", "label": label, "via": name, "defaultFolder": c["folder"].as_str().filter(|f| !f.is_empty()).unwrap_or("INBOX") }));
+    }
+    let g = crate::google::status(db).await?;
+    if g["connected"].as_bool() == Some(true) {
+        out.push(json!({ "id": "gmail", "kind": "gmail", "label": format!("Gmail ({})", g["email"].as_str().unwrap_or("connected")), "via": "Google", "defaultFolder": "" }));
+    }
+    for o in out.iter_mut() {
+        let id = o["id"].as_str().unwrap_or("").to_string();
+        let row: Option<(i64, Option<String>, Option<i64>, i64, Option<String>, Option<i64>)> =
+            sqlx::query_as("SELECT enabled, folder, from_date, facts, error, synced_at FROM brain_mail_sources WHERE id = ?1").bind(&id).fetch_optional(db).await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_mail WHERE source_id = ?1").bind(&id).fetch_one(db).await?;
+        let (enabled, folder, from, facts, error, synced) = row.unwrap_or((0, None, None, 0, None, None));
+        o["enabled"] = json!(enabled != 0);
+        o["folder"] = json!(folder);
+        o["fromDate"] = json!(from);
+        o["facts"] = json!(facts != 0);
+        o["error"] = json!(error);
+        o["syncedAt"] = json!(synced);
+        o["indexed"] = json!(count);
+    }
+    Ok(json!(out))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceInput {
+    pub id: String,
+    pub enabled: bool,
+    pub folder: Option<String>,
+    pub from_date: Option<i64>,
+    pub facts: bool,
+}
+
+impl Default for SourceInput {
+    fn default() -> Self {
+        SourceInput { id: String::new(), enabled: false, folder: None, from_date: None, facts: false }
+    }
+}
+
+/// Opt a mailbox in or out, or change its filter. Out removes its mail from
+/// the index, the read view and the facts at once. A changed folder or date
+/// starts it over (the index follows the filter).
+pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
+    let known = sources(db).await?;
+    if !known.as_array().is_some_and(|a| a.iter().any(|s| s["id"] == i.id.as_str())) {
+        return Err(AppError::Invalid(format!("no connected mailbox {}", i.id)));
+    }
+    let folder = i.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
+    let old: Option<(Option<String>, Option<i64>)> = sqlx::query_as("SELECT folder, from_date FROM brain_mail_sources WHERE id = ?1").bind(&i.id).fetch_optional(db).await?;
+    sqlx::query(
+        "INSERT INTO brain_mail_sources (id, enabled, folder, from_date, facts) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, folder = excluded.folder, from_date = excluded.from_date, facts = excluded.facts, error = NULL",
+    )
+    .bind(&i.id)
+    .bind(i.enabled)
+    .bind(folder)
+    .bind(i.from_date)
+    .bind(i.facts)
+    .execute(db)
+    .await?;
+    if !i.enabled || old.is_some_and(|(f, d)| f.as_deref() != folder || d != i.from_date) {
+        forget(db, &i.id).await?;
+    }
+    if !i.facts {
+        sqlx::query("DELETE FROM brain_mail_facts WHERE mail_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(&i.id).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// Drop a mailbox's mail from the index and the store, and its bookmark.
+async fn forget(db: &SqlitePool, source: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'email' AND source_id IN (SELECT id FROM brain_mail WHERE source_id = ?2)")
+        .bind(crate::brain::BRAIN_ID)
+        .bind(source)
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM brain_mail WHERE source_id = ?1").bind(source).execute(db).await?;
+    sqlx::query("UPDATE brain_mail_sources SET state = '{}' WHERE id = ?1").bind(source).execute(db).await?;
+    Ok(())
+}
+
+/// One stored message for the read view.
+pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Value> {
+    let r: Option<(String, String, String, String, i64, Option<String>, String, String, String)> = sqlx::query_as(
+        "SELECT m.id, m.subject, m.sender, m.recipients, m.at, m.folder, m.body, m.attachments, m.source_id
+           FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id WHERE m.id = ?1 AND s.enabled = 1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let (id, subject, from, to, at, folder, body, attachments, source) = r.ok_or_else(|| AppError::NotFound("that email is not in Everything".into()))?;
+    let attachments: Value = serde_json::from_str(&attachments).unwrap_or(json!([]));
+    Ok(json!({ "id": id, "subject": subject, "from": from, "to": to, "at": at, "folder": folder, "body": body, "attachments": attachments, "sourceId": source }))
+}
+
+/// Used by the index: (subject, text, at) of a stored message of an opted-in mailbox.
+pub async fn indexable(db: &SqlitePool, id: &str) -> AppResult<Option<(String, String, i64)>> {
+    let r: Option<(String, String, String, String, i64, String, String)> = sqlx::query_as(
+        "SELECT m.subject, m.sender, m.recipients, m.body, m.at, m.attachments, m.id
+           FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id WHERE m.id = ?1 AND s.enabled = 1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(r.map(|(subject, from, to, body, at, att, _)| {
+        let att: Vec<(String, String)> = serde_json::from_str::<Vec<Value>>(&att)
+            .unwrap_or_default()
+            .iter()
+            .map(|a| (a["name"].as_str().unwrap_or("").to_string(), a["text"].as_str().unwrap_or("").to_string()))
+            .collect();
+        let text = indexed_text(&subject, &from, &to, at, &body, &att);
+        (subject, text, at)
+    }))
+}
+
+// ── fetching ─────────────────────────────────────────────────────────────────
+
+async fn store(db: &SqlitePool, source: &str, folder: Option<&str>, m: &Mail) -> AppResult<Option<String>> {
+    let atts: Vec<Value> = m.attachments.iter().map(|(n, t)| json!({ "name": n, "text": t })).collect();
+    let id = new_id();
+    let r = sqlx::query(
+        "INSERT OR IGNORE INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, folder, body, attachments)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )
+    .bind(&id)
+    .bind(source)
+    .bind(&m.ext_id)
+    .bind(&m.subject)
+    .bind(&m.sender)
+    .bind(&m.recipients)
+    .bind(m.at)
+    .bind(folder)
+    .bind(&m.body)
+    .bind(serde_json::to_string(&atts).unwrap_or_default())
+    .execute(db)
+    .await?;
+    Ok((r.rows_affected() > 0).then_some(id))
+}
+
+async fn fetch_imap(db: &SqlitePool, s: &Source, tid: &str) -> AppResult<(Vec<String>, Value)> {
+    let config: String = sqlx::query_scalar("SELECT config FROM triggers WHERE id = ?1 AND kind = 'imap'").bind(tid).fetch_optional(db).await?.ok_or_else(|| AppError::Invalid("the automation with this mailbox was deleted".into()))?;
+    let mut cfg: imap::ImapConfig = serde_json::from_str(&config).map_err(|e| AppError::Invalid(e.to_string()))?;
+    if let Some(f) = s.folder.clone() {
+        cfg.folder = Some(f);
+    }
+    let password = crate::secret_store::get(db, &crate::triggers::password_key(tid)).await?.ok_or_else(|| AppError::Invalid("no app password stored for this mailbox".into()))?;
+    let state: Value = serde_json::from_str(&s.state).unwrap_or_default();
+    let last = match (state["uidValidity"].as_u64(), state["lastUid"].as_u64()) {
+        (Some(v), Some(u)) => Some((v as u32, u as u32)),
+        _ => None,
+    };
+    let got = imap::poll_from(&cfg, &password, last, BATCH, Some(&since(s.from_date))).await?;
+    let mut ids = Vec::new();
+    for (uid, raw) in got.messages {
+        let m = extract(format!("{}:{uid}", got.uid_validity), &raw);
+        if wanted(m.at, s.from_date) {
+            ids.extend(store(db, &s.id, cfg.folder.as_deref(), &m).await?);
+        }
+    }
+    Ok((ids, json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid })))
+}
+
+async fn fetch_gmail(db: &SqlitePool, http: &reqwest::Client, s: &Source) -> AppResult<Vec<String>> {
+    let mut q = String::new();
+    if let Some(l) = s.folder.as_deref() {
+        q.push_str(&format!("label:{l} "));
+    }
+    if let Some(d) = s.from_date.and_then(chrono::DateTime::from_timestamp_millis) {
+        q.push_str(&format!("after:{}", d.format("%Y/%m/%d")));
+    }
+    let listed = crate::google::gmail_ids(db, http, q.trim(), GMAIL_WINDOW).await?;
+    let known: std::collections::HashSet<String> = sqlx::query_scalar("SELECT ext_id FROM brain_mail WHERE source_id = ?1").bind(&s.id).fetch_all(db).await?.into_iter().collect();
+    let mut ids = Vec::new();
+    for gid in listed.iter().filter(|g| !known.contains(*g)).take(BATCH) {
+        let (raw, _) = crate::google::gmail_raw(db, http, gid).await?;
+        let m = extract(gid.clone(), &raw);
+        if wanted(m.at, s.from_date) {
+            ids.extend(store(db, &s.id, s.folder.as_deref(), &m).await?);
+        }
+    }
+    Ok(ids)
+}
+
+/// Fetch new mail for every opted-in mailbox. The ids of messages stored now
+/// (to index), and the mailboxes' problems (kept on the source too).
+pub async fn fetch(db: &SqlitePool, http: &reqwest::Client) -> (Vec<String>, Vec<String>) {
+    let mut new = Vec::new();
+    let mut errors = Vec::new();
+    let Ok(rows) = sqlx::query_as::<_, Source>("SELECT id, folder, from_date, state FROM brain_mail_sources WHERE enabled = 1").fetch_all(db).await else { return (new, errors) };
+    for s in rows {
+        let r = match s.id.strip_prefix("imap:") {
+            Some(tid) => fetch_imap(db, &s, tid).await.map(|(ids, state)| (ids, Some(state))),
+            None => fetch_gmail(db, http, &s).await.map(|ids| (ids, None)),
+        };
+        match r {
+            Ok((ids, state)) => {
+                new.extend(ids);
+                let _ = sqlx::query("UPDATE brain_mail_sources SET error = NULL, synced_at = ?2, state = COALESCE(?3, state) WHERE id = ?1")
+                    .bind(&s.id)
+                    .bind(now_ts())
+                    .bind(state.map(|v| v.to_string()))
+                    .execute(db)
+                    .await;
+            }
+            Err(e) => {
+                let _ = sqlx::query("UPDATE brain_mail_sources SET error = ?2 WHERE id = ?1").bind(&s.id).bind(e.to_string()).execute(db).await;
+                errors.push(format!("mail {}: {e}", s.id));
+            }
+        }
+    }
+    (new, errors)
+}
+
+// ── decisions and to-dos, only where ticked ─────────────────────────────────
+
+const PROMPT: &str = "You read one email and list the decisions made in it and the to-dos it leaves for the reader. \
+Skip anything only discussed. Answer with JSON only: [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\"}]. \
+Answer [] when there are none. [brain-extract]";
+
+/// Read the newest mail of sources with `facts` ticked, at most `limit` messages, with the brain's own model
+/// (an email has no chat to borrow a provider from, so none set means none read).
+pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::brain::Setting, new: &[String], limit: usize) -> AppResult<usize> {
+    let Some(pid) = s.extract_provider_id.clone().filter(|p| !p.trim().is_empty()) else { return Ok(0) };
+    let mut n = 0;
+    for id in new.iter().take(limit) {
+        let r: Option<(String, String, String, i64)> = sqlx::query_as(
+            "SELECT m.subject, m.sender, m.body, m.at FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id WHERE m.id = ?1 AND s.enabled = 1 AND s.facts = 1",
+        )
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+        let Some((subject, from, body, at)) = r else { continue };
+        let model = match s.extract_model.clone().filter(|m| !m.trim().is_empty()) {
+            Some(m) => m,
+            None => match crate::knowledge::load_provider(db, &pid).await?.default_model {
+                Some(m) => m,
+                None => continue,
+            },
+        };
+        let text = format!("From: {from}\nSubject: {subject}\n\n{}", body.chars().take(12_000).collect::<String>());
+        let answer = crate::brain::complete(db, http, &pid, &model, PROMPT, text).await?;
+        for (kind, text, _) in crate::brain::parse_facts(&answer, 0) {
+            sqlx::query("INSERT INTO brain_mail_facts (id, kind, text, mail_id, at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+                .bind(new_id()).bind(kind).bind(text).bind(id).bind(at).bind(now_ts()).execute(db).await?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::triggers::fakes;
+
+    async fn db_with_imap(port: u16) -> (SqlitePool, String) {
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let tid = new_id();
+        sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, created_at, updated_at) VALUES (?1, 'Mail', 'imap', 'p', ?2, 1, 1)")
+            .bind(&tid)
+            .bind(json!({ "host": "127.0.0.1", "port": port, "tls": false, "username": "me@example.com" }).to_string())
+            .execute(&db).await.unwrap();
+        crate::secret_store::set(&db, &crate::triggers::password_key(&tid), "secret").await.unwrap();
+        (db, format!("imap:{tid}"))
+    }
+
+    #[test]
+    fn mail_text_has_headers_body_and_attachment_text() {
+        let m = extract("1:4".into(), b"From: Sam <sam@example.com>\r\nTo: me@example.com\r\nSubject: Invoice 42\r\nDate: Sat, 12 Dec 2026 10:00:00 +1300\r\n\r\nPlease pay by Friday.");
+        assert_eq!((m.sender.as_str(), m.subject.as_str(), m.body.as_str()), ("Sam <sam@example.com>", "Invoice 42", "Please pay by Friday."));
+        assert_eq!(chrono::DateTime::from_timestamp_millis(m.at).unwrap().format("%Y-%m-%d").to_string(), "2026-12-11");
+        let t = indexed_text(&m.subject, &m.sender, &m.recipients, m.at, &m.body, &[("po.txt".into(), "PO 7".into())]);
+        assert!(t.contains("Email from Sam") && t.contains("Please pay by Friday.") && t.contains("Attachment po.txt:\nPO 7"));
+    }
+
+    #[test]
+    fn the_from_date_keeps_only_newer_mail() {
+        assert!(wanted(10, None) && wanted(10, Some(10)) && !wanted(9, Some(10)));
+        assert_eq!(since(None), "");
+        assert_eq!(since(Some(1_796_000_000_000)), "30-Nov-2026");
+    }
+
+    #[tokio::test]
+    async fn off_by_default_opt_in_fetches_and_opt_out_removes() {
+        let f: fakes::Fake = Default::default();
+        fakes::add_mail(&f, "Sam <sam@example.com>", "Invoice 42", "The invoice is due Friday");
+        let port = fakes::serve_imap(f.clone(), 0).await;
+        let (db, id) = db_with_imap(port).await;
+        let http = reqwest::Client::new();
+        // Nothing is read for a mailbox nobody opted in.
+        assert!(fetch(&db, &http).await.0.is_empty());
+        assert_eq!(sources(&db).await.unwrap()[0]["enabled"], false);
+        set_source(&db, &SourceInput { id: id.clone(), enabled: true, ..Default::default() }).await.unwrap();
+        let (new, errors) = fetch(&db, &http).await;
+        assert_eq!((new.len(), errors.len()), (1, 0), "{errors:?}");
+        assert_eq!(get(&db, &new[0]).await.unwrap()["subject"], "Invoice 42");
+        // A new mail arrives: the next pass takes only that one.
+        fakes::add_mail(&f, "Sam <sam@example.com>", "Re: Invoice 42", "Paid");
+        assert_eq!(fetch(&db, &http).await.0.len(), 1);
+        assert!(fetch(&db, &http).await.0.is_empty());
+        // Opting out removes it from the store and the read view.
+        set_source(&db, &SourceInput { id: id.clone(), enabled: false, ..Default::default() }).await.unwrap();
+        assert!(get(&db, &new[0]).await.is_err());
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_mail").fetch_one(&db).await.unwrap();
+        assert_eq!(left, 0);
+        assert!(set_source(&db, &SourceInput { id: "imap:nope".into(), enabled: true, ..Default::default() }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_from_date_after_the_mail_indexes_none() {
+        let f: fakes::Fake = Default::default();
+        fakes::add_mail(&f, "Sam <sam@example.com>", "Old", "x"); // dated 12 Dec 2026
+        let port = fakes::serve_imap(f.clone(), 0).await;
+        let (db, id) = db_with_imap(port).await;
+        let later = chrono::DateTime::parse_from_rfc3339("2026-12-20T00:00:00Z").unwrap().timestamp_millis();
+        set_source(&db, &SourceInput { id, enabled: true, from_date: Some(later), ..Default::default() }).await.unwrap();
+        assert!(fetch(&db, &reqwest::Client::new()).await.0.is_empty());
+    }
+}

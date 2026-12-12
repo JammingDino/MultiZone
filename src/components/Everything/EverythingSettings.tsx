@@ -3,7 +3,48 @@ import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
 import { DEFAULT_APP_SETTINGS, type BrainSetting } from "@/lib/types";
 import { optedOut, setOptout, loadOptouts } from "@/lib/everything";
+import * as api from "@/lib/tauri";
+import type { BrainMailSource } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
+
+const dayInput = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
+
+/** Email in Everything: each connected mailbox is off until ticked, with its folder (or Gmail label) and a from date. */
+function MailSources() {
+  const [list, setList] = useState<BrainMailSource[] | null>(null);
+  const load = () => void api.brainMailSources().then(setList).catch(() => setList([]));
+  useEffect(load, []);
+  const save = (m: BrainMailSource, patch: Partial<BrainMailSource>) => {
+    const n = { ...m, ...patch };
+    void api.brainMailSetSource({ id: n.id, enabled: n.enabled, folder: n.folder, fromDate: n.fromDate, facts: n.facts }).then(load).catch(reportError("Couldn't change it"));
+  };
+  return (
+    <div data-testid="everything-mail-settings">
+      <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Email</div>
+      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox is connected. Add one under Automations (New email, or Google), then tick it here. Email is never indexed until you do.</p>}
+      {list?.map((m) => (
+        <div key={m.id} className="mb-2 rounded border border-[var(--color-border)] p-2">
+          <ToggleRow label={`Search ${m.label}`} description={m.enabled ? `${m.indexed} messages in Everything${m.error ? ` · ${m.error}` : ""}` : "Off: nothing from this mailbox is read."} checked={m.enabled} onChange={(v) => save(m, { enabled: v })} />
+          {m.enabled && (
+            <div className="mt-2 grid grid-cols-2 narrow:grid-cols-1 gap-2">
+              <label className="block">
+                <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">{m.kind === "gmail" ? "Label (empty: all mail)" : "Folder"}</div>
+                <input className="input" defaultValue={m.folder ?? ""} placeholder={m.defaultFolder || "all mail"} onBlur={(e) => e.target.value.trim() !== (m.folder ?? "") && save(m, { folder: e.target.value.trim() || null })} />
+              </label>
+              <label className="block">
+                <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Only mail from</div>
+                <input type="date" className="input" defaultValue={dayInput(m.fromDate)} onBlur={(e) => e.target.value !== dayInput(m.fromDate) && save(m, { fromDate: e.target.value ? Date.parse(e.target.value) : null })} />
+              </label>
+              <div className="col-span-2 narrow:col-span-1">
+                <ToggleRow label="Find decisions and to-dos in this mail" description="Sends each new message to the model chosen above, so email needs one set there. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Everything's settings (app_settings `brain`), in Settings → Knowledge and on the Everything tab. */
 export function EverythingSettings() {
@@ -55,6 +96,7 @@ export function EverythingSettings() {
           </label>
         </div>
       )}
+      <MailSources />
       {projects.length > 0 && (
         <div>
           <div className="mb-1 text-[11px] text-[var(--color-text-muted)]">Projects included</div>

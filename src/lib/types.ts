@@ -2323,7 +2323,36 @@ export interface BrainSetting {
   perHour: number;
 }
 
-export type BrainKind = "chat" | "board" | "memory" | "file";
+export type BrainKind = "chat" | "board" | "memory" | "file" | "email";
+
+/** A mailbox that can be put in Everything (off until opted in). */
+export interface BrainMailSource {
+  id: string;
+  kind: "imap" | "gmail";
+  label: string;
+  via: string;
+  defaultFolder: string;
+  enabled: boolean;
+  folder: string | null;
+  fromDate: number | null;
+  facts: boolean;
+  indexed: number;
+  error: string | null;
+  syncedAt: number | null;
+}
+
+/** One indexed email, for the read view. */
+export interface BrainMail {
+  id: string;
+  subject: string;
+  from: string;
+  to: string;
+  at: number;
+  folder: string | null;
+  body: string;
+  attachments: { name: string; text: string }[];
+  sourceId: string;
+}
 
 /** One passage found in Everything. `ref` is where to open it: a message id or a board item id. */
 export interface BrainHit {
@@ -2346,6 +2375,8 @@ export interface BrainFact {
   chatTitle: string;
   messageId: string | null;
   at: number;
+  /** Set when the fact was read out of an email (then chatId is empty and chatTitle the subject). */
+  mailId?: string | null;
 }
 
 export interface BrainSource {

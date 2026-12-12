@@ -321,6 +321,7 @@ async fn load(db: &SqlitePool, kind: &str, id: &str) -> AppResult<Option<Doc>> {
         "chat" => load_chat(db, id).await,
         "board" => load_board(db, id).await,
         "memory" => load_memory(db, id).await,
+        "email" => Ok(crate::brain_mail::indexable(db, id).await?.map(|(title, text, at)| Doc { title, at, project_id: None, pieces: vec![Piece { reference: String::new(), at, text }] })),
         _ => Ok(None),
     }
 }
@@ -532,6 +533,22 @@ pub async fn pass(db: &SqlitePool, http: &reqwest::Client) -> AppResult<PassSumm
             }
         }
         sqlx::query("UPDATE brain_cursor SET seq = ?1 WHERE id = 1").bind(last).execute(db).await?;
+    }
+
+    // Mail of the mailboxes the user opted in, a batch at a time.
+    let (mail_ids, mail_errors) = crate::brain_mail::fetch(db, http).await;
+    out.errors.extend(mail_errors);
+    for id in &mail_ids {
+        match index_one(db, &emb, "email", id).await {
+            Ok(true) => out.changed += 1,
+            Ok(false) => {}
+            Err(e) => out.errors.push(format!("email {id}: {e}")),
+        }
+    }
+    if s.extract {
+        if let Err(e) = crate::brain_mail::extract_facts(db, http, &s, &mail_ids, 5).await {
+            out.errors.push(format!("email facts: {e}"));
+        }
     }
 
     // Documents kept without vectors while the local server was away.
@@ -837,6 +854,9 @@ pub struct Fact {
     pub chat_title: String,
     pub message_id: Option<String>,
     pub at: i64,
+    /// Set for a fact read out of an email (then `chat_id` is empty and `chat_title` the subject).
+    #[sqlx(default)]
+    pub mail_id: Option<String>,
 }
 
 /// Decisions and to-dos, newest first; `kind` narrows, `q` keeps those whose
@@ -852,7 +872,17 @@ pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppR
             ORDER BY f.at DESC LIMIT 500",
         crate::chat_lock::LOCKED_CTE
     );
-    let all: Vec<Fact> = sqlx::query_as(&sql).bind(kind).fetch_all(db).await?;
+    let mut all: Vec<Fact> = sqlx::query_as(&sql).bind(kind).fetch_all(db).await?;
+    let mail: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.text, m.id, m.subject, f.at FROM brain_mail_facts f
+           JOIN brain_mail m ON m.id = f.mail_id JOIN brain_mail_sources s ON s.id = m.source_id
+          WHERE s.enabled = 1 AND s.facts = 1 AND (?1 IS NULL OR f.kind = ?1) ORDER BY f.at DESC LIMIT 500",
+    )
+    .bind(kind)
+    .fetch_all(db)
+    .await?;
+    all.extend(mail.into_iter().map(|(id, kind, text, mail_id, subject, at)| Fact { id, kind, text, chat_id: String::new(), chat_title: subject, message_id: None, at, mail_id: Some(mail_id) }));
+    all.sort_by(|a, b| b.at.cmp(&a.at));
     let words: Vec<String> = q
         .unwrap_or("")
         .split(|c: char| !c.is_alphanumeric())
@@ -875,7 +905,8 @@ const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and
 
 pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
     let r = sqlx::query("DELETE FROM brain_facts WHERE id = ?1").bind(id).execute(db).await?;
-    if r.rows_affected() == 0 {
+    let m = sqlx::query("DELETE FROM brain_mail_facts WHERE id = ?1").bind(id).execute(db).await?;
+    if r.rows_affected() + m.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("fact {id}")));
     }
     Ok(())
@@ -888,7 +919,7 @@ Answer with JSON only: [{\"kind\": \"decision\" | \"todo\", \"text\": \"one shor
 where ref is the message it comes from. Answer [] when there are none. [brain-extract]";
 
 /// One completion from a provider and model, as plain text.
-async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: String) -> AppResult<String> {
+pub(crate) async fn complete(db: &SqlitePool, http: &reqwest::Client, provider_id: &str, model: &str, system: &str, user: String) -> AppResult<String> {
     use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
     let provider = knowledge::load_provider(db, provider_id).await?;
     let msg = |role: &str, text: String| ChatMessage { role: role.into(), content: Some(MessageContent::Text(text)), tool_calls: None, tool_call_id: None, name: None };
@@ -1081,7 +1112,7 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str) -> App
     let facts = related_facts(db, question, &hits).await?;
     let mut sources: Vec<Value> = Vec::new();
     for f in &facts {
-        sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": "chat", "sourceId": f.chat_id, "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
+        sources.push(json!({ "n": sources.len() + 1, "kind": f.kind, "sourceKind": if f.mail_id.is_some() { "email" } else { "chat" }, "sourceId": f.mail_id.clone().unwrap_or_else(|| f.chat_id.clone()), "ref": f.message_id, "title": f.chat_title, "at": f.at, "text": f.text }));
     }
     for h in &hits {
         sources.push(json!({ "n": sources.len() + 1, "kind": h.kind, "sourceKind": h.kind, "sourceId": h.source_id, "ref": h.reference, "title": h.title, "at": h.at, "text": h.text, "path": h.path }));

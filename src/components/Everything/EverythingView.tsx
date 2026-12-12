@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2 } from "lucide-react";
+import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { openBoard } from "@/components/Sidebar/BoardList";
-import { takePendingQuery } from "@/lib/everything";
+import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
+import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import type { BrainAnswer, BrainFact, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
+import type { BrainAnswer, BrainFact, BrainMail, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
 import { EverythingSettings } from "./EverythingSettings";
 
 const KINDS: { id: BrainKind; label: string; icon: React.ReactNode }[] = [
@@ -14,6 +15,7 @@ const KINDS: { id: BrainKind; label: string; icon: React.ReactNode }[] = [
   { id: "board", label: "Boards", icon: <PenLine size={12} /> },
   { id: "memory", label: "Memories", icon: <Brain size={12} /> },
   { id: "file", label: "Files", icon: <FileText size={12} /> },
+  { id: "email", label: "Email", icon: <Mail size={12} /> },
 ];
 const RANGES = [
   { id: "any", label: "Any time", days: 0 },
@@ -29,6 +31,7 @@ export function openSource(kind: BrainKind, id: string, ref: string | null, path
   if (kind === "chat") void (ref ? s.jumpToMessage(id, ref) : s.setActiveChat(id, "tab"));
   else if (kind === "board") openBoard(id);
   else if (kind === "memory") { s.setSettingsTab("memory"); s.openSettings(); }
+  else if (kind === "email") openMail(id);
   else if (path) void api.openPath(path).catch(reportError("Couldn't open the file"));
 }
 
@@ -47,8 +50,61 @@ function KindIcon({ kind }: { kind: string }) {
   return <span className="text-[var(--color-text-muted)]">{KINDS.find((k) => k.id === kind)?.icon}</span>;
 }
 
+/** An indexed email, read in the app (text only; the mailbox itself is never opened). */
+function MailView({ id, onBack }: { id: string; onBack: () => void }) {
+  const [mail, setMail] = useState<BrainMail | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { void api.brainMailGet(id).then(setMail).catch(() => setFailed(true)); }, [id]);
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-testid="everything-mail">
+      <div className="border-b border-[var(--color-border)] p-3">
+        <button onClick={onBack} className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> Back to results</button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {failed ? <p className="text-xs text-[var(--color-text-muted)]">This email is no longer in Everything (its mailbox was switched off or its folder changed).</p>
+          : !mail ? <Loader2 size={14} className="animate-spin" />
+          : (
+            <article className="mx-auto max-w-2xl">
+              <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{mail.subject || "(no subject)"}</h2>
+              <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs text-[var(--color-text-muted)]">
+                <dt>From</dt><dd className="[overflow-wrap:anywhere]">{mail.from}</dd>
+                <dt>To</dt><dd className="[overflow-wrap:anywhere]">{mail.to}</dd>
+                <dt>Date</dt><dd>{new Date(mail.at).toLocaleString()}</dd>
+                {mail.folder && <><dt>Folder</dt><dd>{mail.folder}</dd></>}
+              </dl>
+              <p className="mt-4 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{mail.body}</p>
+              {mail.attachments.map((a) => (
+                <details key={a.name} className="mt-4 rounded border border-[var(--color-border)] p-2 text-xs">
+                  <summary className="flex cursor-pointer items-center gap-1"><Paperclip size={12} /> {a.name}</summary>
+                  <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{a.text}</p>
+                </details>
+              ))}
+            </article>
+          )}
+      </div>
+    </div>
+  );
+}
+
+/** A phone on its own has no index to search: the computer has it (docs/SECOND_BRAIN.md). */
+function NeedsComputer() {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center" data-testid="everything-needs-computer">
+      <Smartphone size={28} className="text-[var(--color-text-muted)]" />
+      <h2 className="text-base font-semibold">Connect to your computer to search everything</h2>
+      <p className="max-w-xs text-sm text-[var(--color-text-muted)]">Your chats, boards, memories, files and email are indexed on your computer. This phone asks it, so it needs to be connected.</p>
+      <button onClick={() => void setPhoneMode("computer")} className={`rounded px-4 py-2 text-sm ${PRIMARY_ACTION}`}>Connect to my computer</button>
+    </div>
+  );
+}
+
 /** Everything (docs/SECOND_BRAIN.md): search and ask across chats, boards, memories and files; decisions, to-dos, a timeline. */
 export default function EverythingView() {
+  if (phoneStandalone()) return <NeedsComputer />;
+  return <EverythingBody />;
+}
+
+function EverythingBody() {
   const projects = useApp((s) => s.projects);
   const [query, setQuery] = useState(() => takePendingQuery());
   const [kinds, setKinds] = useState<BrainKind[]>([]);
@@ -62,6 +118,7 @@ export default function EverythingView() {
   const [asking, setAsking] = useState(false);
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [mailId, setMailId] = useState(() => takePendingMail());
 
   const search = useCallback(async (q: string) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
@@ -91,8 +148,10 @@ export default function EverythingView() {
   }, [query, search, loadFacts]);
   useEffect(() => {
     const take = () => { const q = takePendingQuery(); if (q) { setQuery(q); setAnswer(null); } };
+    const mail = () => setMailId(takePendingMail());
     window.addEventListener("everything-query", take);
-    return () => window.removeEventListener("everything-query", take);
+    window.addEventListener("everything-mail", mail);
+    return () => { window.removeEventListener("everything-query", take); window.removeEventListener("everything-mail", mail); };
   }, []);
 
   async function ask() {
@@ -119,6 +178,8 @@ export default function EverythingView() {
 
   const timeline = sort === "date" || !query.trim();
   const counts = status ? KINDS.map((k) => `${status.sources[k.id]?.documents ?? 0} ${k.label.toLowerCase()}`).join(", ") : "";
+
+  if (mailId) return <MailView id={mailId} onBack={() => setMailId("")} />;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -225,7 +286,7 @@ export default function EverythingView() {
             {facts.map((f) => (
               <li key={f.id} className="group flex items-start gap-1.5 rounded-md px-2 py-1.5 hover:bg-[var(--color-panel-hover)]">
                 <KindIcon kind={f.kind} />
-                <button onClick={() => openSource("chat", f.chatId, f.messageId)} className="min-w-0 flex-1 text-left">
+                <button onClick={() => f.mailId ? openMail(f.mailId) : openSource("chat", f.chatId, f.messageId)} className="min-w-0 flex-1 text-left">
                   <div className="text-sm">{f.text}</div>
                   <div className="text-[11px] text-[var(--color-text-muted)]">{f.chatTitle} · {day(f.at)}</div>
                 </button>

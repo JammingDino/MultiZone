@@ -59,6 +59,8 @@ import type {
   RewindStatus,
   SearchHit,
   BrainHit,
+  BrainMail,
+  BrainMailSource,
   BrainAnswer,
   BrainStatus,
   BrainFact,
@@ -204,6 +206,10 @@ export const brainStatus = () => invoke<BrainStatus>("brain_status");
 export const brainRefresh = (full?: boolean) => invoke<{ changed: number; extracted: number; seq: number; errors: string[] }>("brain_refresh", { full: full ?? null });
 export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null });
 export const brainDeleteFact = (id: string) => goneIsDone(invoke<void>("brain_delete_fact", { id }));
+export const brainMailSources = () => invoke<BrainMailSource[]>("brain_mail_sources");
+export const brainMailSetSource = (s: { id: string; enabled: boolean; folder?: string | null; fromDate?: number | null; facts?: boolean }) =>
+  invoke<void>("brain_mail_set_source", { id: s.id, enabled: s.enabled, folder: s.folder ?? null, fromDate: s.fromDate ?? null, facts: s.facts ?? false });
+export const brainMailGet = (id: string) => invoke<BrainMail>("brain_mail_get", { id });
 export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: boolean) => invoke<void>("brain_set_optout", { kind, id, excluded });
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
   invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });

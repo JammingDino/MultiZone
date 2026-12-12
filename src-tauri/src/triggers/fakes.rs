@@ -73,7 +73,7 @@ pub async fn serve_imap(f: Fake, port: u16) -> u16 {
                         if rest.ends_with("\"secret\"") { format!("{tag} OK logged in\r\n") } else { format!("{tag} NO bad password\r\n") }
                     } else if up.starts_with("SELECT") {
                         format!("* {} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT {next}] ok\r\n{tag} OK selected\r\n", mail.len())
-                    } else if up.starts_with("UID SEARCH UID") {
+                    } else if up.starts_with("UID SEARCH UID") || up.starts_with("UID SEARCH SINCE") {
                         let from: u32 = rest.split_whitespace().nth(3).and_then(|r| r.split(':').next()).and_then(|n| n.parse().ok()).unwrap_or(1);
                         let mut ids: Vec<String> = mail.iter().filter(|m| m.0 >= from).map(|m| m.0.to_string()).collect();
                         if ids.is_empty() && next > 1 { ids.push((next - 1).to_string()); }
@@ -144,7 +144,7 @@ async fn messages(State(f): State<Fake>, h: HeaderMap, Query(q): Query<Vec<(Stri
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let query = q.iter().find(|(k, _)| k == "q").map(|(_, v)| v.to_lowercase()).unwrap_or_default();
-    let words: Vec<&str> = query.split_whitespace().filter(|w| !w.starts_with("newer_than:")).map(|w| w.trim_start_matches("from:")).collect();
+    let words: Vec<&str> = query.split_whitespace().filter(|w| !w.starts_with("newer_than:") && !w.starts_with("after:") && !w.starts_with("label:")).map(|w| w.trim_start_matches("from:")).collect();
     let mail = f.lock().unwrap().mail.clone();
     let hits: Vec<Value> = mail.iter().rev().filter(|(_, raw)| words.iter().all(|w| raw.to_lowercase().contains(w))).map(|(uid, _)| json!({ "id": format!("m{uid}"), "threadId": format!("t{uid}") })).collect();
     Json(json!({ "messages": hits })).into_response()

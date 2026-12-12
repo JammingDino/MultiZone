@@ -126,6 +126,18 @@ fn strip_html(html: &str) -> String {
     regex::Regex::new(r"\n\s*\n\s*\n+").unwrap().replace_all(text.trim(), "\n\n").into_owned()
 }
 
+/// A part's bytes with its transfer encoding undone.
+fn decode_body(hs: &[(String, String)], body: &[u8]) -> Vec<u8> {
+    match header(hs, "content-transfer-encoding").to_ascii_lowercase().as_str() {
+        "base64" => {
+            let clean: Vec<u8> = body.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
+            base64::engine::general_purpose::STANDARD.decode(clean).unwrap_or_default()
+        }
+        "quoted-printable" => quoted_printable(body, false),
+        _ => body.to_vec(),
+    }
+}
+
 /// The text of one part: (is it plain text, the text), or None for a part
 /// that isn't text (an attachment, an image).
 fn part_text(hs: &[(String, String)], body: &[u8], depth: u8) -> Option<(bool, String)> {
@@ -159,15 +171,7 @@ fn part_text(hs: &[(String, String)], body: &[u8], depth: u8) -> Option<(bool, S
     if !(mime.is_empty() || mime.starts_with("text/")) {
         return None;
     }
-    let cte = header(hs, "content-transfer-encoding").to_ascii_lowercase();
-    let bytes = match cte.as_str() {
-        "base64" => {
-            let clean: Vec<u8> = body.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
-            base64::engine::general_purpose::STANDARD.decode(clean).unwrap_or_default()
-        }
-        "quoted-printable" => quoted_printable(body, false),
-        _ => body.to_vec(),
-    };
+    let bytes = decode_body(hs, body);
     let text = decode_charset(&bytes, &param(ctype, "charset").unwrap_or_else(|| "utf-8".into()));
     if mime == "text/html" {
         Some((false, strip_html(&text)))
@@ -191,6 +195,60 @@ fn split_on<'a>(hay: &'a [u8], needle: &[u8]) -> Vec<&'a [u8]> {
     }
     out.push(&hay[start..]);
     out
+}
+
+/// Largest attachment whose text is indexed, and the most text kept from one.
+const ATTACHMENT_MAX_BYTES: usize = 200_000;
+const ATTACHMENT_MAX_CHARS: usize = 20_000;
+
+/// (file name, text) of each small text or PDF attachment; images, archives
+/// and anything over `ATTACHMENT_MAX_BYTES` are left out.
+pub fn attachment_texts(raw: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let (head, body) = split_head(raw);
+    walk_attachments(&headers(head), body, 0, &mut out);
+    out
+}
+
+fn walk_attachments(hs: &[(String, String)], body: &[u8], depth: u8, out: &mut Vec<(String, String)>) {
+    let ctype = header(hs, "content-type");
+    let mime = ctype.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if mime.starts_with("multipart/") && depth < 6 {
+        let Some(boundary) = param(ctype, "boundary") else { return };
+        for chunk in split_on(body, format!("--{boundary}").as_bytes()).into_iter().skip(1) {
+            if chunk.starts_with(b"--") {
+                break;
+            }
+            let chunk = chunk.strip_prefix(b"\r\n").or_else(|| chunk.strip_prefix(b"\n")).unwrap_or(chunk);
+            let (h, b) = split_head(chunk);
+            walk_attachments(&headers(h), b, depth + 1, out);
+        }
+        return;
+    }
+    let disposition = header(hs, "content-disposition");
+    let name = param(disposition, "filename").or_else(|| param(ctype, "name"));
+    if !disposition.to_ascii_lowercase().starts_with("attachment") && name.is_none() {
+        return;
+    }
+    let is_pdf = mime == "application/pdf";
+    if !(is_pdf || matches!(mime.as_str(), "text/plain" | "text/csv" | "text/markdown" | "text/html")) || body.len() > ATTACHMENT_MAX_BYTES * 2 {
+        return;
+    }
+    let bytes = decode_body(hs, body);
+    if bytes.len() > ATTACHMENT_MAX_BYTES {
+        return;
+    }
+    // shortcut: pdf_extract runs inline (bytes are capped at 200 KB); move it to spawn_blocking if mail polling ever shares a hot path.
+    let text = if is_pdf {
+        pdf_extract::extract_text_from_mem(&bytes).unwrap_or_default()
+    } else {
+        let t = decode_charset(&bytes, &param(ctype, "charset").unwrap_or_else(|| "utf-8".into()));
+        if mime == "text/html" { strip_html(&t) } else { t }
+    };
+    let text: String = text.trim().chars().take(ATTACHMENT_MAX_CHARS).collect();
+    if !text.is_empty() {
+        out.push((name.map(|n| decode_words(&n)).unwrap_or_else(|| "attachment".into()), text));
+    }
 }
 
 /// A raw message as the fields a run's prompt can use.
@@ -232,5 +290,14 @@ mod tests {
         assert_eq!(parse(raw.as_bytes())["body"], "café softbreak");
         let html_only = "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\nPGI+aGk8L2I+PGJyPnRoZXJl\r\n";
         assert_eq!(parse(html_only.as_bytes())["body"], "hi\nthere");
+    }
+
+    #[test]
+    fn small_text_attachments_are_read_and_the_rest_left_out() {
+        let note = base64::engine::general_purpose::STANDARD.encode("Invoice 42 is due on Friday");
+        let big = base64::engine::general_purpose::STANDARD.encode("x".repeat(ATTACHMENT_MAX_BYTES + 10));
+        let raw = format!("Subject: s\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n--b\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{note}\r\n--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"huge.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{big}\r\n--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=\"a.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--b--\r\n");
+        assert_eq!(attachment_texts(raw.as_bytes()), vec![("notes.txt".to_string(), "Invoice 42 is due on Friday".to_string())]);
+        assert_eq!(parse(raw.as_bytes())["body"], "See attached");
     }
 }

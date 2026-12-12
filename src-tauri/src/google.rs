@@ -338,17 +338,42 @@ pub async fn gmail_search(db: &SqlitePool, http: &reqwest::Client, query: &str, 
     Ok(out)
 }
 
-pub async fn gmail_message(db: &SqlitePool, http: &reqwest::Client, id: &str) -> AppResult<Value> {
+/// Ids of the newest messages matching a Gmail search, following pages up to `max`.
+pub async fn gmail_ids(db: &SqlitePool, http: &reqwest::Client, query: &str, max: usize) -> AppResult<Vec<String>> {
+    let base = endpoints().gmail;
+    let mut ids = Vec::new();
+    let mut page: Option<String> = None;
+    while ids.len() < max {
+        let mut q = vec![("q", query.to_string()), ("maxResults", "100".to_string())];
+        q.extend(page.take().map(|p| ("pageToken", p)));
+        let list = get_json(db, http, &format!("{base}/users/me/messages"), &q).await?;
+        ids.extend(list["messages"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)));
+        page = list["nextPageToken"].as_str().map(String::from);
+        if page.is_none() {
+            break;
+        }
+    }
+    ids.truncate(max);
+    Ok(ids)
+}
+
+/// A message's raw bytes and its Gmail fields (`threadId`, `labelIds`).
+pub async fn gmail_raw(db: &SqlitePool, http: &reqwest::Client, id: &str) -> AppResult<(Vec<u8>, Value)> {
     let base = endpoints().gmail;
     let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let raw = get_json(db, http, &format!("{base}/users/me/messages/{id}"), &[("format", "raw".into())]).await?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(raw["raw"].as_str().unwrap_or("").trim_end_matches('='))
         .map_err(|e| err(format!("Gmail sent a message that isn't base64: {e}")))?;
+    Ok((bytes, json!({ "id": id, "threadId": raw["threadId"], "labels": raw["labelIds"] })))
+}
+
+pub async fn gmail_message(db: &SqlitePool, http: &reqwest::Client, id: &str) -> AppResult<Value> {
+    let (bytes, extra) = gmail_raw(db, http, id).await?;
     let mut msg = crate::triggers::mail::parse(&bytes);
-    msg["id"] = json!(id);
-    msg["threadId"] = raw["threadId"].clone();
-    msg["labels"] = raw["labelIds"].clone();
+    for k in ["id", "threadId", "labels"] {
+        msg[k] = extra[k].clone();
+    }
     Ok(msg)
 }
 
@@ -571,6 +596,16 @@ mod live_fake {
         assert_eq!(f.lock().unwrap().refreshes, 1);
         let tool = run_tool("calendar_list_events", &json!({}), &db, &http).await.unwrap();
         assert!(tool.contains("Standup"), "{tool}");
+
+        // Everything's mail: Gmail is listed, off until opted in, then fetched and found by its text.
+        use crate::brain_mail::{fetch, set_source, sources, SourceInput};
+        assert_eq!(sources(&db).await.unwrap()[0]["id"], "gmail");
+        assert!(fetch(&db, &http).await.0.is_empty());
+        set_source(&db, &SourceInput { id: "gmail".into(), enabled: true, ..Default::default() }).await.unwrap();
+        let (new, errors) = fetch(&db, &http).await;
+        assert_eq!((new.len(), errors.len()), (1, 0), "{errors:?}");
+        assert_eq!(crate::brain_mail::get(&db, &new[0]).await.unwrap()["body"], "Your statement is ready");
+        assert!(fetch(&db, &http).await.0.is_empty(), "already stored mail is not fetched again");
 
         disconnect(&db, &http).await.unwrap();
         assert!(f.lock().unwrap().revoked);
