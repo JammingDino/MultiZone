@@ -4,7 +4,7 @@
 import { inlineTex, unionBox, type Units } from "@/lib/board";
 import type { BoardItem } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { paintItem, paintJunctions, startLabels } from "./paint";
+import { paintItem, paintJunctions, paperFill, startLabels } from "./paint";
 
 type M = [number, number, number, number, number, number]; // a, b, c, d, e, f as DOMMatrix
 const mul = (m: M, n: M): M => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -115,6 +115,7 @@ export async function boardSvg(items: BoardItem[], background: string | null, in
   if (!b) return null;
   const m = box ? 0 : margin, [x0, y0, w, h] = [b[0] - m, b[1] - m, b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m];
   const ctx = new SvgCtx(), c = ctx as unknown as CanvasRenderingContext2D;
+  paperFill.c = background ?? "";
   ctx.setTransform(1, 0, 0, 1, -x0, -y0);
   ctx.lineCap = ctx.lineJoin = "round";
   startLabels(true);
