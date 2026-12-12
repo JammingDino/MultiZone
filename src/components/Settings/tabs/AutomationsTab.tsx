@@ -1,0 +1,449 @@
+import { useEffect, useState } from "react";
+import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
+import { ConfirmDelete } from "@/components/common/ConfirmDelete";
+import { ToggleRow } from "@/components/common/Toggle";
+import { useApp } from "@/store/app";
+import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
+import type { GoogleStatus, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
+import { Field, SettingSelect } from "../controls";
+
+const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
+const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
+const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)]";
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const KINDS: { id: TriggerKind; label: string; fields: string; example: string }[] = [
+  { id: "folder", label: "A file lands in a folder", fields: "{{name}} {{path}} {{change}}", example: "Read {{path}}, OCR it if it is a scan, and file it under Documents by type." },
+  { id: "webhook", label: "A webhook is called", fields: "{{body}} {{json.field}}", example: "A form was submitted: {{body}}. Draft a reply." },
+  { id: "schedule", label: "On a schedule", fields: "{{time}}", example: "Summarise what changed in the project today." },
+  { id: "imap", label: "New email (IMAP)", fields: "{{from}} {{subject}} {{body}} {{date}}", example: "Summarise this email from {{from}} in two lines: {{subject}}\n\n{{body}}" },
+  { id: "gmail", label: "New Gmail message", fields: "{{from}} {{subject}} {{body}} {{snippet}}", example: "Summarise this email from {{from}}: {{subject}}\n\n{{body}}" },
+  { id: "calendar", label: "Google Calendar event", fields: "{{summary}} {{start}} {{location}} {{description}} {{attendees}}", example: "Brief me for \"{{summary}}\" at {{start}}: who is coming and what to prepare." },
+];
+
+function when(ms: number | null | undefined): string {
+  return ms ? new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+}
+
+function blank(kind: TriggerKind = "folder"): TriggerInput {
+  const config: Record<string, any> =
+    kind === "folder" ? { path: "", globs: ["*"], events: ["created"], debounceMs: 2000 }
+    : kind === "schedule" ? { repeat: "daily", timeOfDay: "09:00", intervalMinutes: 60, weekdays: [1, 2, 3, 4, 5] }
+    : kind === "imap" ? { host: "", port: 993, tls: true, username: "", folder: "INBOX", from: "", subject: "", pollMinutes: 5 }
+    : kind === "gmail" ? { query: "", pollMinutes: 5 }
+    : kind === "calendar" ? { mode: "soon", minutesBefore: 15, calendarId: "primary", pollMinutes: 5 }
+    : { public: false };
+  return { name: "", kind, prompt: KINDS.find((k) => k.id === kind)!.example, config, steps: [], enabled: true, maxPerHour: 20 };
+}
+
+function describe(t: Trigger): string {
+  const c = t.config;
+  switch (t.kind) {
+    case "folder": return `${(c.events ?? []).join(" or ")} in ${c.path} (${(c.globs ?? []).join(", ")})`;
+    case "webhook": return c.public ? "Webhook, public link on" : "Webhook, this computer, network and Tailscale";
+    case "schedule": return c.repeat === "interval" ? `Every ${c.intervalMinutes} min` : c.repeat === "weekly" ? `${(c.weekdays ?? []).map((d: number) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Daily at ${c.timeOfDay}`;
+    case "imap": return `Mail to ${c.username} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
+    case "gmail": return `Gmail matching “${c.query || "anything"}”`;
+    case "calendar": return c.mode === "new" ? "A calendar event is added" : `${c.minutesBefore} min before an event`;
+  }
+}
+
+/** The address a webhook is reached at: the API's, from Settings → API. */
+function hookUrl(t: Trigger, s: { apiPort?: number; apiLan?: boolean; apiBindAddress?: string; apiEnabled?: boolean }): string {
+  const host = s.apiLan && s.apiBindAddress ? s.apiBindAddress : "127.0.0.1";
+  return `http://${host}:${s.apiPort ?? 8765}${t.hookPath ?? ""}`;
+}
+
+/**
+ * Automations (docs/TRIGGERS.md): runs that start themselves on a file, a
+ * webhook, a clock, new mail or a calendar event, with approval steps and a
+ * run history. Google's connection lives here too.
+ */
+export function AutomationsTab() {
+  const [triggers, setTriggers] = useState<Trigger[]>([]);
+  const [waiting, setWaiting] = useState<TriggerRun[]>([]);
+  const [draft, setDraft] = useState<TriggerInput | null>(null);
+  const [askDelete, setAskDelete] = useState<Trigger | null>(null);
+  const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
+  const zones = useApp((s) => s.zones);
+  const projects = useApp((s) => s.projects);
+  const settings = useApp((s) => s.appSettings);
+
+  useEffect(() => {
+    const load = () => {
+      api.listTriggers().then(setTriggers).catch(reportError("Couldn't load automations"));
+      api.listTriggerRuns({ status: "waiting" }).then(setWaiting).catch(() => {});
+      setHistory((h) => {
+        if (h) api.listTriggerRuns({ triggerId: h.id, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === h.id ? { id: h.id, runs } : cur))).catch(() => {});
+        return h;
+      });
+    };
+    load();
+    const un = api.onTriggersChanged(load);
+    return () => { un.then((f) => f()).catch(() => {}); };
+  }, []);
+
+  function openChat(id: string | null) {
+    if (!id) return;
+    useApp.getState().closeSettings();
+    void useApp.getState().setActiveChat(id);
+  }
+
+  async function save() {
+    if (!draft) return;
+    try {
+      await api.upsertTrigger(draft);
+      setDraft(null);
+    } catch (e) {
+      reportError("Couldn't save the automation")(e);
+    }
+  }
+
+  async function showHistory(id: string) {
+    if (history?.id === id) return setHistory(null);
+    const runs = await api.listTriggerRuns({ triggerId: id, limit: 30 }).catch(() => []);
+    setHistory({ id, runs });
+  }
+
+  const set = (patch: Partial<TriggerInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const setConfig = (patch: Record<string, any>) => setDraft((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
+  const kind = draft && KINDS.find((k) => k.id === draft.kind);
+  const approval = draft?.steps?.find((s) => s.type === "approval") as { type: "approval"; message?: string } | undefined;
+  const followUp = draft?.steps?.find((s) => s.type === "run") as { type: "run"; zoneId?: string | null; prompt: string } | undefined;
+  const setSteps = (a: typeof approval | null, r: typeof followUp | null) => set({ steps: [a, r].filter(Boolean) as TriggerStep[] });
+
+  return (
+    <div className="flex flex-col gap-6">
+      {askDelete && (
+        <ConfirmDelete
+          name={askDelete.name}
+          onConfirm={() => { const t = askDelete; setAskDelete(null); void api.deleteTrigger(t.id).catch(reportError("Couldn't delete the automation")); }}
+          onCancel={() => setAskDelete(null)}
+        />
+      )}
+
+      {waiting.length > 0 && (
+        <section className="rounded border border-[var(--color-accent)] p-3">
+          <h3 className="mb-1 text-sm font-medium">Waiting for you</h3>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">These runs stopped at an approval step.</p>
+          <ul className="flex flex-col gap-2">
+            {waiting.map((r) => (
+              <li key={r.id} className="rounded border border-[var(--color-border)] p-2">
+                <div className="text-sm font-medium">{r.triggerName}</div>
+                <div className="text-[11px] text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
+                <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{r.waitingFor}</div>
+                <div className="mt-2 flex gap-2">
+                  <button className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white" onClick={() => api.answerTriggerApproval(r.id, true).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
+                  <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, false).catch(reportError("Couldn't stop the run"))}><X size={14} /> Stop here</button>
+                  {r.chatId && <button className={BTN} onClick={() => openChat(r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Automations</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives or before a calendar event. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.
+        </p>
+        {!draft && (
+          <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
+        )}
+      </section>
+
+      {draft && kind && (
+        <section className="rounded border border-[var(--color-border)] p-3">
+          <Field label="When">
+            <SettingSelect value={draft.kind} onChange={(v) => !draft.id && setDraft({ ...blank(v as TriggerKind), name: draft.name })}>
+              {KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+            </SettingSelect>
+          </Field>
+          {draft.kind === "folder" && (
+            <>
+              <Field label="Folder">
+                <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+              </Field>
+              <Field label="Files (patterns, comma-separated)">
+                <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
+              </Field>
+              <Field label="On">
+                <SettingSelect value={(draft.config.events ?? []).join(",")} onChange={(v) => setConfig({ events: v.split(",") })}>
+                  <option value="created">A new file</option>
+                  <option value="changed">A changed file</option>
+                  <option value="created,changed">New or changed</option>
+                </SettingSelect>
+              </Field>
+              <Field label="Wait for quiet (ms)">
+                <input type="number" min={200} className={INPUT} value={draft.config.debounceMs ?? 2000} onChange={(e) => setConfig({ debounceMs: Number(e.target.value) })} />
+              </Field>
+              <ToggleRow label="Include subfolders" checked={!!draft.config.recursive} onChange={(v) => setConfig({ recursive: v })} />
+            </>
+          )}
+          {draft.kind === "webhook" && (
+            <>
+              <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, POST anything to the address shown on the automation. It needs the API on (Settings → API).</p>
+              <ToggleRow
+                label="Public link"
+                description="Off: only this computer, your network and Tailscale can call it. On: anyone with the address (it holds a secret token) can, for example through a tunnel."
+                checked={!!draft.config.public}
+                onChange={(v) => setConfig({ public: v })}
+              />
+              {draft.id && <ToggleRow label="Make a new address (the old one stops working)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
+            </>
+          )}
+          {draft.kind === "schedule" && (
+            <>
+              <Field label="Repeat">
+                <SettingSelect value={draft.config.repeat} onChange={(v) => setConfig({ repeat: v })}>
+                  <option value="interval">Every N minutes</option>
+                  <option value="daily">Every day</option>
+                  <option value="weekly">On certain days</option>
+                </SettingSelect>
+              </Field>
+              {draft.config.repeat === "interval" ? (
+                <Field label="Every (minutes)">
+                  <input type="number" min={1} className={INPUT} value={draft.config.intervalMinutes ?? 60} onChange={(e) => setConfig({ intervalMinutes: Math.max(1, Number(e.target.value) || 1) })} />
+                </Field>
+              ) : (
+                <Field label="Time">
+                  <input type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onChange={(e) => setConfig({ timeOfDay: e.target.value })} />
+                </Field>
+              )}
+              {draft.config.repeat === "weekly" && (
+                <div className="mb-2 flex flex-wrap gap-1">
+                  {DAYS.map((d, i) => {
+                    const days: number[] = draft.config.weekdays ?? [];
+                    const on = days.includes(i);
+                    return (
+                      <button key={d} onClick={() => setConfig({ weekdays: on ? days.filter((x) => x !== i) : [...days, i] })}
+                        className={`rounded border px-2 py-1 text-xs ${on ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>{d}</button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+          {draft.kind === "imap" && (
+            <>
+              <Field label="Mail server (IMAP)">
+                <input className={INPUT} value={draft.config.host ?? ""} onChange={(e) => setConfig({ host: e.target.value })} placeholder="imap.gmail.com, imap.mail.me.com, outlook.office365.com" />
+              </Field>
+              <Field label="Email address">
+                <input className={INPUT} value={draft.config.username ?? ""} onChange={(e) => setConfig({ username: e.target.value })} placeholder="me@example.com" />
+              </Field>
+              <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
+                <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
+              </Field>
+              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain, never in MultiZone's database. Use an app password, not your normal one.</p>
+              <Field label="Folder">
+                <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
+              </Field>
+              <Field label="Only from (contains)">
+                <input className={INPUT} value={draft.config.from ?? ""} onChange={(e) => setConfig({ from: e.target.value })} placeholder="bank.com" />
+              </Field>
+              <Field label="Only with subject (contains)">
+                <input className={INPUT} value={draft.config.subject ?? ""} onChange={(e) => setConfig({ subject: e.target.value })} />
+              </Field>
+            </>
+          )}
+          {draft.kind === "gmail" && (
+            <Field label="Gmail search">
+              <input className={INPUT} value={draft.config.query ?? ""} onChange={(e) => setConfig({ query: e.target.value })} placeholder="from:bank.com is:unread" />
+            </Field>
+          )}
+          {draft.kind === "calendar" && (
+            <>
+              <Field label="Fire">
+                <SettingSelect value={draft.config.mode} onChange={(v) => setConfig({ mode: v })}>
+                  <option value="soon">Before an event starts</option>
+                  <option value="new">When an event is added</option>
+                </SettingSelect>
+              </Field>
+              {draft.config.mode !== "new" && (
+                <Field label="Minutes before">
+                  <input type="number" min={1} className={INPUT} value={draft.config.minutesBefore ?? 15} onChange={(e) => setConfig({ minutesBefore: Number(e.target.value) })} />
+                </Field>
+              )}
+            </>
+          )}
+          {(draft.kind === "imap" || draft.kind === "gmail" || draft.kind === "calendar") && (
+            <Field label="Check every (minutes)">
+              <input type="number" min={1} className={INPUT} value={draft.config.pollMinutes ?? 5} onChange={(e) => setConfig({ pollMinutes: Number(e.target.value) })} />
+            </Field>
+          )}
+
+          <Field label="Name">
+            <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="File new scans" />
+          </Field>
+          <Field label="Zone">
+            <SettingSelect value={draft.zoneId ?? ""} onChange={(v) => set({ zoneId: v || null })}>
+              <option value="">— the default —</option>
+              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+            </SettingSelect>
+          </Field>
+          <Field label="Project">
+            <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
+              <option value="">— none —</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </SettingSelect>
+          </Field>
+          <Field label="Prompt">
+            <textarea className={`${INPUT} min-h-[90px]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+          </Field>
+          <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Fields you can use: {kind.fields} {"{{time}}"} {"{{event}}"}. The run always sees the whole event too.</p>
+
+          <ToggleRow
+            label="Ask me before carrying on"
+            description="After the run, wait for your tick (your phone is told) before the next step."
+            checked={!!approval}
+            onChange={(v) => setSteps(v ? { type: "approval", message: "Approve to carry on:\n\n{{previous}}" } : null, followUp ?? null)}
+          />
+          {approval && (
+            <Field label="What to show">
+              <textarea className={`${INPUT} min-h-[60px]`} value={approval.message ?? ""} onChange={(e) => setSteps({ type: "approval", message: e.target.value }, followUp ?? null)} />
+            </Field>
+          )}
+          <ToggleRow
+            label="Then run another zone"
+            description="Its prompt can use {{previous}}, the first run's answer."
+            checked={!!followUp}
+            onChange={(v) => setSteps(approval ?? null, v ? { type: "run", zoneId: null, prompt: "Carry this out: {{previous}}" } : null)}
+          />
+          {followUp && (
+            <>
+              <Field label="Zone for the next step">
+                <SettingSelect value={followUp.zoneId ?? ""} onChange={(v) => setSteps(approval ?? null, { ...followUp, zoneId: v || null })}>
+                  <option value="">— the same zone —</option>
+                  {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+                </SettingSelect>
+              </Field>
+              <Field label="Its prompt">
+                <textarea className={`${INPUT} min-h-[60px]`} value={followUp.prompt} onChange={(e) => setSteps(approval ?? null, { ...followUp, prompt: e.target.value })} />
+              </Field>
+            </>
+          )}
+          <Field label="At most this many runs an hour">
+            <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
+          </Field>
+          <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
+          <div className="mt-3 flex gap-2">
+            <button onClick={save} disabled={!draft.prompt.trim()} className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white disabled:opacity-50">Save</button>
+            <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">Cancel</button>
+          </div>
+        </section>
+      )}
+
+      {triggers.length > 0 && (
+        <section>
+          <ul className="flex flex-col gap-2">
+            {triggers.map((t) => (
+              <li key={t.id} className="rounded border border-[var(--color-border)] p-2.5">
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium">{t.name}{!t.enabled && <span className="ml-2 text-[11px] text-[var(--color-text-muted)]">paused</span>}</div>
+                    <div className="text-[11px] text-[var(--color-text-muted)]">
+                      {describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last fired ${when(t.lastFiredAt)}` : ""}
+                    </div>
+                    {t.kind === "webhook" && (
+                      <div className="mt-1 break-all font-mono text-[11px]" title="POST here">
+                        {hookUrl(t, settings)}{!settings.apiEnabled && <span className="ml-1 font-sans text-amber-500">(turn the API on in Settings → API)</span>}
+                      </div>
+                    )}
+                    <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt}</div>
+                    {t.lastError && <div className="mt-1 text-[11px] text-[var(--color-danger)]">{t.lastError}</div>}
+                  </div>
+                  <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
+                  <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
+                    {t.enabled ? <Pause size={14} /> : <Check size={14} />}
+                  </button>
+                  <button title="Run history" onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
+                  <button title="Edit" onClick={() => setDraft({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, enabled: t.enabled, maxPerHour: t.maxPerHour })} className={ICON}><Pencil size={14} /></button>
+                  <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
+                </div>
+                {history?.id === t.id && (
+                  <ul className="mt-2 flex flex-col gap-1 border-t border-[var(--color-border)] pt-2">
+                    {history.runs.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">It hasn't fired yet.</li>}
+                    {history.runs.map((r) => (
+                      <li key={r.id} className="flex items-start gap-2 text-xs">
+                        <span className={`w-16 shrink-0 ${r.status === "failed" ? "text-[var(--color-danger)]" : r.status === "waiting" ? "text-amber-500" : "text-[var(--color-text-muted)]"}`}>{r.status}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
+                          {r.error && <span className="block text-[var(--color-danger)]">{r.error}</span>}
+                        </span>
+                        {r.steps.filter((s) => s.chatId).map((s, i) => (
+                          <button key={i} className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(s.chatId ?? null)}>chat{i > 0 ? ` ${i + 1}` : ""}</button>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <GoogleSection />
+    </div>
+  );
+}
+
+/** Gmail and Calendar: your own OAuth client, then one Connect (docs/GOOGLE.md). */
+function GoogleSection() {
+  const client = useApp((s) => s.appSettings.googleOAuthClient ?? "");
+  const [status, setStatus] = useState<GoogleStatus | null>(null);
+  const [text, setText] = useState(client);
+  useEffect(() => setText(client), [client]);
+
+  useEffect(() => {
+    const load = () => api.googleStatus().then(setStatus).catch(() => {});
+    load();
+    // A sign-in finishes in the browser; look again until it does.
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, []);
+
+  return (
+    <section>
+      <h3 className="mb-1 text-sm font-medium">Google (Gmail and Calendar)</h3>
+      <p className="mb-2 text-xs text-[var(--color-text-muted)]">
+        Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on "Google" in a zone's tools). Read-only: nothing is sent or changed.
+      </p>
+      <Field label="Your Google OAuth client (paste the downloaded JSON or the client ID)">
+        <textarea className={`${INPUT} min-h-[60px] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
+          onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
+      </Field>
+      <details className="mb-2 text-xs text-[var(--color-text-muted)]">
+        <summary className="cursor-pointer">How to get one (about 5 minutes, once)</summary>
+        <ol className="ml-4 mt-1 list-decimal space-y-1">
+          <li>Open console.cloud.google.com and create a project (any name).</li>
+          <li>APIs &amp; Services → Library: enable <b>Gmail API</b> and <b>Google Calendar API</b>.</li>
+          <li>APIs &amp; Services → OAuth consent screen (Google Auth Platform): User type <b>External</b>, fill in the app name and your email. Under Audience, add your own Gmail address as a test user, or press <b>Publish app</b> so the sign-in doesn't expire after 7 days.</li>
+          <li>Clients (Credentials) → Create OAuth client ID → Application type <b>Desktop app</b> → Create → <b>Download JSON</b>.</li>
+          <li>Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).</li>
+        </ol>
+      </details>
+      {status?.connected ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>
+          <button className={BTN} onClick={() => api.googleDisconnect().then(() => api.googleStatus().then(setStatus)).catch(reportError("Couldn't disconnect"))}>Disconnect</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button className={BTN} disabled={!status?.configured && !text.trim()}
+            onClick={async () => {
+              if (text !== client) await useApp.getState().setAppSettings({ googleOAuthClient: text.trim() });
+              await api.googleConnect().catch(reportError("Couldn't start the Google sign-in"));
+              void api.googleStatus().then(setStatus);
+            }}>
+            {status?.signingIn ? "Waiting for the browser…" : status?.needsReconnect ? "Reconnect Google" : "Connect Google"}
+          </button>
+          {status?.error && <span className="text-xs text-[var(--color-danger)]">{status.error}</span>}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -123,6 +123,69 @@ export interface Chat {
 }
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
+/** A trigger (docs/TRIGGERS.md): a zone run that starts itself. */
+export type TriggerKind = "folder" | "webhook" | "schedule" | "imap" | "gmail" | "calendar";
+export type TriggerStep = { type: "approval"; message?: string } | { type: "run"; zoneId?: string | null; prompt: string };
+export interface Trigger {
+  id: string;
+  name: string;
+  kind: TriggerKind;
+  zoneId: string | null;
+  projectId: string | null;
+  prompt: string;
+  config: Record<string, any>;
+  steps: TriggerStep[];
+  enabled: boolean;
+  maxPerHour: number;
+  /** Webhooks: the path to POST to, token included. */
+  hookPath?: string;
+  hasPassword: boolean;
+  nextRunAt: number | null;
+  lastFiredAt: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface TriggerInput {
+  id?: string;
+  name: string;
+  kind: TriggerKind;
+  zoneId?: string | null;
+  projectId?: string | null;
+  prompt: string;
+  config: Record<string, any>;
+  steps?: TriggerStep[];
+  enabled?: boolean;
+  maxPerHour?: number;
+  password?: string;
+  newToken?: boolean;
+}
+export interface TriggerRun {
+  id: string;
+  triggerId: string;
+  triggerName: string;
+  firedAt: number;
+  source: string;
+  event: Record<string, any>;
+  status: "running" | "waiting" | "done" | "failed" | "rejected" | "skipped";
+  step: number;
+  chatId: string | null;
+  output: string | null;
+  error: string | null;
+  steps: { type: string; status: string; chatId?: string; message?: string; at: number; note?: string }[];
+  waitingFor?: string;
+  finishedAt: number | null;
+}
+export interface GoogleStatus {
+  configured: boolean;
+  connected: boolean;
+  signingIn: boolean;
+  email?: string | null;
+  services?: string[];
+  needsReconnect?: boolean;
+  error?: string;
+}
+
 export interface ScheduledRun {
   id: string;
   name: string;
@@ -1432,6 +1495,12 @@ export interface AppSettings {
    */
   shellSandbox: "unattended" | "always" | "off";
   /**
+   * Your own Google OAuth client (docs/GOOGLE.md): the JSON file Google's
+   * console downloads for a "Desktop app" client, or just its client ID.
+   * Empty until set; Gmail and Calendar stay off without it.
+   */
+  googleOAuthClient: string;
+  /**
    * Repair a malformed tool call against its schema before it runs (0.22.0):
    * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
    * or argument name. What was fixed shows on the tool result and in Replay.
@@ -1994,6 +2063,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   bashMaxTimeoutSecs: 3600,
   readLineNumbers: true,
   shellSandbox: "unattended",
+  googleOAuthClient: "",
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
@@ -2656,6 +2726,7 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "context_usage", label: "Read its own context meter", category: "Knowledge", safety: 0, description: "Let the assistant read the same figures the workspace panel's Context section shows — what the next request is made of, every tool schema's size, what the chat has spent and how full the model's window is — so it can answer why a conversation is expensive and what to do about it." },
 
   { id: "boards",       label: "Drawing boards",      category: "Knowledge", safety: 1, description: "Read your drawing boards as text, and add sticky notes, boxes, arrows or a Mermaid flowchart to one (or a new board) while you watch. Off in most zones: it changes what is on your boards, though you can undo it there." },
+  { id: "google",       label: "Gmail & Calendar",     category: "Knowledge", safety: 1, description: "Search and read your Gmail and list your Google Calendar events, read-only: nothing is sent or changed. Needs Google connected in Settings → Automations. Mail goes to the zone's model provider, so pick a local model for private mail." },
 
   // Agents
   { id: "subchat",      label: "Delegate to other zones", category: "Agents", safety: 1, description: "Hand a task to another zone in its own subchat, exchange messages with it, and read the transcript — the basis of Multizone mode. Sub-agents can run in the background, so one leader can put a whole panel to work at once and keep going while they think." },
