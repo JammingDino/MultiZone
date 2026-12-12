@@ -940,7 +940,7 @@ pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
 const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions made in it and the to-dos it left, \
 the people it names and the subjects it keeps coming back to. \
 A decision is something the user settled on (a choice, a rule, a plan). A to-do is a concrete action someone still has to do. \
-Skip anything only discussed, and skip what was later undone. People are other people named in it (not the user, not the assistant), \
+Skip anything only discussed, and skip what was later undone. Take decisions and to-dos from what the user said or agreed to: an assistant's suggestions, checklists and examples are not the user's to-dos, and a task the assistant just did (a page opened, a chart drawn) is not a decision. People are other people named in it (not the user, not the assistant), \
 written as in the conversation. Topics are up to 5 recurring subjects, one to three words each. The messages are numbered [n]. \
 Answer with JSON only: {\"facts\": [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
 \"people\": [{\"name\": \"Sam\", \"ref\": n}], \"topics\": [{\"name\": \"shed\", \"ref\": n}]}, \
