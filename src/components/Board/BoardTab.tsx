@@ -32,7 +32,7 @@ import { sharpen } from "./sharpPdf";
 import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
-import { calcLines, latexOf } from "@/lib/calc";
+import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -2937,6 +2937,7 @@ function RegionPick({ canvas, view, redraw, done }: { canvas: HTMLCanvasElement;
 function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (s: string) => void; onPlace: (s: string) => void; onClose: () => void }) {
   const lines = calcLines(text);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const walk = useRef<number | null>(null); // Up/Down through the lines above, on the line being typed
   const [tab, setTab] = useState<string | null>("Basic");
   /** Type `ins` at the caret (wrapping a selection where it has `|`), or work the caret: back, left, right, a new line. */
   const key = (ins: string) => {
@@ -2955,7 +2956,17 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
   return (
     <div role="group" aria-label="Units calculator" className="pointer-events-auto flex w-96 max-w-full flex-col gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
       <div className="flex gap-2">
-        <textarea ref={ta} autoFocus aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => onText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); onClose(); } }}
+        <textarea ref={ta} autoFocus aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => { walk.current = null; onText(e.target.value); }} onKeyDown={(e) => {
+            e.stopPropagation();
+            if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); onClose(); return; }
+            const el = e.currentTarget, cut = text.lastIndexOf("\n") + 1;
+            if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) && el.selectionStart >= cut && (walk.current !== null || !text.slice(cut).trim())) {
+              const w = walkLines(text, walk.current, e.key === "ArrowUp");
+              if (!w) return;
+              e.preventDefault(); walk.current = w.walk; onText(w.text);
+              requestAnimationFrame(() => el.setSelectionRange(w.text.length, w.text.length));
+            }
+          }}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
         <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
           {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
@@ -2967,7 +2978,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
           {names.map((n) => <button key={n} type="button" title={`${n} = ${vals.get(n) ?? ""}`} onClick={() => key(n)} className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-0.5 font-mono hover:border-[var(--color-accent)]">{n}</button>)}
         </div>
       )}
-      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code>, <code>[1, 2; 3, 4]</code> and <code>int(x^2, x, 0, 3)</code>. Tap an answer to use it. Ctrl+Shift+K opens and closes this.</p>
+      <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code>, <code>[1, 2; 3, 4]</code> and <code>int(x^2, x, 0, 3)</code>. Tap an answer to use it; on a new line, Up and Down bring back the lines above. Ctrl+Shift+K opens and closes this.</p>
       <div role="tablist" aria-label="Keypad" className="flex gap-1">
         {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} onClick={() => setTab(t === "Hide" ? null : t)}
           className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}

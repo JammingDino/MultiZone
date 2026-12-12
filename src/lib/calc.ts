@@ -633,3 +633,15 @@ export function latexOf(it: { t: string; calc?: boolean; s?: string; fns?: strin
   if (it.t === "math" && it.s?.trim()) return it.s;
   return null;
 }
+
+/**
+ * Up/Down on the line being typed (the last), as the original's calculator walks back through what was typed: the
+ * last line becomes an earlier line (`walk` is which, null for none yet), and past the newest it is empty again.
+ * Null when there is nothing to walk to, so the key moves the caret as usual.
+ */
+export function walkLines(text: string, walk: number | null, up: boolean): { text: string; walk: number | null } | null {
+  const cut = text.lastIndexOf("\n") + 1, past = text.slice(0, cut).split("\n").filter((l) => l.trim());
+  if (!past.length || (walk === null && !up)) return null;
+  const i = Math.max(0, Math.min(past.length, (walk ?? past.length) + (up ? -1 : 1)));
+  return { text: text.slice(0, cut) + (i < past.length ? past[i] : ""), walk: i < past.length ? i : null };
+}
