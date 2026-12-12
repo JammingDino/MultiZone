@@ -180,19 +180,31 @@ pub fn allowed_folders(zone_config: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Add (or, with `remove`, drop) a folder in a zone's `toolConfig` JSON and
-/// return the new JSON. Refuses a relative path and a folder so wide that the
-/// fence would mean nothing (the root, the home folder).
-pub fn edit_allowed(tool_config: &str, path: &str, remove: bool, home: &Path) -> Result<String, String> {
+/// The one check for a folder a zone may allow: absolute, and not the root, the
+/// home folder or anything wider. Returns it cleaned.
+pub fn check_folder(path: &str, home: &Path) -> Result<PathBuf, String> {
     let p = Path::new(path.trim());
     if !p.is_absolute() {
         return Err(format!("\"{path}\" is not an absolute folder path"));
     }
     let clean: PathBuf = p.components().collect();
-    let wide = clean.parent().is_none() || clean == home || home.starts_with(&clean);
-    if wide && !remove {
+    if clean.parent().is_none() || clean == home || home.starts_with(&clean) {
         return Err(format!("{} is too wide to allow: name the project or tool folder instead", clean.display()));
     }
+    Ok(clean)
+}
+
+/// Every allowed folder in a zone's `toolConfig` text passes [`check_folder`]; text that isn't JSON is not this check's business.
+pub fn check_config(tool_config: &str, home: &Path) -> Result<(), String> {
+    let cfg: Value = serde_json::from_str(tool_config).unwrap_or(Value::Null);
+    allowed_folders(&cfg).iter().try_for_each(|f| check_folder(f, home).map(drop))
+}
+
+/// Add (or, with `remove`, drop) a folder in a zone's `toolConfig` JSON and
+/// return the new JSON. Refuses a relative path and a folder so wide that the
+/// fence would mean nothing (the root, the home folder).
+pub fn edit_allowed(tool_config: &str, path: &str, remove: bool, home: &Path) -> Result<String, String> {
+    let clean = if remove { Path::new(path.trim()).components().collect() } else { check_folder(path, home)? };
     let mut cfg: Value = serde_json::from_str(tool_config).unwrap_or_else(|_| json!({}));
     let obj = cfg.as_object_mut().ok_or("the zone's toolConfig is not an object")?;
     let mut list = allowed_folders(&Value::Object(obj.clone()));
