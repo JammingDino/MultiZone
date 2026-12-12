@@ -1423,6 +1423,15 @@ export interface AppSettings {
    */
   readLineNumbers: boolean;
   /**
+   * The shell sandbox (computer use phase 1, docs/SANDBOX.md): `bash` and
+   * `execute_code` may write only inside the project, folders added to the
+   * chat, temp and tool caches. "unattended" (default) is on for scheduled
+   * runs, compete and their sub-agents and off in ordinary chats. A zone's
+   * tool_config `shell_sandbox` and an API send's `sandbox` override it.
+   * macOS only for now; elsewhere commands run as before and say so.
+   */
+  shellSandbox: "unattended" | "always" | "off";
+  /**
    * Repair a malformed tool call against its schema before it runs (0.22.0):
    * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
    * or argument name. What was fixed shows on the tool result and in Replay.
@@ -1984,6 +1993,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   maxToolSteps: 200,
   bashMaxTimeoutSecs: 3600,
   readLineNumbers: true,
+  shellSandbox: "unattended",
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
@@ -2658,7 +2668,7 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "render_graph", label: "Charts & graphs",  category: "System", safety: 0, description: "Chart data, render a diagram, or plot a maths function inline in the chat." },
   { id: "date_time",    label: "Check the date & time",    category: "System", safety: 0, description: "Look up the current date and time." },
   { id: "manage_tags",  label: "Tag this chat",            category: "System", safety: 0, description: "Create tags and apply them to this chat so it is easier to find later." },
-  { id: "code_exec",    label: "Run code",                 category: "System", safety: 2, description: "Run a code snippet in a subprocess with your rights, not sandboxed (Python, Node, Bash, PowerShell)." },
+  { id: "code_exec",    label: "Run code",                 category: "System", safety: 2, description: "Run a code snippet in a subprocess with your rights (Python, Node, Bash, PowerShell); fenced to the project only when the shell sandbox is on." },
   { id: "shell_exec",   label: "Run terminal commands",    category: "System", safety: 2, description: "Run any shell command in the chat's working directory. The most powerful and most dangerous tool here." },
   { id: "terminal",     label: "Keep terminals open",      category: "System", safety: 2, description: "Start terminals that keep running between messages — a dev server, a REPL, a log to follow — then read what they print and type into them, with control over the timing. Answers a prompt that appears part-way through, which a plain command cannot. Terminals stay open until stopped or until you close the app." },
   { id: "wsl_exec",     label: "Run Linux commands (WSL)", category: "System", safety: 2, description: "Run Linux commands in WSL. Each call is independent by default; the assistant can opt into a shell that persists for this chat, so working directory, environment and virtualenvs carry across steps. Requires WSL to be installed." },

@@ -514,6 +514,22 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Shell sandbox",
+    "description": "",
+    "keywords": [
+      "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own.",
+      "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so.",
+      "Unattended runs",
+      "On for scheduled runs, compete and their sub-agents; off in ordinary chats.",
+      "Always",
+      "Every agent command runs sandboxed.",
+      "Off",
+      "Commands run with your normal rights."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Reading files",
     "description": "",
     "keywords": [

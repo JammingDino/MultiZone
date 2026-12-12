@@ -33,6 +33,8 @@ export function TerminalVisual({
   const stdout = str(result.stdout);
   const stderr = str(result.stderr);
   const exit = typeof result.exit_code === "number" ? result.exit_code : null;
+  // The shell sandbox (docs/SANDBOX.md): "on", or "unavailable" when asked for on another OS.
+  const sandbox = result.sandbox === "on" || result.sandbox === "unavailable" ? result.sandbox : null;
 
   // Nothing terminal-shaped came back (terminal_list, for instance) — shape the
   // result rather than showing an empty console.
@@ -46,9 +48,22 @@ export function TerminalVisual({
         <span className="text-[var(--color-text-muted)]">
           {language ?? shell ?? distro ?? name.replace(/_/g, " ")}
         </span>
+        {sandbox && (
+          <span
+            data-testid="sandbox-badge"
+            title={sandbox === "on"
+              ? "Ran in the shell sandbox: it could write only inside the project, added folders, temp and tool caches."
+              : "The shell sandbox isn't available on this OS yet: this ran with your normal rights."}
+            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium ${
+              sandbox === "on" ? "bg-sky-500/10 text-sky-400" : "bg-amber-500/10 text-amber-500"
+            }`}
+          >
+            {sandbox === "on" ? "sandboxed" : "not sandboxed: not available on this OS"}
+          </span>
+        )}
         {exit !== null && (
           <span
-            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
+            className={`${sandbox ? "" : "ml-auto "} rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
               exit === 0
                 ? "bg-emerald-500/10 text-emerald-400"
                 : "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
@@ -69,6 +84,11 @@ export function TerminalVisual({
         <Stream text={stderr} tone="text-[var(--color-danger)]" />
         {!stdout && !stderr && (
           <div className="text-[var(--color-text-muted)]">(no output)</div>
+        )}
+        {typeof result.sandbox_blocked === "string" && (
+          <div className="mt-1 font-sans text-sky-400" data-testid="sandbox-blocked">
+            Blocked by the sandbox. To allow it, add the folder to this chat or turn the sandbox off for this zone.
+          </div>
         )}
       </div>
     </div>

@@ -9,6 +9,7 @@ import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
 import { QuickAssistantSection } from "../QuickAssistant";
 import { isPhoneApp } from "@/lib/remote/phone";
+import { IS_MAC } from "@/lib/shortcuts";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 export function ChatTab() {
@@ -435,6 +436,23 @@ export function AgentsTab() {
           />
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
         </div>
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          {IS_MAC
+            ? "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own."
+            : "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so."}
+        </p>
+        <OptionCards
+          value={appSettings.shellSandbox ?? "unattended"}
+          onChange={(shellSandbox) => setAppSettings({ shellSandbox })}
+          options={[
+            ["unattended", "Unattended runs", "On for scheduled runs, compete and their sub-agents; off in ordinary chats."],
+            ["always", "Always", "Every agent command runs sandboxed."],
+            ["off", "Off", "Commands run with your normal rights."],
+          ]}
+        />
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Reading files</h3>
