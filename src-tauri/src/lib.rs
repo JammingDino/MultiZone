@@ -98,6 +98,7 @@ mod updater_token;
 #[cfg(desktop)]
 mod screen_lock;
 mod sandbox;
+mod browser;
 
 #[cfg(desktop)]
 use state::AppState;
@@ -454,6 +455,8 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(tools::terminal::shutdown_all());
+                // The agent's browsers go too, and their throwaway profiles with them.
+                tauri::async_runtime::block_on(browser::close_all());
                 // A chat left unlocked must not stay decrypted on disk after quitting.
                 if let Some(st) = _app.try_state::<AppState>() {
                     tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
@@ -709,6 +712,12 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::terminals::read_terminal,
         commands::terminals::write_terminal,
         commands::terminals::stop_terminal,
+        commands::browser::browser_view,
+        commands::browser::browser_steps,
+        commands::browser::browser_shot,
+        commands::browser::browser_take_over,
+        commands::browser::browser_input,
+        commands::browser::browser_close,
         commands::terminals::start_terminal,
         commands::workspace::chat_working_dir,
         commands::workspace::grant_chat_path,

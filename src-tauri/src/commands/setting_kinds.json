@@ -85,6 +85,7 @@
   "always",
   "off"
  ],
+ "browserPath": "string",
  "changedFilesShow": [
   "dropdown",
   "tool"
