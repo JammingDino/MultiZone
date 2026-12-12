@@ -3052,6 +3052,8 @@ export interface BoardShape {
   a?: string; b?: string;
   /** A wire's ends tied to a part: which of its terminals (a key of the symbol's pins). */
   ap?: string; bp?: string;
+  /** Where on `a` / `b` an end that was put on its edge is held, as fractions of its unturned box (the original's snap "on"); without, the end faces the other end. */
+  af?: [number, number]; bf?: [number, number];
   /** A closed shape's section hatching: up to the right (true), down to the right (`back`), or both (`cross`). */
   hatch?: boolean | "back" | "cross";
   /** A line's heads, scaled: 0.7 (S), 1 (M, the default), 1.4 (L) or 2 (XL), as the original's head size. */

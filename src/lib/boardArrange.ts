@@ -1,4 +1,4 @@
-import { bounds, ensureId, relink, unionBox, withPts, type Box } from "./board.ts";
+import { bounds, connectorPath, edgePoint, ensureId, relink, turnOf, unionBox, withPts, type Box } from "./board.ts";
 import { pinsOf } from "./symbols.ts";
 import type { BoardItem, BoardShape } from "./types.ts";
 
@@ -161,9 +161,9 @@ export function insideFrames(items: BoardItem[], fi: number[]): number[] {
 }
 
 /** The points of an item a drawing can be snapped to: ends and middles of lines; corners, side middles and the centre of a box. */
-export type SnapKind = "end" | "mid" | "centre" | "quad" | "int";
+export type SnapKind = "end" | "mid" | "centre" | "quad" | "int" | "on";
 /** The word beside a snap marker, as the original's, so what it caught is never a guess. */
-export const SNAP_WORD: Record<SnapKind, string> = { end: "end", mid: "midpoint", centre: "centre", quad: "quadrant", int: "intersection" };
+export const SNAP_WORD: Record<SnapKind, string> = { end: "end", mid: "midpoint", centre: "centre", quad: "quadrant", int: "intersection", on: "on" };
 type Key = [number, number, SnapKind];
 function keyPoints(it: BoardItem): Key[] {
   if (it.t === "stroke" || it.t === "frame") return [];
@@ -191,7 +191,26 @@ const cross = (a: number[], b: number[]): [number, number] | null => {
   const t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / d, u = ((x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1)) / d;
   return t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9 ? null : [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
 };
-/** What a point at (x, y) snaps to within `tol`: the nearest key point of any item, else where two edges cross; null for none. */
+/** The nearest point to (x, y) along a shape's outline (a line's route; a box, ellipse or diamond's edge, turned with it), or null. */
+function along(it: BoardItem, x: number, y: number): [number, number] | null {
+  if (it.t !== "shape" || it.k === "poly") return null;
+  if (it.k === "ellipse") return edgePoint(it, x, y);
+  let p = connectorPath(it);
+  if (it.k === "rect" || it.k === "diamond") { // round its outline, turned with it
+    const [x0, y0, x1, y1] = [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)], [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const c = it.k === "rect" ? [x0, y0, x1, y0, x1, y1, x0, y1, x0, y0] : [cx, y0, x1, cy, cx, y1, x0, cy, cx, y0], r = turnOf(it), [cs, sn] = [Math.cos(r), Math.sin(r)];
+    p = c.map((v, i) => (i % 2 ? cy + (c[i - 1]! - cx) * sn + (v - cy) * cs : cx + (v - cx) * cs - (c[i + 1]! - cy) * sn));
+  }
+  let best: [number, number] | null = null, d = Infinity;
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const [ax, ay, bx, by] = [p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!], l2 = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2)) : 0, q: [number, number] = [ax + t * (bx - ax), ay + t * (by - ay)];
+    const k = Math.hypot(q[0] - x, q[1] - y);
+    if (k < d) { d = k; best = q; }
+  }
+  return best;
+}
+/** What a point at (x, y) snaps to within `tol`: the nearest key point of any item, else where two edges cross, else anywhere along an edge (the weakest, nearer still); null for none. */
 export function snapAt(items: BoardItem[], x: number, y: number, tol: number): { x: number; y: number; t: SnapKind } | null {
   let best: { x: number; y: number; t: SnapKind } | null = null, d = tol;
   for (const it of items) for (const [px, py, t] of keyPoints(it)) { const k = Math.hypot(px - x, py - y); if (k <= d) { d = k; best = { x: px, y: py, t }; } }
@@ -202,6 +221,9 @@ export function snapAt(items: BoardItem[], x: number, y: number, tol: number): {
     const q = cross(near[i]!.slice(1), near[j]!.slice(1)), k = q ? Math.hypot(q[0] - x, q[1] - y) : Infinity;
     if (q && k <= d) { d = k; best = { x: q[0], y: q[1], t: "int" }; }
   }
+  if (best) return best;
+  d = tol * 0.7; // as the original's: along an edge only when nearer than a point would need
+  for (const it of items) { const q = along(it, x, y), k = q ? Math.hypot(q[0] - x, q[1] - y) : Infinity; if (q && k <= d) { d = k; best = { x: q[0], y: q[1], t: "on" }; } }
   return best;
 }
 /** (x, y) moved onto what it snaps to within `tol`, else as it was. */

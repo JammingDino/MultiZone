@@ -435,7 +435,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Snap to grid",
       "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
       "Snap to points",
-      "Boxes, ellipses, polygons, arcs, dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. A pen stroke begun on a ruler edge or protractor arm runs along it.",
+      "Lines, arrows, boxes, ellipses, polygons, arcs, parts, wires, dimensions, measuring, rulers and protractors start and end on the ends, corners, middles and edges of what is near; a marker shows what it caught as the pen or mouse moves. A pen stroke begun on a ruler edge or protractor arm runs along it.",
       "Tap to undo",
       "On touch, two fingers tapped together undo and three redo."
     ]

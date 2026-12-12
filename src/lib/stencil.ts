@@ -118,8 +118,9 @@ export function paintReadout(ctx: CanvasRenderingContext2D, text: string, px: nu
 }
 
 /** The marker for what a snap caught (screen pixels), CAD fashion as the original's: a square for an end, a triangle for a
- *  midpoint, a circle for a centre, a diamond for a quadrant point, a cross for an intersection, with its word beside it. */
-export function paintSnap(ctx: CanvasRenderingContext2D, t: "end" | "mid" | "centre" | "quad" | "int", word: string, px: number, py: number, dark: boolean) {
+ *  midpoint, a circle for a centre, a diamond for a quadrant point, a cross for an intersection, an hourglass for a point along
+ *  an edge, with its word beside it. */
+export function paintSnap(ctx: CanvasRenderingContext2D, t: "end" | "mid" | "centre" | "quad" | "int" | "on", word: string, px: number, py: number, dark: boolean) {
   const k = 6, accent = dark ? "#7d92ff" : "#4f6bff";
   ctx.save();
   ctx.setLineDash([]); ctx.strokeStyle = ctx.fillStyle = accent; ctx.lineWidth = 2; ctx.lineCap = ctx.lineJoin = "round";
@@ -128,6 +129,7 @@ export function paintSnap(ctx: CanvasRenderingContext2D, t: "end" | "mid" | "cen
   else if (t === "mid") { ctx.moveTo(px, py - k * 1.15); ctx.lineTo(px + k * 1.1, py + k * 0.8); ctx.lineTo(px - k * 1.1, py + k * 0.8); ctx.closePath(); }
   else if (t === "centre") { ctx.arc(px, py, k, 0, Math.PI * 2); ctx.moveTo(px + 1.5, py); ctx.arc(px, py, 1.5, 0, Math.PI * 2); }
   else if (t === "quad") { ctx.moveTo(px, py - k * 1.2); ctx.lineTo(px + k * 1.2, py); ctx.lineTo(px, py + k * 1.2); ctx.lineTo(px - k * 1.2, py); ctx.closePath(); }
+  else if (t === "on") { ctx.moveTo(px - k, py - k); ctx.lineTo(px + k, py - k); ctx.lineTo(px - k, py + k); ctx.lineTo(px + k, py + k); ctx.closePath(); }
   else { ctx.moveTo(px - k, py - k); ctx.lineTo(px + k, py + k); ctx.moveTo(px + k, py - k); ctx.lineTo(px - k, py + k); }
   ctx.stroke();
   ctx.font = "600 11px system-ui, sans-serif";

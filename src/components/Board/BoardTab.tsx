@@ -74,6 +74,8 @@ type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "f
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 /** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
 const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
+/** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
+const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
 const BOX_TOOLS: string[] = ["rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
 const SHAPE_TOOLS = ["radius", "diameter", "mpath", "marea", "wire", "polyline", "force", "moment", "circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
@@ -924,10 +926,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     redraw();
   };
-  /** The drawing tools' points land on the ends, corners and middles of what is near. */
-  /** A point for the tools that snap, moved onto what it caught; the marker and its word show while the pen is down (`mark`). */
+  /** A point for the tools that snap, moved onto what it caught; the marker and its word show (`mark`) while the pen is down or hovers. */
   const sp = (t: Tool, pt: [number, number], mark = true): [number, number] => {
-    const hit = (["dim", "ruler", "angle", "measure", "rect", "ellipse", "diamond", "polygon", "arc", "symbol", "wire"] as Tool[]).includes(t) && prefs.current.boardSnapPoints !== false ? snapAt(strokes.current, pt[0], pt[1], 8 / view.current.z) : null;
+    const hit = SNAP_TOOLS.includes(t) && prefs.current.boardSnapPoints !== false ? snapAt(strokes.current, pt[0], pt[1], 8 / view.current.z) : null;
     snapMark.current = mark ? hit : null;
     return hit ? [hit.x, hit.y] : pt;
   };
@@ -1847,9 +1848,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const last = pointers.current.get(e.pointerId);
     if (tool === "eraser" && e.pointerType !== "touch") { hoverAt.current = last ? null : at(e); if (!last) redraw(); }
     if (!last) {
+      if (e.pointerType !== "touch" && SNAP_TOOLS.includes(tool)) { const had = snapMark.current; sp(tool, board(at(e))); if (had || snapMark.current) redraw(); } // the marker follows a hovering pen or mouse, as the original's
       const ap = arcPend.current;
       if (ap) { shapeDraft.current = arcThrough(ap.a, ap.b, board(at(e))); redraw(); return; }
-      if (polyPend.current && POLY_TOOLS.includes(tool)) { const b = board(at(e)); shapeDraft.current = makeDraft.current(b, b); redraw(); return; }
+      if (polyPend.current && POLY_TOOLS.includes(tool)) { const b = sp(tool, board(at(e))); shapeDraft.current = makeDraft.current(b, b); redraw(); return; }
       const a = anglePend.current;
       if (a) { const [x, y] = board(at(e)); shapeDraft.current = { t: "angle", c: colour, w: 2, x: a.x, y: a.y, x1: a.x1, y1: a.y1, x2: x, y2: y }; redraw(); }
       return;
@@ -2299,7 +2301,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
-        onPointerLeave={() => { hoverAt.current = null; if ((presenting.current && !swipe.current) || tool === "laser" || tool === "eraser") { laser.current = null; redraw(); } }}
+        onPointerLeave={() => { hoverAt.current = null; if (snapMark.current && !pointers.current.size) { snapMark.current = null; redraw(); } if ((presenting.current && !swipe.current) || tool === "laser" || tool === "eraser") { laser.current = null; redraw(); } }}
         onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
       />

@@ -531,15 +531,15 @@ export function relink(items: BoardItem[]): BoardItem[] {
     ids ??= new Map(items.flatMap((x) => ("id" in x && x.id ? [[x.id, x] as const] : [])));
     const A = it.a ? ids.get(it.a) : undefined, B = it.b ? ids.get(it.b) : undefined;
     const n: BoardShape = { ...it };
-    if (it.a && !A) delete n.a;
-    if (it.b && !B) delete n.b;
+    if (it.a && !A) { delete n.a; delete n.af; }
+    if (it.b && !B) { delete n.b; delete n.bf; }
     const [ca, cb] = [A ? centre(geom(A)) : [it.x1, it.y1], B ? centre(geom(B)) : [it.x2, it.y2]];
     const at = it.r === "elbow" ? sidePoint : edgePoint, p = it.pts, L = p ? p.length : 0;
     // a polyline or moment leaves each end toward its next point; a wire sits on the terminal it was tied to
     const pin = (X: BoardItem, key: string | undefined) => (X.t === "symbol" && key ? pinsOf(X).find((q) => q.k === key) : undefined);
     const pa = A && pin(A, it.ap), pb = B && pin(B, it.bp);
-    if (A) [n.x1, n.y1] = pa ? [pa.x, pa.y] : p && L >= 4 ? edgePoint(A, p[2]!, p[3]!) : at(A, cb[0], cb[1]);
-    if (B) [n.x2, n.y2] = pb ? [pb.x, pb.y] : p && L >= 4 ? edgePoint(B, p[L - 4]!, p[L - 3]!) : at(B, ca[0], ca[1]);
+    if (A) [n.x1, n.y1] = pa ? [pa.x, pa.y] : it.af ? placeOn(A, ...it.af) : p && L >= 4 ? edgePoint(A, p[2]!, p[3]!) : at(A, cb[0], cb[1]);
+    if (B) [n.x2, n.y2] = pb ? [pb.x, pb.y] : it.bf ? placeOn(B, ...it.bf) : p && L >= 4 ? edgePoint(B, p[L - 4]!, p[L - 3]!) : at(B, ca[0], ca[1]);
     if (p && (A || B)) { n.pts = [...p]; if (A) [n.pts[0], n.pts[1]] = [n.x1, n.y1]; if (B) [n.pts[L - 2], n.pts[L - 1]] = [n.x2, n.y2]; }
     if (n.a !== it.a || n.b !== it.b || !eq(n.x1, it.x1) || !eq(n.y1, it.y1) || !eq(n.x2, it.x2) || !eq(n.y2, it.y2)) {
       if (out === items) out = [...items];
@@ -628,7 +628,17 @@ export function bindEnds(items: BoardItem[], i: number, tol: number): BoardItem[
     return pinsOf(X).reduce((m, q) => (Math.hypot(q.x - x, q.y - y) < Math.hypot(m.x - x, m.y - y) ? q : m)).k;
   };
   const [ap, bp] = [near(a, s.x1, s.y1), near(b, s.x2, s.y2)];
-  out[i] = { ...s, ...(a ? { a } : {}), ...(b ? { b } : {}), ...(ap ? { ap } : {}), ...(bp ? { bp } : {}) };
+  // an end put on the edge (a snap caught it there) stays at that place, as the original's; one inside faces the other end
+  const held = (id: string | undefined, x: number, y: number): [number, number] | undefined => {
+    const X = !s.r && id ? out.find((it) => (it as { id?: string }).id === id) : undefined;
+    if (!X) return undefined;
+    const [ex, ey] = edgePoint(X, x, y);
+    const f = fractionOn(X, x, y);
+    return Math.hypot(ex - x, ey - y) < 0.5 && Math.hypot(f[0] - 0.5, f[1] - 0.5) > 0.01 ? f : undefined; // (its middle is no edge)
+  };
+  const [af, bf] = [held(a, s.x1, s.y1), held(b, s.x2, s.y2)];
+  const { af: _a, bf: _b, ...rest } = s;
+  out[i] = { ...rest, ...(a ? { a } : {}), ...(b ? { b } : {}), ...(ap ? { ap } : {}), ...(bp ? { bp } : {}), ...(af ? { af } : {}), ...(bf ? { bf } : {}) };
   return relink(out);
 }
 
