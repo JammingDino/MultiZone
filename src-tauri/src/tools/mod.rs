@@ -801,7 +801,15 @@ async fn dispatch_inner(
         "board_read" if args["view"] == true => boards::view(args, db, sink.app(), zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true)).await,
         "board_read" => boards::read(args, db).await,
         "gmail_search" | "gmail_read_message" | "calendar_list_events" => crate::google::run_tool(name, args, db, http).await,
-        "board_write" => boards::write(args, db, chat_id, sink.app()).await,
+        "board_write" => {
+            // In a shared board's room the agent draws on that board only, and never makes another.
+            let mut a = args.clone();
+            if let Some(b) = crate::remote::share::room_board(db, chat_id).await {
+                a["board_id"] = serde_json::json!(b);
+                if let Some(o) = a.as_object_mut() { o.remove("title"); }
+            }
+            boards::write(&a, db, chat_id, sink.app()).await
+        }
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
         n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id, project_dir, caller_zone_id).await,

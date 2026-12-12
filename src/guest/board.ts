@@ -5,7 +5,7 @@
 // /api/guest/… only.
 import { bounds, cleanItems, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
 import { LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
-import { joinPages, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
+import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
@@ -15,7 +15,7 @@ const KEY = "mz-guest-board";
 const API = new URLSearchParams(location.search).get("api") ?? "";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-type Tool = "pen" | "select" | "note" | "text" | "eraser" | "pan";
+type Tool = "pen" | "select" | "note" | "text" | "eraser" | "pan" | "rect" | "ellipse" | "arrow";
 interface Person { id: string; name: string; kind: string }
 
 let token = "";
@@ -31,7 +31,7 @@ let sel: string[] = [];
 const undo: { b: BoardItem[]; a: BoardItem[] }[] = [];
 const redo: { b: BoardItem[]; a: BoardItem[] }[] = [];
 const cursors = new Map<string, SeenCursor>();
-let drag: null | { kind: "pen" | "move" | "erase" | "pan"; start: BoardItem[]; from: [number, number]; sx: number; sy: number; v: View; moved?: boolean } = null;
+let drag: null | { kind: "pen" | "move" | "erase" | "pan" | "shape"; start: BoardItem[]; from: [number, number]; sx: number; sy: number; v: View; moved?: boolean } = null;
 let saveTimer = 0;
 let sync: LiveSync;
 let es: EventSource | null = null;
@@ -109,13 +109,17 @@ function renderTools() {
     bar.append(el);
   };
   const edit = me.canEdit;
-  for (const [t, label] of [["pen", "Pen"], ["select", "Select"], ["note", "Note"], ["text", "Text"], ["eraser", "Eraser"], ["pan", "Pan"]] as [Tool, string][])
+  for (const [t, label] of [["pen", "Pen"], ["select", "Select"], ["note", "Note"], ["text", "Text"], ["rect", "Box"], ["ellipse", "Ellipse"], ["arrow", "Arrow"], ["eraser", "Eraser"], ["pan", "Pan"]] as [Tool, string][])
     b(label, tool === t, () => { tool = t; renderTools(); }, { "data-tool": t }, !edit && t !== "pan");
   for (const [c, label] of [["ink", "Black"], ["#e5484d", "Red"], ["#2f6fde", "Blue"], ["#30a46c", "Green"]])
     b(label, colour === c, () => { colour = c; renderTools(); }, { "data-colour": c }, !edit);
+  b("Picture", false, () => pick("image/png,image/jpeg,image/gif,image/webp", "image"), { "data-add": "image" }, !edit);
+  b("PDF", false, () => pick("application/pdf", "pdf"), { "data-add": "pdf" }, !edit);
   b("Undo", false, () => step(true), { "data-undo": "" }, !edit || !undo.length);
   b("Redo", false, () => step(false), { "data-redo": "" }, !edit || !redo.length);
   if (sel.length) b("Delete", false, () => { const ss = new Set(sel); sel = []; commit(withPage(pageItems().filter((i) => !ss.has(i.u!)))); }, { "data-delete": "" }, !edit);
+  b("+ Page", false, () => { pages = [...pages, { id: newPageId(), name: "" }]; page = pages.length - 1; sel = []; sync.save(); renderTools(); redraw(); }, { "data-add-page": "" }, !edit);
+  if (sel.length) b("Front", false, () => { const ss = new Set(sel), l = pageItems(); commit(withPage([...l.filter((i) => !ss.has(i.u!)), ...l.filter((i) => ss.has(i.u!))])); }, { "data-front": "" }, !edit);
   if (pages.length > 1) for (let i = 0; i < pages.length; i++) b(pages[i].name || `Page ${i + 1}`, page === i, () => { page = i; sel = []; renderTools(); redraw(); });
   const n = $("notice");
   n.classList.toggle("hidden", edit);
@@ -154,6 +158,8 @@ function onDown(e: PointerEvent) {
   if (t === "pen") {
     drag = { kind: "pen", start, from: [x, y], sx, sy, v: view, moved: true };
     items = withPage([...start, { t: "stroke", c: colour, w: 3, p: [x, y, 0.5] }]);
+  } else if (t === "rect" || t === "ellipse" || t === "arrow") {
+    drag = { kind: "shape", start, from: [x, y], sx, sy, v: view, moved: false };
   } else if (t === "eraser") {
     drag = { kind: "erase", start, from: [x, y], sx, sy, v: view };
     onMove(e);
@@ -178,6 +184,10 @@ function onMove(e: PointerEvent) {
   else if (drag.kind === "pen") {
     const list = pageItems(), last = list[list.length - 1];
     if (last?.t === "stroke") items = withPage([...list.slice(0, -1), { ...last, p: [...last.p, x, y, 0.5] }]);
+  } else if (drag.kind === "shape") {
+    const k = tool === "ellipse" ? "ellipse" : tool === "arrow" ? "arrow" : "rect", [x1, y1] = drag.from;
+    items = withPage([...drag.start, { t: "shape", k, c: colour, w: 3, x1, y1, x2: x, y2: y }]);
+    drag.moved = Math.hypot(x - x1, y - y1) > 4;
   } else if (drag.kind === "erase") {
     const list = pageItems(), left = list.filter((it) => !hits(it, x, y, 8 / view.z));
     if (left.length !== list.length) { items = withPage(left); drag.moved = true; }
@@ -207,6 +217,46 @@ function onDouble(e: MouseEvent) {
   const s = prompt("Change the text:", hit.s);
   if (s === null) return;
   commit(withPage(pageItems().map((it) => (it === hit ? { ...it, s } : it))));
+}
+
+/** One picture to the board (size-capped there); the host and everyone else get it through the board's stream. */
+async function upload(blob: Blob, x: number, y: number, w: number, h: number) {
+  const q = new URLSearchParams({ x: String(x), y: String(y), w: String(w), h: String(h) });
+  const pg = pageId();
+  if (pg) q.set("pg", pg);
+  const r = await fetch(`${API}/api/guest/board/image?${q}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: blob });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+}
+
+/** A picture or PDF from the guest's own files. A PDF is read here and its first pages (up to 3, 10 MB) go up as pictures. */
+function pick(accept: string, what: "image" | "pdf") {
+  const inp = document.createElement("input");
+  inp.type = "file";
+  inp.accept = accept;
+  inp.onchange = async () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    const [bx, by] = toBoard(view, cv().clientWidth / 2, cv().clientHeight / 2);
+    try {
+      if (what === "image") {
+        const bm = await createImageBitmap(f), k = Math.min(1, 480 / Math.max(bm.width, bm.height));
+        await upload(f, bx - (bm.width * k) / 2, by - (bm.height * k) / 2, bm.width * k, bm.height * k);
+      } else {
+        if (f.size > 10 << 20) throw new Error("a PDF can be at most 10 MB");
+        const { readPdfPages } = await import("@/lib/pdf");
+        const r = await readPdfPages(new Uint8Array(await f.arrayBuffer()), "1-3", "images", 3);
+        let x = bx - 240;
+        for (const p of r.pages) {
+          if (!p.image) continue;
+          const w = 320, h = (w * (p.height ?? 420)) / (p.width ?? 320);
+          await upload(await (await fetch(p.image)).blob(), x, by - h / 2, w, h);
+          x += w + 20;
+        }
+      }
+      sync.pull();
+    } catch (e) { const n = $("notice"); n.textContent = String(e instanceof Error ? e.message : e); n.classList.remove("hidden"); }
+  };
+  inp.click();
 }
 
 async function loadBoard(first = false) {

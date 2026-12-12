@@ -6,7 +6,7 @@
 //! (`a`, `b`) and the canvas keeps it on them when either moves.
 
 use crate::commands::boards;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::llm::types::{Tool, ToolFunction};
 use regex::Regex;
 use serde_json::{json, Value};
@@ -747,16 +747,23 @@ pub fn resolve_page(pages: &Value, want: &Value) -> Result<(usize, Option<Value>
 }
 
 pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], page: usize) -> AppResult<(boards::Board, usize)> {
-    let b = boards::get(db, board_id).await?;
-    let ids = page_ids(&b.pages);
-    let mut all: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let here: Vec<Value> = all.iter().filter(|i| page_of(i, &ids) == page).cloned().collect();
-    let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &here) };
-    added.extend(marks.iter().cloned());
-    tag_page(&mut added, &ids, page);
-    let n = added.len();
-    all.extend(added);
-    Ok((boards::update(db, board_id, &json!({ "items": all })).await?, n))
+    // Read, add, save naming what was read (`baseRev`): if someone saved in between (a shared board), read again.
+    for _ in 0..6 {
+        let b = boards::get(db, board_id).await?;
+        let ids = page_ids(&b.pages);
+        let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let here: Vec<Value> = all.iter().filter(|i| page_of(i, &ids) == page).cloned().collect();
+        let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &here) };
+        added.extend(marks.iter().cloned());
+        tag_page(&mut added, &ids, page);
+        let n = added.len();
+        all.extend(added);
+        match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => return Ok((r?, n)),
+        }
+    }
+    Err(AppError::Conflict(boards::STALE.into()))
 }
 
 pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::AppHandle) -> AppResult<String> {
@@ -815,7 +822,18 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         Ok((_, n)) => n,
         Err(e) => return err(&e.to_string()),
     };
-    boards::announce(app, &id, false, None);
+    boards::announce(app, &id, false, Some("agent"));
+    // On a shared board the agent has a cursor of its own, at what it just drew.
+    if let Some(room) = crate::remote::share::active_board(db, &id).await.ok().flatten() {
+        if let Ok(b) = boards::get(db, &id).await {
+            let all: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            if let Some(e) = extent(&all[all.len().saturating_sub(added)..]) {
+                let pg = page_ids(&b.pages).get(page).filter(|_| page > 0).cloned();
+                crate::remote::share::touch(app, &room.chat_id, "agent", "Agent", "agent", None);
+                crate::remote::share::emit_cursor(app, &room.chat_id, &id, "agent", "Agent", "agent", json!({ "x": e[2], "y": e[3], "pg": pg, "sel": [] }));
+            }
+        }
+    }
     if created {
         use tauri::Emitter;
         let _ = app.emit("show-tab", json!({ "tab": format!("board:{id}"), "fromChatId": chat_id, "show": "beside" }));

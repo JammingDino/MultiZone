@@ -776,6 +776,10 @@ pub(super) async fn turn_toolset(
     if cfg!(mobile) {
         tools.retain(|t| !crate::tools::needs_computer(&t.function.name));
     }
+    // A shared board's room chat can always draw on its board, whatever the zone's tool set (docs/LIVE_SHARING.md).
+    if crate::remote::share::room_board(db, chat_id).await.is_some() && !tools.iter().any(|t| t.function.name == "board_write") {
+        tools.extend(crate::tools::boards::definitions().into_iter().filter(|t| t.function.name == "board_write"));
+    }
     // A shared chat offers only the guest-safe tools, whoever sent the message.
     crate::remote::share::apply_guest_tools(db, chat_id, &zone.tool_config, &mut tools).await;
     (tools, planning)

@@ -102,8 +102,17 @@ pub async fn apply_guest_tools(db: &SqlitePool, chat_id: &str, zone_tool_config:
     if !is_shared(db, chat_id).await {
         return;
     }
-    let allowed = guest_tool_set(&app_guest_tools(db).await, zone_tool_config);
+    let mut allowed = guest_tool_set(&app_guest_tools(db).await, zone_tool_config);
+    // A shared board's room chat may also draw on that board (`board_write`, pinned to it below).
+    if room_board(db, chat_id).await.is_some() {
+        allowed.insert("board_write".into());
+    }
     tools.retain(|t| allowed.contains(t.function.name.as_str()));
+}
+
+/// The board a chat is the live room of, if it is one and still shared.
+pub async fn room_board(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    active(db, chat_id).await.ok().flatten().and_then(|s| s.board_id)
 }
 
 /// A guest's message as the model reads it: their name in front of the text.
@@ -762,6 +771,8 @@ pub fn keep_hidden(current: &Value, incoming: &mut [Value]) {
         .unwrap_or_default();
     for it in incoming.iter_mut() {
         let Some(o) = it.as_object_mut() else { continue };
+        // A guest never names a file on the host's computer: theirs is dropped, the host's own kept.
+        o.remove("pdf");
         if let Some(p) = o.get("u").and_then(Value::as_str).and_then(|u| hidden.get(u)) {
             let p = (*p).clone();
             o.insert("pdf".into(), p);
@@ -816,6 +827,60 @@ pub async fn board_cursor(State(st): State<ApiState>, Extension(ctx): Extension<
     };
     touch(&st.app, &ctx.chat_id, &ctx.guest.id, &ctx.guest.name, "guest", None);
     emit_cursor(&st.app, &ctx.chat_id, id, &ctx.guest.id, &ctx.guest.name, "guest", c);
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// What a guest may upload to a board: a picture up to 4 MB. (A PDF is read in the guest's browser; its pages arrive as pictures.)
+pub const MAX_GUEST_IMAGE: usize = 4 << 20;
+
+/// The picture's type, from its first bytes (not from what the guest says it is).
+pub fn image_mime(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0x89, b'P', b'N', b'G']) { Some("image/png") }
+    else if b.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
+    else if b.starts_with(b"GIF8") { Some("image/gif") }
+    else if b.len() > 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" { Some("image/webp") }
+    else { None }
+}
+
+#[derive(Deserialize)]
+pub struct UploadQuery {
+    pg: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    w: Option<f64>,
+    h: Option<f64>,
+}
+
+fn refuse(code: StatusCode, why: &str) -> Result<Response, ApiError> {
+    Ok((code, Json(json!({ "error": why }))).into_response())
+}
+
+/// `POST /api/guest/board/image?pg=&x=&y=&w=&h=`, the picture's bytes as the body: placed on the page as an image item.
+/// Pinned to the guest's board; view-only guests are refused; a picture over 4 MB or not a picture is refused.
+pub async fn board_image(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Query(q): Query<UploadQuery>, body: axum::body::Bytes) -> Result<Response, ApiError> {
+    let Some(id) = ctx.board_id.clone() else { return Ok(not_a_board()) };
+    if !ctx.guest.can_edit { return refuse(StatusCode::FORBIDDEN, VIEW_ONLY); }
+    if body.len() > MAX_GUEST_IMAGE { return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB"); }
+    let Some(mime) = image_mime(&body) else { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "that is not a PNG, JPEG, GIF or WebP picture") };
+    use base64::Engine;
+    let src = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&body));
+    let dim = |v: Option<f64>, d: f64| v.filter(|v| v.is_finite()).unwrap_or(d).clamp(8.0, 4000.0);
+    let pos = |v: Option<f64>| v.filter(|v| v.is_finite() && v.abs() < 1e7).unwrap_or(0.0);
+    for _ in 0..6 {
+        let b = crate::commands::boards::get(&st.db, &id).await?;
+        let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let mut it = json!({ "t": "image", "x": pos(q.x), "y": pos(q.y), "w": dim(q.w, 320.0), "h": dim(q.h, 240.0), "src": src });
+        let ids = crate::tools::boards::page_ids(&b.pages);
+        let at = q.pg.as_deref().and_then(|p| ids.iter().position(|i| i == p)).unwrap_or(0);
+        crate::tools::boards::tag_page(std::slice::from_mut(&mut it), &ids, at);
+        all.push(it);
+        match crate::commands::boards::update(&st.db, &id, &json!({ "items": all, "baseRev": b.updated_at })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => { r?; break; }
+        }
+    }
+    crate::commands::boards::announce(&st.app, &id, false, Some(&format!("guest:{}", ctx.guest.id)));
+    touch(&st.app, &ctx.chat_id, &ctx.guest.id, &ctx.guest.name, "guest", None);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -1297,6 +1362,18 @@ mod tests {
         let mut back: Vec<Value> = serde_json::from_value(view["items"].clone()).unwrap();
         keep_hidden(b.items.as_ref().unwrap(), &mut back);
         assert_eq!(back[1]["pdf"], "/Users/me/secret.pdf");
+    }
+
+    #[test]
+    fn a_picture_is_known_by_its_bytes_and_a_guest_cant_name_a_host_file() {
+        assert_eq!(image_mime(&[0x89, b'P', b'N', b'G', 0, 0]), Some("image/png"));
+        assert_eq!(image_mime(b"<svg onload=alert(1)>"), None);
+        assert_eq!(image_mime(b"%PDF-1.4"), None);
+        let current = json!([{ "u": "a", "pdf": "/Users/host/x.pdf" }]);
+        let mut incoming = vec![json!({ "u": "a" }), json!({ "u": "b", "pdf": "/etc/hosts" })];
+        keep_hidden(&current, &mut incoming);
+        assert_eq!(incoming[0]["pdf"], "/Users/host/x.pdf", "the host's own path is kept");
+        assert!(incoming[1].get("pdf").is_none(), "a guest's invented path is dropped");
     }
 
     #[test]
