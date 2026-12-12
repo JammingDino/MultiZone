@@ -941,7 +941,7 @@ const EXTRACT_PROMPT: &str = "You read a conversation and list the decisions mad
 the people it names and the subjects it keeps coming back to. \
 A decision is something the user settled on (a choice, a rule, a plan). A to-do is a concrete action someone still has to do. \
 Skip anything only discussed, and skip what was later undone. Take decisions and to-dos from what the user said or agreed to: an assistant's suggestions, checklists and examples are not the user's to-dos, and a task the assistant just did (a page opened, a chart drawn) is not a decision. A first message that says an automation or trigger sent it was not typed by the user: what the assistant drafted or reported in answer (a reply to review, a triage, a prep note) gives no decisions or to-dos, and a login or address in it is no person. People are other people named in it (not the user, not the assistant), \
-written as in the conversation. Topics: at most 2 per conversation, only lasting subjects (a project, a thing, a place) that could come up again in another conversation, never a one-off action or question; one to three words each, singular, lower case. The messages are numbered [n]. \
+written as in the conversation. Topics: at most 2 per conversation, only lasting subjects (a project, a thing, a place) that could come up again in another conversation, never a one-off action or question; one to three words each, singular, lower case; when the message starts with a list of existing topics, reuse the exact name of one whenever the subject is the same, and coin a new name only for a new subject. The messages are numbered [n]. \
 Answer with JSON only: {\"facts\": [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\", \"ref\": n}], \
 \"people\": [{\"name\": \"Sam\", \"ref\": n}], \"topics\": [{\"name\": \"shed\", \"ref\": n}]}, \
 where ref is the message it comes from. Use empty lists when there are none. [brain-extract]";
@@ -1104,7 +1104,11 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     if shown.is_empty() {
         return Ok(0);
     }
-    let transcript = shown.iter().enumerate().map(|(i, m)| format!("[{}] {}: {}", i + 1, speaker(&m.1), m.2)).collect::<Vec<_>>().join("\n\n");
+    let mut transcript = shown.iter().enumerate().map(|(i, m)| format!("[{}] {}: {}", i + 1, speaker(&m.1), m.2)).collect::<Vec<_>>().join("\n\n");
+    let known = crate::brain_people::top_topic_names(db).await;
+    if !known.is_empty() {
+        transcript = format!("Existing topics (reuse one, spelled the same, when the subject is the same): {}\n\n{transcript}", known.join(", "));
+    }
     let (pid, model) = extract_model(db, s, chat_id).await?;
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
     let all = parse_answer(&answer, shown.len());
@@ -1166,10 +1170,12 @@ pub(crate) async fn ask_model(db: &SqlitePool, s: &Setting) -> Option<(String, S
 /// Decisions and to-dos for a question: those whose words match, and those of the chats the passages came from.
 async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit], entities: &[String]) -> AppResult<Vec<Fact>> {
     let filter = crate::brain_people::EntityFilter::load(db, entities).await?;
+    // A passage from a chat or an email brings in that source's own decisions and to-dos.
     let chats: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "chat").map(|h| h.source_id.as_str()).collect();
+    let mails: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "email").map(|h| h.source_id.as_str()).collect();
     let matched: std::collections::HashSet<String> = facts(db, None, Some(question)).await?.into_iter().map(|f| f.id).collect();
     let mut out: Vec<Fact> = facts(db, None, None).await?.into_iter()
-        .filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str()))
+        .filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str()) || f.mail_id.as_deref().is_some_and(|m| mails.contains(m)))
         .filter(|f| filter.is_empty() || filter.passes_fact(f))
         .collect();
     out.sort_by_key(|f| (!matched.contains(&f.id), f.kind != "decision"));
@@ -1235,7 +1241,7 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
     let facts = if with_facts { related_facts(db, query, &hits, &entities).await? } else { Vec::new() };
     let mut results: Vec<Value> = Vec::new();
     for f in facts.iter().take(6) {
-        results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("chat \"{}\"", f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "message_id": f.message_id }));
+        results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("{} \"{}\"", if f.mail_id.is_some() { "email" } else { "chat" }, f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "mail_id": f.mail_id, "message_id": f.message_id }));
     }
     for h in &hits {
         let source = match h.kind.as_str() { "file" => h.path.clone().unwrap_or_else(|| h.title.clone()), k => format!("{k} \"{}\"", h.title) };
@@ -1300,9 +1306,22 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn an_emails_todo_comes_with_the_email_passage_into_answers() {
+        let db = db().await;
+        sqlx::query("INSERT INTO brain_mail_sources (id, enabled, facts) VALUES ('s', 1, 1)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body) VALUES ('m', 's', 'e', 'Site visit', 'Hemi', '', 5, '')").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_mail_facts (id, kind, text, mail_id, at, created_at) VALUES ('f', 'todo', 'Confirm the delivery address', 'm', 5, 5)").execute(&db).await.unwrap();
+        let hit = |kind: &str, id: &str| Hit { kind: kind.into(), source_id: id.into(), title: "t".into(), reference: None, at: 5, text: "x".into(), project_id: None, path: None };
+        let got = related_facts(&db, "what must I send zzz", &[hit("email", "m")], &[]).await.unwrap();
+        assert_eq!(got.len(), 1, "the email passage brings its to-do though no word matches");
+        assert!(related_facts(&db, "what must I send zzz", &[hit("email", "other")], &[]).await.unwrap().is_empty());
+    }
+
     #[test]
     fn the_fact_reader_is_told_automation_chats_are_not_the_users() {
         // Real model, 13 Dec: a reply draft and a triage in an automation's chat came out as the user's to-dos.
+        assert!(EXTRACT_PROMPT.contains("reuse the exact name"));
         assert!(EXTRACT_PROMPT.contains("automation or trigger sent it") && EXTRACT_PROMPT.contains("no decisions or to-dos"));
     }
 

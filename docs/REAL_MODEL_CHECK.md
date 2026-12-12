@@ -53,3 +53,4 @@
 - Everything's answers lean on chat passages; mail to-dos can be missed.
 - Newsletter and bot senders become people; a bare first name joins strangers.
 - Not checked: Gmail trigger on its own, a real IMAP/Google/GitHub account, the screens.
+- **13 Dec, w3: three of the "Left" items fixed** (topic names offered back to the reader; robot, mailing and automation-chat senders skipped; bare first names kept apart without corroboration; mail to-dos brought into answers). Live result: Live (local Qwen, two pump chats, the extraction prompt direct): before, 2 different topic names ("pump controller", "pump project"; no topic with 2 sources); after, both chats named "pump" (1 topic, 2 sources).

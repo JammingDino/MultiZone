@@ -27,6 +27,8 @@ pub struct Mail {
     pub at: i64,
     pub body: String,
     pub attachments: Vec<(String, String)>,
+    /// A list or newsletter mailing (its sender is not a person).
+    pub bulk: bool,
 }
 
 /// A raw message as what is indexed: headers, body, small attachments' text.
@@ -34,7 +36,7 @@ pub fn extract(ext_id: String, raw: &[u8]) -> Mail {
     let m = mail::parse(raw);
     let s = |k: &str| m[k].as_str().unwrap_or("").to_string();
     let at = chrono::DateTime::parse_from_rfc2822(s("date").split('(').next().unwrap_or("").trim()).map(|d| d.timestamp_millis()).unwrap_or_else(|_| now_ts());
-    Mail { ext_id, subject: s("subject"), sender: s("from"), recipients: s("to"), at, body: s("body"), attachments: mail::attachment_texts(raw) }
+    Mail { ext_id, subject: s("subject"), sender: s("from"), recipients: s("to"), at, body: s("body"), attachments: mail::attachment_texts(raw), bulk: m["bulk"].as_bool().unwrap_or(false) }
 }
 
 /// The text the index sees for one message.
@@ -197,8 +199,8 @@ async fn store(db: &SqlitePool, source: &str, folder: Option<&str>, m: &Mail) ->
     let atts: Vec<Value> = m.attachments.iter().map(|(n, t)| json!({ "name": n, "text": t })).collect();
     let id = new_id();
     let r = sqlx::query(
-        "INSERT OR IGNORE INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, folder, body, attachments)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT OR IGNORE INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, folder, body, attachments, bulk)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )
     .bind(&id)
     .bind(source)
@@ -210,6 +212,7 @@ async fn store(db: &SqlitePool, source: &str, folder: Option<&str>, m: &Mail) ->
     .bind(folder)
     .bind(&m.body)
     .bind(serde_json::to_string(&atts).unwrap_or_default())
+    .bind(m.bulk)
     .execute(db)
     .await?;
     Ok((r.rows_affected() > 0).then_some(id))
