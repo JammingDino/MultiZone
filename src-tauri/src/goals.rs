@@ -507,7 +507,9 @@ pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppRes
     let mut tx = db.begin().await?;
     // A re-plan by the lead (which doesn't know models) keeps the ones the user set on items it names again.
     let old: Vec<(String, String)> = sqlx::query_as("SELECT lower(title), model FROM goal_items WHERE goal_id = ?1 AND status = 'pending' AND model IS NOT NULL").bind(goal_id).fetch_all(&mut *tx).await?;
-    for (t, m) in old {
+    // A `model` given blank on purpose (the user cleared it) is not restored.
+    let blanked: HashSet<String> = raw.iter().filter(|v| v.get("model").is_some_and(|m| m.is_string())).filter_map(|v| Some(v.get("step").or_else(|| v.get("title"))?.as_str()?.trim().to_lowercase())).collect();
+    for (t, m) in old.into_iter().filter(|(t, _)| !blanked.contains(t)) {
         models.entry(t).or_insert(m);
     }
     sqlx::query("DELETE FROM goal_items WHERE goal_id = ?1 AND status = 'pending'").bind(goal_id).execute(&mut *tx).await?;
@@ -1822,6 +1824,9 @@ mod tests {
         assert_eq!(m.iter().map(|i| (i.title.as_str(), i.model.as_deref())).collect::<Vec<_>>(), [("Add", None), ("Tests", Some("small-model")), ("Lint", None)]);
         let m = apply_plan(&db, "g", &[json!("Tests"), json!("Lint")]).await.unwrap();
         assert_eq!(m[1].model.as_deref(), Some("small-model"));
+        // The user clearing it (a blank `model`) does clear it.
+        let m = apply_plan(&db, "g", &[json!({"step": "Tests", "model": ""}), json!("Lint")]).await.unwrap();
+        assert_eq!(m[1].model, None);
     }
 
     #[tokio::test]

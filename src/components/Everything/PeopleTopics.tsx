@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil, Sparkles, User, Hash, MessageSquare, PenLine, Mail, Mic, FileText } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -122,6 +122,9 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
   const [list, setList] = useState<BrainEntity[] | null>(null);
   const [everyone, setEveryone] = useState<BrainEntity[]>([]);
   const [open, setOpen] = useState("");
+  const picked = useRef(false);
+  // Only topics found so far: open on them rather than on an empty People list.
+  useEffect(() => { if (!picked.current && everyone.length > 0 && everyone.every((e) => e.kind === "topic")) setKind("topic"); }, [everyone]);
   const load = useCallback(() => {
     api.brainEntities({ kind, q: q.trim() || undefined, hidden }).then(setList).catch(reportError("Couldn't load them"));
     api.brainEntities({}).then(setEveryone).catch(() => {});
@@ -132,7 +135,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
     <div data-testid="people-topics">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {([["person", "People", <User key="p" size={12} />], ["topic", "Topics", <Hash key="t" size={12} />]] as const).map(([k, label, icon]) => (
-          <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}
+          <button key={k} aria-pressed={kind === k} onClick={() => { picked.current = true; setKind(k); }}
             className={`flex items-center gap-1 rounded-full border px-2 py-0.5 ${kind === k ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{icon} {label}</button>
         ))}
         <label className="flex items-center gap-1 text-[var(--color-text-muted)]"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden</label>
