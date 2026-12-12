@@ -4,7 +4,7 @@
 //! by type so the importer can say what was left behind.
 //!
 //! Fills (the paper's too), line styles, opacity, hatching, turns, heads and bends come across.
-//! shortcut: PDF pages, moments and controls are dropped, a data node is a box and a curved
+//! shortcut: PDF pages and controls are dropped, a data node is a box and a curved
 //! connector straight; add item types to boards before mapping more of them.
 
 use crate::error::{AppError, AppResult};
@@ -137,6 +137,17 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                         if boxes.contains_key(&target) { line[end] = json!(target); }
                     }
                     out.items.push(line);
+                }
+                "moment" => { // its arc (arcOf: a0 and sweep in degrees, anticlockwise on screen) as the points of our moment arrow
+                    let (cx, cy, rx, ry) = (x.min(x + w) + w.abs() / 2.0, y.min(y + h) + h.abs() / 2.0, w.abs() / 2.0, h.abs() / 2.0);
+                    let (a0, sweep) = (it["a0"].as_f64().unwrap_or(0.0).to_radians(), it["sweep"].as_f64().unwrap_or(270.0).to_radians());
+                    let pts: Vec<f64> = (0..=48).flat_map(|i| { let t = a0 + sweep * i as f64 / 48.0; [cx + rx * t.cos(), cy - ry * t.sin()] }).collect();
+                    let l = pts.len();
+                    let mut m = json!({ "t": "shape", "k": "arrow", "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": pts[0], "y1": pts[1], "x2": pts[l - 2], "y2": pts[l - 1], "pts": pts });
+                    m["he"] = json!(head(it["head2"].as_str().unwrap_or("filled")));
+                    if let Some(h1) = it["head1"].as_str().filter(|h| head(h) != "none") { m["hs"] = json!(head(h1)); }
+                    look(it, &mut m);
+                    out.items.push(m);
                 }
                 k => drop(&mut out, format!("shape: {k}")),
             },
@@ -282,7 +293,8 @@ mod tests {
         assert!(huge.units.is_none(), "a scale the board would refuse is dropped, not fatal");
         let graph = r.items.iter().find(|i| i["t"] == "graph").expect("a graph maps");
         assert_eq!((graph["fns"][1].as_str(), graph["x0"].as_f64(), graph["y0"].is_null()), (Some("x^2/4 - 3"), Some(-10.0), true), "yAuto leaves the y range to the curves");
-        for gone in ["pdfpage", "shape: moment"] {
+        assert!(r.items.iter().any(|i| i["k"] == "arrow" && i["pts"].as_array().is_some_and(|p| p.len() == 98) && i["he"] == "closed"), "a moment is our moment arrow");
+        for gone in ["pdfpage"] {
             assert!(r.dropped.contains_key(gone), "{gone} should be reported: {:?}", r.dropped);
         }
         assert!(!r.dropped.contains_key("stroke") && !r.dropped.contains_key("note"));
