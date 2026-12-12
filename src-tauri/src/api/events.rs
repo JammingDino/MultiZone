@@ -79,6 +79,8 @@ pub const FORWARDED: &[&str] = &[
     "app-data-changed",
     // Who is in a shared chat and typing, or its guests changed (docs/LIVE_SHARING.md).
     "share-presence",
+    // Where each person on a shared board is pointing, and what they have selected (phase 2).
+    "board-cursor",
     // A device paired or was revoked.
     "devices-changed",
     // Files under a granted folder, MCP servers' status, scheduled runs.

@@ -378,7 +378,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/google/disconnect", post(h::google_disconnect))
         // Live sharing (docs/LIVE_SHARING.md): the host's side; guests have `/api/guest/…`.
         .route("/api/chats/:id/share", get(h::get_chat_share).post(h::start_chat_share).patch(h::update_chat_share).delete(h::end_chat_share))
-        .route("/api/chats/:id/share/guests/:guestId", axum::routing::delete(h::remove_chat_guest))
+        .route("/api/chats/:id/share/guests/:guestId", axum::routing::delete(h::remove_chat_guest).patch(h::set_chat_guest_access))
+        .route("/api/boards/:id/share", get(h::get_board_share).post(h::start_board_share).delete(h::end_board_share))
+        .route("/api/boards/:id/share/cursor", post(h::board_share_cursor))
         .route("/api/chats/:id/share/presence", post(h::chat_share_presence))
         .route("/api/goals", get(h::list_goals).post(h::create_goal))
         .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))
@@ -632,6 +634,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/guest/messages", get(crate::remote::share::messages).post(crate::remote::share::say))
         .route("/api/guest/typing", post(crate::remote::share::typing))
         .route("/api/guest/events", get(crate::remote::share::events))
+        .route("/api/guest/board", get(crate::remote::share::board).put(crate::remote::share::board_save).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
+        .route("/api/guest/board/cursor", post(crate::remote::share::board_cursor))
         .route_layer(middleware::from_fn_with_state(state.clone(), crate::remote::share::guest_mw));
 
     let mut public = Router::new();
@@ -661,6 +665,7 @@ fn build_router(state: ApiState) -> Router {
         // scripts that can't hold a bearer token can call it.
         .route("/api/hooks/:id", post(h::webhook))
         .route("/guest", get(crate::remote::share::page))
+        .route("/guest/board", get(crate::remote::share::board_page))
         .route("/api/guest/join", post(crate::remote::share::join_route))
         .merge(guest)
         .merge(protected)

@@ -5,7 +5,7 @@ use crate::error::AppResult;
 use crate::remote::share;
 use crate::state::AppState;
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 /// The chat's share: link and code, guests with spend against cap, who's here.
 #[tauri::command]
@@ -51,5 +51,55 @@ pub async fn chat_share_presence(app: AppHandle, state: State<'_, AppState>, cha
     if share::is_shared(&state.db, &chat_id).await {
         share::touch(&app, &chat_id, "host", "Host", "host", typing);
     }
+    Ok(())
+}
+
+// ─── Shared boards (phase 2) ────────────────────────────────────────────────
+
+/// The board's share: its room chat's share status (with `chatId`, `boardId`), or `{active: false}`.
+#[tauri::command]
+pub async fn get_board_share(state: State<'_, AppState>, board_id: String) -> AppResult<Value> {
+    match share::active_board(&state.db, &board_id).await? {
+        Some(s) => share::status(&state.db, &s.chat_id).await,
+        None => Ok(serde_json::json!({ "active": false, "people": [], "boardId": board_id })),
+    }
+}
+
+/// Share a board (or change its live share): guests draw on it and ask the agent in its room chat.
+#[tauri::command]
+pub async fn start_board_share(app: AppHandle, state: State<'_, AppState>, board_id: String, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Value> {
+    let s = share::start_board(&state.db, &board_id, cap_usd, hours).await?;
+    share::touch(&app, &s.chat_id, "host", "Host", "host", None);
+    crate::commands::boards::announce(&app, &board_id, false, None);
+    let _ = app.emit("chats-changed", serde_json::json!({}));
+    share::status(&state.db, &s.chat_id).await
+}
+
+/// Stop sharing a board: everyone is out and the link is dead.
+#[tauri::command]
+pub async fn end_board_share(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<()> {
+    if let Some(s) = share::active_board(&state.db, &board_id).await? {
+        share::end(&state.db, &s.chat_id).await?;
+        share::changed(&app, &s.chat_id, true);
+    }
+    Ok(())
+}
+
+/// Make a guest view-only (`can_edit: false`) or let them draw and ask again.
+#[tauri::command]
+pub async fn set_chat_guest_access(app: AppHandle, state: State<'_, AppState>, chat_id: String, guest_id: String, can_edit: bool) -> AppResult<Value> {
+    share::set_access(&state.db, &chat_id, &guest_id, can_edit).await?;
+    share::changed(&app, &chat_id, false);
+    share::status(&state.db, &chat_id).await
+}
+
+/// The host's cursor and selection on a shared board, for the guests.
+#[tauri::command]
+pub async fn board_share_cursor(app: AppHandle, state: State<'_, AppState>, board_id: String, x: f64, y: f64, pg: Option<String>, sel: Option<Vec<String>>) -> AppResult<()> {
+    let Some(s) = share::active_board(&state.db, &board_id).await? else { return Ok(()) };
+    let c = share::cursor_payload(&serde_json::json!({ "x": x, "y": y, "pg": pg, "sel": sel }))
+        .ok_or_else(|| crate::error::AppError::Invalid("a cursor is {x, y, pg?, sel?}".into()))?;
+    share::touch(&app, &s.chat_id, "host", "Host", "host", None);
+    share::emit_cursor(&app, &s.chat_id, &board_id, "host", "Host", "host", c);
     Ok(())
 }

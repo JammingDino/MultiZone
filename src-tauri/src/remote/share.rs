@@ -133,6 +133,8 @@ pub struct Share {
     pub expires_at: i64,
     pub daily_cap_micros: i64,
     pub ended_at: Option<i64>,
+    /// A shared board's id: this share is the board's room chat (phase 2).
+    pub board_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -146,10 +148,12 @@ pub struct Guest {
     pub removed_at: Option<i64>,
     pub spent_day: Option<String>,
     pub spent_micros: i64,
+    /// False: view-only, can't draw on a shared board or ask the agent.
+    pub can_edit: bool,
 }
 
-const SHARE_COLS: &str = "id, chat_id, code, created_at, expires_at, daily_cap_micros, ended_at";
-const GUEST_COLS: &str = "id, share_id, name, created_at, last_seen_at, removed_at, spent_day, spent_micros";
+const SHARE_COLS: &str = "id, chat_id, code, created_at, expires_at, daily_cap_micros, ended_at, board_id";
+const GUEST_COLS: &str = "id, share_id, name, created_at, last_seen_at, removed_at, spent_day, spent_micros, can_edit";
 
 fn new_code() -> String {
     let bytes = [uuid::Uuid::new_v4().into_bytes(), uuid::Uuid::new_v4().into_bytes()].concat();
@@ -329,6 +333,8 @@ pub struct GuestCtx {
     pub guest: Guest,
     pub chat_id: String,
     pub cap_micros: i64,
+    /// The shared board this guest's share opens, if it is a board's.
+    pub board_id: Option<String>,
 }
 
 /// A live guest token: not removed, and its share not ended.
@@ -336,8 +342,8 @@ pub async fn authenticate(db: &SqlitePool, token: &str) -> Option<GuestCtx> {
     if token.trim().is_empty() {
         return None;
     }
-    let row: Option<(String, i64)> = sqlx::query_as(
-        "SELECT s.chat_id, s.daily_cap_micros FROM chat_guests g JOIN chat_shares s ON s.id = g.share_id
+    let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT s.chat_id, s.daily_cap_micros, s.board_id FROM chat_guests g JOIN chat_shares s ON s.id = g.share_id
           WHERE g.token_hash = ?1 AND g.removed_at IS NULL AND s.ended_at IS NULL",
     )
     .bind(crate::remote::devices::hash_token(token))
@@ -345,14 +351,14 @@ pub async fn authenticate(db: &SqlitePool, token: &str) -> Option<GuestCtx> {
     .await
     .ok()
     .flatten();
-    let (chat_id, cap_micros) = row?;
+    let (chat_id, cap_micros, board_id) = row?;
     let guest = sqlx::query_as::<_, Guest>(&format!("SELECT {GUEST_COLS} FROM chat_guests WHERE token_hash = ?1"))
         .bind(crate::remote::devices::hash_token(token))
         .fetch_optional(db)
         .await
         .ok()
         .flatten()?;
-    Some(GuestCtx { guest, chat_id, cap_micros })
+    Some(GuestCtx { guest, chat_id, cap_micros, board_id })
 }
 
 async fn guest_live(db: &SqlitePool, guest_id: &str) -> bool {
@@ -533,11 +539,15 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
                 "spentUsd": spent as f64 / 1e6, "capUsd": share.daily_cap_micros as f64 / 1e6,
                 "capped": over_cap(spent, share.daily_cap_micros),
                 "unpriced": unpriced(&g.id),
+                "canEdit": g.can_edit,
             })
         })
         .collect();
     let bind = crate::commands::api::read_bind_state(db).await;
-    let path = format!("/guest#{}", share.code);
+    let path = match &share.board_id {
+        Some(_) => format!("/guest/board#{}", share.code),
+        None => format!("/guest#{}", share.code),
+    };
     let (link, on_network) = match bind.filter(|b| b.ok) {
         Some(b) => {
             let lan = b.address.parse::<std::net::Ipv4Addr>().is_ok_and(|a| !a.is_loopback());
@@ -563,6 +573,8 @@ pub async fn status(db: &SqlitePool, chat_id: &str) -> AppResult<Value> {
         "guests": list,
         "people": people(chat_id),
         "guestTools": tools,
+        "chatId": chat_id,
+        "boardId": share.board_id,
     }))
 }
 
@@ -573,6 +585,225 @@ pub fn changed(app: &AppHandle, chat_id: &str, ended: bool) {
     } else {
         announce(app, chat_id);
     }
+}
+
+// ─── Shared boards (phase 2) ────────────────────────────────────────────────
+//
+// A board is shared through a chat share of its own: the board's room chat,
+// where guests ask the agent, with `board_id` naming the board. So guests,
+// tokens, removal, the cap and the guest-safe tools are the chat's, unchanged.
+// Edits merge on the clients (src/lib/boardLive.ts) by each item's `u`; the
+// server only refuses a save made from a stale read (`baseRev`, see
+// `commands::boards::update`), so the later save merges instead of winning.
+
+pub const VIEW_ONLY: &str = "the host made you view-only: you can watch, but not draw or ask the agent";
+
+pub async fn active_board(db: &SqlitePool, board_id: &str) -> AppResult<Option<Share>> {
+    Ok(sqlx::query_as::<_, Share>(&format!(
+        "SELECT {SHARE_COLS} FROM chat_shares WHERE board_id = ?1 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1"
+    ))
+    .bind(board_id)
+    .fetch_optional(db)
+    .await?)
+}
+
+pub async fn board_shared(db: &SqlitePool, board_id: &str) -> bool {
+    active_board(db, board_id).await.ok().flatten().is_some()
+}
+
+fn new_uid() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
+}
+
+/// Gives every item a `u` of its own (none, or a copy's twin, gets a new one),
+/// which is what lets two people's edits merge item by item. True if any changed.
+pub fn with_ids(items: &mut [Value]) -> bool {
+    let mut seen = HashSet::new();
+    let mut changed = false;
+    for it in items.iter_mut() {
+        let Some(o) = it.as_object_mut() else { continue };
+        let ok = o.get("u").and_then(Value::as_str).filter(|u| !u.is_empty() && u.len() <= 40).is_some_and(|u| seen.insert(u.to_string()));
+        if !ok {
+            let u = new_uid();
+            seen.insert(u.clone());
+            o.insert("u".into(), json!(u));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Share a board, or change its live share. Its room chat is made on the first
+/// share and used again on the next, so the questions asked stay together.
+pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Share> {
+    let board = crate::commands::boards::get(db, board_id).await?;
+    if let Some(s) = active_board(db, board_id).await? {
+        return update(db, &s.chat_id, cap_usd, hours, false).await;
+    }
+    let room: Option<String> = sqlx::query_scalar(
+        "SELECT s.chat_id FROM chat_shares s JOIN chats c ON c.id = s.chat_id WHERE s.board_id = ?1 ORDER BY s.created_at DESC LIMIT 1",
+    )
+    .bind(board_id)
+    .fetch_optional(db)
+    .await?;
+    let chat_id = match room {
+        Some(c) => c,
+        None => crate::commands::chats::insert_titled_chat(db, None, board.project_id.clone(), Some(&format!("{} · shared board", board.title))).await?.id,
+    };
+    let share = start(db, &chat_id, cap_usd, hours).await?;
+    sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
+    let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    if with_ids(&mut items) {
+        sqlx::query("UPDATE boards SET items = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
+            .bind(board_id)
+            .bind(Value::Array(items).to_string())
+            .bind(now_ts())
+            .execute(db)
+            .await?;
+    }
+    active(db, &chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
+}
+
+/// The host makes a guest view-only, or lets them draw again.
+pub async fn set_access(db: &SqlitePool, chat_id: &str, guest_id: &str, can_edit: bool) -> AppResult<()> {
+    let share = active(db, chat_id).await?.ok_or_else(|| AppError::NotFound("this isn't shared".into()))?;
+    let n = sqlx::query("UPDATE chat_guests SET can_edit = ?3 WHERE id = ?1 AND share_id = ?2 AND removed_at IS NULL")
+        .bind(guest_id)
+        .bind(&share.id)
+        .bind(can_edit)
+        .execute(db)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound(format!("no guest {guest_id} here")));
+    }
+    Ok(())
+}
+
+/// A cursor as everyone else is told it: where on which page, and the `u`s of
+/// what is selected. None for anything malformed.
+pub fn cursor_payload(body: &Value) -> Option<Value> {
+    let n = |k: &str| body.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && v.abs() < 1e7);
+    let sel: Vec<&str> = match body.get("sel") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => v.as_array()?.iter().take(200).map(|u| u.as_str().filter(|u| u.len() <= 40)).collect::<Option<_>>()?,
+    };
+    let pg = body.get("pg").and_then(Value::as_str).filter(|p| p.len() <= 40);
+    Some(json!({ "x": n("x")?, "y": n("y")?, "pg": pg, "sel": sel }))
+}
+
+pub fn emit_cursor(app: &AppHandle, chat_id: &str, board_id: &str, person: &str, name: &str, kind: &str, cursor: Value) {
+    let mut v = cursor;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("chatId".into(), json!(chat_id));
+        o.insert("boardId".into(), json!(board_id));
+        o.insert("id".into(), json!(person));
+        o.insert("name".into(), json!(name));
+        o.insert("kind".into(), json!(kind));
+    }
+    let _ = app.emit("board-cursor", v);
+}
+
+fn not_a_board() -> Response {
+    (StatusCode::NOT_FOUND, Json(json!({ "error": "this invite is for a chat, not a board" }))).into_response()
+}
+
+/// The board as a guest sees it: no project, recording, notebook, or the paths
+/// of PDF files on the host's computer.
+pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
+    let items: Vec<Value> = b
+        .items
+        .as_ref()
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|i| {
+                    let mut i = i.clone();
+                    if let Some(o) = i.as_object_mut() {
+                        o.remove("pdf");
+                    }
+                    i
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "id": b.id, "title": b.title, "updatedAt": b.updated_at, "paper": b.paper, "paperColor": b.paper_color,
+        "unit": b.unit, "scale": b.scale, "pages": b.pages, "items": items,
+    })
+}
+
+/// What a guest saves keeps the host's PDF paths they were never shown (by `u`).
+pub fn keep_hidden(current: &Value, incoming: &mut [Value]) {
+    let hidden: HashMap<&str, &Value> = current
+        .as_array()
+        .map(|a| a.iter().filter_map(|i| Some((i.get("u")?.as_str()?, i.get("pdf")?))).collect())
+        .unwrap_or_default();
+    for it in incoming.iter_mut() {
+        let Some(o) = it.as_object_mut() else { continue };
+        if let Some(p) = o.get("u").and_then(Value::as_str).and_then(|u| hidden.get(u)) {
+            let p = (*p).clone();
+            o.insert("pdf".into(), p);
+        }
+    }
+}
+
+/// `GET /api/guest/board`: the shared board, and who's here.
+pub async fn board(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>) -> Result<Response, ApiError> {
+    let Some(id) = ctx.board_id.as_deref() else { return Ok(not_a_board()) };
+    let b = crate::commands::boards::get(&st.db, id).await?;
+    let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&st.db).await.map_err(AppError::from)?;
+    let mut v = guest_view(&ctx, &title);
+    v["board"] = guest_board_view(&b);
+    Ok(Json(v).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct BoardSave {
+    items: Vec<Value>,
+    #[serde(default)]
+    pages: Option<Value>,
+    #[serde(rename = "baseRev")]
+    base_rev: i64,
+}
+
+/// `PUT /api/guest/board {items, pages?, baseRev}`: a guest's merged board.
+/// 409 when someone saved since `baseRev`: read it again, merge, save again.
+pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<BoardSave>) -> Result<Response, ApiError> {
+    let Some(id) = ctx.board_id.clone() else { return Ok(not_a_board()) };
+    if !ctx.guest.can_edit {
+        return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": VIEW_ONLY }))).into_response());
+    }
+    let current = crate::commands::boards::get(&st.db, &id).await?;
+    let mut items = body.items;
+    keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
+    let mut patch = json!({ "items": items, "baseRev": body.base_rev });
+    if let Some(p) = body.pages {
+        patch["pages"] = p;
+    }
+    let b = crate::commands::boards::update(&st.db, &id, &patch).await?;
+    crate::commands::boards::announce(&st.app, &id, false, Some(&format!("guest:{}", ctx.guest.id)));
+    touch(&st.app, &ctx.chat_id, &ctx.guest.id, &ctx.guest.name, "guest", None);
+    Ok(Json(json!({ "rev": b.updated_at })).into_response())
+}
+
+/// `POST /api/guest/board/cursor {x, y, pg?, sel?}`: where the guest is pointing.
+pub async fn board_cursor(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<Value>) -> Result<Response, ApiError> {
+    let Some(id) = ctx.board_id.as_deref() else { return Ok(not_a_board()) };
+    let Some(c) = cursor_payload(&body) else {
+        return Ok((StatusCode::BAD_REQUEST, Json(json!({ "error": "a cursor is {x, y, pg?, sel?}" }))).into_response());
+    };
+    touch(&st.app, &ctx.chat_id, &ctx.guest.id, &ctx.guest.name, "guest", None);
+    emit_cursor(&st.app, &ctx.chat_id, id, &ctx.guest.id, &ctx.guest.name, "guest", c);
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /guest/board`: the shared board's page, a page of the app's own build
+/// (it draws with the board's painter), so it is served whatever `apiServeUi` says.
+pub async fn board_page(State(st): State<ApiState>) -> Response {
+    let mut res = crate::remote::local::asset(State(st), "/guest-board.html".parse().unwrap()).await;
+    res.headers_mut().insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    res
 }
 
 // ─── Guest routes ───────────────────────────────────────────────────────────
@@ -604,7 +835,7 @@ pub struct JoinBody {
 pub async fn join_route(State(st): State<ApiState>, Json(body): Json<JoinBody>) -> Result<Response, ApiError> {
     let (token, guest, share) = join(&st.db, &body.code, &body.name).await?;
     touch(&st.app, &share.chat_id, &guest.id, &guest.name, "guest", Some(false));
-    Ok((StatusCode::CREATED, Json(json!({ "token": token, "guestId": guest.id, "name": guest.name, "chatId": share.chat_id }))).into_response())
+    Ok((StatusCode::CREATED, Json(json!({ "token": token, "guestId": guest.id, "name": guest.name, "chatId": share.chat_id, "boardId": share.board_id }))).into_response())
 }
 
 /// Every other guest route: a live guest token (a header, or `?token=` for the
@@ -640,7 +871,8 @@ fn guest_view(ctx: &GuestCtx, title: &str) -> Value {
     let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &today());
     json!({
         "chat": { "id": ctx.chat_id, "title": title },
-        "me": { "id": ctx.guest.id, "name": ctx.guest.name },
+        "me": { "id": ctx.guest.id, "name": ctx.guest.name, "canEdit": ctx.guest.can_edit },
+        "boardId": ctx.board_id,
         "spentUsd": spent as f64 / 1e6,
         "capUsd": ctx.cap_micros as f64 / 1e6,
         "capped": over_cap(spent, ctx.cap_micros),
@@ -696,6 +928,9 @@ pub fn refuse_send(text: &str, spent_micros: i64, cap_micros: i64, busy: bool) -
 pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<SayBody>) -> Result<Response, ApiError> {
     let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &today());
     let busy = st.active_streams.read().await.contains_key(&ctx.chat_id);
+    if !ctx.guest.can_edit {
+        return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": VIEW_ONLY }))).into_response());
+    }
     if let Some((code, why)) = refuse_send(&body.text, spent, ctx.cap_micros, busy) {
         return Ok((code, Json(json!({ "error": why }))).into_response());
     }
@@ -707,7 +942,13 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
         ..TurnOverride::default()
     };
     let chat_id = ctx.chat_id.clone();
-    let parts = vec![InputPart::Text { text: body.text.trim().to_string() }];
+    let mut parts = vec![InputPart::Text { text: body.text.trim().to_string() }];
+    // Asked from a shared board: the agent reads the board as it is now (it has no board tools here).
+    if let Some(b) = ctx.board_id.as_deref() {
+        if let Ok(board) = crate::commands::boards::get(&st.db, b).await {
+            parts.push(InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text(&board)) });
+        }
+    }
     tokio::spawn(async move {
         if let Err(e) = run_send_entry(&engine, &sink, &chat_id, parts, ov).await {
             tracing::info!("guest turn in {chat_id} failed: {e}");
@@ -728,11 +969,15 @@ pub async fn typing(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
 }
 
 /// Is this bus event about the guest's chat? Only its own turn, title and room.
-fn for_chat(name: &str, payload: &str, chat_id: &str) -> bool {
-    if !matches!(name, "stream" | "share-presence" | "chat-title-updated") {
-        return false;
+fn for_chat(name: &str, payload: &str, chat_id: &str, board_id: Option<&str>) -> bool {
+    let v = serde_json::from_str::<Value>(payload).ok();
+    let field = |k: &str| v.as_ref().and_then(|v| v.get(k)).and_then(Value::as_str);
+    match name {
+        "stream" | "share-presence" | "chat-title-updated" | "board-cursor" => field("chatId") == Some(chat_id),
+        // A shared board's own saves, by anyone; never another board's.
+        "boards-changed" => board_id.is_some() && field("id") == board_id,
+        _ => false,
     }
-    serde_json::from_str::<Value>(payload).ok().and_then(|v| v.get("chatId").and_then(Value::as_str).map(|c| c == chat_id)).unwrap_or(false)
 }
 
 #[derive(Deserialize)]
@@ -766,7 +1011,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
                             yield Ok(Event::default().event("ended").data("{}"));
                             break;
                         }
-                        if for_chat(ev.name, &ev.payload, &ctx.chat_id) {
+                        if for_chat(ev.name, &ev.payload, &ctx.chat_id, ctx.board_id.as_deref()) {
                             yield Ok(Event::default().event(ev.name).data(ev.payload));
                         }
                     }
@@ -928,10 +1173,110 @@ mod tests {
 
     #[test]
     fn a_guest_stream_carries_only_its_own_chat() {
-        assert!(for_chat("stream", r#"{"chatId":"c","event":{}}"#, "c"));
-        assert!(!for_chat("stream", r#"{"chatId":"other","event":{}}"#, "c"));
-        assert!(!for_chat("settings-updated", r#"{"chatId":"c"}"#, "c"));
-        assert!(!for_chat("chats-changed", r#"{}"#, "c"));
+        assert!(for_chat("stream", r#"{"chatId":"c","event":{}}"#, "c", None));
+        assert!(!for_chat("stream", r#"{"chatId":"other","event":{}}"#, "c", None));
+        assert!(!for_chat("settings-updated", r#"{"chatId":"c"}"#, "c", None));
+        assert!(!for_chat("chats-changed", r#"{}"#, "c", None));
+        // A board guest: that board's saves and cursors, never another board's, and none for a chat guest.
+        assert!(for_chat("boards-changed", r#"{"id":"b","deleted":false}"#, "c", Some("b")));
+        assert!(!for_chat("boards-changed", r#"{"id":"b2","deleted":false}"#, "c", Some("b")));
+        assert!(!for_chat("boards-changed", r#"{"id":"b"}"#, "c", None));
+        assert!(for_chat("board-cursor", r#"{"chatId":"c","boardId":"b","x":1,"y":2}"#, "c", Some("b")));
+        assert!(!for_chat("board-cursor", r#"{"chatId":"c2","boardId":"b2","x":1,"y":2}"#, "c", Some("b")));
+    }
+
+    async fn board_db() -> SqlitePool {
+        let db = db().await;
+        sqlx::query(r##"INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('b', 'Plan', '[{"t":"note","x":0,"y":0,"w":10,"h":10,"s":"a","bg":"#ff0"},{"t":"image","x":0,"y":0,"w":1,"h":1,"src":"data:,","pdf":"/Users/me/secret.pdf","pn":1}]', 0, 5)"##)
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('private', 'Mine', 0, 0)").execute(&db).await.unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn sharing_a_board_makes_a_room_chat_gives_items_ids_and_pins_guests_to_it() {
+        let db = board_db().await;
+        let share = start_board(&db, "b", Some(0.5), None).await.unwrap();
+        assert_eq!(share.board_id.as_deref(), Some("b"));
+        assert_ne!(share.chat_id, "c");
+        let board = crate::commands::boards::get(&db, "b").await.unwrap();
+        let items = board.items.unwrap();
+        assert!(items.as_array().unwrap().iter().all(|i| i["u"].as_str().is_some_and(|u| u.len() == 12)), "{items}");
+        assert!(board.updated_at > 5);
+        // The same share on a second start; the same room chat after stopping and sharing again.
+        assert_eq!(start_board(&db, "b", None, None).await.unwrap().id, share.id);
+        let (token, g, _) = join(&db, &share.code, "Ana").await.unwrap();
+        let ctx = authenticate(&db, &token).await.unwrap();
+        assert_eq!((ctx.chat_id.as_str(), ctx.board_id.as_deref()), (share.chat_id.as_str(), Some("b")));
+        assert!(ctx.guest.can_edit);
+        assert!(crate::remote::devices::authenticate(&db, &token).await.is_none(), "never an app token");
+        assert!(board_shared(&db, "b").await && !board_shared(&db, "private").await);
+        // View-only, then removed: the token dies and the link changes.
+        set_access(&db, &share.chat_id, &g.id, false).await.unwrap();
+        assert!(!authenticate(&db, &token).await.unwrap().guest.can_edit);
+        assert!(set_access(&db, "c", &g.id, true).await.is_err(), "not this chat's guest");
+        let after = remove_guest(&db, &share.chat_id, &g.id).await.unwrap();
+        assert!(authenticate(&db, &token).await.is_none());
+        assert!(join(&db, &share.code, "Ana again").await.is_err());
+        end(&db, &share.chat_id).await.unwrap();
+        assert!(!board_shared(&db, "b").await);
+        assert!(join(&db, &after.code, "Late").await.is_err());
+        let again = start_board(&db, "b", None, None).await.unwrap();
+        assert_eq!(again.chat_id, share.chat_id, "the room chat is used again");
+        assert_ne!(again.id, share.id);
+    }
+
+    #[tokio::test]
+    async fn a_save_from_a_stale_read_is_refused_and_a_shared_boards_new_items_get_ids() {
+        let db = board_db().await;
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let mut items: Vec<Value> = serde_json::from_value(b.items.clone().unwrap()).unwrap();
+        items.push(json!({"t":"text","x":1,"y":1,"s":"new","c":"ink","size":16}));
+        let saved = crate::commands::boards::update(&db, "b", &json!({ "items": items, "baseRev": b.updated_at })).await.unwrap();
+        assert!(saved.updated_at > b.updated_at);
+        assert!(saved.items.unwrap()[2]["u"].is_string(), "filled in on a shared board");
+        // The same base again: someone saved since, so it is refused rather than winning.
+        let err = crate::commands::boards::update(&db, "b", &json!({ "items": [], "baseRev": b.updated_at })).await.unwrap_err();
+        assert!(matches!(err, AppError::Conflict(ref m) if m.starts_with("stale:")), "{err}");
+        assert_eq!(crate::commands::boards::get(&db, "b").await.unwrap().items.unwrap().as_array().unwrap().len(), 3, "nothing lost");
+        // Without baseRev a save is as it always was.
+        crate::commands::boards::update(&db, "private", &json!({ "items": [{"t":"text","x":1,"y":1,"s":"x","c":"ink","size":16}] })).await.unwrap();
+        let p = crate::commands::boards::get(&db, "private").await.unwrap();
+        assert!(p.items.unwrap()[0].get("u").is_none(), "an unshared board's items are left as they are");
+    }
+
+    #[tokio::test]
+    async fn a_guest_never_sees_the_hosts_pdf_paths_and_saving_keeps_them() {
+        let db = board_db().await;
+        start_board(&db, "b", None, None).await.unwrap();
+        let b = crate::commands::boards::get(&db, "b").await.unwrap();
+        let view = guest_board_view(&b);
+        assert!(!view.to_string().contains("secret.pdf"), "{view}");
+        assert!(view.get("projectId").is_none() && view.get("notebookId").is_none());
+        let mut back: Vec<Value> = serde_json::from_value(view["items"].clone()).unwrap();
+        keep_hidden(b.items.as_ref().unwrap(), &mut back);
+        assert_eq!(back[1]["pdf"], "/Users/me/secret.pdf");
+    }
+
+    #[test]
+    fn ids_are_filled_and_a_pasted_twin_gets_its_own() {
+        let mut v = vec![json!({"t":"note","u":"a"}), json!({"t":"note","u":"a"}), json!({"t":"text"})];
+        assert!(with_ids(&mut v));
+        assert_eq!(v[0]["u"], "a");
+        assert!(v[1]["u"] != "a" && v[2]["u"].is_string() && v[1]["u"] != v[2]["u"]);
+        assert!(!with_ids(&mut v), "nothing to do the second time");
+    }
+
+    #[test]
+    fn a_cursor_is_checked_before_anyone_is_told() {
+        let c = cursor_payload(&json!({"x": 1.5, "y": -2, "pg": "p2", "sel": ["a", "b"]})).unwrap();
+        assert_eq!(c, json!({"x": 1.5, "y": -2.0, "pg": "p2", "sel": ["a", "b"]}));
+        assert_eq!(cursor_payload(&json!({"x": 1, "y": 2})).unwrap()["sel"], json!([]));
+        assert!(cursor_payload(&json!({"x": "1", "y": 2})).is_none());
+        assert!(cursor_payload(&json!({"x": 1, "y": 2, "sel": "a"})).is_none());
+        assert!(cursor_payload(&json!({"x": 1, "y": 2, "sel": [1]})).is_none());
+        assert!(cursor_payload(&json!({"x": 1e9, "y": 2})).is_none());
     }
 
     #[test]

@@ -127,13 +127,22 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/share", "Stop sharing: every guest's token and the link stop working at once"),
     r("DELETE", "/api/chats/:id/share/guests/:guestId", "Remove a guest: their token stops working and the code changes, so their link is dead → as GET"),
     r("POST", "/api/chats/:id/share/presence", "The host is in the shared chat ({typing?: bool}), for the guests' who's-here line; a minute without it and the host shows as gone"),
+    r("PATCH", "/api/chats/:id/share/guests/:guestId", "{canEdit: false} makes a guest view-only (they can't draw on a shared board or ask the agent), true lets them again → as GET"),
+    r("GET", "/api/boards/:id/share", "The board's live share (phase 2): the share of its room chat, as GET /api/chats/:id/share plus chatId and boardId (path /guest/board#code; guests carry canEdit), or {active: false}"),
+    r("POST", "/api/boards/:id/share", "Share a board ({capUsd?, hours?}): guests draw on it live with you and ask the agent in its room chat (made on the first share, guest-safe tools, the cap per guest). Every item gets a `u`, and saves carrying baseRev merge instead of overwriting → as GET"),
+    r("DELETE", "/api/boards/:id/share", "Stop sharing the board: every guest is out and the link is dead"),
+    r("POST", "/api/boards/:id/share/cursor", "The host's cursor on the shared board ({x, y in board units, pg? page id, sel? the u of each selected item}), shown to the guests"),
     open("GET", "/guest", "The guest's page (open the share's link): name yourself, then the one shared chat, live"),
-    open("POST", "/api/guest/join", "A guest joins with an invite code: {code, name} → 201 {token, guestId, name, chatId}. The token works only on /api/guest/… (every other route answers 401)"),
+    open("POST", "/api/guest/join", "A guest joins with an invite code: {code, name} → 201 {token, guestId, name, chatId, boardId (a shared board's, else null)}. The token works only on /api/guest/… (every other route answers 401)"),
     r("GET", "/api/guest/me", "Guest token only: {chat: {id, title}, me: {id, name}, spentUsd, capUsd, capped, people}"),
     r("GET", "/api/guest/messages", "Guest token only: the shared chat's user and assistant messages (author: the guest's name, null for the host)"),
     r("POST", "/api/guest/messages", "Guest token only: say something in the shared chat ({text}); the agent answers in the room → 202. 402 past the guest's daily cap, 409 while the agent is answering, 400 for a /command"),
     r("POST", "/api/guest/typing", "Guest token only: {typing: bool}"),
-    r("GET", "/api/guest/events", "Guest token only (or ?token=): SSE of the shared chat's stream, title and share-presence events; `ended` when the guest is removed or sharing stops"),
+    r("GET", "/api/guest/events", "Guest token only (or ?token=): SSE of the shared chat's stream, title and share-presence events (on a shared board also boards-changed for that board and board-cursor); `ended` when the guest is removed or sharing stops"),
+    open("GET", "/guest/board", "A shared board's guest page (open the share's link): name yourself, then draw on the one board live, with everyone's cursors"),
+    r("GET", "/api/guest/board", "Guest token of a board share only: as /api/guest/me plus board {id, title, updatedAt, paper, unit, scale, pages, items (each with its u)}"),
+    r("PUT", "/api/guest/board", "Guest token of a board share only: save {items, pages?, baseRev (the updatedAt it was merged onto)} → {rev}; 409 when someone saved since (read, merge, save again), 403 when view-only"),
+    r("POST", "/api/guest/board/cursor", "Guest token of a board share only: {x, y, pg?, sel?} → everyone sees the guest's cursor and selection"),
     // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
     r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
     r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true)}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
@@ -376,7 +385,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
     r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?, pressure?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
     r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\", cv? (a straight line or arrow bent: [along, across], where its middle sits as fractions of the chord, e.g. [0.5, 0.2]; [0.5, 0] is straight), hatch? (a closed shape's hatching: true, \"back\" or \"cross\"), hz? (a line's head size: 0.7, 1, 1.4 or 2)} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|resistorBox|capacitor|inductor|diode|dcSource|acSource|currentSource|battery|switch|ground|junction|opamp|and|nand|or|nor|xor|xnor|buffer|not|dff|jkff|srlatch|spring|damper|pin|roller|fixed|mass|pulley, c, x, y, w, h, s? (its label), rot? (radians clockwise about its middle), id?} (a two-terminal part keeps its body its own size and stretches its leads to the width; a wire tied to a part names its terminal in ap/bp) | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
-    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
+    r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. `baseRev` (the board's updatedAt the change was made from) makes it conditional: 409 (an error starting stale:) when someone saved since, for clients that merge (a shared board's do, by each item's `u`). 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
@@ -577,6 +586,11 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("share::end_chat_share", Route("DELETE /api/chats/:id/share")),
     ("share::remove_chat_guest", Route("DELETE /api/chats/:id/share/guests/:guestId")),
     ("share::chat_share_presence", Route("POST /api/chats/:id/share/presence")),
+    ("share::get_board_share", Route("GET /api/boards/:id/share")),
+    ("share::start_board_share", Route("POST /api/boards/:id/share")),
+    ("share::end_board_share", Route("DELETE /api/boards/:id/share")),
+    ("share::set_chat_guest_access", Route("PATCH /api/chats/:id/share/guests/:guestId")),
+    ("share::board_share_cursor", Route("POST /api/boards/:id/share/cursor")),
     ("goals::list_goals", Route("GET /api/goals")),
     ("goals::create_goal", Route("POST /api/goals")),
     ("goals::get_goal", Route("GET /api/goals/:id")),
@@ -1421,6 +1435,33 @@ pub async fn remove_chat_guest(State(st): State<ApiState>, Path((id, guest)): Pa
 
 pub async fn chat_share_presence(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<StatusCode> {
     commands::share::chat_share_presence(st.app.clone(), app_state(&st), id, b.get("typing").and_then(Value::as_bool)).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn get_board_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::share::get_board_share(app_state(&st), id).await?).into_response())
+}
+
+pub async fn start_board_share(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+    let hours = b.get("hours").and_then(Value::as_i64);
+    Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours).await?).into_response())
+}
+
+pub async fn end_board_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::share::end_board_share(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_chat_guest_access(State(st): State<ApiState>, Path((id, guest)): Path<(String, String)>, Json(b): Json<Value>) -> ApiResult<Response> {
+    let can_edit = b.get("canEdit").and_then(Value::as_bool).ok_or_else(|| ApiError(crate::error::AppError::Invalid("canEdit: true or false".into())))?;
+    Ok(Json(commands::share::set_chat_guest_access(st.app.clone(), app_state(&st), id, guest, can_edit).await?).into_response())
+}
+
+pub async fn board_share_cursor(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<StatusCode> {
+    let f = |k: &str| num(&b, k).ok_or_else(|| ApiError(crate::error::AppError::Invalid(format!("{k}: a number"))));
+    let pg = b.get("pg").and_then(Value::as_str).map(str::to_string);
+    let sel = b.get("sel").and_then(|v| serde_json::from_value(v.clone()).ok());
+    commands::share::board_share_cursor(st.app.clone(), app_state(&st), id, f("x")?, f("y")?, pg, sel).await?;
     Ok(NO_CONTENT)
 }
 
