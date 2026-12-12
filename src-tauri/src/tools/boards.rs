@@ -134,7 +134,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x,y go below what is there. Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -148,7 +148,7 @@ pub fn definitions() -> Vec<Tool> {
                                     "id": { "type": "string" },
                                     "text": { "type": "string" },
                                     "kind": { "type": "string", "enum": ["note", "box", "ellipse", "diamond", "text"] },
-                                    "color": { "type": "string", "description": "Note colour name or CSS" },
+                                    "color": { "type": "string", "description": "Colour name or CSS" },
                                     "x": { "type": "number" },
                                     "y": { "type": "number" }
                                 },
@@ -165,7 +165,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. line{x1,y1,x2,y2,arrow? (true: a head at x2,y2),bend? (how far its middle bows sideways, a fraction of its length, -1 to 1; positive is to the right going from 1 to 2)} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (degrees clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
+                            "description": "Board units. line{x1,y1,x2,y2,arrow?,bend? -1..1} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (deg clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: a sum a line}",
                             "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["line", "dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
