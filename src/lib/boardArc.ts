@@ -1,3 +1,4 @@
+import type { BoardShape } from "./types.ts";
 /**
  * Points along the circular arc from a to b that bulges `sag` board units at its middle: positive to the right of the way a runs to b
  * (screen, y down), negative to the left. Returns x, y, pressure triples for a stroke; two points when there is no bulge.
@@ -14,4 +15,14 @@ export function arcPoints(a: [number, number], b: [number, number], sag: number,
   const out: number[] = [];
   for (let i = 0; i <= n; i++) { const t = a0 + (d * i) / n; out.push(+(ox + r * Math.cos(t)).toFixed(2), +(oy + r * Math.sin(t)).toFixed(2), 0.5); }
   return out;
+}
+
+/**
+ * The original's moment arrow: three quarters of a circle about (cx, cy), anticlockwise on screen, its filled head landing at (x, y)
+ * where the drag ended. A line shape through the arc's points (`pts`), so it moves, turns and exports as any arrow does.
+ */
+export function momentArrow(cx: number, cy: number, x: number, y: number, look: { c: string; w: number } & Partial<BoardShape>): BoardShape {
+  const r = Math.hypot(x - cx, y - cy), end = Math.atan2(y - cy, x - cx), n = 48, pts: number[] = [];
+  for (let i = 0; i <= n; i++) { const a = end + (1.5 * Math.PI * (n - i)) / n; pts.push(+(cx + r * Math.cos(a)).toFixed(2), +(cy + r * Math.sin(a)).toFixed(2)); } // angles fall: anticlockwise on a y-down screen
+  return { t: "shape", k: "arrow", he: "closed", ...look, x1: pts[0], y1: pts[1], x2: pts[pts.length - 2], y2: pts[pts.length - 1], pts };
 }

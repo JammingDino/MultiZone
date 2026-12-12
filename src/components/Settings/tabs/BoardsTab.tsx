@@ -98,8 +98,20 @@ export function BoardsTab() {
           <ToggleRow label="Smart guides" description="Dragging lines up with the edges and middles of what is near, and draws a line to show it." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
           <OptionCards value={s.boardActionBar} onChange={(boardActionBar) => set({ boardActionBar })} options={[["touch", "Action bar on touch", "Copy, delete, arrange and edit, just over what is selected, on a phone or tablet."], ["always", "Action bar always"], ["off", "No action bar"]]} />
           <ToggleRow label="Snap to grid" description="Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid." checked={s.boardSnapGrid} onChange={(boardSnapGrid) => set({ boardSnapGrid })} />
-          <ToggleRow label="Snap to points" description="Boxes, ellipses, polygons, arcs, dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. A pen stroke begun on a ruler edge or protractor arm runs along it." checked={s.boardSnapPoints} onChange={(boardSnapPoints) => set({ boardSnapPoints })} />
+          <ToggleRow label="Snap to points" description="Lines, arrows, boxes, ellipses, polygons, arcs, parts, wires, dimensions, measuring, rulers and protractors start and end on the ends, corners, middles and edges of what is near; a marker shows what it caught as the pen or mouse moves. A pen stroke begun on a ruler edge or protractor arm runs along it." checked={s.boardSnapPoints} onChange={(boardSnapPoints) => set({ boardSnapPoints })} />
           <ToggleRow label="Tap to undo" description="On touch, two fingers tapped together undo and three redo." checked={s.boardTapUndo} onChange={(boardTapUndo) => set({ boardTapUndo })} />
+        </div>
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Export</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">What a board&apos;s Export dialog starts with. Changing a choice there changes it here too.</p>
+        <div className="flex flex-col gap-3">
+          <OptionCards value={s.boardExportTheme} onChange={(boardExportTheme) => set({ boardExportTheme })} options={[["auto", "Match the app", "Ink and paper of a PNG or SVG as the app shows them now."], ["light", "Light"], ["dark", "Dark"]]} />
+          <OptionCards value={s.boardExportClear ? 1 : 0} onChange={(v) => set({ boardExportClear: v === 1 })} options={[[1, "Transparent background", "Only what is on the board, ready for a slide of any colour."], [0, "Paper colour"]]} />
+          <OptionCards value={s.boardExportScale} onChange={(boardExportScale) => set({ boardExportScale })} options={[[1, "PNG 1×"], [2, "PNG 2×", "192 dpi at the board's size: sharp on most screens."], [3, "PNG 3×"], [4, "PNG 4×"]]} />
+          <OptionCards value={s.boardExportMargin} onChange={(boardExportMargin) => set({ boardExportMargin })} options={[[0, "No margin"], [24, "Margin S"], [48, "Margin M"], [96, "Margin L"]]} />
+          <OptionCards value={s.boardExportPaper} onChange={(boardExportPaper) => set({ boardExportPaper })} options={[["actual", "PDF at actual size"], ["a4", "Fitted to A4"], ["a3", "Fitted to A3"], ["letter", "Fitted to Letter"]]} />
+          <OptionCards value={s.boardExportDpi} onChange={(boardExportDpi) => set({ boardExportDpi })} options={[[150, "PDF pictures 150 dpi"], [200, "200 dpi"], [300, "300 dpi"]]} />
         </div>
       </section>
       <section>

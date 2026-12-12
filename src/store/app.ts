@@ -130,7 +130,7 @@ function readWorkspaceOpen(): boolean {
 const INITIAL_LAYOUT = readTabLayout();
 
 /** The sections of the workspace panel, for "open the panel on this one". */
-export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review";
+export type WorkspaceSection = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review" | "browser";
 
 export type StreamPhase =
   | "thinking"

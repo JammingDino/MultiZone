@@ -1,0 +1,1399 @@
+//! Goals (phase 1 of docs/designs/long-projects.md; how to use it: docs/GOALS.md).
+//!
+//! A goal is a multi-day piece of code work on a git folder. Built from what exists:
+//!
+//! - **The lead** is an ordinary chat on the lead zone, working in the goal's own worktree
+//!   (on the goal branch). It writes the plan with `goal_plan` and asks the user with `goal_card`.
+//! - **Workers** are sub-agent chats (`chats.agent_spec` + `work_dir`, as compete's candidates),
+//!   one per item, each in its own `git worktree` on its own branch, run with
+//!   `subchat::run_turn_boxed`.
+//! - **The merge** is the engine's, not a model's: a finished item's branch is merged into the goal
+//!   branch in the goal worktree, and the project's test command is the gate (`compete::run_tests`).
+//!   A conflict or a failed check goes back to the same worker as a fix round, twice at most.
+//! - **Check-ins** are a `scheduled_runs` row aimed at the lead chat; `schedule::fire_inner` hands
+//!   it to [`check_in`], which tells the lead the board and the user's new card answers.
+//!   The scheduler's weekly-plan hold (`limit_resume::plan_pause`) holds them like any run.
+//! - **Pacing**: spend (reported cost of every goal chat) against an optional cap, linearly to an
+//!   optional deadline ([`pace`]). No new worker starts above the line; at the cap the goal stops.
+//!
+//! Every goal runs autonomously (the user's call, 12 Dec): its chats' approval prompts are answered
+//! yes, deny rules still refuse (`approvals::Policy::autonomous`). Its turns are autonomous for the
+//! shell sandbox too (`TurnOverride::autonomous`, docs/SANDBOX.md): the zone's or app's setting
+//! decides, on by default; `goals.sandboxed = false` turns it off for that goal.
+
+use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
+use crate::commands::{new_id, now_ts};
+use crate::compete::git;
+use crate::error::{AppError, AppResult};
+use crate::llm::types::{Tool, ToolFunction};
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// A conflict or a failed check goes back to the worker this many times in all before the item fails.
+const MAX_ATTEMPTS: i64 = 3;
+/// How long the project's check may run after a merge.
+const TEST_LIMIT: Duration = Duration::from_secs(20 * 60);
+/// Stop before the cap, not at it: workers already running keep spending.
+const STOP_AT: f64 = 0.95;
+
+pub const PLAN_TOOL: &str = "goal_plan";
+pub const CARD_TOOL: &str = "goal_card";
+
+const PLAN_PROMPT: &str = "You lead the goal below. Look at the project in your folder as much as you need, then call \
+goal_plan once with 2 to 8 items. Each item is one piece of work a worker can finish and commit on its own git branch: \
+a short `step` title and a `detail` the worker can follow without you. Don't edit files yourself; workers do the work, \
+and the app merges each finished item into the goal branch when the project's check passes.";
+
+const CHECKIN_PROMPT: &str = "Goal check-in. Read the board and the user's feedback above. If the plan should change, \
+call goal_plan with the new items still to do (finished items stay). If you need the user to decide something, call \
+goal_card with a question. Then write 2 to 4 short lines for the user: what changed for them since the last check-in, \
+and what is next.";
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Goal {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub folder: String,
+    pub base_branch: String,
+    pub goal_branch: String,
+    pub lead_zone_id: Option<String>,
+    pub worker_zone_id: Option<String>,
+    pub worker_model: Option<String>,
+    pub lead_chat_id: Option<String>,
+    pub test_command: Option<String>,
+    pub cap_usd: Option<f64>,
+    pub deadline_at: Option<i64>,
+    pub checkin_minutes: i64,
+    pub schedule_id: Option<String>,
+    pub max_workers: i64,
+    pub sandboxed: bool,
+    /// planning | running | paused | done | capped | cancelled
+    pub status: String,
+    pub note: Option<String>,
+    pub last_checkin_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalItem {
+    pub id: String,
+    pub goal_id: String,
+    pub position: i64,
+    pub title: String,
+    pub detail: Option<String>,
+    /// pending | working | merged | failed | skipped
+    pub status: String,
+    pub branch: Option<String>,
+    pub work_dir: Option<String>,
+    pub chat_id: Option<String>,
+    pub attempts: i64,
+    pub note: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalCard {
+    pub id: String,
+    pub goal_id: String,
+    pub item_id: Option<String>,
+    /// item | question | checkin | note
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub question: Option<String>,
+    pub rating: Option<i64>,
+    pub ticked: bool,
+    pub comment: Option<String>,
+    pub answered_at: Option<i64>,
+    pub fed_back_at: Option<i64>,
+    pub created_at: i64,
+}
+
+/// What a caller (the window's form, the API) asks for.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalInput {
+    pub title: Option<String>,
+    pub description: String,
+    pub folder: String,
+    pub base_branch: Option<String>,
+    pub lead_zone_id: Option<String>,
+    pub worker_zone_id: Option<String>,
+    pub worker_model: Option<String>,
+    pub test_command: Option<String>,
+    pub cap_usd: Option<f64>,
+    pub deadline_at: Option<i64>,
+    pub checkin_minutes: Option<i64>,
+    pub max_workers: Option<i64>,
+    pub sandboxed: Option<bool>,
+}
+
+// ── Pure parts ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pace {
+    Go,
+    /// Spend is ahead of the straight line from the start to the deadline.
+    Wait,
+    /// At the cap (less a margin for work already running).
+    Stop,
+}
+
+/// Whether new work may start. No cap: always. A cap with no deadline: until the cap.
+pub fn pace(spent: f64, cap: Option<f64>, start: i64, deadline: Option<i64>, now: i64) -> Pace {
+    let Some(cap) = cap.filter(|c| *c > 0.0) else { return Pace::Go };
+    if spent >= cap * STOP_AT {
+        return Pace::Stop;
+    }
+    if let Some(end) = deadline.filter(|e| *e > start) {
+        let frac = ((now - start) as f64 / (end - start) as f64).clamp(0.0, 1.0);
+        if spent > cap * frac {
+            return Pace::Wait;
+        }
+    }
+    Pace::Go
+}
+
+/// A branch-safe slug: lowercase letters, digits and single dashes.
+pub fn slug(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in s.to_lowercase().chars() {
+        if out.len() >= max {
+            break;
+        }
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let t = out.trim_end_matches('-');
+    if t.is_empty() { "goal".into() } else { t.to_string() }
+}
+
+/// What the lead reads at a check-in: the items, the spend, and the user's answers since the last one.
+pub fn board_note(goal: &Goal, items: &[GoalItem], feedback: &[GoalCard], spent: f64) -> String {
+    let mut s = format!(
+        "This message was sent by the check-in clock of the goal \"{}\", not typed by the user; they may not be watching.\n\
+         Goal branch: {} (from {}). Status: {}.\n",
+        goal.title, goal.goal_branch, goal.base_branch, goal.status
+    );
+    s.push_str(&match goal.cap_usd {
+        Some(cap) => format!("Spent ${spent:.2} of a ${cap:.2} cap.\n"),
+        None => format!("Spent ${spent:.2} (no cap).\n"),
+    });
+    s.push_str("\nItems:\n");
+    for i in items {
+        s.push_str(&format!("{}. [{}] {}", i.position, i.status, i.title));
+        if let Some(n) = i.note.as_deref().filter(|n| !n.is_empty()) {
+            s.push_str(&format!(" ({})", clip(n, 200)));
+        }
+        s.push('\n');
+    }
+    if feedback.is_empty() {
+        s.push_str("\nNo new feedback from the user.\n");
+    } else {
+        s.push_str("\nThe user's feedback since the last check-in (follow it):\n");
+        for c in feedback {
+            let mut parts = Vec::new();
+            if let Some(r) = c.rating {
+                parts.push(format!("rated {r}/10"));
+            }
+            if c.ticked {
+                parts.push("ticked \"looks good\"".into());
+            }
+            if let Some(q) = &c.question {
+                parts.push(format!("asked \"{}\"", clip(q, 200)));
+            }
+            if let Some(m) = c.comment.as_deref().filter(|m| !m.trim().is_empty()) {
+                parts.push(format!("said \"{}\"", clip(m, 1000)));
+            }
+            if c.answered_at.is_none() {
+                parts.push("no answer from the user yet".into());
+            }
+            s.push_str(&format!("- On \"{}\": {}\n", c.title, parts.join(", ")));
+        }
+    }
+    s
+}
+
+fn clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    format!("{}…", s.chars().take(max).collect::<String>())
+}
+
+// ── Storage ──────────────────────────────────────────────────────────────────
+
+const GOAL_COLS: &str = "id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, \
+    worker_model, lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, \
+    sandboxed, status, note, last_checkin_at, created_at, updated_at";
+const ITEM_COLS: &str = "id, goal_id, position, title, detail, status, branch, work_dir, chat_id, attempts, note, \
+    created_at, updated_at, finished_at";
+const CARD_COLS: &str = "id, goal_id, item_id, kind, title, body, question, rating, ticked, comment, answered_at, \
+    fed_back_at, created_at";
+
+pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Goal> {
+    sqlx::query_as::<_, Goal>(&format!("SELECT {GOAL_COLS} FROM goals WHERE id = ?1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("goal {id}")))
+}
+
+pub async fn list(db: &SqlitePool) -> AppResult<Vec<Goal>> {
+    Ok(sqlx::query_as::<_, Goal>(&format!("SELECT {GOAL_COLS} FROM goals ORDER BY created_at DESC")).fetch_all(db).await?)
+}
+
+pub async fn items(db: &SqlitePool, goal_id: &str) -> AppResult<Vec<GoalItem>> {
+    Ok(sqlx::query_as::<_, GoalItem>(&format!("SELECT {ITEM_COLS} FROM goal_items WHERE goal_id = ?1 ORDER BY position"))
+        .bind(goal_id)
+        .fetch_all(db)
+        .await?)
+}
+
+async fn item(db: &SqlitePool, id: &str) -> AppResult<GoalItem> {
+    sqlx::query_as::<_, GoalItem>(&format!("SELECT {ITEM_COLS} FROM goal_items WHERE id = ?1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("goal item {id}")))
+}
+
+/// Newest first: the review page reads by day, latest on top.
+pub async fn cards(db: &SqlitePool, goal_id: &str) -> AppResult<Vec<GoalCard>> {
+    Ok(sqlx::query_as::<_, GoalCard>(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE goal_id = ?1 ORDER BY created_at DESC, rowid DESC"))
+        .bind(goal_id)
+        .fetch_all(db)
+        .await?)
+}
+
+/// Reported cost (USD) and tokens of the lead and every worker.
+pub async fn spend(db: &SqlitePool, goal: &Goal) -> (f64, i64) {
+    sqlx::query_as::<_, (i64, i64)>(
+        "SELECT COALESCE(SUM(reported_cost_micros), 0), COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_usage
+          WHERE chat_id = ?1 OR chat_id IN (SELECT chat_id FROM goal_items WHERE goal_id = ?2 AND chat_id IS NOT NULL)",
+    )
+    .bind(goal.lead_chat_id.as_deref().unwrap_or(""))
+    .bind(&goal.id)
+    .fetch_one(db)
+    .await
+    .map_or((0.0, 0), |(c, t)| (c as f64 / 1e6, t))
+}
+
+/// The goal as the API and the window read it: the row plus its items, cards and spend.
+pub async fn view(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
+    let (spent, tokens) = spend(db, goal).await;
+    let mut v = serde_json::to_value(goal)?;
+    v["spentUsd"] = json!(spent);
+    v["tokens"] = json!(tokens);
+    v["items"] = serde_json::to_value(items(db, &goal.id).await?)?;
+    v["cards"] = serde_json::to_value(cards(db, &goal.id).await?)?;
+    Ok(v)
+}
+
+/// The list row: the goal plus counts, without every card.
+pub async fn summary(db: &SqlitePool, goal: &Goal) -> AppResult<Value> {
+    let (spent, _) = spend(db, goal).await;
+    let all = items(db, &goal.id).await?;
+    let open_cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM goal_cards WHERE goal_id = ?1 AND answered_at IS NULL AND kind IN ('item', 'question')")
+        .bind(&goal.id)
+        .fetch_one(db)
+        .await?;
+    let mut v = serde_json::to_value(goal)?;
+    v["spentUsd"] = json!(spent);
+    v["itemsTotal"] = json!(all.len());
+    v["itemsMerged"] = json!(all.iter().filter(|i| i.status == "merged").count());
+    v["openCards"] = json!(open_cards);
+    Ok(v)
+}
+
+async fn set_status(db: &SqlitePool, id: &str, status: &str, note: Option<&str>) -> AppResult<()> {
+    sqlx::query("UPDATE goals SET status = ?2, note = ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(id)
+        .bind(status)
+        .bind(note)
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn set_note(db: &SqlitePool, id: &str, note: Option<&str>) {
+    let _ = sqlx::query("UPDATE goals SET note = ?2, updated_at = ?3 WHERE id = ?1 AND note IS NOT ?2")
+        .bind(id)
+        .bind(note)
+        .bind(now_ts())
+        .execute(db)
+        .await;
+}
+
+pub async fn add_card(db: &SqlitePool, goal_id: &str, item_id: Option<&str>, kind: &str, title: &str, body: &str, question: Option<&str>) -> AppResult<String> {
+    let id = new_id();
+    sqlx::query("INSERT INTO goal_cards (id, goal_id, item_id, kind, title, body, question, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+        .bind(&id)
+        .bind(goal_id)
+        .bind(item_id)
+        .bind(kind)
+        .bind(clip(title, 200))
+        .bind(body.trim())
+        .bind(question.map(str::trim).filter(|q| !q.is_empty()))
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    Ok(id)
+}
+
+/// Write the lead's (or the user's) plan: the pending items are replaced; working, merged, failed and
+/// skipped ones stay, and an item named again after one of them is not added twice.
+pub async fn apply_plan(db: &SqlitePool, goal_id: &str, raw: &[Value]) -> AppResult<Vec<GoalItem>> {
+    // `title` is what the API and the window call it; the plan tool's `step` is the same field.
+    let raw: Vec<Value> = raw
+        .iter()
+        .map(|v| match v {
+            Value::Object(o) if o.get("step").is_none() && o.contains_key("title") => {
+                let mut o = o.clone();
+                o.insert("step".into(), o["title"].clone());
+                Value::Object(o)
+            }
+            other => other.clone(),
+        })
+        .collect();
+    let steps = crate::plans::sanitize_steps(&raw);
+    if steps.is_empty() {
+        return Err(AppError::Invalid("give at least one item, each with a `step` (its title)".into()));
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM goal_items WHERE goal_id = ?1 AND status = 'pending'").bind(goal_id).execute(&mut *tx).await?;
+    let kept: Vec<(String,)> = sqlx::query_as("SELECT lower(title) FROM goal_items WHERE goal_id = ?1").bind(goal_id).fetch_all(&mut *tx).await?;
+    let kept: HashSet<String> = kept.into_iter().map(|(t,)| t).collect();
+    let mut pos: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(position), 0) FROM goal_items WHERE goal_id = ?1")
+        .bind(goal_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let now = now_ts();
+    for s in steps.iter().filter(|s| !kept.contains(&s.step.to_lowercase())) {
+        pos += 1;
+        let detail = [s.detail.clone(), s.acceptance.as_ref().map(|a| format!("Done when: {a}"))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, detail, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)")
+            .bind(new_id())
+            .bind(goal_id)
+            .bind(pos)
+            .bind(&s.step)
+            .bind((!detail.is_empty()).then_some(detail))
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    items(db, goal_id).await
+}
+
+/// Whether this chat belongs to a goal (its lead or a worker): its approval prompts are answered yes.
+pub async fn is_goal_chat(db: &SqlitePool, chat_id: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT EXISTS(SELECT 1 FROM goals WHERE lead_chat_id = ?1 AND status NOT IN ('done', 'cancelled'))
+             OR EXISTS(SELECT 1 FROM goal_items WHERE chat_id = ?1)",
+    )
+    .bind(chat_id)
+    .fetch_one(db)
+    .await
+    .is_ok_and(|n| n == 1)
+}
+
+async fn goal_of_lead(db: &SqlitePool, chat_id: &str) -> Option<Goal> {
+    sqlx::query_as::<_, Goal>(&format!("SELECT {GOAL_COLS} FROM goals WHERE lead_chat_id = ?1"))
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The goal a scheduled run checks in on, if it is one.
+pub async fn for_schedule(db: &SqlitePool, schedule_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT id FROM goals WHERE schedule_id = ?1").bind(schedule_id).fetch_optional(db).await.ok().flatten()
+}
+
+// ── The lead's tools ─────────────────────────────────────────────────────────
+
+/// The lead chat of a live goal gets the two goal tools.
+pub async fn apply(db: &SqlitePool, chat_id: &str, tools: &mut Vec<Tool>) {
+    if goal_of_lead(db, chat_id).await.is_some_and(|g| !matches!(g.status.as_str(), "done" | "cancelled")) {
+        tools.push(plan_definition());
+        tools.push(card_definition());
+    }
+}
+
+fn plan_definition() -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: ToolFunction {
+            name: PLAN_TOOL.into(),
+            description: "Write the goal's plan: the items still to do, in order. Replaces the items not yet started; \
+                          finished and running items stay. Workers pick items up in order, each on its own git branch."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "step": { "type": "string", "description": "The item, in a few words." },
+                                "detail": { "type": "string", "description": "What the worker should do, specifically enough to do it without asking." },
+                                "acceptance": { "type": "string", "description": "How to tell it is done." }
+                            },
+                            "required": ["step"]
+                        }
+                    }
+                },
+                "required": ["items"]
+            }),
+        },
+    }
+}
+
+fn card_definition() -> Tool {
+    Tool {
+        tool_type: "function".into(),
+        function: ToolFunction {
+            name: CARD_TOOL.into(),
+            description: "Put a card on the goal's review page for the user, and notify their phone. Give `question` \
+                          when you need their call; their answer reaches you at the next check-in."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "body": { "type": "string", "description": "A few plain lines, what it means for the user first." },
+                    "question": { "type": "string", "description": "What you need the user to decide, if anything." }
+                },
+                "required": ["title"]
+            }),
+        },
+    }
+}
+
+pub async fn plan_tool(args: &Value, app: &AppHandle, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    let Some(goal) = goal_of_lead(db, chat_id).await else {
+        return Ok(json!({ "error": "This chat leads no goal." }).to_string());
+    };
+    let raw = args.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    match apply_plan(db, &goal.id, &raw).await {
+        Ok(all) => {
+            changed(app, &goal.id, None);
+            let list: Vec<Value> = all.iter().map(|i| json!({ "n": i.position, "step": i.title, "status": i.status })).collect();
+            Ok(json!({ "ok": true, "items": list, "note": "Workers start on the pending items after this turn." }).to_string())
+        }
+        Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
+    }
+}
+
+pub async fn card_tool(args: &Value, app: &AppHandle, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
+    let Some(goal) = goal_of_lead(db, chat_id).await else {
+        return Ok(json!({ "error": "This chat leads no goal." }).to_string());
+    };
+    let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let Some(title) = text("title") else { return Ok(json!({ "error": "Give the card a `title`." }).to_string()) };
+    let question = text("question");
+    let id = add_card(db, &goal.id, None, if question.is_some() { "question" } else { "note" }, title, text("body").unwrap_or(""), question).await?;
+    let notice = question.map(|q| (format!("{}: your call", goal.title), q.to_string()));
+    announce(app, db, &goal, notice).await;
+    Ok(json!({ "ok": true, "cardId": id }).to_string())
+}
+
+// ── Events and notices ───────────────────────────────────────────────────────
+
+fn changed(app: &AppHandle, id: &str, notify: Option<(String, String)>) {
+    let payload = match notify {
+        Some((title, body)) => json!({ "id": id, "notify": { "title": title, "body": body } }),
+        None => json!({ "id": id }),
+    };
+    let _ = app.emit("goals-changed", payload);
+}
+
+/// Tell the windows; with a notice, also the phone (the paired phone and the window notify from the
+/// event; a standalone phone's backend says it itself).
+async fn announce(app: &AppHandle, db: &SqlitePool, goal: &Goal, notify: Option<(String, String)>) {
+    if let (Some((title, body)), Some(chat)) = (&notify, &goal.lead_chat_id) {
+        crate::phone_notify::notify(app, db, chat, crate::phone_notify::Kind::Waiting, title, body).await;
+    }
+    changed(app, &goal.id, notify);
+}
+
+// ── Concurrency guards ───────────────────────────────────────────────────────
+
+/// One engine step per goal at a time: merges into the goal branch must not overlap.
+fn lock_for(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(Default::default).lock().unwrap().entry(id.to_string()).or_default().clone()
+}
+
+/// Lead chats with an engine-started turn in flight (planning or a check-in).
+fn busy() -> &'static std::sync::Mutex<HashSet<String>> {
+    static SET: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(Default::default)
+}
+
+struct Busy(String);
+impl Busy {
+    fn take(chat: &str) -> Option<Self> {
+        busy().lock().unwrap().insert(chat.to_string()).then(|| Busy(chat.to_string()))
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        busy().lock().unwrap().remove(&self.0);
+    }
+}
+
+// ── Git ──────────────────────────────────────────────────────────────────────
+
+/// Commits made by the engine (a merge, a worker's leftovers) are the user's own where git knows who
+/// they are, else signed as the app.
+async fn ident(dir: &Path) -> Vec<&'static str> {
+    if git(dir, &["config", "user.email"]).await.is_ok_and(|e| !e.trim().is_empty()) {
+        vec![]
+    } else {
+        vec!["-c", "user.name=MultiZone", "-c", "user.email=goals@multizone.invalid"]
+    }
+}
+
+async fn git_id(dir: &Path, args: &[&str]) -> AppResult<String> {
+    let mut all = ident(dir).await;
+    all.extend_from_slice(args);
+    git(dir, &all).await
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Merge {
+    /// Merged and the check passed; the diff's short stat.
+    Merged(String),
+    /// The branch has nothing the goal branch lacks.
+    NoChange,
+    /// Merging conflicted (the files); the goal branch is as it was.
+    Conflict(String),
+    /// The check failed after merging (its output's tail); the merge was undone.
+    TestsFailed(String),
+}
+
+/// Merge `branch` into the branch checked out in `goal_dir`, gated by `test_command`.
+/// The goal worktree is the engine's: anything left in it is discarded first.
+pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str>, limit: Duration) -> AppResult<Merge> {
+    git(goal_dir, &["reset", "-q", "--hard"]).await?;
+    git(goal_dir, &["clean", "-fdq"]).await?;
+    let ahead = git(goal_dir, &["rev-list", "--count", &format!("HEAD..{branch}")]).await?;
+    if ahead.trim() == "0" {
+        return Ok(Merge::NoChange);
+    }
+    let stat = git(goal_dir, &["diff", "--shortstat", &format!("HEAD...{branch}")]).await.unwrap_or_default();
+    if git_id(goal_dir, &["merge", "--no-ff", "-q", "-m", &format!("goal: merge {branch}"), branch]).await.is_err() {
+        let files = git(goal_dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
+        let _ = git(goal_dir, &["merge", "--abort"]).await;
+        return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
+    }
+    if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
+        let run = crate::compete::run_tests(goal_dir, cmd, limit).await;
+        if !run.passed() {
+            git(goal_dir, &["reset", "-q", "--hard", "HEAD^1"]).await?;
+            return Ok(Merge::TestsFailed(run.tail));
+        }
+    }
+    Ok(Merge::Merged(stat.trim().to_string()))
+}
+
+async fn remove_worktree(folder: &Path, dir: &Path) {
+    let _ = git(folder, &["worktree", "remove", "--force", &dir.to_string_lossy()]).await;
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = git(folder, &["worktree", "prune"]).await;
+}
+
+fn goal_root(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
+    Ok(crate::util::data_dir(app).map_err(|e| AppError::Other(e.to_string()))?.join("goals").join(id))
+}
+
+/// The goal worktree, made again if something removed it.
+async fn goal_dir(app: &AppHandle, goal: &Goal) -> AppResult<PathBuf> {
+    let dir = goal_root(app, &goal.id)?.join("goal");
+    if !dir.join(".git").exists() {
+        let _ = git(Path::new(&goal.folder), &["worktree", "prune"]).await;
+        git(Path::new(&goal.folder), &["worktree", "add", "-q", &dir.to_string_lossy(), &goal.goal_branch]).await?;
+    }
+    Ok(dir)
+}
+
+// ── Lifecycle ────────────────────────────────────────────────────────────────
+
+pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
+    let db = &app.state::<AppState>().db.clone();
+    let bad = |m: &str| AppError::Invalid(m.to_string());
+    let description = input.description.trim().to_string();
+    if description.is_empty() {
+        return Err(bad("describe the goal"));
+    }
+    let folder = PathBuf::from(input.folder.trim());
+    if input.folder.trim().is_empty() || !folder.is_dir() {
+        return Err(bad("give `folder`: a git folder on this computer"));
+    }
+    let top = git(&folder, &["rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|_| bad("that folder isn't in a git repository; goals need one in this version"))?;
+    let folder = PathBuf::from(top.trim());
+    let base = match input.base_branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => b.to_string(),
+        None => git(&folder, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_string(),
+    };
+    if base == "HEAD" || git(&folder, &["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")]).await.is_err() {
+        return Err(bad("the repository has no branch to start from; give `baseBranch`"));
+    }
+    if input.cap_usd.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
+        return Err(bad("`capUsd` must be more than 0, or left out for no cap"));
+    }
+    let checkin = input.checkin_minutes.unwrap_or(60).clamp(5, 7 * 24 * 60);
+    // Phase 1: one or two workers at a time.
+    let max_workers = input.max_workers.unwrap_or(1).clamp(1, 2);
+    let title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
+    let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
+        Some(z) => z,
+        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1")
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,
+    };
+    for z in [Some(&lead_zone), input.worker_zone_id.as_ref()].into_iter().flatten().filter(|z| !z.is_empty()) {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await?;
+        found.ok_or_else(|| AppError::NotFound(format!("zone {z}")))?;
+    }
+
+    let id = new_id();
+    let goal_branch = format!("goal/{}-{}", slug(&title, 30), &id.replace('-', "")[..6]);
+    git(&folder, &["branch", &goal_branch, &base]).await?;
+    let dir = goal_root(app, &id)?.join("goal");
+    if let Err(e) = git(&folder, &["worktree", "add", "-q", &dir.to_string_lossy(), &goal_branch]).await {
+        let _ = git(&folder, &["branch", "-D", &goal_branch]).await;
+        return Err(e);
+    }
+    let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), None, Some(&format!("Goal: {title}"))).await?;
+    sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = ?2").bind(dir.to_string_lossy().as_ref()).bind(&chat.id).execute(db).await?;
+    let now = now_ts();
+    let schedule = crate::schedule::upsert(
+        db,
+        crate::schedule::ScheduleInput {
+            name: format!("Goal check-in: {title}"),
+            prompt: CHECKIN_PROMPT.into(),
+            target: Some("chat".into()),
+            chat_id: Some(chat.id.clone()),
+            repeat: Some("interval".into()),
+            interval_minutes: Some(checkin),
+            run_at: Some(now + checkin * 60_000),
+            ..Default::default()
+        },
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_zone_id, worker_zone_id, worker_model,
+                            lead_chat_id, test_command, cap_usd, deadline_at, checkin_minutes, schedule_id, max_workers, sandboxed,
+                            status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 'planning', ?18, ?18)",
+    )
+    .bind(&id)
+    .bind(&title)
+    .bind(&description)
+    .bind(folder.to_string_lossy().as_ref())
+    .bind(&base)
+    .bind(&goal_branch)
+    .bind(&lead_zone)
+    .bind(input.worker_zone_id.filter(|z| !z.is_empty()))
+    .bind(input.worker_model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()))
+    .bind(&chat.id)
+    .bind(input.test_command.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()))
+    .bind(input.cap_usd)
+    .bind(input.deadline_at)
+    .bind(checkin)
+    .bind(&schedule.id)
+    .bind(max_workers)
+    .bind(input.sandboxed.unwrap_or(true))
+    .bind(now)
+    .execute(db)
+    .await?;
+    let _ = app.emit("chats-changed", json!({}));
+    let _ = app.emit("schedules-changed", json!({ "id": schedule.id }));
+    changed(app, &id, None);
+    kick(app, &id);
+    get(db, &id).await
+}
+
+/// Advance the goal in the background.
+pub fn kick(app: &AppHandle, id: &str) {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = advance(&app, &id).await {
+            tracing::warn!("goal {id}: {e}");
+            let db = app.state::<AppState>().db.clone();
+            set_note(&db, &id, Some(&format!("Stuck: {e}"))).await;
+            changed(&app, &id, None);
+        }
+    });
+}
+
+/// One engine step: plan if there is no plan, finish if every item is settled, else start workers
+/// on pending items while the spend allows.
+async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
+    let db = app.state::<AppState>().db.clone();
+    let lock = lock_for(id);
+    let guard = lock.lock().await;
+    let goal = get(&db, id).await?;
+    if !matches!(goal.status.as_str(), "planning" | "running") {
+        return Ok(());
+    }
+    let all = items(&db, id).await?;
+    if all.is_empty() {
+        drop(guard);
+        return plan_turn(app, &goal).await;
+    }
+    if goal.status == "planning" {
+        set_status(&db, id, "running", None).await?;
+    }
+    if !all.iter().any(|i| matches!(i.status.as_str(), "pending" | "working")) {
+        // A failed item's card goes to the lead (answered or not) at a check-in before the goal ends,
+        // so the user's call on it can still become new items.
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM goal_cards c JOIN goal_items i ON i.id = c.item_id
+              WHERE i.goal_id = ?1 AND i.status = 'failed' AND c.kind = 'question' AND c.fed_back_at IS NULL",
+        )
+        .bind(id)
+        .fetch_one(&db)
+        .await?;
+        if waiting > 0 {
+            let note = format!("Waiting for you: {waiting} item(s) couldn't finish. Answer their cards; the lead reads them at the next check-in.");
+            set_note(&db, id, Some(&note)).await;
+            changed(app, id, None);
+            return Ok(());
+        }
+        return finish_goal(app, &goal).await;
+    }
+    let (spent, _) = spend(&db, &goal).await;
+    match pace(spent, goal.cap_usd, goal.created_at, goal.deadline_at, now_ts()) {
+        Pace::Stop => {
+            let why = format!("Stopped at the cap: ${spent:.2} spent of ${:.2}.", goal.cap_usd.unwrap_or_default());
+            set_status(&db, id, "capped", Some(&why)).await?;
+            enable_schedule(app, &goal, false).await;
+            add_card(&db, id, None, "note", "Stopped at the spending cap", &format!("{why} Raise the cap and resume to go on."), None).await?;
+            announce(app, &db, &goal, Some((format!("{}: stopped at the cap", goal.title), why))).await;
+            return Ok(());
+        }
+        Pace::Wait => {
+            set_note(&db, id, Some("Waiting: spend is ahead of the line to the deadline; work picks up as it catches up.")).await;
+            changed(app, id, None);
+            return Ok(());
+        }
+        Pace::Go => {}
+    }
+    let working = all.iter().filter(|i| i.status == "working").count() as i64;
+    let free = (goal.max_workers - working).max(0) as usize;
+    for it in all.iter().filter(|i| i.status == "pending").take(free) {
+        if let Err(e) = start_worker(app, &goal, it).await {
+            let why = format!("Couldn't start a worker: {e}");
+            sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, updated_at = ?3 WHERE id = ?1")
+                .bind(&it.id)
+                .bind(&why)
+                .bind(now_ts())
+                .execute(&db)
+                .await?;
+            add_card(&db, id, Some(&it.id), "question", &format!("Couldn't start: {}", it.title), &why, Some("Tell the lead what to do about it.")).await?;
+            announce(app, &db, &goal, Some((format!("{}: an item couldn't start", goal.title), why))).await;
+        }
+    }
+    set_note(&db, id, None).await;
+    changed(app, id, None);
+    Ok(())
+}
+
+async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
+    let Some(lead) = goal.lead_chat_id.clone() else { return Err(AppError::Invalid("the goal has no lead chat".into())) };
+    let Some(_busy) = Busy::take(&lead) else { return Ok(()) };
+    let state = app.state::<AppState>();
+    let db = state.db.clone();
+    set_note(&db, &goal.id, Some("The lead is writing the plan.")).await;
+    changed(app, &goal.id, None);
+    let note = format!(
+        "This message was sent by the goal \"{}\", not typed by the user. Your folder is the goal's own git worktree, \
+         on branch {} (from {}).{}",
+        goal.title,
+        goal.goal_branch,
+        goal.base_branch,
+        goal.test_command.as_deref().map(|c| format!(" The project's check is `{c}`.")).unwrap_or_default(),
+    );
+    let parts = vec![
+        InputPart::HiddenText { text: note },
+        // The goal last: what the lead acts on (and where a mock's script= rides).
+        InputPart::Text { text: format!("{PLAN_PROMPT}\n\nThe goal:\n{}", goal.description) },
+    ];
+    let start = now_ts();
+    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
+    if items(&db, &goal.id).await?.is_empty() {
+        let failed = crate::events::turn_error_since(&db, &lead, start).await.ok().flatten();
+        let why = failed.map_or_else(|| "The lead wrote no plan.".to_string(), |e| format!("The lead's turn failed: {e}"));
+        set_note(&db, &goal.id, Some(&format!("{why} It tries again at the next check-in; or add items yourself."))).await;
+        add_card(&db, &goal.id, None, "question", "No plan yet", &why, Some("Check in now to try again, edit the goal's items, or cancel it.")).await?;
+        announce(app, &db, goal, Some((format!("{}: no plan yet", goal.title), why))).await;
+        return Ok(());
+    }
+    kick(app, &goal.id);
+    Ok(())
+}
+
+fn worker_brief(goal: &Goal, dir: &Path, branch: &str) -> String {
+    let check = goal
+        .test_command
+        .as_deref()
+        .map(|c| format!(" The project's check is `{c}`: run it before you commit; your item is only merged when it passes."))
+        .unwrap_or_default();
+    format!(
+        "You are a worker on the goal \"{}\": {}\n\nYou work in your own git worktree at {}, on branch {branch}. Change files \
+         only there. Do the one item you are given, then commit it (`git add -A && git commit -m \"<what changed>\"`).{check} \
+         Don't push, merge or switch branches. Then reply in 2 to 4 plain lines: what changed for the user, and anything left undone.",
+        goal.title,
+        clip(&goal.description, 800),
+        dir.display(),
+    )
+}
+
+async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<()> {
+    let db = app.state::<AppState>().db.clone();
+    let folder = Path::new(&goal.folder);
+    let branch = it.branch.clone().unwrap_or_else(|| format!("{}--{}-{}", goal.goal_branch, it.position, slug(&it.title, 24)));
+    let dir = goal_root(app, &goal.id)?.join(format!("item-{}", it.position));
+    if !dir.join(".git").exists() {
+        let _ = git(folder, &["worktree", "prune"]).await;
+        let path = dir.to_string_lossy().into_owned();
+        if git(folder, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() {
+            git(folder, &["worktree", "add", "-q", &path, &branch]).await?;
+        } else {
+            git(folder, &["worktree", "add", "-q", "-b", &branch, &path, &goal.goal_branch]).await?;
+        }
+    }
+    let lead_zone: Option<String> = match &goal.lead_zone_id {
+        Some(z) => Some(z.clone()),
+        None => sqlx::query_scalar("SELECT zone_id FROM chats WHERE id = ?1").bind(&goal.lead_chat_id).fetch_optional(&db).await?.flatten(),
+    };
+    let zone_id = goal.worker_zone_id.clone().or(lead_zone.clone()).ok_or_else(|| AppError::Invalid("no zone for the workers".into()))?;
+    let tools_raw: Option<String> = sqlx::query_scalar("SELECT tools_enabled FROM zones WHERE id = ?1").bind(&zone_id).fetch_optional(&db).await?;
+    let tools: Vec<String> = serde_json::from_str::<Vec<String>>(&tools_raw.unwrap_or_default())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| !matches!(t.as_str(), "subchat" | "teamwork"))
+        .collect();
+    let mut spec = json!({
+        "name": format!("Worker: {}", clip(&it.title, 40)),
+        "instructions": worker_brief(goal, &dir, &branch),
+        "tools": tools,
+        // A record only: the switch rides each turn (`goal_turn`).
+        "sandboxed": goal.sandboxed,
+    });
+    if let Some(m) = &goal.worker_model {
+        spec["model"] = json!(m);
+    }
+    let reuse = match &it.chat_id {
+        Some(c) => sqlx::query_scalar::<_, String>("SELECT id FROM chats WHERE id = ?1").bind(c).fetch_optional(&db).await?,
+        None => None,
+    };
+    let chat = match reuse {
+        Some(c) => c,
+        None => {
+            let sub = new_id();
+            let now = now_ts();
+            sqlx::query(
+                "INSERT INTO chats (id, title, zone_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+            )
+            .bind(&sub)
+            .bind(format!("↳ Goal item {}: {}", it.position, clip(&it.title, 40)))
+            .bind(&zone_id)
+            .bind(&goal.lead_chat_id)
+            .bind(lead_zone.as_deref().unwrap_or(&zone_id))
+            .bind(now)
+            .bind(spec.to_string())
+            .bind(dir.to_string_lossy().as_ref())
+            .execute(&db)
+            .await?;
+            sub
+        }
+    };
+    sqlx::query("UPDATE goal_items SET status = 'working', branch = ?2, work_dir = ?3, chat_id = ?4, attempts = attempts + 1, note = NULL, updated_at = ?5 WHERE id = ?1")
+        .bind(&it.id)
+        .bind(&branch)
+        .bind(dir.to_string_lossy().as_ref())
+        .bind(&chat)
+        .bind(now_ts())
+        .execute(&db)
+        .await?;
+    let _ = app.emit("chats-changed", json!({}));
+    let text = format!(
+        "Item {} of the goal: {}{}",
+        it.position,
+        it.title,
+        // The detail last: what the worker acts on (and where a mock's script= rides).
+        it.detail.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default()
+    );
+    spawn_worker_turn(app, goal, &it.id, &chat, text);
+    Ok(())
+}
+
+/// A goal's lead turn: nobody is watching, and the shell sandbox counts it as unattended
+/// (the zone's or app's setting decides; on by default), unless the goal turned it off.
+fn goal_turn(goal: &Goal) -> TurnOverride {
+    TurnOverride { unattended: true, autonomous: true, sandbox: (!goal.sandboxed).then_some(false), ..Default::default() }
+}
+
+fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, text: String) {
+    // A worker is a sub-agent the goal drives (no `ask_user`), sandboxed as the goal's turns are.
+    let ov = TurnOverride { agent_driven: true, ..goal_turn(goal) };
+    let (app, goal_id, item_id, chat) = (app.clone(), goal.id.clone(), item_id.to_string(), chat.to_string());
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let (ctx, sink) = (EngineCtx::from_state(&state), StreamSink::tauri(app.clone()));
+        let turn = crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await;
+        if let Err(e) = finish_item(&app, &goal_id, &item_id, turn.err().map(|e| e.to_string())).await {
+            tracing::warn!("goal {goal_id} item {item_id}: {e}");
+            set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
+        }
+        kick(&app, &goal_id);
+    });
+}
+
+/// A worker's turn ended: commit what it left, merge with the check as the gate, or send it back.
+async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: Option<String>) -> AppResult<()> {
+    let db = app.state::<AppState>().db.clone();
+    let lock = lock_for(goal_id);
+    let _guard = lock.lock().await;
+    let goal = get(&db, goal_id).await?;
+    let it = item(&db, item_id).await?;
+    if goal.status == "cancelled" || it.status != "working" {
+        return Ok(());
+    }
+    let (Some(dir), Some(branch), Some(chat)) = (it.work_dir.clone(), it.branch.clone(), it.chat_id.clone()) else {
+        return Err(AppError::Other("the item has no worktree".into()));
+    };
+    let dir = PathBuf::from(dir);
+    // Work the worker left uncommitted is still its work.
+    if git(&dir, &["status", "--porcelain"]).await.is_ok_and(|s| !s.trim().is_empty()) {
+        let _ = git(&dir, &["add", "-A"]).await;
+        let _ = git_id(&dir, &["commit", "-q", "-m", &format!("goal: {} (left uncommitted by the worker)", it.title)]).await;
+    }
+    let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
+    let gdir = goal_dir(app, &goal).await?;
+    let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT).await?;
+    let back = match outcome {
+        Merge::Merged(stat) => {
+            let now = now_ts();
+            sqlx::query("UPDATE goal_items SET status = 'merged', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
+                .bind(&it.id)
+                .bind(&stat)
+                .bind(now)
+                .execute(&db)
+                .await?;
+            let body = format!("{}\n\n{} · merged into {}", reply.trim(), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
+            add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
+            remove_worktree(Path::new(&goal.folder), &dir).await;
+            changed(app, goal_id, None);
+            return Ok(());
+        }
+        Merge::NoChange => match turn_error {
+            Some(e) => format!("Your turn failed ({e}) before you committed anything. Do the item and commit it."),
+            None => "You made no commit on your branch. Do the item, then commit it.".to_string(),
+        },
+        Merge::Conflict(files) => format!(
+            "Merging your branch into {} conflicted ({files}). Run `git merge {}` in your worktree, resolve the conflicts, and commit.",
+            goal.goal_branch, goal.goal_branch
+        ),
+        Merge::TestsFailed(tail) => format!(
+            "The project's check `{}` failed after merging your branch, so it was not merged:\n\n{}\n\nFix it in your worktree and commit.",
+            goal.test_command.as_deref().unwrap_or_default(),
+            clip(&tail, 3000)
+        ),
+    };
+    if it.attempts < MAX_ATTEMPTS && goal.status != "cancelled" {
+        sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1")
+            .bind(&it.id)
+            .bind(clip(&back, 300))
+            .bind(now_ts())
+            .execute(&db)
+            .await?;
+        changed(app, goal_id, None);
+        spawn_worker_turn(app, &goal, &it.id, &chat, back);
+        return Ok(());
+    }
+    sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
+        .bind(&it.id)
+        .bind(clip(&back, 300))
+        .bind(now_ts())
+        .execute(&db)
+        .await?;
+    let body = format!("{back}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
+    add_card(&db, goal_id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
+    remove_worktree(Path::new(&goal.folder), &dir).await;
+    announce(app, &db, &goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
+    Ok(())
+}
+
+async fn finish_goal(app: &AppHandle, goal: &Goal) -> AppResult<()> {
+    let db = app.state::<AppState>().db.clone();
+    let all = items(&db, &goal.id).await?;
+    let merged = all.iter().filter(|i| i.status == "merged").count();
+    let why = format!(
+        "{merged} of {} items merged into {}. Merge it when you're happy: `git merge {}` in {}.",
+        all.len(),
+        goal.goal_branch,
+        goal.goal_branch,
+        goal.folder
+    );
+    set_status(&db, &goal.id, "done", Some(&why)).await?;
+    enable_schedule(app, goal, false).await;
+    // So the user can check the goal branch out in their own folder.
+    if let Ok(root) = goal_root(app, &goal.id) {
+        remove_worktree(Path::new(&goal.folder), &root.join("goal")).await;
+    }
+    add_card(&db, &goal.id, None, "note", "Goal finished", &why, None).await?;
+    announce(app, &db, goal, Some((format!("{}: finished", goal.title), why))).await;
+    Ok(())
+}
+
+async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
+    let Some(sid) = &goal.schedule_id else { return };
+    let db = app.state::<AppState>().db.clone();
+    let next = on.then(|| now_ts() + goal.checkin_minutes * 60_000);
+    let _ = sqlx::query("UPDATE scheduled_runs SET enabled = ?2, next_run_at = ?3 WHERE id = ?1").bind(sid).bind(on).bind(next).execute(&db).await;
+    let _ = app.emit("schedules-changed", json!({ "id": sid }));
+}
+
+/// A check-in: the lead reads the board and the user's new answers, may change the plan or ask,
+/// and writes a short update that becomes a card (and a phone notice). Then the goal advances.
+/// → the lead chat, and the turn's error if it failed (what `schedule::fire` records).
+pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<String>)> {
+    let state = app.state::<AppState>();
+    let db = state.db.clone();
+    let goal = get(&db, id).await?;
+    let lead = goal.lead_chat_id.clone().ok_or_else(|| AppError::Invalid("the goal has no lead chat".into()))?;
+    if !matches!(goal.status.as_str(), "planning" | "running") {
+        return Ok((lead, None));
+    }
+    if items(&db, id).await?.is_empty() {
+        kick(app, id);
+        return Ok((lead, None));
+    }
+    let Some(_busy) = Busy::take(&lead) else { return Ok((lead, None)) };
+    let feedback: Vec<GoalCard> = sqlx::query_as(&format!(
+        "SELECT {CARD_COLS} FROM goal_cards WHERE goal_id = ?1 AND fed_back_at IS NULL
+          AND (answered_at IS NOT NULL OR (kind = 'question' AND item_id IN (SELECT id FROM goal_items WHERE status = 'failed')))
+          ORDER BY created_at"
+    ))
+    .bind(id)
+    .fetch_all(&db)
+    .await?;
+    let (spent, _) = spend(&db, &goal).await;
+    let note = board_note(&goal, &items(&db, id).await?, &feedback, spent);
+    let start = now_ts();
+    let parts = vec![InputPart::HiddenText { text: note }, InputPart::Text { text: CHECKIN_PROMPT.into() }];
+    run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
+    let now = now_ts();
+    for c in &feedback {
+        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(&db).await?;
+    }
+    sqlx::query("UPDATE goals SET last_checkin_at = ?2, updated_at = ?2 WHERE id = ?1").bind(id).bind(now).execute(&db).await?;
+    let failed = crate::events::turn_error_since(&db, &lead, start).await?;
+    let reply = crate::tools::subchat::last_response(&db, &lead).await.unwrap_or_default();
+    let body = if failed.is_some() && reply.trim().is_empty() { format!("The check-in failed: {}", failed.clone().unwrap_or_default()) } else { reply.trim().to_string() };
+    let title = format!("Check-in {}", chrono::Local::now().format("%b %-d %H:%M"));
+    add_card(&db, id, None, "checkin", &title, &body, None).await?;
+    let first = body.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+    announce(app, &db, &goal, Some((format!("{}: check-in", goal.title), clip(&first, 160)))).await;
+    drop(_busy);
+    kick(app, id);
+    Ok((lead, failed))
+}
+
+pub async fn pause(app: &AppHandle, id: &str) -> AppResult<Goal> {
+    let db = app.state::<AppState>().db.clone();
+    let goal = get(&db, id).await?;
+    if !matches!(goal.status.as_str(), "planning" | "running") {
+        return Err(AppError::Invalid(format!("the goal is {}, so there is nothing to pause", goal.status)));
+    }
+    set_status(&db, id, "paused", Some("Paused: workers finish the item in hand; nothing new starts.")).await?;
+    enable_schedule(app, &goal, false).await;
+    changed(app, id, None);
+    get(&db, id).await
+}
+
+/// Resume a paused goal, or one stopped at its cap (optionally with a new cap).
+pub async fn resume(app: &AppHandle, id: &str, cap_usd: Option<f64>) -> AppResult<Goal> {
+    let db = app.state::<AppState>().db.clone();
+    let goal = get(&db, id).await?;
+    if !matches!(goal.status.as_str(), "paused" | "capped") {
+        return Err(AppError::Invalid(format!("the goal is {}, so there is nothing to resume", goal.status)));
+    }
+    if let Some(c) = cap_usd {
+        if !(c.is_finite() && c > 0.0) {
+            return Err(AppError::Invalid("`capUsd` must be more than 0".into()));
+        }
+        sqlx::query("UPDATE goals SET cap_usd = ?2 WHERE id = ?1").bind(id).bind(c).execute(&db).await?;
+    }
+    let status = if items(&db, id).await?.is_empty() { "planning" } else { "running" };
+    set_status(&db, id, status, None).await?;
+    enable_schedule(app, &goal, true).await;
+    changed(app, id, None);
+    kick(app, id);
+    get(&db, id).await
+}
+
+pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
+    let state = app.state::<AppState>();
+    let db = state.db.clone();
+    let goal = get(&db, id).await?;
+    if matches!(goal.status.as_str(), "cancelled" | "done") {
+        return Ok(goal);
+    }
+    set_status(&db, id, "cancelled", Some("Cancelled. Its branches are kept.")).await?;
+    if let Some(sid) = &goal.schedule_id {
+        let _ = crate::schedule::delete(&db, sid).await;
+        let _ = app.emit("schedules-changed", json!({ "id": sid }));
+    }
+    let ctx = EngineCtx::from_state(&state);
+    let mut chats: Vec<String> = goal.lead_chat_id.iter().cloned().collect();
+    let folder = PathBuf::from(&goal.folder);
+    for it in items(&db, id).await? {
+        if it.status == "working" {
+            chats.extend(it.chat_id.clone());
+            sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
+        }
+        if let Some(d) = &it.work_dir {
+            remove_worktree(&folder, Path::new(d)).await;
+        }
+    }
+    for c in chats {
+        crate::commands::messages::cancel_chat(app, &ctx.active_streams, &ctx.tool_approvals, &c).await;
+    }
+    if let Ok(root) = goal_root(app, id) {
+        remove_worktree(&folder, &root.join("goal")).await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+    add_card(&db, id, None, "note", "Goal cancelled", &format!("Nothing more runs. The goal branch {} and the items' branches are kept.", goal.goal_branch), None).await?;
+    changed(app, id, None);
+    get(&db, id).await
+}
+
+/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept.
+pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
+    let db = app.state::<AppState>().db.clone();
+    cancel(app, id).await?;
+    sqlx::query("DELETE FROM goals WHERE id = ?1").bind(id).execute(&db).await?;
+    changed(app, id, None);
+    Ok(())
+}
+
+/// The user's answer on a card: a 1-10 rating, the "looks good" tick, a comment. It reaches the lead
+/// at the next check-in (answering again sends it again).
+pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>) -> AppResult<GoalCard> {
+    let db = app.state::<AppState>().db.clone();
+    if rating.is_some_and(|r| !(1..=10).contains(&r)) {
+        return Err(AppError::Invalid("`rating` is 1 to 10".into()));
+    }
+    let card: GoalCard = sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1"))
+        .bind(card_id)
+        .fetch_optional(&db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("goal card {card_id}")))?;
+    let comment = comment.map(|c| c.trim().to_string());
+    sqlx::query(
+        "UPDATE goal_cards SET rating = COALESCE(?2, rating), ticked = COALESCE(?3, ticked),
+                comment = CASE WHEN ?4 IS NULL THEN comment WHEN ?4 = '' THEN NULL ELSE ?4 END,
+                answered_at = ?5, fed_back_at = NULL WHERE id = ?1",
+    )
+    .bind(card_id)
+    .bind(rating)
+    .bind(ticked)
+    .bind(comment)
+    .bind(now_ts())
+    .execute(&db)
+    .await?;
+    changed(app, &card.goal_id, None);
+    Ok(sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1")).bind(card_id).fetch_one(&db).await?)
+}
+
+/// The user's edit of the plan: the same rules as the lead's `goal_plan`.
+pub async fn set_items(app: &AppHandle, id: &str, raw: &[Value]) -> AppResult<Vec<GoalItem>> {
+    let db = app.state::<AppState>().db.clone();
+    let goal = get(&db, id).await?;
+    if matches!(goal.status.as_str(), "done" | "cancelled") {
+        return Err(AppError::Invalid(format!("the goal is {}, so its plan can't change", goal.status)));
+    }
+    let out = apply_plan(&db, id, raw).await?;
+    changed(app, id, None);
+    kick(app, id);
+    Ok(out)
+}
+
+/// At start: workers that were mid-item when the app closed start that item again in the same
+/// worktree, and live goals advance.
+pub fn start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let db = app.state::<AppState>().db.clone();
+        let _ = sqlx::query(
+            "UPDATE goal_items SET status = 'pending' WHERE status = 'working'
+               AND goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'running', 'paused'))",
+        )
+        .execute(&db)
+        .await;
+        for g in list(&db).await.unwrap_or_default().into_iter().filter(|g| matches!(g.status.as_str(), "planning" | "running")) {
+            kick(&app, &g.id);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(dir: &Path, script: &str) {
+        let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
+        assert!(ok, "{script}");
+    }
+
+    #[test]
+    fn pacing_follows_the_line_and_stops_before_the_cap() {
+        assert_eq!(pace(1e9, None, 0, None, 5), Pace::Go, "no cap: always go");
+        assert_eq!(pace(4.0, Some(10.0), 0, None, 5), Pace::Go);
+        assert_eq!(pace(9.6, Some(10.0), 0, None, 5), Pace::Stop, "stops a little before the cap");
+        // Halfway to the deadline the line is at $5.
+        assert_eq!(pace(4.0, Some(10.0), 0, Some(100), 50), Pace::Go);
+        assert_eq!(pace(6.0, Some(10.0), 0, Some(100), 50), Pace::Wait);
+        assert_eq!(pace(0.0, Some(10.0), 0, Some(100), 0), Pace::Go, "nothing spent at the start");
+        assert_eq!(pace(9.0, Some(10.0), 0, Some(100), 500), Pace::Go, "past the deadline the line is the cap");
+        assert_eq!(pace(1.0, Some(0.0), 0, None, 5), Pace::Go, "a zero cap reads as none");
+    }
+
+    #[test]
+    fn slugs_are_branch_safe() {
+        assert_eq!(slug("Phone app: parity with Desktop!", 30), "phone-app-parity-with-desktop");
+        assert_eq!(slug("   ", 10), "goal");
+        assert_eq!(slug("a/b..c", 10), "a-b-c");
+        assert!(slug("abcdefghijklmnopqrstuvwxyz", 8).len() <= 8);
+    }
+
+    fn goal() -> Goal {
+        Goal {
+            id: "g".into(), title: "T".into(), description: "d".into(), folder: "/f".into(), base_branch: "main".into(),
+            goal_branch: "goal/t".into(), lead_zone_id: None, worker_zone_id: None, worker_model: None, lead_chat_id: None,
+            test_command: None, cap_usd: Some(5.0), deadline_at: None, checkin_minutes: 60, schedule_id: None, max_workers: 1,
+            sandboxed: true, status: "running".into(), note: None, last_checkin_at: None, created_at: 0, updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn goal_turns_are_autonomous_for_the_sandbox() {
+        let on = goal_turn(&goal());
+        assert!(on.autonomous && on.sandbox.is_none(), "the zone's or app's setting decides");
+        assert!(crate::sandbox::decide(None, None, crate::sandbox::Run { explicit: on.sandbox, unattended: on.autonomous }));
+        let off = goal_turn(&Goal { sandboxed: false, ..goal() });
+        assert_eq!(off.sandbox, Some(false), "a goal that turned it off beats \"always\"");
+        assert!(!crate::sandbox::decide(Some("always"), None, crate::sandbox::Run { explicit: off.sandbox, unattended: true }));
+    }
+
+    #[test]
+    fn the_board_carries_the_users_feedback() {
+        let card = GoalCard {
+            id: "c".into(), goal_id: "g".into(), item_id: None, kind: "item".into(), title: "Done: add".into(), body: String::new(),
+            question: None, rating: Some(3), ticked: false, comment: Some("use integers".into()), answered_at: Some(1), fed_back_at: None, created_at: 0,
+        };
+        let note = board_note(&goal(), &[], &[card], 1.25);
+        assert!(note.contains("Spent $1.25 of a $5.00 cap"));
+        assert!(note.contains("On \"Done: add\": rated 3/10, said \"use integers\""), "{note}");
+        assert!(board_note(&goal(), &[], &[], 0.0).contains("No new feedback"));
+    }
+
+    #[tokio::test]
+    async fn a_new_plan_replaces_pending_items_and_keeps_finished_ones() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 0, 0)")
+            .execute(&db).await.unwrap();
+        let first = apply_plan(&db, "g", &[json!({"step": "Add", "detail": "add()"}), json!("Docs"), json!({"title": "Tests"})]).await.unwrap();
+        assert_eq!(first.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Add", "Docs", "Tests"]);
+        sqlx::query("UPDATE goal_items SET status = 'merged' WHERE title = 'Add'").execute(&db).await.unwrap();
+        // The lead names the merged item again, drops Docs and adds Lint.
+        let next = apply_plan(&db, "g", &[json!("add"), json!("Tests"), json!({"step": "Lint", "acceptance": "clean"})]).await.unwrap();
+        let got: Vec<(i64, &str, &str)> = next.iter().map(|i| (i.position, i.title.as_str(), i.status.as_str())).collect();
+        assert_eq!(got, [(1, "Add", "merged"), (2, "Tests", "pending"), (3, "Lint", "pending")]);
+        assert_eq!(next[2].detail.as_deref(), Some("Done when: clean"));
+        assert!(apply_plan(&db, "g", &[]).await.is_err(), "an empty plan is refused");
+    }
+
+    #[tokio::test]
+    async fn merging_is_gated_by_the_check() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        sh(&repo, "git init -q -b main && git config user.email t@t && git config user.name t && \
+                   printf 'a\\n' > a.txt && git add -A && git commit -qm init && git branch goal/x");
+        let gdir = t.path().join("goal");
+        sh(&repo, &format!("git worktree add -q {} goal/x", gdir.display()));
+        let item = |name: &str, file: &str, text: &str| {
+            sh(&repo, &format!("git checkout -q -b {name} goal/x && printf '{text}' > {file} && git add -A && git commit -qm {name} && git checkout -q main"));
+        };
+        let check = Some("grep -q ok a.txt");
+        let limit = Duration::from_secs(30);
+
+        sh(&repo, "git branch empty goal/x");
+        assert_eq!(merge_item(&gdir, "empty", check, limit).await.unwrap(), Merge::NoChange);
+
+        item("good", "a.txt", "ok\\n");
+        item("bad", "a.txt", "broken\\n");
+        assert!(matches!(merge_item(&gdir, "good", check, limit).await.unwrap(), Merge::Merged(s) if s.contains("1 file changed")));
+        assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
+
+        let head = |d: &Path| String::from_utf8(std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(d).output().unwrap().stdout).unwrap();
+        let before = head(&gdir);
+        // "bad" branched before "good" merged, so it conflicts on a.txt.
+        assert_eq!(merge_item(&gdir, "bad", check, limit).await.unwrap(), Merge::Conflict("a.txt".into()));
+        assert_eq!(head(&gdir), before, "a conflict leaves the goal branch as it was");
+
+        sh(&repo, "git checkout -q -b breaks goal/x && printf 'nope\\n' > a.txt && git commit -qam breaks && git checkout -q main");
+        assert!(matches!(merge_item(&gdir, "breaks", check, limit).await.unwrap(), Merge::TestsFailed(_)));
+        assert_eq!(head(&gdir), before, "a failed check undoes the merge");
+        assert_eq!(std::fs::read_to_string(gdir.join("a.txt")).unwrap(), "ok\n");
+
+        // Junk left in the goal worktree doesn't block the next merge.
+        std::fs::write(gdir.join("junk.txt"), "x").unwrap();
+        item("more", "b.txt", "b\\n");
+        assert!(matches!(merge_item(&gdir, "more", check, limit).await.unwrap(), Merge::Merged(_)));
+        assert!(!gdir.join("junk.txt").exists());
+    }
+}

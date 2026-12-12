@@ -407,6 +407,10 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
 /// The chat the run went to, and the turn's error if it failed there.
 async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
+    // A goal's check-in clock: the goal engine reads the board to its lead (docs/GOALS.md).
+    if let Some(goal) = crate::goals::for_schedule(&state.db, &run.id).await {
+        return crate::goals::check_in(app, &goal).await;
+    }
     let start = now_ts();
     let chat_id = if run.target == "chat" {
         let id = run.chat_id.clone().ok_or_else(|| AppError::Invalid("no chat to append to".into()))?;
@@ -467,7 +471,7 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, O
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
     // Nobody is at the window for a scheduled run: approvals keep their limit.
-    run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride { unattended: true, ..Default::default() }).await?;
+    run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride { unattended: true, autonomous: true, ..Default::default() }).await?;
     // A turn that failed is a stream event, not an Err: read it back as a
     // `?wait=true` send does, or the run reads as fine (sweep 24).
     let failed = crate::events::turn_error_since(&state.db, &chat_id, start).await?;

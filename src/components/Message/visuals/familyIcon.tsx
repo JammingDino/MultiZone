@@ -36,6 +36,7 @@ const ICONS = {
   http: ArrowLeftRight,
   agent: Bot,
   board: Users,
+  browser: Globe,
   memory: Brain,
   skill: BookOpen,
   state: Settings2,

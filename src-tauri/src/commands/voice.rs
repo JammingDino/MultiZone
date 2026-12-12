@@ -89,25 +89,31 @@ async fn stt_config(state: &AppState) -> AppResult<(String, Option<String>, Stri
         ));
     }
     let lang = Some(settings.stt_language.clone()).filter(|l| !l.is_empty());
+    let (url, key) = stt_endpoint(state, &provider_id, &settings.stt_model, settings.stt_local_gpu.unwrap_or(true)).await?;
+    Ok((url, key, settings.stt_model, lang))
+}
+
+/// The base URL and key for transcribing with `provider_id` and `model`: the
+/// local whisper server (started if need be) or a provider row. Shared with the
+/// notebook, which can pick a different transcriber from dictation's.
+pub(crate) async fn stt_endpoint(state: &AppState, provider_id: &str, model: &str, gpu: bool) -> AppResult<(String, Option<String>)> {
     // Dictation on this computer (0.18): no provider row, a server this app
     // starts on demand. Everything past here treats it as any other provider.
     if provider_id == crate::local_stt::PROVIDER_ID {
         if cfg!(mobile) {
             return Err(AppError::Invalid(LOCAL_STT_PHONE.into()));
         }
-        let gpu = settings.stt_local_gpu.unwrap_or(true);
-        let url = crate::local_stt::ensure_running(&state.app_data_dir, &settings.stt_model, gpu).await?;
-        return Ok((url, None, settings.stt_model, lang));
+        let url = crate::local_stt::ensure_running(&state.app_data_dir, model, gpu).await?;
+        return Ok((url, None));
     }
     let provider: Option<(String, Option<String>)> =
         sqlx::query_as("SELECT base_url, api_key FROM providers WHERE id = ?1")
-            .bind(&provider_id)
+            .bind(provider_id)
             .fetch_optional(&state.db)
             .await?;
-    let (base_url, api_key) = provider.ok_or_else(|| {
+    provider.ok_or_else(|| {
         AppError::NotFound(format!("transcription provider not found: {provider_id}"))
-    })?;
-    Ok((base_url, api_key, settings.stt_model, lang))
+    })
 }
 
 #[tauri::command]
@@ -255,7 +261,7 @@ pub async fn dictation_partial(
 /// Encodes 16kHz mono `f32` samples as an in-memory WAV file — the format
 /// OpenAI-compatible transcription endpoints expect as the uploaded file
 /// (they don't accept raw PCM floats directly).
-fn encode_wav(samples: &[f32]) -> AppResult<Vec<u8>> {
+pub(crate) fn encode_wav(samples: &[f32]) -> AppResult<Vec<u8>> {
     let mut buf = std::io::Cursor::new(Vec::new());
     let spec = hound::WavSpec {
         channels: 1,

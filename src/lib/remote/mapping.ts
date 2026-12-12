@@ -125,6 +125,8 @@ export const BODY_IS_ARGUMENT: Record<string, string> = {
   upsert_mcp_server: "server",
   upsert_saved_run: "run",
   upsert_scheduled_run: "run",
+  upsert_trigger: "trigger",
+  create_goal: "goal",
   upsert_library_entry: "entry",
   install_connector: "input",
   import_connectors: "input",

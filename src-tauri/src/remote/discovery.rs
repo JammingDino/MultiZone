@@ -51,7 +51,8 @@ pub fn interfaces() -> Vec<NetworkInterface> {
             .into_iter()
             .filter_map(|iface| match iface.addr.ip() {
                 IpAddr::V4(v4) => Some(NetworkInterface {
-                    name: iface.name,
+                    // `utun4` says nothing to a person; this one is their tailnet.
+                    name: if is_tailscale(v4) { format!("Tailscale ({})", iface.name) } else { iface.name },
                     address: v4.to_string(),
                     loopback: v4.is_loopback(),
                     private: is_private(v4),
@@ -83,9 +84,16 @@ pub fn interfaces() -> Vec<NetworkInterface> {
 }
 
 /// RFC1918 plus IPv4 link-local (169.254/16), which is what a machine gives
-/// itself when DHCP has not answered.
+/// itself when DHCP has not answered, plus Tailscale's 100.64/10: only the
+/// user's own devices reach it, so it is not "on the internet".
 fn is_private(ip: Ipv4Addr) -> bool {
-    ip.is_private() || ip.is_loopback() || ip.is_link_local()
+    ip.is_private() || ip.is_loopback() || ip.is_link_local() || is_tailscale(ip)
+}
+
+/// The shared address space (100.64.0.0/10) Tailscale hands out.
+fn is_tailscale(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..128).contains(&b)
 }
 
 /// The best guess at the address a phone on the same network should use.
@@ -184,6 +192,13 @@ pub(crate) fn sanitize_instance(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tailscale_address_is_private_and_the_internet_is_not() {
+        for (ip, private) in [("100.67.1.2", true), ("100.127.255.1", true), ("100.63.0.1", false), ("100.128.0.1", false), ("8.8.8.8", false)] {
+            assert_eq!(is_private(ip.parse().unwrap()), private, "{ip}");
+        }
+    }
 
     #[test]
     fn loopback_sorts_first_so_the_safe_choice_is_the_default() {

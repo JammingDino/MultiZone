@@ -34,6 +34,7 @@ mod grants;
 mod launch;
 mod instructions;
 mod knowledge;
+mod brain;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;
@@ -42,11 +43,19 @@ mod mcp;
 mod ocr;
 mod plans;
 mod project_setup;
+// Meeting notebook (docs/NOTEBOOK.md): recordings, transcripts with speakers, write-ups and reminders.
+mod diarise;
+mod notebook;
+mod reminders;
 mod preview;
 mod remote;
 mod repomap;
 mod runs;
 mod schedule;
+mod triggers;
+mod google;
+mod secret_store;
+mod goals;
 mod limit_resume;
 mod sync;
 mod wake;
@@ -97,6 +106,8 @@ mod startup_failure;
 mod updater_token;
 #[cfg(desktop)]
 mod screen_lock;
+mod sandbox;
+mod browser;
 
 #[cfg(desktop)]
 use state::AppState;
@@ -328,8 +339,14 @@ pub fn run() {
                 // Scheduled runs (0.18). Started after the state is managed,
                 // since a firing needs the database and the engine.
                 schedule::start(handle.clone());
+                // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
+                triggers::start(handle.clone());
+                goals::start(handle.clone());
                 // Continues chats that stopped at a usage limit, at its reset (0.23.0).
                 limit_resume::start(handle.clone());
+                // Reminders from notebook to-dos (and the API), and audio left by deleted boards.
+                reminders::start(handle.clone());
+                notebook::sweep(&handle);
                 // Encrypts locked chats nobody has open (0.21), first of all
                 // any a crash left decrypted.
                 chat_lock::start_sealer(handle.clone());
@@ -360,6 +377,9 @@ pub fn run() {
                 {
                     let st = handle.state::<AppState>();
                     knowledge::watcher::init(st.db.clone(), st.http.clone(), handle.clone());
+                    // The second brain's index, fed by the change log. A phone asks the computer's.
+                    #[cfg(desktop)]
+                    brain::start(st.db.clone(), st.http.clone());
                     // Markdown two-way sync watcher (0.7.2): pulls external `.md`
                     // edits in the mirror folder back into the DB.
                     commands::mirror::init(st.db.clone(), handle.clone());
@@ -453,6 +473,8 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(tools::terminal::shutdown_all());
+                // The agent's browsers go too, and their throwaway profiles with them.
+                tauri::async_runtime::block_on(browser::close_all());
                 // A chat left unlocked must not stay decrypted on disk after quitting.
                 if let Some(st) = _app.try_state::<AppState>() {
                     tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
@@ -485,6 +507,13 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::zones::thinking_profile,
         commands::chats::list_chats,
         commands::search::search_messages,
+        commands::brain::brain_search,
+        commands::brain::brain_ask,
+        commands::brain::brain_status,
+        commands::brain::brain_refresh,
+        commands::brain::brain_facts,
+        commands::brain::brain_delete_fact,
+        commands::brain::brain_set_optout,
         commands::runs::list_saved_runs,
         commands::runs::upsert_saved_run,
         commands::runs::delete_saved_run,
@@ -493,6 +522,16 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::schedules::upsert_scheduled_run,
         commands::schedules::delete_scheduled_run,
         commands::schedules::run_scheduled_now,
+        commands::triggers::list_triggers,
+        commands::triggers::upsert_trigger,
+        commands::triggers::delete_trigger,
+        commands::triggers::set_trigger_enabled,
+        commands::triggers::fire_trigger,
+        commands::triggers::list_trigger_runs,
+        commands::triggers::answer_trigger_approval,
+        commands::triggers::google_status,
+        commands::triggers::google_connect,
+        commands::triggers::google_disconnect,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,
@@ -647,6 +686,16 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::reviews::list_reviews,
         commands::reviews::get_review,
         commands::reviews::dismiss_review,
+        commands::goals::list_goals,
+        commands::goals::get_goal,
+        commands::goals::create_goal,
+        commands::goals::pause_goal,
+        commands::goals::resume_goal,
+        commands::goals::cancel_goal,
+        commands::goals::delete_goal,
+        commands::goals::check_in_goal,
+        commands::goals::set_goal_items,
+        commands::goals::answer_goal_card,
         commands::boards::list_boards,
         commands::boards::get_board,
         commands::boards::create_board,
@@ -660,7 +709,24 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::boards::list_board_versions,
         commands::boards::save_board_version,
         commands::boards::restore_board_version,
+        commands::boards::copy_board_version,
         commands::boards::get_board_audio,
+        notebook::list_notebooks,
+        notebook::get_notebook,
+        notebook::create_notebook,
+        notebook::update_notebook,
+        notebook::delete_notebook,
+        notebook::set_notebook_audio,
+        notebook::get_notebook_audio,
+        notebook::delete_notebook_audio,
+        notebook::process_notebook,
+        notebook::start_notebook_recording,
+        notebook::stop_notebook_recording,
+        notebook::notebook_recording_level,
+        notebook::list_reminders,
+        notebook::create_reminder,
+        notebook::update_reminder,
+        notebook::delete_reminder,
         commands::boards::set_board_audio,
         commands::boards::delete_board_audio,
         commands::tool_usage::get_tool_usage,
@@ -708,6 +774,12 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::terminals::read_terminal,
         commands::terminals::write_terminal,
         commands::terminals::stop_terminal,
+        commands::browser::browser_view,
+        commands::browser::browser_steps,
+        commands::browser::browser_shot,
+        commands::browser::browser_take_over,
+        commands::browser::browser_input,
+        commands::browser::browser_close,
         commands::terminals::start_terminal,
         commands::workspace::chat_working_dir,
         commands::workspace::grant_chat_path,
@@ -735,6 +807,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::settings_bundle::export_settings,
         commands::settings_bundle::plan_settings_import,
         commands::settings_bundle::import_settings,
+        commands::packs::export_pack,
+        commands::packs::preview_pack,
+        commands::packs::install_pack,
         commands::settings::get_db_stats,
         commands::settings::vacuum_database,
         commands::settings::reset_database,

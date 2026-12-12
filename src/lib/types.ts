@@ -123,6 +123,69 @@ export interface Chat {
 }
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
+/** A trigger (docs/TRIGGERS.md): a zone run that starts itself. */
+export type TriggerKind = "folder" | "webhook" | "schedule" | "imap" | "gmail" | "calendar";
+export type TriggerStep = { type: "approval"; message?: string } | { type: "run"; zoneId?: string | null; prompt: string };
+export interface Trigger {
+  id: string;
+  name: string;
+  kind: TriggerKind;
+  zoneId: string | null;
+  projectId: string | null;
+  prompt: string;
+  config: Record<string, any>;
+  steps: TriggerStep[];
+  enabled: boolean;
+  maxPerHour: number;
+  /** Webhooks: the path to POST to, token included. */
+  hookPath?: string;
+  hasPassword: boolean;
+  nextRunAt: number | null;
+  lastFiredAt: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface TriggerInput {
+  id?: string;
+  name: string;
+  kind: TriggerKind;
+  zoneId?: string | null;
+  projectId?: string | null;
+  prompt: string;
+  config: Record<string, any>;
+  steps?: TriggerStep[];
+  enabled?: boolean;
+  maxPerHour?: number;
+  password?: string;
+  newToken?: boolean;
+}
+export interface TriggerRun {
+  id: string;
+  triggerId: string;
+  triggerName: string;
+  firedAt: number;
+  source: string;
+  event: Record<string, any>;
+  status: "running" | "waiting" | "done" | "failed" | "rejected" | "skipped";
+  step: number;
+  chatId: string | null;
+  output: string | null;
+  error: string | null;
+  steps: { type: string; status: string; chatId?: string; message?: string; at: number; note?: string }[];
+  waitingFor?: string;
+  finishedAt: number | null;
+}
+export interface GoogleStatus {
+  configured: boolean;
+  connected: boolean;
+  signingIn: boolean;
+  email?: string | null;
+  services?: string[];
+  needsReconnect?: boolean;
+  error?: string;
+}
+
 export interface ScheduledRun {
   id: string;
   name: string;
@@ -916,7 +979,8 @@ export type ApprovalCategory =
   | "web"
   | "mcp"
   | "spawn"
-  | "state";
+  | "state"
+  | "submit";
 
 /**
  * An approval policy, global or per zone. Every field optional-by-omission:
@@ -1371,6 +1435,18 @@ export interface AppSettings {
   boardStickyTools: boolean;
   /** The nib a board opens with: round, or a flat chisel that draws thick and thin like a calligraphy pen. */
   boardNib: "round" | "chisel";
+  /** Export (the board's Export dialog, kept as the original's Settings → Export): PNG and SVG theme. */
+  boardExportTheme: "auto" | "light" | "dark";
+  /** PNG pixels for each board unit: 2 is 192 dpi at the board's size. */
+  boardExportScale: number;
+  /** Margin round the whole board or a selection, in board units (0, 24, 48, 96). */
+  boardExportMargin: number;
+  /** A PDF's paper for an area: the area at its actual size, or fitted to A4, A3 or Letter. */
+  boardExportPaper: "actual" | "a4" | "a3" | "letter";
+  /** Pictures, maths and other painted parts of a PDF, in dots per inch. */
+  boardExportDpi: number;
+  /** A PNG or SVG has a transparent background (the original's default) rather than the paper colour. */
+  boardExportClear: boolean;
   /**
    * How streamed text arrives (0.18.3) — see lib/streamReveal.ts. Smoothing
    * trails the model by about this many ms to even out bursty tokens; 0 shows
@@ -1422,6 +1498,26 @@ export interface AppSettings {
    * (10 Dec 2026 benchmark on the local model: 14/20 solved with it, 10/20 without).
    */
   readLineNumbers: boolean;
+  /**
+   * The shell sandbox (computer use phase 1, docs/SANDBOX.md): `bash` and
+   * `execute_code` may write only inside the project, folders added to the
+   * chat, temp and tool caches. "unattended" (default) is on for scheduled
+   * runs, compete and their sub-agents and off in ordinary chats. A zone's
+   * tool_config `shell_sandbox` and an API send's `sandbox` override it.
+   * macOS only for now; elsewhere commands run as before and say so.
+   */
+  shellSandbox: "unattended" | "always" | "off";
+  /**
+   * Your own Google OAuth client (docs/GOOGLE.md): the JSON file Google's
+   * console downloads for a "Desktop app" client, or just its client ID.
+   * Empty until set; Gmail and Calendar stay off without it.
+   */
+  googleOAuthClient: string;
+  /**
+   * The agent's browser (docs/BROWSER.md): the Chromium-based browser it drives
+   * in a throwaway profile. Empty finds Chrome, Edge, Chromium or Brave.
+   */
+  browserPath: string;
   /**
    * Repair a malformed tool call against its schema before it runs (0.22.0):
    * broken JSON, a double-encoded object, `"5"` for a number, a near-miss tool
@@ -1579,6 +1675,13 @@ export interface AppSettings {
    * background and flagged under the response when something is wrong.
    */
   reviewDefault: ReviewSetting;
+  /**
+   * Everything, the second brain (docs/SECOND_BRAIN.md): one index over chats,
+   * boards, memories and files. On by default; embeddings only from a local
+   * model (keyword search without one); decisions and to-dos read out of quiet
+   * chats by `extractProviderId`/`extractModel`, else each chat's own provider.
+   */
+  brain: BrainSetting;
   /**
    * How the replies of a multi-zone chat are laid out.
    * "chronological" — one column, in the order the replies arrived (default)
@@ -1780,6 +1883,10 @@ export interface AppSettings {
   sttModel: string;
   /** BCP-47-ish language code (e.g. "en"), or "" for auto-detect. */
   sttLanguage: string;
+  /** Meeting notebook (docs/NOTEBOOK.md): the provider it transcribes with; null = this computer's whisper (the default, so recordings stay here). */
+  notebookSttProviderId: string | null;
+  /** The notebook's transcription model; "" = dictation's when it uses the same provider, else the first local model downloaded. */
+  notebookSttModel: string;
   /** Remembered input device by name; null = system default. */
   sttInputDevice: string | null;
   /** "hold" = push-to-talk (mic button must be held); "toggle" = click to start/stop. */
@@ -1964,7 +2071,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardZoomPad: "touch",
   boardSnapPoints: true,
   boardTapUndo: true,
-  boardPaper: "plain",
+  boardPaper: "dots", // the original's dotted paper
   boardPaperColor: "",
   boardTouch: "draw",
   boardPens: [],
@@ -1973,6 +2080,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardHoldDelay: 500,
   boardStickyTools: true,
   boardNib: "round",
+  boardExportTheme: "auto",
+  boardExportScale: 2,
+  boardExportMargin: 48,
+  boardExportPaper: "actual",
+  boardExportDpi: 200,
+  boardExportClear: true,
   streamSmoothingMs: 250,
   streamUnit: "adaptive",
   streamAnimation: "fade",
@@ -1984,6 +2097,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   maxToolSteps: 200,
   bashMaxTimeoutSecs: 3600,
   readLineNumbers: true,
+  shellSandbox: "unattended",
+  googleOAuthClient: "",
+  browserPath: "",
   repairToolCalls: true,
   autoResumeOnLimit: true,
   planUsagePauseAt: null,
@@ -2008,6 +2124,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   zoneAsk: "concurrent",
   agentsDefault: "auto",
   reviewDefault: { enabled: false },
+  brain: { enabled: true, extract: true, quietMinutes: 10, perHour: 20 },
   zoneLayout: "chronological",
   baseZoneId: null,
   memoryScopeLimit: 50,
@@ -2049,6 +2166,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   whatsNewSeenVersion: "",
   sttProviderId: null,
   sttModel: "",
+  notebookSttProviderId: null,
+  notebookSttModel: "",
   sttLanguage: "",
   sttInputDevice: null,
   sttActivationMode: "toggle",
@@ -2179,6 +2298,73 @@ export interface ReviewSetting {
   enabled: boolean;
   providerId?: string;
   model?: string;
+}
+
+export interface BrainSetting {
+  enabled: boolean;
+  embedProviderId?: string | null;
+  embedModel?: string | null;
+  extract: boolean;
+  extractProviderId?: string | null;
+  extractModel?: string | null;
+  quietMinutes: number;
+  perHour: number;
+}
+
+export type BrainKind = "chat" | "board" | "memory" | "file";
+
+/** One passage found in Everything. `ref` is where to open it: a message id or a board item id. */
+export interface BrainHit {
+  kind: BrainKind;
+  sourceId: string;
+  title: string;
+  ref: string | null;
+  at: number;
+  text: string;
+  projectId: string | null;
+  path: string | null;
+}
+
+/** A decision or to-do taken from a chat. */
+export interface BrainFact {
+  id: string;
+  kind: "decision" | "todo";
+  text: string;
+  chatId: string;
+  chatTitle: string;
+  messageId: string | null;
+  at: number;
+}
+
+export interface BrainSource {
+  n: number;
+  kind: "decision" | "todo" | BrainKind;
+  sourceKind: BrainKind;
+  sourceId: string;
+  ref: string | null;
+  title: string;
+  at: number;
+  text: string;
+  path?: string | null;
+}
+
+export interface BrainAnswer {
+  answer: string | null;
+  sources: BrainSource[];
+  note?: string;
+}
+
+export interface BrainStatus {
+  enabled: boolean;
+  sources: Partial<Record<BrainKind, { documents: number; chunks: number }>>;
+  pendingChanges: number;
+  embedding: { providerId: string; model: string } | null;
+  embeddingNote: string | null;
+  search: string;
+  waitingForVectors: number;
+  extract: boolean;
+  facts: Partial<Record<"decision" | "todo", number>>;
+  optedOut: { chats: string[]; projects: string[] };
 }
 
 export interface ReviewFinding {
@@ -2645,7 +2831,9 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "compact",      label: "Condense a long chat", category: "Knowledge", safety: 1, description: "When a conversation grows long, let the assistant shrink what it re-reads: smart compaction trims its old tool output for free, or it can summarize the earlier turns. You still see the whole conversation — only what the model re-reads is condensed." },
   { id: "context_usage", label: "Read its own context meter", category: "Knowledge", safety: 0, description: "Let the assistant read the same figures the workspace panel's Context section shows — what the next request is made of, every tool schema's size, what the chat has spent and how full the model's window is — so it can answer why a conversation is expensive and what to do about it." },
 
+  { id: "browser",      label: "Use a browser",       category: "Web", safety: 1, description: "Drive your installed Chrome or Edge in a throwaway profile with none of your logins: open pages, look, click, type, scroll and read. You watch it live in the Browser pane and can take over. Submitting a form, signing in or paying follows the Submit approval rule (asks unless allowed). The profile is deleted when it closes." },
   { id: "boards",       label: "Drawing boards",      category: "Knowledge", safety: 1, description: "Read your drawing boards as text, and add sticky notes, boxes, arrows or a Mermaid flowchart to one (or a new board) while you watch. Off in most zones: it changes what is on your boards, though you can undo it there." },
+  { id: "google",       label: "Gmail & Calendar",     category: "Knowledge", safety: 1, description: "Search and read your Gmail and list your Google Calendar events, read-only: nothing is sent or changed. Needs Google connected in Settings → Automations. Mail goes to the zone's model provider, so pick a local model for private mail." },
 
   // Agents
   { id: "subchat",      label: "Delegate to other zones", category: "Agents", safety: 1, description: "Hand a task to another zone in its own subchat, exchange messages with it, and read the transcript — the basis of Multizone mode. Sub-agents can run in the background, so one leader can put a whole panel to work at once and keep going while they think." },
@@ -2658,7 +2846,7 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "render_graph", label: "Charts & graphs",  category: "System", safety: 0, description: "Chart data, render a diagram, or plot a maths function inline in the chat." },
   { id: "date_time",    label: "Check the date & time",    category: "System", safety: 0, description: "Look up the current date and time." },
   { id: "manage_tags",  label: "Tag this chat",            category: "System", safety: 0, description: "Create tags and apply them to this chat so it is easier to find later." },
-  { id: "code_exec",    label: "Run code",                 category: "System", safety: 2, description: "Run a code snippet in a subprocess with your rights, not sandboxed (Python, Node, Bash, PowerShell)." },
+  { id: "code_exec",    label: "Run code",                 category: "System", safety: 2, description: "Run a code snippet in a subprocess with your rights (Python, Node, Bash, PowerShell); fenced to the project only when the shell sandbox is on." },
   { id: "shell_exec",   label: "Run terminal commands",    category: "System", safety: 2, description: "Run any shell command in the chat's working directory. The most powerful and most dangerous tool here." },
   { id: "terminal",     label: "Keep terminals open",      category: "System", safety: 2, description: "Start terminals that keep running between messages — a dev server, a REPL, a log to follow — then read what they print and type into them, with control over the timing. Answers a prompt that appears part-way through, which a plain command cannot. Terminals stay open until stopped or until you close the app." },
   { id: "wsl_exec",     label: "Run Linux commands (WSL)", category: "System", safety: 2, description: "Run Linux commands in WSL. Each call is independent by default; the assistant can opt into a shell that persists for this chat, so working directory, environment and virtualenvs carry across steps. Requires WSL to be installed." },
@@ -3032,8 +3220,14 @@ export interface BoardShape {
   size?: number;
   /** A line or arrow's ends: the `id`s of the items it stays attached to, which it follows. */
   a?: string; b?: string;
-  /** A closed shape filled with diagonal hatching. */
-  hatch?: boolean;
+  /** A wire's ends tied to a part: which of its terminals (a key of the symbol's pins). */
+  ap?: string; bp?: string;
+  /** Where on `a` / `b` an end that was put on its edge is held, as fractions of its unturned box (the original's snap "on"); without, the end faces the other end. */
+  af?: [number, number]; bf?: [number, number];
+  /** A closed shape's section hatching: up to the right (true), down to the right (`back`), or both (`cross`). */
+  hatch?: boolean | "back" | "cross";
+  /** A line's heads, scaled: 0.7 (S), 1 (M, the default), 1.4 (L) or 2 (XL), as the original's head size. */
+  hz?: number;
   /** A connector's route: straight (the default) or with right angles. */
   r?: "elbow";
   /** A rectangle's corner radius (the original draws new ones at 10). */
@@ -3046,6 +3240,10 @@ export interface BoardShape {
   o?: number;
   /** A box shape's turn about its middle, in radians clockwise (the box x1..y2 is the shape before turning). */
   rot?: number;
+  /** A line or arrow drawn through more points (a polyline, or a moment's arc): x, y pairs from (x1, y1) to (x2, y2). */
+  pts?: number[];
+  /** A straight line or arrow bent (the original's `curve`): where its middle sits, as fractions of the chord along it and across it (to the left of travel on screen is negative), so the bend survives moving, stretching and turning. */
+  cv?: [number, number];
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
 export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r" }
@@ -3054,15 +3252,23 @@ export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: nu
 /** A pasted picture, as a data URL. */
 export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
-export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string }
+export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string;
+  /** a radius (centre to the circle) or a diameter (across it) instead of a length; read with R or Ø */
+  k?: "r" | "d";
+  /** an end attached to an item: its id and where on its box (fractions of its unturned width and height); the end follows it */
+  ar?: [string, number, number]; br?: [string, number, number] }
 /** A ruler: a ticked strip along (x1, y1) to (x2, y2), marked in the board's unit. */
 export interface BoardRuler { t: "ruler"; c: string; x1: number; y1: number; x2: number; y2: number }
 /** A protractor reading: the angle at the vertex (x, y) between the arms to (x1, y1) and (x2, y2). */
 export interface BoardAngle { t: "angle"; c: string; w: number; x: number; y: number; x1: number; y1: number; x2: number; y2: number }
 /** A drawing symbol (a resistor, a gate, a spring…) from the palette, stretched to the box; `s` is its label. */
-export interface BoardSymbol { t: "symbol"; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string }
+export interface BoardSymbol { t: "symbol"; id?: string; kind: string; c: string; x: number; y: number; w: number; h: number; s?: string; /** turned about its middle, radians clockwise (a part laid along a slanted drag) */ rot?: number }
 /** A plot of y = f(x) for each of `fns` over x0 to x1, in the box; the y range follows the curves unless y0 and y1 are set. `deg`: trig takes degrees. */
-export interface BoardGraph { t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean }
+export interface BoardGraph {
+  t: "graph"; c: string; x: number; y: number; w: number; h: number; fns: string[]; x0: number; x1: number; y0?: number; y1?: number; deg?: boolean;
+  /** 3 for a surface z = f(x, y), as the original's: then y0, y1 are the y range, z0, z1 the height (following the surface when absent), and az, el the view, turned about the upright and tilted down (radians) */
+  dim?: 3; z0?: number; z1?: number; az?: number; el?: number;
+}
 /** Typeset maths: `s` is TeX, drawn at (x, y) in a font of `size` board units. */
 export interface BoardMath { t: "math"; c: string; x: number; y: number; s: string; size: number }
 /** A frame: a named rectangle (`s`) that groups what lies inside it; dragging it carries them, and Present steps through a page's frames one at a time. */
@@ -3094,7 +3300,46 @@ export interface Board {
   pages: { id: string; name: string }[];
   /** Length of the sound recorded with the board, when there is one. */
   recordingMs?: number;
+  /** The meeting notebook on this board, if it has one. */
+  notebookId?: string;
   items?: BoardItem[];
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];
+}
+
+/** One stretch of a notebook's transcript: ms into the audio, the speaker (0 is "Speaker 1"). */
+export interface NotebookSeg { start: number; end: number; speaker: number; text: string }
+/** A to-do as the notebook's write-up has it. */
+export interface NotebookTodo { text: string; who: string | null; due: string | null }
+/** A meeting notebook (docs/NOTEBOOK.md): a recording on a board, its transcript with speakers, and a write-up. */
+export interface Notebook {
+  id: string;
+  boardId: string;
+  title: string;
+  status: "new" | "recording" | "transcribing" | "summarising" | "ready" | "failed";
+  progress: string;
+  error: string | null;
+  hasAudio: boolean;
+  audioMs: number;
+  segments: NotebookSeg[];
+  /** Names given to speakers, by number from 0. */
+  speakers: Record<string, string>;
+  lines: (NotebookSeg & { name: string })[];
+  speakerCount: number;
+  summary: { summary: string; decisions: string[]; todos: NotebookTodo[] } | null;
+  createdAt: number;
+  updatedAt: number;
+}
+/** A reminder: a notebook's to-do (or one made over the API) that notifies at `dueAt`. */
+export interface Reminder {
+  id: string;
+  title: string;
+  body: string;
+  dueAt: number;
+  done: boolean;
+  boardId: string | null;
+  notebookId: string | null;
+  firedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
 }

@@ -59,6 +59,9 @@ pub enum Category {
     /// Changing the app itself or its durable state: settings, memories, skills,
     /// zones, tags.
     State,
+    /// A browser step that submits a form, signs in or pays (docs/BROWSER.md).
+    /// Unset asks, whatever the old slider says.
+    Submit,
 }
 
 impl Category {
@@ -71,6 +74,7 @@ impl Category {
             "mcp" => Category::Mcp,
             "spawn" => Category::Spawn,
             "state" => Category::State,
+            "submit" => Category::Submit,
             _ => return None,
         })
     }
@@ -127,7 +131,7 @@ pub fn category_for(tool: &str) -> Category {
     match tool {
         // Reads of local state.
         "read" | "glob" | "grep"
-        | "search_local_files" | "search_knowledge" | "read_memory" | "read_subchat"
+        | "search_local_files" | "search_knowledge" | "read_memory" | "ask_everything" | "read_subchat"
         | "list_subchats" | "collect_subagents" | "compete_wait" | "list_zones" | "team_status"
         | "terminal_read" | "terminal_list" | "app_read" | "get_current_datetime"
         | "load_skill" | "present_file" | "plot_function" | "draw_diagram"
@@ -146,6 +150,8 @@ pub fn category_for(tool: &str) -> Category {
         // The network.
         "web_search" | "smart_search" | "smart_fetch" | "smart_crawl" | "extract_url"
         | "http_request" => Category::Web,
+        // The browser reaches the network; its submits are `Submit`, decided per call.
+        t if t.starts_with("browser_") => Category::Web,
 
         // Sub-agents.
         "spawn_subagent" | "send_subchat_message" | "compete" => Category::Spawn,
@@ -154,7 +160,7 @@ pub fn category_for(tool: &str) -> Category {
         "app_control" | "save_memory" | "delete_memory" | "tag_chat" | "change_zone"
         | "create_skill" | "update_skill" | "update_plan" | "enter_plan_mode"
         | "exit_plan_mode" | "compact_context" | "claim_files" | "release_files"
-        | "post_note" => Category::State,
+        | "post_note" | "goal_plan" | "goal_card" => Category::State,
 
         // An unknown tool is treated as state rather than read: a tool this
         // build does not recognise is the last thing to wave through.
@@ -213,6 +219,9 @@ pub struct Policy {
     /// without asking. App setting `competeAutoPick`, a project's or zone's
     /// `approvals.competeAutoPick` over it; off by default. A deny list still asks.
     pub(crate) compete_auto_pick: bool,
+    /// A goal's chat (docs/GOALS.md): goals run unattended by the user's choice, so what would be
+    /// asked is answered yes. Deny rules and the `.git` guard still refuse. Set by the caller.
+    pub(crate) autonomous: bool,
 }
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
@@ -271,7 +280,7 @@ pub fn check_config(v: &Value) -> Result<(), String> {
                 for (cat, auto) in cats {
                     if Category::from_key(cat).is_none() {
                         return Err(format!(
-                            "unknown approval category `{cat}`: use read, edit, shell, web, mcp, spawn or state"
+                            "unknown approval category `{cat}`: use read, edit, shell, web, mcp, spawn, state or submit"
                         ));
                     }
                     if !auto.is_boolean() {
@@ -376,13 +385,22 @@ impl Policy {
                 .or(project.compete_auto_pick)
                 .or_else(|| settings.get("competeAutoPick").and_then(Value::as_bool))
                 .unwrap_or(false),
+            autonomous: false,
+        }
+    }
+
+    /// Decide one call, as [`Self::decide_asked`] does, except that an autonomous chat is not asked.
+    pub fn decide(&self, tool: &str, arguments: &str, danger: u8, project_dir: Option<&str>) -> Decision {
+        match self.decide_asked(tool, arguments, danger, project_dir) {
+            Decision::Ask if self.autonomous => Decision::Auto,
+            d => d,
         }
     }
 
     /// Decide one call. `danger` is the tool's danger level (MCP tools carry the
     /// user's own); `project_dir` is the chat's working directory, which the
     /// path rules resolve relative entries and `{project}` against.
-    pub fn decide(
+    fn decide_asked(
         &self,
         tool: &str,
         arguments: &str,
@@ -498,6 +516,16 @@ impl Policy {
                     Decision::Auto
                 }
             }
+        }
+    }
+
+    /// A browser step that submits a form, signs in or pays: the `submit`
+    /// category alone decides, and unset asks.
+    pub fn decide_submit(&self) -> Decision {
+        if self.categories.get(&Category::Submit) == Some(&true) {
+            Decision::Auto
+        } else {
+            Decision::Ask
         }
     }
 
@@ -1299,6 +1327,7 @@ mod tests {
             granted: Vec::new(),
             scratch: None,
             compete_auto_pick: false,
+            autonomous: false,
         }
     }
 
@@ -1320,6 +1349,29 @@ mod tests {
         p.edit_deny = vec!["{project}/secrets".into()];
         assert!(matches!(p.decide("write", &write("secrets/k"), 1, Some(copy)), Decision::Deny { .. }));
         assert_eq!(p.decide("bash", &json!({ "command": "rm -rf x" }).to_string(), 2, Some(copy)), Decision::Ask, "shell keeps its policy");
+    }
+
+    #[test]
+    fn an_autonomous_chat_is_not_asked_but_deny_rules_hold() {
+        let mut p = policy(&[("shell", false), ("edit", false)], &[], &["git push"]);
+        p.protect_git = true;
+        let bash = |c: &str| json!({ "command": c }).to_string();
+        assert_eq!(p.decide("bash", &bash("make test"), 2, None), Decision::Ask);
+        p.autonomous = true;
+        assert_eq!(p.decide("bash", &bash("make test"), 2, None), Decision::Auto);
+        assert!(matches!(p.decide("bash", &bash("git push"), 2, None), Decision::Deny { .. }));
+        assert!(matches!(p.decide("write", &json!({ "path": "/r/.git/config", "content": "x" }).to_string(), 1, Some("/r")), Decision::Deny { .. }));
+    }
+
+    /// A goal or trigger run is autonomous, but a browser submit, sign-in or payment still
+    /// follows the zone's `submit` setting: autonomy answers prompts, it does not pay.
+    #[test]
+    fn an_autonomous_chat_still_asks_before_a_submit() {
+        let mut p = policy(&[], &[], &[]);
+        p.autonomous = true;
+        assert_eq!(p.decide_submit(), Decision::Ask);
+        p.categories.insert(Category::Submit, true);
+        assert_eq!(p.decide_submit(), Decision::Auto);
     }
 
     /// A compete pick writes into the project: under a `{project}` boundary it runs like any

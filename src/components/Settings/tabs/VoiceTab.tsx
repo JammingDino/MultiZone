@@ -88,6 +88,33 @@ export function VoiceTab() {
       </section>
 
       <section>
+        <h3 className="mb-1 text-sm font-medium">Notebook transcription</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          What meeting notebooks transcribe with. This computer keeps recordings here; a provider sends the audio to it.
+        </p>
+        <div className="flex flex-col gap-2">
+          <SettingSelect
+            value={appSettings.notebookSttProviderId ?? ""}
+            onChange={(v) => setAppSettings({ notebookSttProviderId: v || null, notebookSttModel: "" })}
+          >
+            <option value="">This computer (whisper)</option>
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </SettingSelect>
+          {appSettings.notebookSttProviderId && (
+            <ModelCombobox
+              value={appSettings.notebookSttModel}
+              onChange={(v) => setAppSettings({ notebookSttModel: v })}
+              options={[]}
+              placeholder="Model, e.g. whisper-1"
+              className="input"
+            />
+          )}
+        </div>
+      </section>
+
+      <section>
         <h3 className="mb-1 text-sm font-medium">Audio uploads</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Audio dropped into the composer is transcribed for models that can't hear.</p>
         {(!appSettings.sttProviderId || !appSettings.sttModel) && (

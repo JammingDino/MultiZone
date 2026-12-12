@@ -93,7 +93,8 @@ export function useBoardSound(o: Opts) {
     redraw();
     raf.current = requestAnimationFrame(tick);
   }, [redraw, replay]);
-  const play = async () => {
+  /** Play from the start, from where it was paused, or from `from` ms in (the original's Play from here). */
+  const play = async (from?: number) => {
     try {
       if (!audio.current) {
         const got = await api.getBoardAudio(boardId);
@@ -103,7 +104,8 @@ export function useBoardSound(o: Opts) {
         audio.current = a;
       }
       const a = audio.current;
-      if (replay.current === null) a.currentTime = 0;
+      if (from !== undefined) a.currentTime = from / 1000;
+      else if (replay.current === null) a.currentTime = 0;
       replay.current = a.currentTime * 1000;
       await a.play();
       setMode("playing");

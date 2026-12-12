@@ -62,6 +62,7 @@ pub const ROUTES: &[RouteDef] = &[
     open("GET", "/api/routes", "Every route this build serves, with a one-line description"),
     open("POST", "/api/pair", "Redeem a pairing code shown on the desktop for a per-device token ({code, name?, platform?})"),
     open("POST", "/api/pair/request", "Ask a waiting desktop to show a pairing code for this device ({name?, platform?}). Refused unless somebody armed it there."),
+    open("POST", "/api/hooks/:id", "A trigger's webhook: no bearer token, its own ?token= (or X-Hook-Token header) instead. The body (up to 1 MB) is the event: {{body}} the text, {{json.field}} when it is JSON. Answers only this computer, the network and Tailscale unless the trigger's config.public is on → 202 {runId}; 404 for a wrong id or token"),
 
     // Providers & zones
     r("GET", "/api/providers", "Configured model providers"),
@@ -69,7 +70,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash and execute_code under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("GET", "/api/zone-fallbacks", "Zones that failed over and are standing down behind their fallback, with the background probe's progress (probes, lastProbeAt, lastProbeError, nextProbeAt). A zone leaves the list when its provider answers a probe"),
@@ -94,6 +95,13 @@ pub const ROUTES: &[RouteDef] = &[
     // Chats
     r("GET", "/api/chats", "All chats, most recently updated first"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
+    r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
+    r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a snippet), projectId, path (a file's)}"),
+    r("POST", "/api/brain/ask", "Ask Everything a question ({question}): {answer (citing [n]; null with a note when no model can answer), sources: [{n, kind (decision|todo|chat|board|memory|file), sourceKind, sourceId, ref, title, at, text, path?}]}. Decisions and to-dos come first. The answer is written by app_settings brain.extractProviderId/extractModel, else the base zone's (or first zone's) provider on its side model"),
+    r("POST", "/api/brain/refresh", "Read the change log now ({full?: true} empties the index and reads everything again): {changed, extracted, seq, errors}. It also runs by itself every 30 s"),
+    r("GET", "/api/brain/facts", "Decisions and to-dos taken from chats, newest first (?kind=decision|todo&q=words): [{id, kind, text, chatId, chatTitle, messageId, at}]"),
+    r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
+    r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
     r("GET", "/api/runs", "Every saved parameterised run"),
     r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
@@ -101,6 +109,28 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/schedules", "Create or update a scheduled run"),
     r("DELETE", "/api/schedules/:id", "Delete a scheduled run"),
     r("POST", "/api/schedules/:id/run", "Fire a scheduled run now"),
+    r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar, zoneId, projectId, prompt, config, steps, enabled, maxPerHour, hookPath (webhooks: POST there, token included), hasPassword (imap), nextRunAt (schedule), lastFiredAt, lastError}"),
+    r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step), config, steps?, enabled?, maxPerHour? (20), password? (imap app password, kept in the keychain; empty keeps it), newToken? (webhook: a new URL)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun]}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes}. steps (at most 5, after the run): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt} runs another zone with {{previous}} = the last answer. Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default"),
+    r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password"),
+    r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger"),
+    r("POST", "/api/triggers/:id/fire", "Fire a trigger now, never capped: {event?} fills the prompt's fields → {runId}"),
+    r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped, step, chatId (the run's chat), output (the last answer, cut), error, steps: [{type, status, chatId?, message?, at}], waitingFor (an approval's message), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
+    r("POST", "/api/trigger-runs/:id/answer", "Answer the approval a run waits on: {approve: true|false, note?} → the run; 409 when it isn't waiting"),
+    r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, connectedAt, signingIn, needsReconnect, error}"),
+    r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
+    r("POST", "/api/google/disconnect", "Revoke the Google sign-in and forget its token"),
+
+    // Goals (docs/GOALS.md): multi-day code goals a lead plans and workers build in git worktrees
+    r("GET", "/api/goals", "Every goal, newest first, with itemsTotal, itemsMerged, openCards and spentUsd"),
+    r("POST", "/api/goals", "Start a goal: {description, folder (a git folder), title?, baseBranch? (default: the folder's current branch), leadZoneId?, workerZoneId?, workerModel?, testCommand? (the gate for merging), capUsd? (none = unlimited), deadlineAt? (ms; spend paces linearly to the cap by then), checkinMinutes? (60), maxWorkers? (1-2), sandboxed? (true)}. The lead writes the plan, then workers start → the goal as GET /api/goals/:id"),
+    r("GET", "/api/goals/:id", "One goal: its fields (status planning|running|paused|done|capped|cancelled, goalBranch, note), items (the plan; each with status pending|working|merged|failed|skipped, branch, workDir, chatId (the worker's chat), attempts, note), cards (newest first) and spentUsd/tokens"),
+    r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record (branches and chats are kept)"),
+    r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
+    r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap)"),
+    r("POST", "/api/goals/:id/cancel", "Cancel: workers stop, worktrees are removed, branches kept"),
+    r("POST", "/api/goals/:id/checkin", "Check in now: the lead reads the board and the user's new card answers, may re-plan or ask, and writes a check-in card"),
+    r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?}]}); finished and working items stay"),
+    r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in"),
 
     // Projects the model sets up, and the icons it draws
     r("POST", "/api/projects/:id/setup", "Name a new project, pick its icon and colour, and make its folder, from its opening message ({chatId, prompt, iconIds, colors})"),
@@ -130,7 +160,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open} — always [] for the API token"),
     r("POST", "/api/chat-locks/activity", "Report the person's activity on this device ({} keeps its unlocks open; the phone sends it at most every 30 s while one is open), or {\"idle\":true} to close them all now. Only ever the caller's own unlocks"),
     r("GET", "/api/chats/:id/messages", "Every message in a chat"),
-    r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only; optional clientId: a repeat of an id seen on that chat in the last 10 minutes is not run again); streams SSE unless ?wait=true. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused. A turn that fails answers 502 (the provider failed) or 500 with {error, messages}. {board: {id, page?, items?}} attaches a drawing board: the chat shows a board card (title, page) and the model gets a hidden note, pointing at board_read when the chat's zone has the boards tools, else carrying the board's text (page is 1-based; items are item ids you point at; the picture itself is sent by the window only, so over the API the model reads the board as text). Alone it is a whole message; an unknown board is 404, a page off the board 400"),
+    r("POST", "/api/chats/:id/messages", "Send a message ({text|parts}, optional overrideZoneId/overrideModel for this turn only; optional clientId: a repeat of an id seen on that chat in the last 10 minutes is not run again); streams SSE unless ?wait=true. `/agents` in the text (taken out before saving) lets a zone set to use sub-agents only when asked use them for this turn. With ?wait=true the answer has `largeParts` [{index, chars, estTokens}] for any text part over ~100k tokens (chars/4, the estimate the window's chip warns at); nothing is refused. A turn that fails answers 502 (the provider failed) or 500 with {error, messages}. {board: {id, page?, items?}} attaches a drawing board: the chat shows a board card (title, page) and the model gets a hidden note, pointing at board_read when the chat's zone has the boards tools, else carrying the board's text (page is 1-based; items are item ids you point at; the picture itself is sent by the window only, so over the API the model reads the board as text). Alone it is a whole message; an unknown board is 404, a page off the board 400. Optional `sandbox`: true or false runs this turn's bash and execute_code in the shell sandbox or not, beating the zone's `shell_sandbox` and app_settings `shellSandbox` (macOS only; elsewhere a tool result says \"sandbox\": \"unavailable\")"),
     r("PATCH", "/api/chats/:id/messages/:messageId", "Replace a message's text in place"),
     r("DELETE", "/api/chats/:id/messages/from", "Delete a message and everything after it ({messageId})"),
     r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages ({zoneId})"),
@@ -193,6 +223,12 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
     r("POST", "/api/chats/:id/terminals/:terminalId/input", "Type into a terminal ({input, submit?}); submit: false sends no newline"),
     r("DELETE", "/api/chats/:id/terminals/:terminalId", "Stop a terminal and everything it started"),
+    r("GET", "/api/chats/:id/browser", "The agent's browser in this chat (docs/BROWSER.md): {open, url, title, takenOver, browser, profile, image}; image is a JPEG data URL of the page now, left out with ?image=false"),
+    r("GET", "/api/chats/:id/browser/steps", "Every browser step in the chat, oldest first: [{id, action, url, title, createdAt}]; each step's screenshot is GET /api/browser/shots/:id"),
+    r("GET", "/api/browser/shots/:id", "One browser step's screenshot: {image} as a JPEG data URL"),
+    r("POST", "/api/chats/:id/browser/take-over", "Take over the chat's browser ({on: true}: the agent's next browser step waits) or hand it back ({on: false})"),
+    r("POST", "/api/chats/:id/browser/input", "Drive the browser while taken over: {input: {kind: \"click\", x, y} | {kind: \"type\", text} | {kind: \"key\", key} | {kind: \"scroll\", dy} | {kind: \"open\", url} | {kind: \"back\"}}; x/y are page pixels of the 1280×800 view"),
+    r("DELETE", "/api/chats/:id/browser", "Close the chat's browser and delete its throwaway profile: {closed, profileDeleted}"),
     r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
     r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn"),
@@ -325,17 +361,34 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, perspective lanes, research runs, plan mode and stopped or failed turns are not"),
     r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
     r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?, pressure?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board"),
-    r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\"} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|capacitor|inductor|diode|battery|source|switch|ground|and|or|not|spring|pin|wall|mass, c, x, y, w, h, s?} | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
+    r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\", cv? (a straight line or arrow bent: [along, across], where its middle sits as fractions of the chord, e.g. [0.5, 0.2]; [0.5, 0] is straight), hatch? (a closed shape's hatching: true, \"back\" or \"cross\"), hz? (a line's head size: 0.7, 1, 1.4 or 2)} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|resistorBox|capacitor|inductor|diode|dcSource|acSource|currentSource|battery|switch|ground|junction|opamp|and|nand|or|nor|xor|xnor|buffer|not|dff|jkff|srlatch|spring|damper|pin|roller|fixed|mass|pulley, c, x, y, w, h, s? (its label), rot? (radians clockwise about its middle), id?} (a two-terminal part keeps its body its own size and stretches its leads to the width; a wire tied to a part names its terminal in ap/bp) | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL}), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke"),
     r("PATCH", "/api/boards/:id", "Change a board ({title?, items?, strokes?, paper?, paperColor?, touch?, pressure?, unit?, scale?, pages?}); `items` replaces the list; an old client's `strokes` replaces only the stroke items and keeps the rest; an open tab redraws. 400 for an empty title, items or strokes that are not an array, an unknown paper, touch or pressure, or more than 8 MB of items"),
     r("DELETE", "/api/boards/:id", "Delete a board; its tab closes everywhere. 204"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
     r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
     r("POST", "/api/boards/:id/versions", "Keep the board as it is now as a named version: {label?}. Answers {versions}; nothing new when it matches the last one"),
     r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 404 for an unknown version"),
+    r("POST", "/api/boards/:id/versions/:versionId/copy", "Open a version as a new board beside this one: {title?} (default: the title and \"(an earlier version)\"). Answers the new board; this board is left as it is. 404 for an unknown version"),
     r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL), events}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
     r("PUT", "/api/boards/:id/audio", "Set a board's recording: {src: a data URL (data:audio/webm;base64,…), ms, events?: [{at, k: \"page\", id} | {at, k: \"erase\", page, item}] (page changes and erased items during the recording, for the replay)}. At most 24 MB. Answers the board (`recordingMs`)"),
     r("DELETE", "/api/boards/:id/audio", "Drop the recording and the strokes' `at` times. Answers the board"),
     r("POST", "/api/boards/:id/present", "Show a board full-window in Present mode in the open window: {page?: 1-based, default the one in front, on?: false to leave Present mode}. The board's tab has to be open (POST /api/layout/show first). 409 when no window is open"),
+    r("GET", "/api/notebooks", "Meeting notebooks (docs/NOTEBOOK.md), newest first (?boardId= for the one on a board). Each: {id, boardId, title, status: new|recording|transcribing|summarising|ready|failed, progress (\"part 2 of 5\"), error, hasAudio, audioMs, segments: [{start, end (ms), speaker (0-based), text}], speakers: {\"0\": \"Ana\"} (names given), lines (the transcript as read: one speaker's run joined, with `name`), speakerCount, summary: {summary, decisions: [..], todos: [{text, who, due}]} with names in place}"),
+    r("POST", "/api/notebooks", "Start a notebook: {title?, boardId?, projectId?}. Without boardId it makes a board of its own (pages Summary and Transcript); with one it adds those pages there (a board has one notebook; asking again answers it). Open it with POST /api/layout/show {tab: \"board:<boardId>\"}. 201"),
+    r("GET", "/api/notebooks/:id", "One notebook (as in the list)"),
+    r("PATCH", "/api/notebooks/:id", "Rename it ({title}) or name speakers ({speakers: {\"0\": \"Ana\", \"1\": \"Tom\"}}, by number from 0; \"\" gives \"Speaker N\" back). A name applies to every line, the write-up, the board and the reminders' words"),
+    r("DELETE", "/api/notebooks/:id", "Delete the notebook, its audio and its open reminders; the board and its notes stay. 204"),
+    r("PUT", "/api/notebooks/:id/audio", "Give it audio and start transcribing: {path} (an audio file on this computer) or {src: a data URL, name?}. WAV of any rate is read directly; other formats need ffmpeg. Kept as 16 kHz mono WAV (~1.9 MB a minute) until DELETE …/audio. Transcribed in parts of ~30 s by this computer's whisper (or notebookSttProviderId when set), speakers told apart on this computer, then the base zone's model writes summary, decisions and to-dos onto the board's Summary page, the transcript onto Transcript, and each to-do becomes a reminder (GET /api/reminders). Watch `status`; answers the notebook at once. At most 400 MB"),
+    r("GET", "/api/notebooks/:id/audio", "The kept audio: {mime: \"audio/wav\", ms, src (a data URL)}. 404 once deleted"),
+    r("DELETE", "/api/notebooks/:id/audio", "Delete the audio and keep the notes (transcript, write-up, board, reminders). Answers the notebook (hasAudio false)"),
+    r("POST", "/api/notebooks/:id/process", "Transcribe and write up again from the kept audio (after changing the transcriber, say). Answers the notebook; 400 when the audio is gone"),
+    r("POST", "/api/notebooks/:id/record", "Record from this computer's microphone into the notebook ({deviceName?}, as dictation); status becomes recording. 400 while dictation or another notebook records"),
+    r("POST", "/api/notebooks/:id/record/stop", "Stop recording: the audio is kept and transcribed as with PUT …/audio"),
+    r("GET", "/api/notebooks/:id/record/level", "The microphone's level while recording, 0-1 (0 when not recording)"),
+    r("GET", "/api/reminders", "Reminders, soonest first: [{id, title, body, dueAt (ms), done, boardId, notebookId, firedAt (when this device showed it, else null)}]. ?notebookId= for one notebook's, ?pending=true for those not done. A notebook's to-dos become reminders: at the day and time said, a day alone at 9:00, none said at the next 9:00. When one comes due the window notifies (`reminder-fired`) and a phone that synced it notifies too"),
+    r("POST", "/api/reminders", "Make one: {title, body?, dueAt (ms), boardId?, notebookId?}. 201"),
+    r("PATCH", "/api/reminders/:id", "Change one: any of {title, body, dueAt, done}. A new dueAt lets it fire again"),
+    r("DELETE", "/api/reminders/:id", "Delete a reminder. 204"),
     r("POST", "/api/calc", "The boards' units calculator ({text}: a sum a line, `name = sum` keeps a variable, `ans` is the last answer, `#` a comment) → {lines: [{src, out, err?}]}. `5 km + 300 m` is `5.3 km`; `1 h to min` is `60 min`; `F = 2 kN` then `F*3 m` is `6 kN·m`; a wrong unit says so. No temperatures, complex numbers or matrices"),
     r("POST", "/api/boards/:id/tree", "Lay out what hangs off one item as a tree along the connectors (a line or arrow's `a` to `b`): {root: an item's id or its number from board_read, direction?: down|right}. The root stays; each level is a row (or column), parents over their children. Answers {board, moved}; 400 for an unknown root"),
     r("POST", "/api/boards/:id/flowchart", "Drop a Mermaid flowchart or graph (TD, TB, BT, LR, RL; `A[box] -->|label| B(round)` chains) onto a board as native boxes and arrows, laid out below what is on that page: {mermaid, page?: 1-based, default the first}. Answers {board, added, notCarriedOver}; subgraphs and styles are listed as not carried over. 400 for anything that is not a flowchart"),
@@ -366,6 +419,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
     r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals) or lengthen the chat-lock time this way"),
+    r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
+    r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program and skill scripts) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
+    r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH. On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
@@ -469,6 +525,13 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
 
     ("chats::list_chats", Route("GET /api/chats")),
     ("search::search_messages", Route("GET /api/search")),
+    ("brain::brain_status", Route("GET /api/brain")),
+    ("brain::brain_search", Route("GET /api/brain/search")),
+    ("brain::brain_ask", Route("POST /api/brain/ask")),
+    ("brain::brain_refresh", Route("POST /api/brain/refresh")),
+    ("brain::brain_facts", Route("GET /api/brain/facts")),
+    ("brain::brain_delete_fact", Route("DELETE /api/brain/facts/:id")),
+    ("brain::brain_set_optout", Route("POST /api/brain/optout")),
     ("runs::list_saved_runs", Route("GET /api/runs")),
     ("runs::upsert_saved_run", Route("POST /api/runs")),
     ("runs::delete_saved_run", Route("DELETE /api/runs/:id")),
@@ -477,6 +540,26 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("schedules::upsert_scheduled_run", Route("POST /api/schedules")),
     ("schedules::delete_scheduled_run", Route("DELETE /api/schedules/:id")),
     ("schedules::run_scheduled_now", Route("POST /api/schedules/:id/run")),
+    ("triggers::list_triggers", Route("GET /api/triggers")),
+    ("triggers::upsert_trigger", Route("POST /api/triggers")),
+    ("triggers::delete_trigger", Route("DELETE /api/triggers/:id")),
+    ("triggers::set_trigger_enabled", Route("POST /api/triggers/:id/enabled")),
+    ("triggers::fire_trigger", Route("POST /api/triggers/:id/fire")),
+    ("triggers::list_trigger_runs", Route("GET /api/trigger-runs")),
+    ("triggers::answer_trigger_approval", Route("POST /api/trigger-runs/:id/answer")),
+    ("triggers::google_status", Route("GET /api/google")),
+    ("triggers::google_connect", Route("POST /api/google/connect")),
+    ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
+    ("goals::list_goals", Route("GET /api/goals")),
+    ("goals::create_goal", Route("POST /api/goals")),
+    ("goals::get_goal", Route("GET /api/goals/:id")),
+    ("goals::delete_goal", Route("DELETE /api/goals/:id")),
+    ("goals::pause_goal", Route("POST /api/goals/:id/pause")),
+    ("goals::resume_goal", Route("POST /api/goals/:id/resume")),
+    ("goals::cancel_goal", Route("POST /api/goals/:id/cancel")),
+    ("goals::check_in_goal", Route("POST /api/goals/:id/checkin")),
+    ("goals::set_goal_items", Route("POST /api/goals/:id/items")),
+    ("goals::answer_goal_card", Route("POST /api/goal-cards/:id")),
     ("projects::setup_new_project", Route("POST /api/projects/:id/setup")),
     ("projects::draw_project_icon", Route("POST /api/projects/:id/draw-icon")),
     ("projects::list_generated_icons", Route("GET /api/icons")),
@@ -593,6 +676,22 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("compete::pick_compete", Route("POST /api/compete/:id/pick")),
     ("reviews::list_reviews", Route("GET /api/chats/:id/reviews")),
     ("reviews::get_review", Route("GET /api/reviews/:id")),
+    ("notebook::list_notebooks", Route("GET /api/notebooks")),
+    ("notebook::create_notebook", Route("POST /api/notebooks")),
+    ("notebook::get_notebook", Route("GET /api/notebooks/:id")),
+    ("notebook::update_notebook", Route("PATCH /api/notebooks/:id")),
+    ("notebook::delete_notebook", Route("DELETE /api/notebooks/:id")),
+    ("notebook::set_notebook_audio", Route("PUT /api/notebooks/:id/audio")),
+    ("notebook::get_notebook_audio", Route("GET /api/notebooks/:id/audio")),
+    ("notebook::delete_notebook_audio", Route("DELETE /api/notebooks/:id/audio")),
+    ("notebook::process_notebook", Route("POST /api/notebooks/:id/process")),
+    ("notebook::start_notebook_recording", Route("POST /api/notebooks/:id/record")),
+    ("notebook::stop_notebook_recording", Route("POST /api/notebooks/:id/record/stop")),
+    ("notebook::notebook_recording_level", Route("GET /api/notebooks/:id/record/level")),
+    ("notebook::list_reminders", Route("GET /api/reminders")),
+    ("notebook::create_reminder", Route("POST /api/reminders")),
+    ("notebook::update_reminder", Route("PATCH /api/reminders/:id")),
+    ("notebook::delete_reminder", Route("DELETE /api/reminders/:id")),
     ("boards::list_boards", Route("GET /api/boards")),
     ("boards::create_board", Route("POST /api/boards")),
     ("boards::get_board", Route("GET /api/boards/:id")),
@@ -606,6 +705,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("boards::list_board_versions", Route("GET /api/boards/:id/versions")),
     ("boards::save_board_version", Route("POST /api/boards/:id/versions")),
     ("boards::restore_board_version", Route("POST /api/boards/:id/versions/:versionId/restore")),
+    ("boards::copy_board_version", Route("POST /api/boards/:id/versions/:versionId/copy")),
     ("boards::get_board_audio", Route("GET /api/boards/:id/audio")),
     ("boards::set_board_audio", Route("PUT /api/boards/:id/audio")),
     ("boards::delete_board_audio", Route("DELETE /api/boards/:id/audio")),
@@ -621,6 +721,12 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("terminals::read_terminal", Route("GET /api/chats/:id/terminals/:terminalId")),
     ("terminals::write_terminal", Route("POST /api/chats/:id/terminals/:terminalId/input")),
     ("terminals::stop_terminal", Route("DELETE /api/chats/:id/terminals/:terminalId")),
+    ("browser::browser_view", Route("GET /api/chats/:id/browser")),
+    ("browser::browser_steps", Route("GET /api/chats/:id/browser/steps")),
+    ("browser::browser_shot", Route("GET /api/browser/shots/:id -> image")),
+    ("browser::browser_take_over", Route("POST /api/chats/:id/browser/take-over")),
+    ("browser::browser_input", Route("POST /api/chats/:id/browser/input")),
+    ("browser::browser_close", Route("DELETE /api/chats/:id/browser")),
     ("workspace::chat_working_dir", Route("GET /api/chats/:id/working-dir -> directory")),
     ("workspace::list_chat_paths", Route("GET /api/chats/:id/paths")),
     ("workspace::grant_chat_path", Route("POST /api/chats/:id/paths")),
@@ -713,6 +819,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("settings_bundle::export_settings", Route("POST /api/settings/export")),
     ("settings_bundle::plan_settings_import", Route("POST /api/settings/import/plan")),
     ("settings_bundle::import_settings", Route("POST /api/settings/import")),
+    ("packs::export_pack", Route("POST /api/packs/export")),
+    ("packs::preview_pack", Route("POST /api/packs/preview")),
+    ("packs::install_pack", Route("POST /api/packs/install")),
     ("mirror::mirror_all_chats", Route("POST /api/mirror -> mirrored")),
     ("mirror::old_mirror_copies", Route("GET /api/mirror/old -> count")),
     ("mirror::delete_old_mirror_copies", Route("DELETE /api/mirror/old -> deleted")),
@@ -1246,6 +1355,54 @@ pub async fn run_scheduled_now(
 ) -> ApiResult<StatusCode> {
     commands::schedules::run_scheduled_now(st.app.clone(), app_state(&st), id).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn list_goals(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::list_goals(app_state(&st)).await?).into_response())
+}
+
+pub async fn create_goal(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let goal = serde_json::from_value(body).map_err(|e| ApiError(crate::error::AppError::Invalid(format!("not a goal: {e}"))))?;
+    Ok(Json(commands::goals::create_goal(st.app.clone(), app_state(&st), goal).await?).into_response())
+}
+
+pub async fn get_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::get_goal(app_state(&st), id).await?).into_response())
+}
+
+pub async fn delete_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::goals::delete_goal(st.app.clone(), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::pause_goal(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn resume_goal(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let cap = body.and_then(|Json(b)| b.get("capUsd").and_then(Value::as_f64));
+    Ok(Json(commands::goals::resume_goal(st.app.clone(), id, cap).await?).into_response())
+}
+
+pub async fn cancel_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::cancel_goal(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn check_in_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::goals::check_in_goal(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_goal_items(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    Ok(Json(commands::goals::set_goal_items(st.app.clone(), id, items).await?).into_response())
+}
+
+pub async fn answer_goal_card(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let rating = body.get("rating").and_then(Value::as_i64);
+    let ticked = body.get("ticked").and_then(Value::as_bool);
+    let comment = body.get("comment").and_then(Value::as_str).map(str::to_string);
+    Ok(Json(commands::goals::answer_goal_card(st.app.clone(), id, rating, ticked, comment).await?).into_response())
 }
 
 pub async fn setup_new_project(
@@ -1890,6 +2047,41 @@ pub async fn stop_terminal(
 ) -> ApiResult<StatusCode> {
     commands::terminals::stop_terminal(app_state(&st), chat_id, terminal_id).await?;
     Ok(NO_CONTENT)
+}
+
+// ── The agent's browser (docs/BROWSER.md) ────────────────────────────────────
+
+pub async fn browser_view(
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let image = q.get("image").map(|v| v != "false");
+    Ok(Json(commands::browser::browser_view(id, image).await?).into_response())
+}
+
+pub async fn browser_steps(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_steps(app_state(&st), id).await?).into_response())
+}
+
+pub async fn browser_shot(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let image = commands::browser::browser_shot(app_state(&st), id).await?;
+    Ok(Json(json!({ "image": image })).into_response())
+}
+
+pub async fn browser_take_over(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let on = b(&body, "on").ok_or_else(|| ApiError(crate::error::AppError::Invalid("`on` (true or false) is required".into())))?;
+    commands::browser::browser_take_over(id, on).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn browser_input(Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let input = body.get("input").cloned().ok_or_else(|| ApiError(crate::error::AppError::Invalid("`input` is required".into())))?;
+    commands::browser::browser_input(id, input).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn browser_close(Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::browser::browser_close(id).await?).into_response())
 }
 
 pub async fn chat_working_dir(
@@ -2801,6 +2993,81 @@ pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) ->
     Ok(NO_CONTENT)
 }
 
+// ─── Notebooks and reminders (docs/NOTEBOOK.md) ──────────────────────────────
+
+pub async fn list_notebooks(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::list(&st.db, q.get("boardId").map(String::as_str)).await?).into_response())
+}
+
+pub async fn create_notebook(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let nb = crate::notebook::create(&st.app, &body.map_or(json!({}), |b| b.0)).await?;
+    Ok((StatusCode::CREATED, Json(nb)).into_response())
+}
+
+pub async fn get_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::get(&st.db, &id).await?).into_response())
+}
+
+pub async fn update_notebook(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::update(&st.app, &id, &body).await?).into_response())
+}
+
+pub async fn delete_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    crate::notebook::delete(&st.app, &id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_notebook_audio(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::set_audio(&st.app, &id, &body).await?).into_response())
+}
+
+pub async fn get_notebook_audio(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::get_audio(&st.app, &id).await?).into_response())
+}
+
+pub async fn delete_notebook_audio(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::delete_audio(&st.app, &id).await?).into_response())
+}
+
+pub async fn process_notebook(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::start_processing(&st.app, &id).await?).into_response())
+}
+
+pub async fn start_notebook_recording(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let device = body.and_then(|b| b.0.get("deviceName").and_then(Value::as_str).map(str::to_string));
+    Ok(Json(crate::notebook::record_start(&st.app, &id, device).await?).into_response())
+}
+
+pub async fn stop_notebook_recording(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(crate::notebook::record_stop(&st.app, &id).await?).into_response())
+}
+
+pub async fn notebook_recording_level(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(json!(crate::notebook::record_level(&st.app, &id).await)).into_response())
+}
+
+pub async fn list_reminders(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(crate::reminders::list(&st.db, q.get("notebookId").map(String::as_str), q.get("pending").is_some_and(|p| p == "true")).await?).into_response())
+}
+
+pub async fn create_reminder(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let r = crate::reminders::create(&st.db, &body).await?;
+    let _ = st.app.emit("reminders-changed", json!({ "id": r.id }));
+    Ok((StatusCode::CREATED, Json(r)).into_response())
+}
+
+pub async fn update_reminder(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let r = crate::reminders::update(&st.db, &id, &body).await?;
+    let _ = st.app.emit("reminders-changed", json!({ "id": r.id }));
+    Ok(Json(r).into_response())
+}
+
+pub async fn delete_reminder(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    crate::reminders::delete(&st.db, &id).await?;
+    let _ = st.app.emit("reminders-changed", json!({ "id": id }));
+    Ok(NO_CONTENT)
+}
+
 pub async fn board_versions(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(commands::boards::list_versions(&st.db, &id).await?).into_response())
 }
@@ -2813,6 +3080,13 @@ pub async fn board_save_version(State(st): State<ApiState>, Path(id): Path<Strin
 pub async fn board_restore_version(State(st): State<ApiState>, Path((id, version_id)): Path<(String, String)>) -> ApiResult<Response> {
     let b = commands::boards::restore_version(&st.db, &id, &version_id).await?;
     commands::boards::announce(&st.app, &id, false, None);
+    Ok(Json(b).into_response())
+}
+
+pub async fn board_copy_version(State(st): State<ApiState>, Path((id, version_id)): Path<(String, String)>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let title = body.as_ref().and_then(|b| b.get("title")).and_then(Value::as_str).map(str::to_string);
+    let b = commands::boards::copy_version(&st.db, &id, &version_id, title.as_deref()).await?;
+    commands::boards::announce(&st.app, &b.id, false, None);
     Ok(Json(b).into_response())
 }
 
@@ -2963,6 +3237,47 @@ pub struct SearchQuery {
 /// Cross-chat message search (0.15.0). A remote caller wants this at least as
 /// much as the window does: on a phone, scrolling a chat list to find the one
 /// conversation is the whole problem.
+pub async fn brain_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_status(app_state(&st)).await?).into_response())
+}
+
+pub async fn brain_search(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let s = |k: &str| q.get(k).filter(|v| !v.is_empty()).cloned();
+    let n = |k: &str| q.get(k).and_then(|v| v.parse::<i64>().ok());
+    let hits = commands::brain::brain_search(
+        app_state(&st), s("q"), s("kinds"), n("from"), n("to"), s("projectId"), s("sort"), n("limit").map(|l| l.max(0) as usize),
+    ).await?;
+    Ok(Json(hits).into_response())
+}
+
+pub async fn brain_ask(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let question = body["question"].as_str().unwrap_or("").to_string();
+    Ok(Json(commands::brain::brain_ask(app_state(&st), question).await?).into_response())
+}
+
+pub async fn brain_refresh(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let full = body.and_then(|Json(b)| b["full"].as_bool());
+    Ok(Json(commands::brain::brain_refresh(app_state(&st), full).await?).into_response())
+}
+
+pub async fn brain_facts(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(commands::brain::brain_facts(app_state(&st), q.get("kind").cloned(), q.get("q").cloned()).await?).into_response())
+}
+
+pub async fn brain_delete_fact(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::brain::brain_delete_fact(app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn brain_set_optout(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+    let kind = body["kind"].as_str().unwrap_or("").to_string();
+    let Some(id) = body["id"].as_str().filter(|i| !i.is_empty()).map(String::from) else {
+        return Err(ApiError(crate::error::AppError::Invalid("id is required".into())));
+    };
+    commands::brain::brain_set_optout(app_state(&st), kind, id, body["excluded"].as_bool().unwrap_or(true)).await?;
+    Ok(NO_CONTENT)
+}
+
 pub async fn search_messages(
     State(st): State<ApiState>,
     Query(q): Query<SearchQuery>,
@@ -3264,6 +3579,35 @@ pub async fn import_settings(
         }
     }
     Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
+}
+
+/// `POST /api/packs/export {selection}` (or the selection itself).
+pub async fn export_pack(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let raw = match body.get("selection") {
+        Some(s) if !s.is_null() => s.clone(),
+        _ => body,
+    };
+    let sel: commands::packs::PackSelection =
+        serde_json::from_value(raw).map_err(|e| ApiError(crate::error::AppError::Invalid(e.to_string())))?;
+    Ok(Json(commands::packs::build(&st.db, &sel, Some(st.app.package_info().version.to_string())).await?).into_response())
+}
+
+pub async fn preview_pack(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let pack = commands::packs::parse(body)?;
+    Ok(Json(commands::packs::preview_against(&pack, &commands::packs::taken(&st.db).await?)).into_response())
+}
+
+pub async fn install_pack(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let pack = commands::packs::parse(body)?;
+    let rules = |z: &Value| z.get("approvals").is_some_and(|a| !a.is_null() && a.as_str() != Some(""));
+    if agent.is_some() && pack["zones"].as_array().is_some_and(|zs| zs.iter().any(rules)) {
+        return Err(agent_rules_refused("A zone's approval rules"));
+    }
+    Ok(Json(commands::packs::install(&st.app, &pack).await?).into_response())
 }
 
 /// Merge fields into a JSON settings row — the one-call form of "change this
@@ -4235,4 +4579,83 @@ pub async fn sync_now(State(st): State<ApiState>) -> ApiResult<Response> {
 
 pub async fn sync_status(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(crate::sync::status(&st.db).await).into_response())
+}
+
+// ─── Triggers and Google (docs/TRIGGERS.md) ─────────────────────────────────
+
+fn invalid(m: String) -> ApiError {
+    ApiError(crate::error::AppError::Invalid(m))
+}
+
+pub async fn list_triggers(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::list_triggers(app_state(&st)).await?).into_response())
+}
+
+pub async fn upsert_trigger(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let t = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
+    Ok(Json(commands::triggers::upsert_trigger(st.app.clone(), app_state(&st), t).await?).into_response())
+}
+
+pub async fn delete_trigger(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    commands::triggers::delete_trigger(st.app.clone(), app_state(&st), id).await?;
+    Ok(NO_CONTENT)
+}
+
+pub async fn set_trigger_enabled(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let enabled = body["enabled"].as_bool().ok_or_else(|| invalid("'enabled' (true or false) is required".into()))?;
+    Ok(Json(commands::triggers::set_trigger_enabled(st.app.clone(), app_state(&st), id, enabled).await?).into_response())
+}
+
+pub async fn fire_trigger(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::fire_trigger(st.app.clone(), id, body.get("event").cloned()).await?).into_response())
+}
+
+pub async fn list_trigger_runs(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let limit = q.get("limit").and_then(|l| l.parse().ok());
+    let runs = commands::triggers::list_trigger_runs(app_state(&st), q.get("triggerId").cloned(), q.get("status").cloned(), limit).await?;
+    Ok(Json(runs).into_response())
+}
+
+pub async fn answer_trigger_approval(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let approve = body["approve"].as_bool().ok_or_else(|| invalid("'approve' (true or false) is required".into()))?;
+    let note = body["note"].as_str().map(String::from);
+    Ok(Json(commands::triggers::answer_trigger_approval(st.app.clone(), id, approve, note).await?).into_response())
+}
+
+pub async fn google_status(State(st): State<ApiState>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::google_status(app_state(&st)).await?).into_response())
+}
+
+pub async fn google_connect(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let services = body.get("services").and_then(|s| serde_json::from_value(s.clone()).ok());
+    let open = body["open"].as_bool();
+    Ok(Json(commands::triggers::google_connect(app_state(&st), services, open).await?).into_response())
+}
+
+pub async fn google_disconnect(State(st): State<ApiState>) -> ApiResult<StatusCode> {
+    commands::triggers::google_disconnect(app_state(&st)).await?;
+    Ok(NO_CONTENT)
+}
+
+/// `POST /api/hooks/:id?token=…` — no bearer token: the hook's own token is
+/// the credential, so any app or script can call it (docs/TRIGGERS.md).
+pub async fn webhook(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+    req: axum::extract::Request,
+) -> ApiResult<Response> {
+    let headers = req.headers().clone();
+    let token = q.get("token").cloned().or_else(|| headers.get("x-hook-token").and_then(|v| v.to_str().ok()).map(String::from)).unwrap_or_default();
+    let mut from: Vec<std::net::IpAddr> = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip()).into_iter().collect();
+    // A tunnel (Tailscale Funnel, cloudflared) connects from this machine and names the caller here.
+    for h in ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"] {
+        if let Some(v) = headers.get(h).and_then(|v| v.to_str().ok()) {
+            from.extend(v.split(',').filter_map(|a| a.trim().parse::<std::net::IpAddr>().ok()));
+        }
+    }
+    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.map_err(|_| invalid("the body is over 1 MB".into()))?;
+    let run_id = crate::triggers::webhook(&st.app, &id, &token, &from, &body, &content_type).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "runId": run_id }))).into_response())
 }

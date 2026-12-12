@@ -1,17 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
 import { batchUpdates } from "@/lib/batchStore";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
+import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { FileViewer } from "@/components/Workspace/FileViewer";
 import { Tiles } from "./Tiles";
 import { MobileTiles } from "./MobileTiles";
-import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
+import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { PlanTab } from "./PlanTab";
 import { BoardTab } from "@/components/Board/BoardTab";
+import { GoalTab } from "@/components/Goals/GoalTab";
 import { StudyTab } from "@/components/Study/StudyTab";
 import { PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
@@ -121,6 +124,7 @@ export function ChatPanel() {
     let unlistenZone: (() => void) | undefined;
     let unlistenLimit: (() => void) | undefined;
     let unlistenChats: (() => void) | undefined;
+    let unlistenTriggers: (() => void) | undefined;
     let unlistenFileSync: (() => void) | undefined;
     let unlistenShow: (() => void) | undefined;
     let unlistenBoards: (() => void) | undefined;
@@ -209,6 +213,15 @@ export function ChatPanel() {
       if (cancelled) u();
       else unlistenChats = u;
     });
+    // An automation stopped at an approval step (docs/TRIGGERS.md): tell the
+    // user, as a tool approval does. A paired phone hears this over /api/events.
+    api.onTriggersChanged(({ approval }) => {
+      const st = useApp.getState().appSettings;
+      if (approval && st.notifyWhenWaiting) void notifyWaiting(approval.title, st.notifyPreview ? approval.message : "", st.notifyFlashTaskbar);
+    }).then((u) => {
+      if (cancelled) u();
+      else unlistenTriggers = u;
+    });
     api.onShowTab(({ tab, show, fromChatId, source }) => {
       // Over the API, or a sub-agent the model wants watched (0.21.0). A
       // sub-agent opens beside only next to the chat that started it, if that
@@ -276,6 +289,7 @@ export function ChatPanel() {
       unlistenZone?.();
       unlistenLimit?.();
       unlistenChats?.();
+      unlistenTriggers?.();
       unlistenFileSync?.();
       unlistenShow?.();
       unlistenBoards?.();
@@ -303,6 +317,7 @@ export function ChatPanel() {
           // A chat's plan is the chat's: behind the same unlock screen.
           if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
           if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
+          if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
           if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
           return (
             <div className="mz-view-in flex min-h-0 flex-1 flex-col">
@@ -376,6 +391,7 @@ function ChatPane({ chatId }: { chatId: string }) {
   // The focused pane's chat is the active one — the one shortcuts, the
   // workspace panel and approvals from elsewhere are about.
   const isActive = useApp((s) => s.activeChatId === chatId);
+  useRevealBrowser(chatId);
   const tabLayout = useApp((s) => s.tabLayout);
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
@@ -940,6 +956,12 @@ function ToolApprovalBanner({
               already the best possible answer to "what will this do"; anything
               else gets the intent visual. Raw JSON stays available, one click
               down, for the times the shaped view is not enough. */}
+          {typeof parsedArgs?.submits === "string" && (
+            // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md).
+            <p className="mb-2 text-sm font-medium text-[var(--color-text)]" data-testid="browser-submit">
+              {parsedArgs.submits}
+            </p>
+          )}
           <div className="mb-2 narrow:max-h-[30vh] narrow:overflow-y-auto">
             {diff ? (
               <>

@@ -135,7 +135,7 @@ measured. Not tried on real touch or a pen.
 | --- | --- |
 | Connectors, diamond, shape labels, tree layout | `lib/board.ts` (`relink`, `bindEnds`, `edgePoint`, `connectorPath`), `Board/paint.ts`, `tools/boards.rs` (`tree_layout`), `POST /api/boards/:id/tree {root, direction?}` |
 | Units per board (migration `091_board_units.sql`) | `unit` px, mm, cm or in, and `scale` (how many units one board unit is), on the board and `PATCH /api/boards/:id` |
-| Dimension, ruler, angle (protractor), symbols | items `dim`, `ruler`, `angle`, `symbol`; `lib/symbols.ts` (15 symbols in an 80 x 40 box) |
+| Dimension, ruler, angle (protractor), symbols | items `dim`, `ruler`, `angle`, `symbol`; `lib/symbols.ts` (the original's 31 parts, each its own size; 15 until round three) |
 | Units calculator | `lib/calc.ts`; the calculator button in the shapes group |
 | Typeset maths | item `math` (TeX), KaTeX in a layer over the canvas |
 | Graph | item `graph`; `lib/graph.ts`, the same evaluator as the calculator |
@@ -425,6 +425,51 @@ P  text font (Clean or Hand, `font: "hand"`) and align (`al`); W, H, X, Y fields
 P  dropping picture files where they land; a dropped PDF opens the pages panel
 P  picking reach per pointer (16 / 10 / 8 px), the palm rule, two fingers held keep undoing, readouts beside the pen,
    PDF pages dark on dark paper, each page's view kept, notes that say what a snap or scribble did
-N  links badge with Back, PDF page ink picking, polyline / force / moment, symbol wires, more dimensions, calculator
-   keypad and matrices, inline `$…$`, the export dialog and SVG, history thinning (the audit's last section)
+
+### Round two (12 Dec, w1): the nine open rows
+
+All nine closed, each compared with the original side by side (the audit's "Round two" section):
+
+P  links: the chain badge on a linked item, a tap follows it, a note with Back; links to a frame (`ln: "#id"`) or a
+   page (`ln: "@pageId"`) of this board as well as to a board
+P  a drag over a PDF page or picture gathers the ink on it (the page only when boxed whole); holding still 300 ms lifts it
+P  polyline, force and moment tools; a line or arrow can run through points (`pts` on a shape: moved, scaled, turned,
+   flipped and exported with it)
+P  a Wire tool between symbols (an elbow line, `r: "elbow"`, tied at both ends), junction dots where three conductors
+   meet, parts named as placed (R1, C1, U1…)
+P  radius and diameter dimensions (`k: "r" | "d"`), dimension ends attached to what they land on (`ar`, `br`: an id and
+   where on its box), path and area measuring
+P  the calculator keypad (Basic, Func, Matrix, Units); complex numbers and matrices in the calculator and calc blocks
+P  `$…$` and `$$…$$` in a text box typeset in place (Pandoc's dollar rule), on the board and in every export
+P  an export dialog with a preview: PDF, PNG or SVG; every page, this page, the selection or the view; SVG is vector
+P  board history thinned by age (every version from the last hour, one per three hours for a day, one a day for a
+   fortnight, one a week for eight weeks; named versions stay)
+P  fixed: arrows on a turned box meet its turned edge; the ruler's knob clear of the style panel; the zoom pad paints
+   only the stroke being written
+N  still open (smaller parts): symbol spanning and the parts strip, calculus, `$…$` in notes, the export dialog's margin,
+   theme and region and a vector PDF, calibrate and snap words, Open as a new board (the audit's hand-off list)
+
+### Round three (12 Dec, w1): the hand-off list
+
+All of round two's hand-off list, each compared with the original side by side (the audit's "Round three" section):
+
+P  symbols: the original's 31 parts (`lib/symbols.ts`, from its own table); a part spans the drag and turns with it
+   (`rot`, radians); the parts strip (Circuit / Logic / Mech, Wire); Change to; a wire names the terminal it is tied to
+   (`ap`, `bp`); labels above the part. `board_write` symbol marks take the new kinds and `rot` in degrees; `.dpo`
+   import keeps every kind and its turn
+P  calculator: d/dx, ∫, lim, solve (numeric), list statistics, a Calc keypad tab, variable chips, answers tap back in;
+   Ctrl+Shift+K opens and closes it
+P  `$…$` in sticky notes; Copy as LaTeX and Typeset beside it for a calc block, graph or maths item
+P  export: a vector PDF (`Board/pdfCtx.ts`, the SVG writer's PDF twin), paper A4/A3/Letter, margin, theme, a region
+   dragged on the board
+P  Calibrate scale from a selected line or dimension; snap markers with a word (end, midpoint, centre, quadrant,
+   intersection)
+P  history: open a version as a new board (`POST /api/boards/:id/versions/:versionId/copy`)
+P  style panel: hatching (`hatch: true | "back" | "cross"`) and head size (`hz`: 0.7, 1, 1.4, 2)
+P  the Pages list with small pictures; drag a page to reorder
+P  PDF pages past 1000%: the part in view drawn again as a tile
+P  a radius or diameter reads off a leader outside the circle
+P  a polyline ties its ends to what it starts or ends on
+N  still open: the audit's new hand-off list (PDF dpi and PNG scale, the dialog's choices in Settings, pictures in the
+   Frames list, hover snap markers, Calibrate from Measure, Up/Down in the calculator, audio clips, 3D graphs)
 

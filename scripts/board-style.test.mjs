@@ -122,13 +122,29 @@ test("crop trims a side and keeps the rest in place; uncrop puts it all back", (
   assert.deepEqual([c.x, c.y, c.w, c.h, "cr" in c], [100, 50, 200, 100, false]);
 });
 
-import { snapPoint } from "../src/lib/boardArrange.ts";
+import { snapAt, snapPoint } from "../src/lib/boardArrange.ts";
 test("a point snaps to a corner, an end or a middle within reach, and not beyond", () => {
   const r = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 }, l = { t: "shape", k: "line", c: "ink", w: 2, x1: 200, y1: 0, x2: 300, y2: 0 };
   assert.deepEqual(snapPoint([r, l], 103, 48, 8), [100, 50]);
   assert.deepEqual(snapPoint([r, l], 248, 3, 8), [250, 0], "the line's middle");
   assert.deepEqual(snapPoint([r, l], 150, 20, 8), [150, 20]);
   assert.deepEqual(snapPoint([{ t: "stroke", c: "ink", w: 2, p: [10, 10, 0.5] }], 10, 10, 8), [10, 10]);
+});
+
+test("a snap says what it caught: end, midpoint, centre, quadrant, or where two things cross", () => {
+  const r = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 50 }, l = { t: "shape", k: "line", c: "ink", w: 2, x1: 30, y1: -40, x2: 30, y2: 200 };
+  const e = { t: "shape", k: "ellipse", c: "ink", w: 2, x1: 200, y1: 0, x2: 300, y2: 100 };
+  assert.equal(snapAt([r, l, e], 101, 49, 8).t, "end");
+  assert.equal(snapAt([r, l, e], 30, 82, 8).t, "mid");
+  assert.deepEqual(snapAt([r, l, e], 251, 49, 8), { x: 250, y: 50, t: "centre" });
+  assert.equal(snapAt([r, l, e], 300, 52, 8).t, "quad");
+  assert.equal(snapAt([r, l, e], 203, 3, 8), null, "nothing at an ellipse's box corner");
+  assert.deepEqual(snapAt([r, l, e], 33, 52, 8), { x: 30, y: 50, t: "int" }, "the line crossing the box's bottom edge");
+  assert.deepEqual(snapAt([r, l, e], 70, 3, 8), { x: 70, y: 0, t: "on" }, "anywhere along the box's top edge");
+  assert.deepEqual(snapAt([r, l, e], 26, 130, 8), { x: 30, y: 130, t: "on" }, "anywhere along the line");
+  const on = snapAt([r, l, e], 250 + 52 * Math.cos(0.5), 50 + 52 * Math.sin(0.5), 8);
+  assert.equal(on.t, "on"); assert.ok(Math.abs(Math.hypot(on.x - 250, on.y - 50) - 50) < 1e-6, "on the ellipse");
+  assert.equal(snapAt([r, l, e], 70, 7, 8), null, "too far from the edge for it (0.7 of the reach)");
 });
 
 test("a trimmed edge can be given back, but not past the whole picture", () => {
@@ -187,4 +203,14 @@ test("pen setups: never more than eight, the oldest goes, a repeat id replaces",
   assert.equal(pens[0].name, "P2", "the two oldest went");
   assert.equal(savePen(pens, { ...pens[3], name: "renamed" })[3].name, "renamed");
   assert.equal(savePen(pens, { ...pens[3], name: "renamed" }).length, MAX_PENS);
+});
+
+import { restyle as restyle2 } from "../src/lib/boardStyle.ts";
+test("hatching goes on closed shapes and head size on lines; the defaults take them off", () => {
+  const box = { t: "shape", k: "rect", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 10 }, arrow = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 10, y2: 0 };
+  const [b, a] = restyle2([box, arrow], [0, 1], { hatch: "cross", hz: 1.4 });
+  assert.equal(b.hatch, "cross"); assert.equal(b.hz, undefined);
+  assert.equal(a.hz, 1.4); assert.equal(a.hatch, undefined);
+  const [b2, a2] = restyle2([b, a], [0, 1], { hatch: false, hz: 1 });
+  assert.ok(!("hatch" in b2) && !("hz" in a2));
 });

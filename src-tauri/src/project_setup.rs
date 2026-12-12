@@ -49,7 +49,7 @@ pub struct GeneratedIcon {
 
 /// One short completion, thinking off, from the chat's model — or, with no
 /// chat, from the base zone (or the default provider's model).
-async fn complete(
+pub(crate) async fn complete(
     db: &SqlitePool,
     http: &reqwest::Client,
     chat_id: Option<&str>,
@@ -108,7 +108,7 @@ async fn complete(
 
 /// A reasoning model that ignored "thinking off" wraps its answer in a
 /// `<think>` block; what matters is after it.
-fn after_thinking(raw: &str) -> &str {
+pub(crate) fn after_thinking(raw: &str) -> &str {
     match raw.rfind("</think>") {
         Some(i) => &raw[i + "</think>".len()..],
         None => raw,

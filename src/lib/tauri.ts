@@ -10,6 +10,8 @@ import type { PdfReadPage } from "@/lib/pdf";
 import type { RecEvent } from "@/lib/boardPages";
 import type {
   Board,
+  Notebook,
+  Reminder,
   BoardItem,
   BoardPaper,
   BoardUnit,
@@ -56,6 +58,10 @@ import type {
   RewindReport,
   RewindStatus,
   SearchHit,
+  BrainHit,
+  BrainAnswer,
+  BrainStatus,
+  BrainFact,
   ForkScope,
   McpResource,
   SavedRun,
@@ -152,6 +158,28 @@ export const upsertScheduledRun = (run: import("./types").ScheduleInput) =>
   invoke<import("./types").ScheduledRun>("upsert_scheduled_run", { run });
 export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delete_scheduled_run", { id }));
 export const runScheduledNow = (id: string) => invoke<void>("run_scheduled_now", { id });
+
+// Triggers and Google (docs/TRIGGERS.md)
+export const listTriggers = () => invoke<import("./types").Trigger[]>("list_triggers");
+export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
+  invoke<import("./types").Trigger>("upsert_trigger", { trigger });
+export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
+export const setTriggerEnabled = (id: string, enabled: boolean) =>
+  invoke<import("./types").Trigger>("set_trigger_enabled", { id, enabled });
+export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
+  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
+export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
+  invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null });
+export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
+export const googleConnect = (services?: string[]) =>
+  invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
+export const googleDisconnect = () => invoke<void>("google_disconnect");
+/** A trigger changed or fired; `approval` when a run now waits for the user. */
+export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
+  return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
+}
 export const upsertSavedRun = (run: {
   id?: string;
   name: string;
@@ -168,6 +196,15 @@ export const listChats = () => invoke<Chat[]>("list_chats");
 /** Cross-chat message search (0.15.0). Safe to call on every keystroke. */
 export const searchMessages = (query: string) =>
   invoke<SearchHit[]>("search_messages", { query });
+/** Everything, the second brain (docs/SECOND_BRAIN.md). */
+export const brainSearch = (opts: { q?: string; kinds?: string; from?: number; to?: number; projectId?: string; sort?: "relevance" | "date"; limit?: number }) =>
+  invoke<BrainHit[]>("brain_search", opts);
+export const brainAsk = (question: string) => invoke<BrainAnswer>("brain_ask", { question });
+export const brainStatus = () => invoke<BrainStatus>("brain_status");
+export const brainRefresh = (full?: boolean) => invoke<{ changed: number; extracted: number; seq: number; errors: string[] }>("brain_refresh", { full: full ?? null });
+export const brainFacts = (kind?: "decision" | "todo", q?: string) => invoke<BrainFact[]>("brain_facts", { kind: kind ?? null, q: q ?? null });
+export const brainDeleteFact = (id: string) => goneIsDone(invoke<void>("brain_delete_fact", { id }));
+export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: boolean) => invoke<void>("brain_set_optout", { kind, id, excluded });
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
   invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });
 /** `ifUntitled`: only while the chat still has its "New Chat" title (automatic names). */
@@ -322,6 +359,23 @@ export const getStudyScratchpad = (projectId: string) =>
 export const writeStudyScratchpad = (projectId: string, content: string, title?: string, replace?: boolean) =>
   invoke<StudySetDetail>("write_study_scratchpad", { projectId, content, title, replace });
 
+// Goals (docs/GOALS.md): multi-day code goals; a lead plans, workers build in git worktrees.
+export const listGoals = () => invoke<import("./goals").GoalSummary[]>("list_goals");
+export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id });
+export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("./goals").GoalDetail>("create_goal", { goal });
+export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });
+export const resumeGoal = (id: string, capUsd?: number) => invoke<import("./goals").Goal>("resume_goal", { id, capUsd });
+export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel_goal", { id });
+export const deleteGoal = (id: string) => goneIsDone(invoke<void>("delete_goal", { id }));
+export const checkInGoal = (id: string) => invoke<void>("check_in_goal", { id });
+export const setGoalItems = (id: string, items: { title: string; detail?: string }[]) => invoke<import("./goals").GoalItem[]>("set_goal_items", { id, items });
+export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string }) =>
+  invoke<import("./goals").GoalCard>("answer_goal_card", { id, ...answer });
+/** A goal changed; `notify` is a notice for the user (something needs them, or a check-in). */
+export function onGoalsChanged(handler: (e: { id: string; notify?: { title: string; body: string } }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; notify?: { title: string; body: string } }>("goals-changed", (e) => handler(e.payload));
+}
+
 // Boards (Workings phase 1): drawing canvases that open as `board:<id>` tabs.
 export const listBoards = (projectId?: string) => invoke<Board[]>("list_boards", { projectId });
 export const getBoard = (boardId: string) => invoke<Board>("get_board", { boardId });
@@ -338,6 +392,7 @@ export interface BoardVersion { id: string; createdAt: number; label: string; it
 export const listBoardVersions = (boardId: string) => invoke<BoardVersion[]>("list_board_versions", { boardId });
 export const saveBoardVersion = (boardId: string, label?: string) => invoke<{ versions: BoardVersion[] }>("save_board_version", { boardId, label });
 export const restoreBoardVersion = (boardId: string, versionId: string) => invoke<Board>("restore_board_version", { boardId, versionId });
+export const copyBoardVersion = (boardId: string, versionId: string, title?: string) => invoke<Board>("copy_board_version", { boardId, versionId, title });
 export const getBoardAudio = (boardId: string) => invoke<{ mime: string; ms: number; src: string; events?: RecEvent[] }>("get_board_audio", { boardId });
 export const setBoardAudio = (boardId: string, src: string, ms: number, source?: string, events?: RecEvent[]) => invoke<Board>("set_board_audio", { boardId, src, ms, events, source });
 export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board_audio", { boardId });
@@ -346,6 +401,33 @@ export const importDpoBoard = (path: string, projectId?: string) =>
 /** The API asked for a board to go into, or out of, Present mode. */
 export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
   return listen<{ id: string; on: boolean; page: number | null }>("board-present", (e) => handler(e.payload));
+}
+// Meeting notebooks (docs/NOTEBOOK.md) and the reminders their to-dos become.
+export const listNotebooks = (boardId?: string) => invoke<Notebook[]>("list_notebooks", { boardId });
+export const getNotebook = (notebookId: string) => invoke<Notebook>("get_notebook", { notebookId });
+export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string }) => invoke<Notebook>("create_notebook", opts);
+export const updateNotebook = (notebookId: string, patch: { title?: string; speakers?: Record<string, string> }) => invoke<Notebook>("update_notebook", { notebookId, ...patch });
+export const deleteNotebook = (notebookId: string) => invoke<void>("delete_notebook", { notebookId });
+/** `path` (a file on this computer) or `src` (a data URL) with the file's `name`. */
+export const setNotebookAudio = (notebookId: string, audio: { path?: string; src?: string; name?: string }) => invoke<Notebook>("set_notebook_audio", { notebookId, ...audio });
+export const getNotebookAudio = (notebookId: string) => invoke<{ mime: string; ms: number; src: string }>("get_notebook_audio", { notebookId });
+export const deleteNotebookAudio = (notebookId: string) => invoke<Notebook>("delete_notebook_audio", { notebookId });
+export const processNotebook = (notebookId: string) => invoke<Notebook>("process_notebook", { notebookId });
+export const startNotebookRecording = (notebookId: string, deviceName?: string | null) => invoke<Notebook>("start_notebook_recording", { notebookId, deviceName });
+export const stopNotebookRecording = (notebookId: string) => invoke<Notebook>("stop_notebook_recording", { notebookId });
+export const notebookRecordingLevel = (notebookId: string) => invoke<number>("notebook_recording_level", { notebookId });
+export const listReminders = (opts: { notebookId?: string; pending?: boolean } = {}) => invoke<Reminder[]>("list_reminders", opts);
+export const updateReminder = (reminderId: string, patch: { title?: string; body?: string; dueAt?: number; done?: boolean }) => invoke<Reminder>("update_reminder", { reminderId, ...patch });
+export const deleteReminder = (reminderId: string) => invoke<void>("delete_reminder", { reminderId });
+export function onNotebooksChanged(handler: (e: { id: string; boardId: string; status?: string; deleted?: boolean }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; boardId: string; status?: string; deleted?: boolean }>("notebooks-changed", (e) => handler(e.payload));
+}
+export function onRemindersChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("reminders-changed", () => handler());
+}
+/** A reminder came due on this device. */
+export function onReminderFired(handler: (e: { id: string; title: string; body: string; boardId: string | null; notebookId: string | null }) => void): Promise<UnlistenFn> {
+  return listen<{ id: string; title: string; body: string; boardId: string | null; notebookId: string | null }>("reminder-fired", (e) => handler(e.payload));
 }
 /** A board was made, renamed, drawn on or deleted, here or over the API. */
 export function onBoardsChanged(handler: (e: { id: string; deleted: boolean; source: string | null }) => void): Promise<UnlistenFn> {
@@ -805,6 +887,33 @@ export function previewUrl(path: string): string | null {
   return base + segments.join("/").replace(/^\/+/, "");
 }
 
+// The agent's browser (docs/BROWSER.md).
+export interface BrowserView {
+  open: boolean;
+  url: string;
+  title: string;
+  takenOver: boolean;
+  browser: string;
+  profile: string;
+  /** The page now, a JPEG data URL. */
+  image: string | null;
+}
+export type BrowserInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; dy: number }
+  | { kind: "open"; url: string }
+  | { kind: "back" };
+export const browserView = (chatId: string, image = true) => invoke<BrowserView>("browser_view", { chatId, image });
+export const browserShot = (id: string) => invoke<string>("browser_shot", { id });
+export const browserTakeOver = (chatId: string, on: boolean) => invoke<void>("browser_take_over", { chatId, on });
+export const browserInput = (chatId: string, input: BrowserInput) => invoke<void>("browser_input", { chatId, input });
+export const browserClose = (chatId: string) => invoke<{ closed: boolean; profileDeleted: boolean }>("browser_close", { chatId });
+export function onBrowserChanged(handler: (chatId: string) => void): Promise<UnlistenFn> {
+  return listen<{ chatId: string }>("browser-changed", (e) => handler(e.payload.chatId));
+}
+
 // Terminals (0.17.9): the chat's long-lived processes, shared with the agent.
 export const listTerminals = (chatId: string) =>
   invoke<TerminalInfo[]>("list_terminals", { chatId });
@@ -959,6 +1068,10 @@ export const planSettingsImport = (bundle: import("./settingsBundle").SettingsBu
   invoke<import("./settingsBundle").ImportPlan>("plan_settings_import", { bundle });
 export const importSettings = (bundle: import("./settingsBundle").SettingsBundle) =>
   invoke<import("./settingsBundle").ImportResult>("import_settings", { bundle });
+// Packs (docs/PACKS.md): share zones, skills, MCP servers, saved runs and boards as one file.
+export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
+export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
+export const installPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackInstallResult>("install_pack", { pack });
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");

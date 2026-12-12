@@ -15,6 +15,7 @@ import { LEVEL_LABELS, applyPick, pickerOptions, pickerValue } from "@/lib/think
 import { phoneStandalone, toolOnThisDevice } from "@/lib/remote/phone";
 import { ALL_TOOLS, TOOL_CATEGORIES, mcpToolEnableId } from "@/lib/types";
 import { useApp } from "@/store/app";
+import { IS_MAC } from "@/lib/shortcuts";
 import { resolveZoneRun } from "@/lib/baseZone";
 import { DEFAULT_ZONES } from "@/lib/defaultZones";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
@@ -720,6 +721,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   };
   const askUserOn = (() => { try { return JSON.parse(toolConfig || "{}").ask_user !== "off"; } catch { return true; } })();
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
+  const shellSandbox = (() => { try { return String(JSON.parse(toolConfig || "{}").shell_sandbox ?? ""); } catch { return ""; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
   const toolLabel = (id: string) =>
     ALL_TOOLS.find((t) => t.id === id)?.label ??
@@ -1185,6 +1187,36 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 } catch { /* the JSON is mid-edit in More options; leave it */ }
               }}
             />
+          )}
+          {/* The shell sandbox (docs/SANDBOX.md): `shell_sandbox` in the tool config; no key follows Settings → Chat. */}
+          {(tools.includes("shell_exec") || tools.includes("code_exec")) && (
+            <label className="mb-2 flex items-center justify-between gap-3 text-sm">
+              <span>
+                Sandbox shell commands
+                <span className="block text-[11px] text-[var(--color-text-muted)]">
+                  {IS_MAC
+                    ? "Sandboxed commands can write only inside the project, added folders, temp and tool caches."
+                    : "Not available on this OS yet: commands run with your normal rights."}
+                </span>
+              </span>
+              <select
+                className="input w-auto text-xs"
+                data-testid="zone-shell-sandbox"
+                value={shellSandbox}
+                onChange={(e) => {
+                  try {
+                    const o = JSON.parse(toolConfig || "{}");
+                    if (e.target.value) o.shell_sandbox = e.target.value; else delete o.shell_sandbox;
+                    setToolConfig(JSON.stringify(o));
+                  } catch { /* the JSON is mid-edit in More options; leave it */ }
+                }}
+              >
+                <option value="">App default</option>
+                <option value="unattended">Unattended runs</option>
+                <option value="always">Always</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
           )}
           {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
           <ToggleRow

@@ -1,0 +1,64 @@
+import { useEffect, useState } from "react";
+import { Globe, MonitorPlay } from "lucide-react";
+import { browserShot } from "@/lib/tauri";
+import { useApp } from "@/store/app";
+
+/**
+ * A browser step (docs/BROWSER.md): where the page ended up and what it looked
+ * like after the step, so a run can be checked afterwards. The picture is the
+ * step's own screenshot, kept with the chat; the live view is the Browser pane.
+ */
+export function BrowserVisual({ name, args, result }: { name: string; args: any; result: Record<string, unknown> }) {
+  const shotId = typeof result.shot === "string" ? result.shot : null;
+  const [src, setSrc] = useState<string | null>(null);
+  const focusWorkspace = useApp((s) => s.focusWorkspace);
+  useEffect(() => {
+    if (!shotId) return;
+    let live = true;
+    browserShot(shotId).then((s) => live && setSrc(s)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [shotId]);
+
+  const url = typeof result.url === "string" ? result.url : "";
+  const title = typeof result.title === "string" ? result.title : "";
+  const elements = Array.isArray(result.elements) ? result.elements.length : null;
+  const what =
+    name === "browser_click" ? `Clicked ${quote(result.clicked ?? args?.text ?? (args?.ref != null ? `[${args.ref}]` : ""))}` :
+    name === "browser_type" ? `Typed ${quote(result.typed)}${args?.enter ? " and pressed Enter" : ""}` :
+    name === "browser_key" ? `Pressed ${args?.key ?? ""}` :
+    name === "browser_look" ? `Looked: ${elements ?? 0} elements` :
+    name === "browser_read" ? "Read the page text" :
+    name === "browser_scroll" ? `Scrolled ${args?.direction ?? "down"}` :
+    name === "browser_wait" ? (result.found ? `Saw ${quote(result.found)}` : "Waited") :
+    name === "browser_back" ? "Went back" :
+    name === "browser_close" ? (result.profile_deleted ? "Closed; the profile was deleted" : "Closed") :
+    "Opened";
+
+  return (
+    <div className="overflow-hidden rounded border border-[var(--color-border)] text-xs" data-testid="browser-step">
+      <div className="flex items-center gap-1.5 border-b border-[var(--color-border)] px-2 py-1.5">
+        <Globe size={12} className="shrink-0 text-[var(--color-text-muted)]" />
+        <span className="shrink-0 font-medium">{what}</span>
+        {url && <span className="min-w-0 truncate text-[var(--color-text-muted)]" title={url}>{title || url}</span>}
+        {name !== "browser_close" && (
+          <button
+            onClick={() => focusWorkspace("browser")}
+            title="Watch the browser live and take over"
+            className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
+          >
+            <MonitorPlay size={12} /> Live
+          </button>
+        )}
+      </div>
+      {src && <img src={src} alt={`The page after this step: ${title || url}`} className="block w-full max-w-md" />}
+      {typeof result.dialog === "string" && <p className="px-2 py-1 text-[var(--color-text-muted)]">{result.dialog}</p>}
+    </div>
+  );
+}
+
+function quote(v: unknown): string {
+  const s = typeof v === "string" ? v : "";
+  return s ? `“${s}”` : "";
+}

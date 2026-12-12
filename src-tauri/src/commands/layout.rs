@@ -55,7 +55,8 @@ fn emit_show(app: &AppHandle, tab: &str, show: &str, window: &str) {
 
 /// What a tab id names, for whoever reads the layout without the source.
 const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@settings` (Settings \
-                    as a tab; one at most, and while it is open, opening Settings goes to it), \
+                    as a tab; one at most, and while it is open, opening Settings goes to it), `@everything` (Everything: \
+                    search, ask and decisions across chats, boards, memories and files, GET /api/brain), \
                     `@sidebar` (the chat list), `@ws:<files|plan|chat|terminals|context|study|research|review>` \
                     (a workspace section), `study:set:<set id>`, \
                     `study:review:<project id>`, `plan:<chat id>` (a chat's plan in a tab), `board:<board id>` (a drawing board, GET /api/boards), or a file's absolute path. Three ids are overlays, \
@@ -155,8 +156,8 @@ pub async fn set_layout(app: AppHandle, layout: Value, window: Option<String>) -
 
 /// The `@` tabs and the workspace sections, as the window's tabLayout.ts lists
 /// them (AT_TABS, WS_SECTIONS); scripts/tab-layout.test.mjs reads these lines.
-const AT_TABS: [&str; 3] = ["home", "sidebar", "settings"];
-const WS_SECTIONS: [&str; 8] = ["chat", "plan", "study", "terminals", "files", "context", "research", "review"];
+const AT_TABS: [&str; 4] = ["home", "sidebar", "settings", "everything"];
+const WS_SECTIONS: [&str; 9] = ["chat", "plan", "study", "terminals", "files", "context", "research", "review", "browser"];
 
 /// A tab id as the window names them; anything else would open as a file that
 /// does not exist (a bare chat id did, 0.22).
@@ -167,7 +168,7 @@ fn is_tab_id(tab: &str) -> bool {
         return AT_TABS.contains(&at) || at.strip_prefix("ws:").is_some_and(|s| WS_SECTIONS.contains(&s));
     }
     // `/…` as the window takes it: on Windows `Path::is_absolute` wants a drive.
-    ["chat:", "study:", "plan:", "board:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
+    ["chat:", "study:", "plan:", "board:", "goal:"].iter().any(|p| t.starts_with(p) && t.len() > p.len())
         || t.starts_with('/')
         || std::path::Path::new(t).is_absolute()
 }
@@ -179,8 +180,8 @@ fn is_overlay(tab: &str) -> bool {
 }
 
 /// Settings' pages, as `@settings:<page>` names them (SettingsModal's TAB_IDS).
-const SETTINGS_PAGES: [&str; 20] = [
-    "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "savedRuns",
+const SETTINGS_PAGES: [&str; 21] = [
+    "providers", "zones", "appearance", "chat", "boards", "notifications", "agents", "approvals", "schedules", "automations", "savedRuns",
     "voice", "speech", "skills", "mcp", "knowledge", "memory", "remote", "api", "usage", "data",
 ];
 

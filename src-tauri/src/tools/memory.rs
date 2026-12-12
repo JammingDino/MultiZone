@@ -113,6 +113,23 @@ pub fn definitions() -> Vec<Tool> {
                 }),
             },
         },
+        Tool {
+            tool_type: "function".into(),
+            function: ToolFunction {
+                name: "ask_everything".into(),
+                description: "Search all the user's chats, boards, memories and files, and decisions and to-dos \
+                     from their chats (\"what did I decide about X\"). Cite results as [n]."
+                    .into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string" },
+                        "kinds": { "type": "array", "items": { "enum": ["chat", "board", "memory", "file"] } }
+                    },
+                    "required": ["query"]
+                }),
+            },
+        },
     ]
 }
 

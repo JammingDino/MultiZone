@@ -1,5 +1,7 @@
+import { openEverything } from "@/lib/everything";
 import { HELP_TOPICS } from "@/lib/help";
 import { phoneNow } from "@/lib/mobileLayout";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -11,13 +13,20 @@ import {
   Sparkles,
   Plus,
   PenLine,
+  NotebookPen,
   Play,
   PanelLeft,
   Keyboard,
   CornerDownLeft,
   Telescope,
   Download,
+  Zap,
+  Flag,
+  Library,
+  Package,
 } from "lucide-react";
+import { openGoals } from "@/components/Goals/GoalTab";
+import { openPacks } from "@/lib/packs";
 import { inStudyProject, useApp } from "@/store/app";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -30,7 +39,7 @@ import { TABS } from "@/components/Workspace/WorkspacePanel";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
-import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
+import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
@@ -138,14 +147,23 @@ function Palette() {
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
+      { id: "act:goal", label: "New goal…", detail: "A multi-day code goal: a lead plans, workers build on branches, you review cards", group: "Actions", icon: <Flag size={14} />,
+        run: go(() => openGoals()) },
+      { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
+        run: go(() => void newNotebook().catch(reportError("Couldn't start the notebook"))) },
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
+      { id: "act:everything", label: "Everything", detail: "Search and ask across chats, boards, memories and files; decisions and to-dos", group: "Actions", icon: <Library size={14} />, run: go(openEverything) },
       { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },
       ...(phoneNow() ? [] : [{ id: "act:settings-tab", label: "Show Settings as a tab", detail: "Dock it beside a chat", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.showSettingsTab) }]),
       { id: "act:import-chats", label: "Import chats…", detail: "From ChatGPT, Claude.ai, Claude Code or Codex", group: "Actions", icon: <Download size={14} />,
         run: go(() => { useApp.setState({ settingsTab: "data" }); s.openSettings(); setTimeout(() => document.getElementById("import-chats")?.scrollIntoView(), 300); }) },
+      ...(phoneStandalone() ? [] : [{ id: "act:automations", label: "Automations", detail: "Runs that start on a file, webhook, schedule, email or calendar event", group: "Actions" as const, icon: <Zap size={14} />,
+        run: go(() => { useApp.setState({ settingsTab: "automations" }); s.openSettings(); }) }]),
+      { id: "act:packs", label: "Share or install a pack…", detail: "Zones, skills, MCP servers, saved runs and boards as one file", group: "Actions", icon: <Package size={14} />,
+        run: go(() => openPacks()) },
       { id: "act:zones", label: "Zone library", detail: "Configure zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Manage projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
       { id: "act:sidebar", label: "Show / hide the sidebar", group: "Actions", icon: <PanelLeft size={14} />, run: go(s.toggleSidebar) },

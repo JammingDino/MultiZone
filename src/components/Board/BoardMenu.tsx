@@ -3,7 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { ChevronRight } from "lucide-react";
 
 /** One thing the board's right-click menu can do. `sub` opens that sub-menu instead of running. */
-export interface MenuItem { label: string; Icon?: LucideIcon; run?: () => void; sub?: string; off?: boolean; danger?: boolean; on?: boolean; hint?: string }
+export interface MenuItem { label: string; Icon?: LucideIcon; run?: () => void; sub?: string; off?: boolean; danger?: boolean; on?: boolean; hint?: string; /** a small picture beside the row (a frame's), as an object URL made on demand */ pic?: () => Promise<string | null> }
 export type MenuSection =
   | { k: "tiles"; items: MenuItem[] }
   | { k: "rows"; items: MenuItem[] }
@@ -67,7 +67,7 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
             {s.items.map((it) => (
               <button key={it.label} type="button" role="menuitem" disabled={it.off} onClick={() => go(it)}
                 className={`${itemCls} ${it.danger ? "text-[var(--color-danger,#e5484d)]" : ""} ${it.on ? "text-[var(--color-accent)]" : ""}`}>
-                {it.Icon ? <it.Icon size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
+                {it.pic ? <Pic make={it.pic} /> : it.Icon ? <it.Icon size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
                 <span className="min-w-0 flex-1 truncate">{it.label}</span>
                 {it.hint && <span className="text-[11px] text-[var(--color-text-muted)]">{it.hint}</span>}
                 {it.sub && <ChevronRight size={13} className="text-[var(--color-text-muted)]" />}
@@ -101,4 +101,15 @@ export function BoardMenu({ x, y, model, onClose }: { x: number; y: number; mode
       })}
     </div>
   );
+}
+
+/** A row's picture, made when the row shows and let go when it goes. */
+function Pic({ make }: { make: () => Promise<string | null> }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false, made: string | null = null;
+    void make().then((u) => { made = u; if (!gone) setUrl(u); else if (u) URL.revokeObjectURL(u); }).catch(() => undefined);
+    return () => { gone = true; if (made) URL.revokeObjectURL(made); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- made once a row: the menu builds a new closure on each render
+  return <span className="grid h-9 w-14 shrink-0 place-items-center overflow-hidden rounded border border-[var(--color-border)]">{url && <img src={url} alt="" className="max-h-full max-w-full" />}</span>;
 }

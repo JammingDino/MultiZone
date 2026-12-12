@@ -20,6 +20,14 @@ export async function newBoard(title = "Untitled board", projectId?: string): Pr
   return b.id;
 }
 
+/** Start a meeting notebook on a board of its own and open it (its panel opens with the board). */
+export async function newNotebook(projectId?: string): Promise<string> {
+  const nb = await api.createNotebook({ projectId });
+  await useApp.getState().loadBoards();
+  openBoard(nb.boardId);
+  return nb.id;
+}
+
 /** Pick a Workings .dpo (or .board) file and open it as a new board; what could not come across is noted on the board. */
 export async function importWorkings(projectId?: string): Promise<void> {
   const path = await pickFile({ multiple: false, filters: [{ name: "Workings board", extensions: ["dpo", "board", "json"] }] });

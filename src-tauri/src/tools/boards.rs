@@ -19,8 +19,15 @@ const NOTE_W: f64 = 170.0;
 const TEXT_SIZE: f64 = 16.0;
 const GAP: f64 = 60.0;
 
-/// The symbol kinds the canvas draws (`src/lib/symbols.ts`).
-pub const SYMBOL_KINDS: &[&str] = &["resistor", "capacitor", "inductor", "diode", "battery", "source", "switch", "ground", "and", "or", "not", "spring", "pin", "wall", "mass"];
+/// The symbol kinds the canvas draws and each one's usual size (`src/lib/symbols.ts`, the original's set); `source` and `wall` are the first port's names.
+pub const SYMBOL_SIZES: &[(&str, f64, f64)] = &[
+    ("resistor", 80.0, 24.0), ("resistorBox", 80.0, 24.0), ("capacitor", 60.0, 40.0), ("inductor", 80.0, 20.0), ("diode", 70.0, 30.0), ("dcSource", 70.0, 44.0),
+    ("acSource", 70.0, 44.0), ("currentSource", 70.0, 44.0), ("battery", 60.0, 40.0), ("switch", 80.0, 30.0), ("ground", 40.0, 32.0), ("junction", 10.0, 10.0),
+    ("opamp", 90.0, 80.0), ("and", 84.0, 50.0), ("nand", 84.0, 50.0), ("or", 84.0, 50.0), ("nor", 84.0, 50.0), ("xor", 84.0, 50.0), ("xnor", 84.0, 50.0),
+    ("buffer", 80.0, 40.0), ("not", 80.0, 40.0), ("dff", 80.0, 90.0), ("jkff", 80.0, 90.0), ("srlatch", 80.0, 90.0), ("spring", 80.0, 24.0), ("damper", 80.0, 30.0),
+    ("pin", 50.0, 40.0), ("roller", 50.0, 48.0), ("fixed", 24.0, 70.0), ("mass", 60.0, 50.0), ("pulley", 50.0, 50.0), ("source", 70.0, 44.0), ("wall", 24.0, 70.0),
+];
+pub fn symbol_size(kind: &str) -> Option<(f64, f64)> { SYMBOL_SIZES.iter().find(|k| k.0 == kind).map(|k| (k.1, k.2)) }
 
 /// Items for a call's `marks`; an error names the first mark that is wrong.
 pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
@@ -40,13 +47,25 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
                 if !s(m, "label").is_empty() { d["s"] = json!(s(m, "label")); }
                 d
             }
+            "line" => {
+                need(m, &["x1", "y1", "x2", "y2"])?;
+                let mut l = json!({ "t": "shape", "k": if m["arrow"] == true { "arrow" } else { "line" }, "c": "ink", "w": 2, "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") });
+                if m["arrow"] == true { l["he"] = json!("closed"); }
+                match m["bend"].as_f64() {
+                    Some(b) if b.abs() > 1.0 => return Err("a line mark's bend is between -1 and 1".into()),
+                    Some(b) if b != 0.0 => l["cv"] = json!([0.5, b]), // the board's bend: the middle, along and across the chord
+                    _ => {}
+                }
+                l
+            }
             "ruler" => { need(m, &["x1", "y1", "x2", "y2"])?; json!({ "t": "ruler", "c": "ink", "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") }) }
             "angle" => { need(m, &["x", "y", "x1", "y1", "x2", "y2"])?; json!({ "t": "angle", "c": "ink", "w": 2, "x": num(m, "x"), "y": num(m, "y"), "x1": num(m, "x1"), "y1": num(m, "y1"), "x2": num(m, "x2"), "y2": num(m, "y2") }) }
             "symbol" => {
                 need(m, &["x", "y"])?;
                 let kind = s(m, "kind");
-                if !SYMBOL_KINDS.contains(&kind.as_str()) { return Err(format!("symbol kind {kind} is not one of {}", SYMBOL_KINDS.join(", "))); }
-                let mut o = json!({ "t": "symbol", "kind": kind, "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(80.0), "h": m["h"].as_f64().unwrap_or(40.0) });
+                let Some((w, h)) = symbol_size(&kind) else { return Err(format!("symbol kind {kind} is not one of {}", SYMBOL_SIZES[..31].iter().map(|k| k.0).collect::<Vec<_>>().join(", "))) };
+                let mut o = json!({ "t": "symbol", "kind": kind, "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "w": m["w"].as_f64().unwrap_or(w), "h": m["h"].as_f64().unwrap_or(h) });
+                if let Some(r) = m["rot"].as_f64() { o["rot"] = json!(r.to_radians()); }
                 if !s(m, "label").is_empty() { o["s"] = json!(s(m, "label")); }
                 o
             }
@@ -71,7 +90,7 @@ pub fn marks_items(marks: &[Value]) -> Result<Vec<Value>, String> {
                 if text.trim().is_empty() { return Err("a calc mark needs sums in `text`, one a line".into()); }
                 json!({ "t": "text", "c": "ink", "x": num(m, "x"), "y": num(m, "y"), "s": text, "size": 18 })
             }
-            other => return Err(format!("mark type {other} is not dimension, ruler, angle, symbol, graph, math or calc")),
+            other => return Err(format!("mark type {other} is not line, dimension, ruler, angle, symbol, graph, math or calc")),
         });
     }
     Ok(out)
@@ -115,7 +134,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x and y are laid out below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x,y go below what is there. Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -129,7 +148,7 @@ pub fn definitions() -> Vec<Tool> {
                                     "id": { "type": "string" },
                                     "text": { "type": "string" },
                                     "kind": { "type": "string", "enum": ["note", "box", "ellipse", "diamond", "text"] },
-                                    "color": { "type": "string", "description": "Note colour name or CSS" },
+                                    "color": { "type": "string", "description": "Colour name or CSS" },
                                     "x": { "type": "number" },
                                     "y": { "type": "number" }
                                 },
@@ -146,8 +165,8 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "marks": {
                             "type": "array",
-                            "description": "Board units. dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: sums, one a line}",
-                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
+                            "description": "Board units. line{x1,y1,x2,y2,arrow?,bend? -1..1} dimension{x1,y1,x2,y2,offset?,label?} ruler{x1,y1,x2,y2} angle{x,y,x1,y1,x2,y2} symbol{kind,x,y,w?,h?,label?,rot? (deg clockwise)} graph{x,y,w?,h?,functions[],x_range?,y_range?} math{x,y,tex,size?} calc{x,y,text: a sum a line}",
+                            "items": { "type": "object", "properties": { "type": { "type": "string", "enum": ["line", "dimension", "ruler", "angle", "symbol", "graph", "math", "calc"] } }, "required": ["type"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
@@ -295,7 +314,7 @@ pub fn read_text(b: &boards::Board) -> String {
                 };
                 let words = if s(it, "s").is_empty() { String::new() } else { format!(": {}", one_line(&s(it, "s"))) };
                 if k == "arrow" || k == "line" {
-                    let route = if it["r"] == "elbow" { " (elbow)" } else { "" };
+                    let route = if it["r"] == "elbow" { " (elbow)".to_string() } else if let Some(b) = it["cv"][1].as_f64().filter(|b| b.abs() > 1e-6) { format!(" (bent {b:.2})") } else { String::new() };
                     out += &format!("#{i} {k} {} -> {}{route}{words}\n", end("a", "x1", "y1"), end("b", "x2", "y2"));
                 } else {
                     out += &format!("#{i} {k} {}{words}\n", r0(&rect_of(it).unwrap()));
@@ -896,8 +915,10 @@ mod tests {
             { "type": "angle", "x": 0, "y": 0, "x1": 10, "y1": 0, "x2": 0, "y2": 10 },
             { "type": "ruler", "x1": 0, "y1": 100, "x2": 100, "y2": 100 },
             { "type": "graph", "x": 0, "y": 200, "functions": ["sin(x)", "x^2/4 - 3"], "x_range": [-5, 5] },
-            { "type": "math", "x": 0, "y": 500, "tex": "E = mc^2" }
+            { "type": "math", "x": 0, "y": 500, "tex": "E = mc^2" },
+            { "type": "line", "x1": 0, "y1": 600, "x2": 100, "y2": 600, "arrow": true, "bend": 0.25 }
         ]).as_array().unwrap()).unwrap();
+        assert_eq!((marks[6]["k"].as_str(), marks[6]["he"].as_str(), marks[6]["cv"][1].as_f64()), (Some("arrow"), Some("closed"), Some(0.25)));
         add_graph(&pool, &b.id, &Graph::default(), &marks, 0).await.unwrap();
         let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
         assert!(text.contains("measured in mm"), "{text}");
@@ -906,6 +927,8 @@ mod tests {
         assert!(text.contains("angle 90.0 degrees") && text.contains("ruler 50.0 mm"), "{text}");
         assert!(text.contains("graph of y = sin(x); y = x^2/4 - 3 over x -5 to 5"), "{text}");
         assert!(text.contains("maths") && text.contains("E = mc^2"), "{text}");
+        assert!(text.contains("(bent 0.25)"), "{text}");
+        assert!(marks_items(json!([{ "type": "line", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "bend": 3 }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "graph", "x": 0, "y": 0, "functions": [] }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "symbol", "kind": "flux-capacitor", "x": 0, "y": 0 }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "dimension", "x1": 0 }]).as_array().unwrap()).is_err());

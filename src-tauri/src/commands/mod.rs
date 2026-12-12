@@ -20,14 +20,17 @@ pub mod mirror;
 pub mod chat_import;
 pub mod pending;
 pub mod terminals;
+pub mod browser;
 pub mod workspace;
 pub mod plans;
 pub mod voice;
 pub mod tool_usage;
 pub mod usage;
 pub mod search;
+pub mod brain;
 pub mod runs;
 pub mod schedules;
+pub mod triggers;
 pub mod study;
 pub mod remote;
 pub mod layout;
@@ -36,9 +39,11 @@ pub mod quick;
 pub mod research;
 pub mod compete;
 pub mod reviews;
+pub mod goals;
 pub mod boards;
 pub mod dpo_import;
 pub mod settings_bundle;
+pub mod packs;
 
 pub fn now_ts() -> i64 {
     chrono::Utc::now().timestamp_millis()

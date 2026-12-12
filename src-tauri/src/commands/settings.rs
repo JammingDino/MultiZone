@@ -76,9 +76,9 @@ pub async fn restore_from_backup_if_empty(db: &SqlitePool, backup_path: &Path) -
 /// setup either. Those flags and the ids of rows that are gone are dropped
 /// (`default_zone_id` is skipped for the same reason).
 fn for_an_empty_database(app_settings: &str) -> String {
-    const ABOUT_THE_OLD_ROWS: [&str; 10] = [
+    const ABOUT_THE_OLD_ROWS: [&str; 11] = [
         "seededStarterZones", "seededLibrary", "seededSkills", "seededSkillsVersion", "libraryCuratedVersion",
-        "onboardingSkipped", "onboardingStarted", "baseZoneId", "sttProviderId", "ttsProviderId",
+        "onboardingSkipped", "onboardingStarted", "baseZoneId", "sttProviderId", "ttsProviderId", "notebookSttProviderId",
     ];
     match serde_json::from_str::<serde_json::Value>(app_settings) {
         Ok(serde_json::Value::Object(mut m)) => {
@@ -358,8 +358,9 @@ pub async fn get_db_stats(state: State<'_, AppState>) -> AppResult<DbStats> {
         .fetch_one(&state.db).await?;
     let (zones,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM zones")
         .fetch_one(&state.db).await?;
-    let (projects,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE id != ?1")
+    let (projects,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE id != ?1 AND id != ?2")
         .bind(crate::knowledge::GLOBAL_KB_ID)
+        .bind(crate::brain::BRAIN_ID)
         .fetch_one(&state.db).await?;
     let (tags,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tags")
         .fetch_one(&state.db).await?;

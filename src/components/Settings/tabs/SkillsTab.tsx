@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { onComputer } from "@/lib/remote/transport";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
 import { Plus, Trash2, RefreshCw, Folder, FolderOpen, Copy, Check, FileUp, FileDown } from "lucide-react";
@@ -290,12 +291,14 @@ function SkillPacksSection() {
             <FolderOpen size={12} /> Open skills folder
           </button>
         )}
-        <button
+        {onComputer() && (
+<button
           onClick={addFolder}
           className="flex items-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-xs transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add folder
         </button>
+)}
       </div>
 
       {extraDirs.length > 0 && (

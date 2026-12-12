@@ -286,6 +286,13 @@ fn build_router(state: ApiState) -> Router {
         // Chats
         .route("/api/chats", get(list_chats).post(create_chat))
         .route("/api/search", get(h::search_messages))
+        .route("/api/brain", get(h::brain_status))
+        .route("/api/brain/search", get(h::brain_search))
+        .route("/api/brain/ask", post(h::brain_ask))
+        .route("/api/brain/refresh", post(h::brain_refresh))
+        .route("/api/brain/facts", get(h::brain_facts))
+        .route("/api/brain/facts/:id", axum::routing::delete(h::brain_delete_fact))
+        .route("/api/brain/optout", post(h::brain_set_optout))
         .route("/api/runs", get(h::list_saved_runs).post(h::upsert_saved_run))
         .route("/api/runs/:id", axum::routing::delete(h::delete_saved_run))
         .route("/api/runs/:id/render", post(h::render_saved_run))
@@ -308,6 +315,15 @@ fn build_router(state: ApiState) -> Router {
         // A board's items (pictures inside) are up to 8 MB, a recording 24 MB: past axum's 2 MB default these were refused.
         .route("/api/boards", get(h::list_boards).post(h::create_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/boards/:id", get(h::get_board).patch(h::update_board).delete(h::delete_board).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
+        .route("/api/notebooks", get(h::list_notebooks).post(h::create_notebook))
+        .route("/api/notebooks/:id", get(h::get_notebook).patch(h::update_notebook).delete(h::delete_notebook))
+        .route("/api/notebooks/:id/audio", get(h::get_notebook_audio).put(h::set_notebook_audio).delete(h::delete_notebook_audio).layer(axum::extract::DefaultBodyLimit::max(560 * 1024 * 1024)))
+        .route("/api/notebooks/:id/process", post(h::process_notebook))
+        .route("/api/notebooks/:id/record", post(h::start_notebook_recording))
+        .route("/api/notebooks/:id/record/stop", post(h::stop_notebook_recording))
+        .route("/api/notebooks/:id/record/level", get(h::notebook_recording_level))
+        .route("/api/reminders", get(h::list_reminders).post(h::create_reminder))
+        .route("/api/reminders/:id", axum::routing::patch(h::update_reminder).delete(h::delete_reminder))
         .route("/api/boards/:id/desk", post(h::board_desk))
         .route("/api/boards/:id/flowchart", post(h::board_flowchart))
         .route("/api/boards/:id/pdf", post(h::board_pdf))
@@ -318,6 +334,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/present", post(h::board_present))
         .route("/api/boards/:id/versions", get(h::board_versions).post(h::board_save_version))
         .route("/api/boards/:id/versions/:versionId/restore", post(h::board_restore_version))
+        .route("/api/boards/:id/versions/:versionId/copy", post(h::board_copy_version))
         .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/boards/import-dpo", post(h::board_import_dpo))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))
@@ -350,6 +367,23 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/schedules", get(h::list_scheduled_runs).post(h::upsert_scheduled_run))
         .route("/api/schedules/:id", axum::routing::delete(h::delete_scheduled_run))
         .route("/api/schedules/:id/run", post(h::run_scheduled_now))
+        .route("/api/triggers", get(h::list_triggers).post(h::upsert_trigger))
+        .route("/api/triggers/:id", axum::routing::delete(h::delete_trigger))
+        .route("/api/triggers/:id/enabled", post(h::set_trigger_enabled))
+        .route("/api/triggers/:id/fire", post(h::fire_trigger))
+        .route("/api/trigger-runs", get(h::list_trigger_runs))
+        .route("/api/trigger-runs/:id/answer", post(h::answer_trigger_approval))
+        .route("/api/google", get(h::google_status))
+        .route("/api/google/connect", post(h::google_connect))
+        .route("/api/google/disconnect", post(h::google_disconnect))
+        .route("/api/goals", get(h::list_goals).post(h::create_goal))
+        .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))
+        .route("/api/goals/:id/pause", post(h::pause_goal))
+        .route("/api/goals/:id/resume", post(h::resume_goal))
+        .route("/api/goals/:id/cancel", post(h::cancel_goal))
+        .route("/api/goals/:id/checkin", post(h::check_in_goal))
+        .route("/api/goals/:id/items", post(h::set_goal_items))
+        .route("/api/goal-cards/:id", post(h::answer_goal_card))
         .route("/api/projects/:id/setup", post(h::setup_new_project))
         .route("/api/projects/:id/draw-icon", post(h::draw_project_icon))
         .route("/api/icons", get(h::list_generated_icons))
@@ -407,6 +441,11 @@ fn build_router(state: ApiState) -> Router {
             get(h::read_terminal).delete(h::stop_terminal),
         )
         .route("/api/chats/:id/terminals/:terminalId/input", post(h::write_terminal))
+        .route("/api/chats/:id/browser", get(h::browser_view).delete(h::browser_close))
+        .route("/api/chats/:id/browser/steps", get(h::browser_steps))
+        .route("/api/chats/:id/browser/take-over", post(h::browser_take_over))
+        .route("/api/chats/:id/browser/input", post(h::browser_input))
+        .route("/api/browser/shots/:id", get(h::browser_shot))
         .route("/api/chats/:id/working-dir", get(h::chat_working_dir))
         .route(
             "/api/chats/:id/paths",
@@ -538,6 +577,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/settings/export", get(h::export_settings).post(h::export_settings_selected))
         .route("/api/settings/import", post(h::import_settings))
         .route("/api/settings/import/plan", post(h::plan_settings_import))
+        .route("/api/packs/export", post(h::export_pack))
+        .route("/api/packs/preview", post(h::preview_pack))
+        .route("/api/packs/install", post(h::install_pack))
         .route(
             "/api/settings/:key",
             get(h::get_setting).put(h::set_setting).patch(h::patch_setting).delete(h::delete_setting),
@@ -596,6 +638,9 @@ fn build_router(state: ApiState) -> Router {
         // single-use, it expires, and five wrong answers burn it.
         .route("/api/pair", post(h::pair))
         .route("/api/pair/request", post(h::pair_request))
+        // A webhook carries its own token (docs/TRIGGERS.md), so apps and
+        // scripts that can't hold a bearer token can call it.
+        .route("/api/hooks/:id", post(h::webhook))
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
         .layer(middleware::from_fn(json_errors_mw))
@@ -907,10 +952,11 @@ async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project
     // leave this route failing to decode rows — which it did, from the 0.14.5
     // check commands until study mode noticed.
     let rows = sqlx::query_as::<_, Project>(&format!(
-        "SELECT {} FROM projects WHERE id != ?1 ORDER BY name",
+        "SELECT {} FROM projects WHERE id != ?1 AND id != ?2 ORDER BY name",
         crate::commands::projects::PROJECT_COLS
     ))
     .bind(crate::knowledge::GLOBAL_KB_ID)
+    .bind(crate::brain::BRAIN_ID)
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
@@ -1078,6 +1124,10 @@ struct SendBody {
     /// had it sends the same id again; a repeat within ten minutes is answered, not run twice.
     #[serde(default)]
     client_id: Option<String>,
+    /// This run's shell sandbox switch, beating the zone's and the app's
+    /// `shellSandbox` (docs/SANDBOX.md). Unset: the settings decide.
+    #[serde(default)]
+    sandbox: Option<bool>,
 }
 
 /// True the first time a (chat, client id) is seen within ten minutes. In memory: a restart
@@ -1220,6 +1270,7 @@ async fn send_message(
         model: body.override_model.clone(),
         // A caller blocked on `?wait=true` is a script, not someone at the window.
         unattended: q.wait,
+        sandbox: body.sandbox,
         ..TurnOverride::default()
     };
     let board = match &body.board {

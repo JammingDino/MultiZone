@@ -435,9 +435,40 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Snap to grid",
       "Dragging puts the corner on the grid or dots of the paper. Plain and lined paper have no grid.",
       "Snap to points",
-      "Boxes, ellipses, polygons, arcs, dimensions, rulers and protractors start and end on the ends, corners and middles of what is near. A pen stroke begun on a ruler edge or protractor arm runs along it.",
+      "Lines, arrows, boxes, ellipses, polygons, arcs, parts, wires, dimensions, measuring, rulers and protractors start and end on the ends, corners, middles and edges of what is near; a marker shows what it caught as the pen or mouse moves. A pen stroke begun on a ruler edge or protractor arm runs along it.",
       "Tap to undo",
       "On touch, two fingers tapped together undo and three redo."
+    ]
+  },
+  {
+    "tab": "boards",
+    "tabLabel": "Boards",
+    "heading": "Export",
+    "description": "What a board's Export dialog starts with. Changing a choice there changes it here too.",
+    "keywords": [
+      "Match the app",
+      "Ink and paper of a PNG or SVG as the app shows them now.",
+      "Light",
+      "Dark",
+      "Transparent background",
+      "Only what is on the board, ready for a slide of any colour.",
+      "Paper colour",
+      "PNG 1×",
+      "PNG 2×",
+      "192 dpi at the board's size: sharp on most screens.",
+      "PNG 3×",
+      "PNG 4×",
+      "No margin",
+      "Margin S",
+      "Margin M",
+      "Margin L",
+      "PDF at actual size",
+      "Fitted to A4",
+      "Fitted to A3",
+      "Fitted to Letter",
+      "PDF pictures 150 dpi",
+      "200 dpi",
+      "300 dpi"
     ]
   },
   {
@@ -509,6 +540,32 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "The most a single shell command may ask to run for. A command runs 2 minutes unless the model asks for longer; Stop ends one at any time.",
     "keywords": [
       "minutes (0 is no limit)"
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
+    "heading": "Shell sandbox",
+    "description": "",
+    "keywords": [
+      "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own.",
+      "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so.",
+      "Unattended runs",
+      "On for scheduled runs, compete and their sub-agents; off in ordinary chats.",
+      "Always",
+      "Every agent command runs sandboxed.",
+      "Off",
+      "Commands run with your normal rights."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
+    "heading": "Agent browser",
+    "description": "Zones with the \"Use a browser\" tools drive this browser in a throwaway profile with none of your logins, deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed. Submitting a form, signing in or paying follows the Submit approval rule.",
+    "keywords": [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "Found automatically"
     ]
   },
   {
@@ -766,6 +823,52 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "automations",
+    "tabLabel": "Automations",
+    "heading": "Waiting for you",
+    "description": "These runs stopped at an approval step.",
+    "keywords": []
+  },
+  {
+    "tab": "automations",
+    "tabLabel": "Automations",
+    "heading": "Automations",
+    "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives or before a calendar event. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.",
+    "keywords": [
+      "New automation"
+    ]
+  },
+  {
+    "tab": "automations",
+    "tabLabel": "Automations",
+    "heading": "Google (Gmail and Calendar)",
+    "description": "Lets automations fire on new Gmail or upcoming events, and gives zones read-only Gmail and Calendar tools (turn on \"Gmail & Calendar\" in a zone's tools). Read-only: nothing is sent or changed.",
+    "keywords": [
+      "Your Google OAuth client (paste the downloaded JSON or the client ID)",
+      "{\"installed\":{\"client_id\":\"…apps.googleusercontent.com\",\"client_secret\":\"…\"}}",
+      "How to get one (about 5 minutes, once)",
+      "Open console.cloud.google.com and create a project (any name).",
+      "APIs & Services → Library: enable",
+      "Gmail API",
+      "Google Calendar API",
+      "APIs & Services → OAuth consent screen (Google Auth Platform): User type",
+      "External",
+      ", fill in the app name and your email. Under Audience, add your own Gmail address as a test user, or press",
+      "Publish app",
+      "so the sign-in doesn't expire after 7 days.",
+      "Clients (Credentials) → Create OAuth client ID → Application type",
+      "Desktop app",
+      "→ Create →",
+      "Download JSON",
+      "Open the file and paste all of it above, then press Connect. Google will warn that the app isn't verified: it is your own, so choose Advanced → Go to (your app).",
+      "Connected",
+      "Disconnect",
+      "Waiting for the browser…",
+      "Reconnect Google",
+      "Connect Google"
+    ]
+  },
+  {
     "tab": "savedRuns",
     "tabLabel": "Saved runs",
     "heading": "Saved runs",
@@ -828,6 +931,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "— choose a provider —",
       "Model",
       "e.g. whisper-1"
+    ]
+  },
+  {
+    "tab": "voice",
+    "tabLabel": "Dictation",
+    "heading": "Notebook transcription",
+    "description": "What meeting notebooks transcribe with. This computer keeps recordings here; a provider sends the audio to it.",
+    "keywords": [
+      "This computer (whisper)",
+      "Model, e.g. whisper-1"
     ]
   },
   {
@@ -1124,6 +1237,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Hide",
       "Show",
       "indexed documents ("
+    ]
+  },
+  {
+    "tab": "knowledge",
+    "tabLabel": "Knowledge",
+    "heading": "Everything",
+    "description": "One search over your chats, boards, memories and files, with the decisions and to-dos in your chats. Locked chats are never included.",
+    "keywords": [
+      "Index chats, boards and memories",
+      "Off stops indexing; what is indexed stays searchable.",
+      "Local embedding provider",
+      "None: search by words",
+      "Embedding model",
+      "e.g. nomic-embed-text",
+      "Only a model on this computer or your network (Ollama, LM Studio) is used, so your chats are never sent to a cloud embedding service. Changing it rebuilds the index.",
+      "Find decisions and to-dos",
+      "Model provider",
+      "Each chat's own (its small model)",
+      "Model",
+      "The provider's default",
+      "Projects included",
+      "A single chat can be left out from its pane menu (Include in Everything)."
     ]
   },
   {
@@ -1466,6 +1601,37 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "). They'll import without a provider unless the other install already has one with a matching name.",
       "Export settings…",
       "Import settings…"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
+    "heading": "Packs",
+    "description": "Share zones, skills, MCP servers, saved runs and boards as one file a friend can install. API keys, tokens and your folder paths are never put in.",
+    "keywords": [
+      "Choose what to share",
+      "Pack name (optional)",
+      "A zone brings the MCP servers its tools use; a saved run brings its zone.",
+      "Zones",
+      "zoneIds",
+      "Skills",
+      "skillIds",
+      "Skill folders",
+      "skillFolders",
+      "mcpServerIds",
+      "Saved runs",
+      "savedRunIds",
+      "Boards",
+      "boardIds",
+      "Save pack…",
+      "Install a pack…",
+      "Install “",
+      "Skills arrive switched on; zones use the chat's model.",
+      "Install",
+      "Cancel",
+      "Installed",
+      "item",
+      "Not installed:"
     ]
   },
   {

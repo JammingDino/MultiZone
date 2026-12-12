@@ -33,6 +33,21 @@
   "object",
   "partial"
  ],
+ "boardExportClear": "boolean",
+ "boardExportDpi": "number",
+ "boardExportMargin": "number",
+ "boardExportPaper": [
+  "actual",
+  "a4",
+  "a3",
+  "letter"
+ ],
+ "boardExportScale": "number",
+ "boardExportTheme": [
+  "auto",
+  "light",
+  "dark"
+ ],
  "boardGuides": "boolean",
  "boardHoldDelay": "number",
  "boardHoldMenu": "boolean",
@@ -85,6 +100,8 @@
   "always",
   "off"
  ],
+ "brain": "object",
+ "browserPath": "string",
  "changedFilesShow": [
   "dropdown",
   "tool"
@@ -108,6 +125,7 @@
  "fontFamily": "string",
  "fontSize": "number",
  "fontSizeLinked": "boolean",
+ "googleOAuthClient": "string",
  "knowledgeDefaultEnabled": "boolean",
  "libraryCuratedVersion": "number",
  "markdownMirrorDir": "string",
@@ -120,6 +138,8 @@
  "memoryScopeLimit": "number",
  "memoryTopicLimit": "number",
  "modelPrices": "object",
+ "notebookSttModel": "string",
+ "notebookSttProviderId": "string",
  "notifyFlashTaskbar": "boolean",
  "notifyPreview": "boolean",
  "notifyWhenFinished": "boolean",
@@ -197,6 +217,11 @@
  "settingsOpenIn": [
   "dialog",
   "tab"
+ ],
+ "shellSandbox": [
+  "unattended",
+  "always",
+  "off"
  ],
  "sidebarChatLimit": "number",
  "skillPackDirs": "array",

@@ -1,4 +1,31 @@
-# Agent sandbox: design for a yes or no
+# Agent sandbox
+
+## What was built (12 Dec 2026, w2)
+
+Phase 1 of [computer use](designs/computer-use.md), on the user's answers in [DECISIONS.md](designs/DECISIONS.md): macOS first, network on, on by default for unattended runs.
+
+- **What it does.** On macOS, `bash` and `execute_code` run under `/usr/bin/sandbox-exec` with a Seatbelt profile ([sandbox.rs](../src-tauri/src/sandbox.rs)). A sandboxed command can read anything and use the network, and can write only in:
+  - the project folder (and, for a git worktree, its `.git/worktrees/<name>` and the main repository's `.git`, so `git commit` works);
+  - folders added to the chat (the file tools' grants);
+  - the temp folders (`/private/tmp` and the per-user `/var/folders/…` folder, which holds `T` and `C`), and `/dev`;
+  - tool caches: `~/.cargo`, `~/.rustup`, `~/.npm`, `~/.node-gyp`, `~/.cache`, `~/.yarn`, `~/.pnpm-store`, `~/.bun`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/Library/Caches`, `~/Library/pnpm`, and whatever `CARGO_HOME`, `RUSTUP_HOME`, `npm_config_cache`, `XDG_CACHE_HOME`, `GRADLE_USER_HOME` point at.
+  
+  Everything else in `$HOME` (dotfiles, other projects, Documents) is read-only to it. Children inherit the sandbox, so a compiler a build starts stays inside. `execute_code` runs from the project folder when sandboxed (unsandboxed it runs where it always did).
+- **When it is on.** The run's own switch, else the zone's, else the app's:
+  - app setting `shellSandbox`: `unattended` (default), `always` or `off` (Settings → Chat → Shell sandbox; `PATCH /api/settings/app_settings`);
+  - zone `toolConfig.shell_sandbox`: the same three values; no key follows the app (Zones → Behaviour → Sandbox shell commands; `POST /api/zones`);
+  - `sandbox: true|false` on `POST /api/chats/:id/messages` for that turn.
+  
+  "Unattended" means scheduled runs, compete candidates and their reviewer, and sub-agents of a sandboxed run. A sub-agent of an ordinary chat, a perspective or consult zone, and a usage-limit continue follow the turn they belong to. An API `?wait=true` send is not counted as unattended (the benchmark harness uses it); pass `sandbox: true` for it. Goals (the lead's plan and check-ins, and every worker; a goal's `sandboxed: false` turns it off for that goal) and triggered runs set the same flag (`TurnOverride::autonomous`), so they count as unattended too (integration, 12 Dec).
+- **What the model sees.** A sandboxed result carries `"sandbox": "on"`. A refused write ("Operation not permitted" in the output) adds `sandbox_blocked`: where it may write, that it can read and use the network, not to try to get round it, and to ask the user to add the folder to the chat or turn the sandbox off for the zone. On Windows and Linux nothing is fenced; a run that asked for the sandbox says `"sandbox": "unavailable"` with a note that it ran with the user's normal rights. `execute_code`'s description no longer says "sandboxed".
+- **What the user sees.** A "sandboxed" badge on the command's card (or "not sandboxed: not available on this OS"), and a line under the output when a write was blocked.
+- **Checked.** Unit tests (decision order, profile contents, escaping, home not writable, granted folders, worktree git dirs, the blocked note). Real sandboxed runs in `cargo test` on macOS: write and `git commit` in the project, `cargo init && cargo build`, `npm test`, while `touch ~/…` and a write to another folder fail; `execute_code` likewise. Live on `ww2` with the mock: an ordinary chat ran unsandboxed, `sandbox: true` and a zone set to `always` were sandboxed (home write refused, project write kept), a scheduled run was sandboxed by default, and `sandbox: false` beat the zone.
+- **Not built / not checked.** `terminal_*` (long-lived shells) and `wsl_exec` are not wrapped yet. Reading `~/.ssh` and `~/.aws` is not blocked (reads stay on, as asked). Approvals don't yet treat sandboxed shell as safe to auto-approve. Linux and Windows sandboxes. Not checked: a sub-agent or compete run live, a large real build (Tauri, Android) under it, the Settings and zone switches on screen.
+
+---
+
+*The design below is from 10 Dec and kept for the reasoning.*
+
 
 *10 Dec 2026, w2. Design only; nothing is built. Deferred since 2 Dec ([RELEASE_PLAN](RELEASE_PLAN.md), "Deferred (decided 2 Dec): a sandbox for agent shell and code runs"). That entry holds no wording from you beyond "deferred", so the questions at the end are the real asks.*
 

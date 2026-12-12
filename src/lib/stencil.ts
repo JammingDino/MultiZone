@@ -116,3 +116,26 @@ export function paintReadout(ctx: CanvasRenderingContext2D, text: string, px: nu
   ctx.fillStyle = dark ? "#e8ebf2" : "#1d2230"; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(text, x + 7, y + 12);
   ctx.restore();
 }
+
+/** The marker for what a snap caught (screen pixels), CAD fashion as the original's: a square for an end, a triangle for a
+ *  midpoint, a circle for a centre, a diamond for a quadrant point, a cross for an intersection, an hourglass for a point along
+ *  an edge, with its word beside it. */
+export function paintSnap(ctx: CanvasRenderingContext2D, t: "end" | "mid" | "centre" | "quad" | "int" | "on", word: string, px: number, py: number, dark: boolean) {
+  const k = 6, accent = dark ? "#7d92ff" : "#4f6bff";
+  ctx.save();
+  ctx.setLineDash([]); ctx.strokeStyle = ctx.fillStyle = accent; ctx.lineWidth = 2; ctx.lineCap = ctx.lineJoin = "round";
+  ctx.beginPath();
+  if (t === "end") ctx.rect(px - k, py - k, k * 2, k * 2);
+  else if (t === "mid") { ctx.moveTo(px, py - k * 1.15); ctx.lineTo(px + k * 1.1, py + k * 0.8); ctx.lineTo(px - k * 1.1, py + k * 0.8); ctx.closePath(); }
+  else if (t === "centre") { ctx.arc(px, py, k, 0, Math.PI * 2); ctx.moveTo(px + 1.5, py); ctx.arc(px, py, 1.5, 0, Math.PI * 2); }
+  else if (t === "quad") { ctx.moveTo(px, py - k * 1.2); ctx.lineTo(px + k * 1.2, py); ctx.lineTo(px, py + k * 1.2); ctx.lineTo(px - k * 1.2, py); ctx.closePath(); }
+  else if (t === "on") { ctx.moveTo(px - k, py - k); ctx.lineTo(px + k, py - k); ctx.lineTo(px - k, py + k); ctx.lineTo(px + k, py + k); ctx.closePath(); }
+  else { ctx.moveTo(px - k, py - k); ctx.lineTo(px + k, py + k); ctx.moveTo(px + k, py - k); ctx.lineTo(px - k, py + k); }
+  ctx.stroke();
+  ctx.font = "600 11px system-ui, sans-serif";
+  const w = ctx.measureText(word).width + 10, x = px + k + 6, y = py + k + 4;
+  ctx.fillStyle = dark ? "rgba(30,34,44,0.92)" : "rgba(255,255,255,0.92)";
+  ctx.beginPath(); ctx.roundRect(x, y, w, 17, 5); ctx.fill();
+  ctx.fillStyle = accent; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillText(word, x + 5, y + 9);
+  ctx.restore();
+}

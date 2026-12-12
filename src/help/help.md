@@ -4,11 +4,17 @@ A zone is a role for a model: a name, a model, instructions and the tools it may
 ## Compete
 Compete runs the same task in several zones at once, each in its own copy of your files, and lets you compare the results. Use it when you want the best of a few tries, then keep the winner. Start one from the chat's menu or with /agents compete.
 
+## Goals
+A goal is work that takes days on a git folder. Open Goals in the sidebar, describe what should be true when it's done, and give a test command and a spending cap. A lead writes the plan, workers build each item on its own branch, and an item is merged into the goal branch only when your tests pass. Rate, tick or comment on the cards; the lead reads them at each check-in. It never pushes: you merge the goal branch when you're happy.
+
 ## Plans
 For a big task, ask the zone to plan first. A plan is a list of steps you can read, edit and approve before anything changes. Steps run one by one and tick off as they finish. Stop pauses the plan; Continue picks it up where it stopped.
 
 ## Boards
 A board is a free canvas for drawing, notes, shapes and PDFs. Make one from the sidebar (New board). Send a board to a chat as a picture, and agents can look at a board themselves. On a phone one finger draws and two fingers move and zoom.
+
+## Meeting notebook
+Record a meeting, or bring in an audio file, and get the transcript with who said what, a summary, the decisions and the to-dos on a board. Start one from the sidebar (the notebook button next to New board), the command palette (New notebook), or a board's notebook button. Ask everyone before you record; a red badge shows while it records. It transcribes on this computer's whisper (download a model in Settings > Dictation) unless you pick a provider under Notebook transcription. Speakers start as Speaker 1, Speaker 2: tap one to give the name, and it changes everywhere. Tap a line to hear that moment. Each to-do becomes a reminder (on its day at 9:00, or the next morning) that notifies here and on a synced phone. Delete audio, keep notes frees the space and keeps the rest.
 
 ## Sub-agents
 A zone can start helper agents for parts of a job. Under Settings > Chat you choose Automatically (they start when useful, faster but uses more of your quota) or Only when I ask (type /agents to allow them in a chat). Each helper shows as its own row under the chat.

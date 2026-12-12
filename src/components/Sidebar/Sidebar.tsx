@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { CircleHelp, ChevronRight, FileDown, PenLine, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, Flag, PenLine, NotebookPen, Plus, Settings, Layers, Pencil, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library } from "lucide-react";
+import { openEverything } from "@/lib/everything";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -7,7 +8,8 @@ import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, SIDEBAR_ROW } from "./ChatList";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { BoardList, importWorkings, newBoard } from "./BoardList";
+import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
+import { openGoals } from "@/components/Goals/GoalTab";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -133,6 +135,9 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   // the labels and moves nothing.
   const footer = (
     <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--color-border)] p-2">
+      {/* Work that runs on its own, together; then the app's own places. */}
+      <RailButton icon={<Flag size={16} />} label="Goals" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openGoals(); }} />
+      {!phoneStandalone() && <RailButton icon={<Zap size={16} />} label="Automations" open={sidebarOpen} onClick={() => { useApp.setState({ settingsTab: "automations" }); openSettings(); }} />}
       <RailButton icon={<Layers size={16} />} label="Zones" open={sidebarOpen} onClick={() => openZoneLibrary()} />
       <RailButton icon={<Settings size={16} />} label="Settings" open={sidebarOpen} onClick={openSettings} />
       <RailButton icon={<CircleHelp size={16} />} label="Help" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); useApp.getState().openHelp(); }} />
@@ -164,6 +169,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
           />
           <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search messages" open={false} onClick={focusChatSearch} />
+          <RailButton icon={<Library size={16} />} label="Everything" open={false} onClick={() => openEverything()} />
         </div>
         {footer}
       </aside>
@@ -251,25 +257,34 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
 
       {/* New chat and Search: the same height, the same outline, one above the
           other — the rail's two buttons in the same order. */}
-      <div className="@container grid shrink-0 grid-cols-2 gap-1.5 p-2 pb-2">
+      <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto] gap-1.5 p-2 pb-2">
         <button
           onClick={() => onNewChat()}
           disabled={!canNewChat}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1.5 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           title={!canNewChat ? "Set a default model or create a zone first" : "New chat"}
           aria-label="New chat"
         >
           <Plus size={15} className="shrink-0" />
-          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Chat</span><span className="hidden @[13rem]:inline">New chat</span></span>
+          <span className="hidden min-w-0 truncate @[12rem]:inline"><span className="@[17rem]:hidden">Chat</span><span className="hidden @[17rem]:inline">New chat</span></span>
         </button>
         <button
           onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1.5 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="New board: draw, sketch, mark up PDFs"
           aria-label="New board"
         >
           <PenLine size={15} className="shrink-0" />
-          <span className="min-w-0 truncate"><span className="@[13rem]:hidden">Board</span><span className="hidden @[13rem]:inline">New board</span></span>
+          <span className="hidden min-w-0 truncate @[12rem]:inline"><span className="@[17rem]:hidden">Board</span><span className="hidden @[17rem]:inline">New board</span></span>
+        </button>
+        <button
+          onClick={() => void newNotebook().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't start the notebook"))}
+          className="flex h-8 coarse:h-10 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-2 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="New notebook: record a meeting, get the transcript with speakers, a write-up with decisions and to-dos on a board"
+          aria-label="New notebook"
+        >
+          <NotebookPen size={15} className="shrink-0" />
+          <span className="hidden @[20rem]:inline">Notebook</span>
         </button>
       </div>
 

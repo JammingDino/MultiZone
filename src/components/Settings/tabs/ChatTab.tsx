@@ -1,4 +1,5 @@
 import { HelpLink } from "@/components/common/HelpModal";
+import { onComputer } from "@/lib/remote/transport";
 import { X, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -9,6 +10,7 @@ import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
 import { QuickAssistantSection } from "../QuickAssistant";
 import { isPhoneApp } from "@/lib/remote/phone";
+import { IS_MAC } from "@/lib/shortcuts";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 export function ChatTab() {
@@ -263,12 +265,14 @@ export function ChatTab() {
       <section>
         <h3 className="mb-3 text-sm font-medium">Default file directory</h3>
         <div className="flex items-center gap-2">
-          <button
+          {onComputer() && (
+<button
             onClick={pickDefaultDir}
             className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           >
             <FolderOpen size={13} /> Choose folder…
           </button>
+)}
           {appSettings.defaultDirectory ? (
             <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5">
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
@@ -435,6 +439,40 @@ export function AgentsTab() {
           />
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
         </div>
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          {IS_MAC
+            ? "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own."
+            : "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so."}
+        </p>
+        <OptionCards
+          value={appSettings.shellSandbox ?? "unattended"}
+          onChange={(shellSandbox) => setAppSettings({ shellSandbox })}
+          options={[
+            ["unattended", "Unattended runs", "On for scheduled runs, compete and their sub-agents; off in ordinary chats."],
+            ["always", "Always", "Every agent command runs sandboxed."],
+            ["off", "Off", "Commands run with your normal rights."],
+          ]}
+        />
+      </section>
+      <section>
+        <h3 className="mb-1 text-sm font-medium">Agent browser</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          Zones with the "Use a browser" tools drive this browser in a throwaway profile with none of your logins,
+          deleted when it closes. Leave empty to use Chrome, Edge, Chromium or Brave, whichever is installed.
+          Submitting a form, signing in or paying follows the Submit approval rule.
+        </p>
+        <input
+          type="text"
+          aria-label="Browser program"
+          spellCheck={false}
+          value={appSettings.browserPath ?? ""}
+          placeholder={IS_MAC ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "Found automatically"}
+          onChange={(e) => setAppSettings({ browserPath: e.target.value })}
+          className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
+        />
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Reading files</h3>

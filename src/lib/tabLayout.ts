@@ -33,6 +33,11 @@ export const planOf = (tab: string | undefined): string | null =>
 export const boardTab = (id: string) => `board:${id}`;
 export const boardOf = (tab: string | undefined): string | null =>
   tab?.startsWith("board:") && tab.length > 6 ? tab.slice(6) : null;
+/** A goal as a tab (docs/GOALS.md): `goal:<goal id>`; `goal:all` is the list and the new-goal form. */
+export const goalTab = (id: string) => `goal:${id}`;
+export const GOALS_TAB = "goal:all";
+export const goalOf = (tab: string | undefined): string | null =>
+  tab?.startsWith("goal:") && tab.length > 5 ? tab.slice(5) : null;
 /** What a study tab shows, or null for any other tab. */
 export function studyOf(tab: string): { kind: "set" | "review"; id: string } | null {
   const m = /^study:(set|review):(.+)$/.exec(tab);
@@ -45,7 +50,7 @@ export function studyOf(tab: string): { kind: "set" | "review"; id: string } | n
  * file opens.
  */
 export const SIDEBAR_TAB = "@sidebar";
-export type Section = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review";
+export type Section = "chat" | "plan" | "study" | "terminals" | "files" | "context" | "research" | "review" | "browser";
 /** The sections the workspace opens with; Study joins when it is asked for. */
 export const DEFAULT_SECTIONS: Section[] = ["files", "plan", "chat", "terminals", "context"];
 export const sectionTab = (s: Section) => `@ws:${s}`;
@@ -58,8 +63,10 @@ export const isPanelTab = (tab: string) => tab === SIDEBAR_TAB || tab.startsWith
  * brings it forward.
  */
 export const SETTINGS_TAB = "@settings";
+/** Everything, the second brain (docs/SECOND_BRAIN.md): search, ask, decisions, timeline. Opens like Settings. */
+export const EVERYTHING_TAB = "@everything";
 export const isFileTab = (tab: string) =>
-  tab !== HOME_TAB && tab !== SETTINGS_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !isPanelTab(tab);
+  tab !== HOME_TAB && tab !== SETTINGS_TAB && tab !== EVERYTHING_TAB && !tab.startsWith("chat:") && !isStudyTab(tab) && !planOf(tab) && !boardOf(tab) && !goalOf(tab) && !isPanelTab(tab);
 /**
  * A tab that is not a chat but belongs to one — a file, a study set. Bringing
  * it forward keeps the chat it was opened from as the active one, so the
@@ -274,16 +281,16 @@ const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** A tab id as the window names them: the rule `is_tab_id` in commands/layout.rs keeps for the API. */
 /** Every `@` tab and workspace section; commands/layout.rs keeps the same two lists (a test compares them). */
-export const AT_TABS = [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB];
+export const AT_TABS = [HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, EVERYTHING_TAB];
 // A Record, so a Section added to the type and not here fails to compile.
-const SECTION_SET: Record<Section, true> = { chat: true, plan: true, study: true, terminals: true, files: true, context: true, research: true, review: true };
+const SECTION_SET: Record<Section, true> = { chat: true, plan: true, study: true, terminals: true, files: true, context: true, research: true, review: true, browser: true };
 export const WS_SECTIONS = Object.keys(SECTION_SET) as Section[];
 
 export function isTabId(t: string): boolean {
   // Only these `@` ids are tabs: `@replay:…`, `@projects` and `@settings:<page>` are overlays, and a window
   // built before it knew them stored them as tabs, which then drew as files that do not exist.
   if (t.startsWith("@")) return AT_TABS.includes(t) || WS_SECTIONS.some((s) => t === sectionTab(s));
-  return /^(chat:|study:|plan:|board:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
+  return /^(chat:|study:|plan:|board:|goal:)./.test(t) || t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
 }
 
 /**

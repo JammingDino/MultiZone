@@ -1,0 +1,686 @@
+//! Packs (sharing phase 1, docs/PACKS.md): zones, skills, MCP servers, saved
+//! runs and boards in one JSON file a friend can install.
+//!
+//! - An export never carries keys, tokens, secrets or paths under someone's
+//!   home folder: MCP env and header values are blanked (names kept, so the
+//!   preview can say what to fill in), a zone's provider and model are left
+//!   out, and every string goes through [`scrub`].
+//! - An install mints new ids, so installing twice gives two copies and never
+//!   overwrites anything. A name already taken here gets " (2)" (a skill
+//!   "-2"); the preview says so before anything is written.
+//! - Per the user's decision (DECISIONS.md, 12 Dec): the preview shows what a
+//!   pack brings (MCP servers, scripts, skills, prompts) but nothing blocks on
+//!   a prompt, and skills arrive switched on.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Manager, State};
+
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+pub const PACK_KIND: &str = "multizone.pack";
+pub const PACK_VERSION: i64 = 1;
+/// Files of a folder skill a pack carries: text only, and not a whole repo.
+const MAX_SKILL_FILES: usize = 100;
+
+/// What to put in a pack, by id (folder skills by name). A zone brings the MCP
+/// servers its tools use; a saved run brings its zone.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackSelection {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub zone_ids: Vec<String>,
+    pub skill_ids: Vec<String>,
+    pub skill_folders: Vec<String>,
+    pub mcp_server_ids: Vec<String>,
+    pub saved_run_ids: Vec<String>,
+    pub board_ids: Vec<String>,
+}
+
+// ─── Stripping ───────────────────────────────────────────────────────────────
+
+/// A path inside someone's home folder: `/Users/ann`, `/home/ann`, `C:\Users\ann`.
+static HOME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:/Users|/home)/[^/\s"'`]+|[A-Za-z]:\\+Users\\+[^\\\s"'`]+"#).unwrap());
+/// Strings that look like a credential on their own.
+static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}",
+        r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}",
+        r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+        r"|(?i:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,})",
+    ))
+    .unwrap()
+});
+/// `?api_key=…` and friends in a URL: the value goes, the name stays.
+static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)([?&](?:api[_-]?key|key|token|access[_-]?token|secret|password|auth|sig)=)[^&#\s"']+"#).unwrap()
+});
+/// A key whose value is a secret, as a JSON field or inside JSON held as text.
+const SECRET_KEY: &str = r"(?:[A-Za-z_-]*(?:api[_-]?key|secret|password|passwd|credential|private[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token)[A-Za-z_-]*|token|authorization|apikey)";
+static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("(?i)^{SECRET_KEY}$")).unwrap());
+static SECRET_FIELD_IN_TEXT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r#"(?i)("{SECRET_KEY}"\s*:\s*")[^"]*(")"#)).unwrap());
+
+/// One string with secrets and home paths taken out. A `data:` URL (a board's
+/// image) is left alone: it is pixels, and a regex over megabytes of base64 is
+/// slow for nothing.
+pub fn scrub_text(s: &str) -> String {
+    if s.starts_with("data:") {
+        return s.to_string();
+    }
+    let s = HOME.replace_all(s, "~");
+    let s = SECRET.replace_all(&s, "[removed]");
+    let s = QUERY.replace_all(&s, "${1}");
+    SECRET_FIELD_IN_TEXT.replace_all(&s, "${1}${2}").into_owned()
+}
+
+/// Every string in `v` through [`scrub_text`], and a field named like a secret
+/// (`apiKey`, `token`, `password`, …) blanked.
+pub fn scrub(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = scrub_text(s),
+        Value::Array(a) => a.iter_mut().for_each(scrub),
+        Value::Object(o) => {
+            for (k, val) in o.iter_mut() {
+                if SECRET_FIELD.is_match(k) && val.is_string() {
+                    *val = json!("");
+                } else {
+                    scrub(val);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// ─── Names ───────────────────────────────────────────────────────────────────
+
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// `name`, or the first of "name (2)", "name (3)", … (`name-2` for a skill,
+/// which is typed as `/name`) not in `taken` (normalised names). Takes it.
+pub fn unique_name(name: &str, taken: &mut HashSet<String>, dash: bool) -> String {
+    let name = name.trim();
+    let name = if name.is_empty() { "Untitled" } else { name };
+    let mut out = name.to_string();
+    let mut n = 2;
+    while taken.contains(&norm(&out)) {
+        out = if dash { format!("{name}-{n}") } else { format!("{name} ({n})") };
+        n += 1;
+    }
+    taken.insert(norm(&out));
+    out
+}
+
+/// A folder name for a skill: letters, digits, `-` and `_` only.
+fn slug(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    let s = s.trim_matches('-').to_string();
+    if s.is_empty() { "skill".into() } else { s }
+}
+
+/// A relative path inside a skill folder, or `None` for one that climbs out or is absolute.
+fn safe_rel(rel: &str) -> Option<&str> {
+    let p = Path::new(rel);
+    (!rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))).then_some(rel)
+}
+
+fn is_script(rel: &str) -> bool {
+    rel.starts_with("scripts/")
+        || [".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat", ".cmd"]
+            .iter()
+            .any(|e| rel.to_lowercase().ends_with(e))
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// MCP short ids a zone's tool list names (`mcp__<short>__tool`).
+fn mcp_shorts(tools_json: &str) -> HashSet<String> {
+    serde_json::from_str::<Vec<String>>(tools_json)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| crate::mcp::parse_qualified(t).map(|(s, _)| s))
+        .collect()
+}
+
+// ─── Export ──────────────────────────────────────────────────────────────────
+
+/// The pack for `sel`, already stripped.
+pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
+    let mut zone_ids: Vec<String> = sel.zone_ids.clone();
+    let runs: Vec<crate::runs::SavedRun> = sqlx::query_as(&format!("SELECT {} FROM saved_runs", crate::commands::runs::RUN_COLS))
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .filter(|r: &crate::runs::SavedRun| sel.saved_run_ids.contains(&r.id))
+        .collect();
+    for r in &runs {
+        if let Some(z) = r.zone_id.clone().filter(|z| !zone_ids.contains(z)) {
+            zone_ids.push(z);
+        }
+    }
+    let zones: Vec<crate::db::models::Zone> =
+        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+    let zones: Vec<_> = zones.into_iter().filter(|z| zone_ids.contains(&z.id)).collect();
+    let used: HashSet<String> = zones.iter().flat_map(|z| mcp_shorts(&z.tools_enabled)).collect();
+    let servers: Vec<crate::db::models::McpServer> =
+        sqlx::query_as(&format!("SELECT {} FROM mcp_servers ORDER BY name", crate::mcp::SERVER_COLS)).fetch_all(db).await?;
+    let servers: Vec<Value> = servers
+        .into_iter()
+        .filter(|s| sel.mcp_server_ids.contains(&s.id) || used.contains(&crate::mcp::short_id(&s.id)))
+        .map(|s| {
+            json!({ "id": s.id, "name": s.name, "transport": s.transport, "command": s.command, "url": s.url,
+                    "env": super::settings_bundle::blank_values(s.env.as_deref()),
+                    "headers": super::settings_bundle::blank_values(s.headers.as_deref()),
+                    "catalogId": s.catalog_id })
+        })
+        .collect();
+    let zones: Vec<Value> = zones
+        .into_iter()
+        .map(|z| {
+            let mut v = serde_json::to_value(z).unwrap_or_default();
+            if let Some(m) = v.as_object_mut() {
+                // Which provider and model is this machine's business, not the friend's.
+                for k in ["providerId", "model", "fallbackZoneId", "libraryEntryId", "createdAt", "updatedAt"] {
+                    m.remove(k);
+                }
+            }
+            v
+        })
+        .collect();
+    let skills: Vec<(String, String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id, name, description, content FROM skills ORDER BY name").fetch_all(db).await?;
+    let skills: Vec<Value> = skills
+        .into_iter()
+        .filter(|s| sel.skill_ids.contains(&s.0))
+        .map(|(id, name, description, content)| json!({ "id": id, "name": name, "description": description, "content": content }))
+        .collect();
+    let mut folders = Vec::new();
+    if !sel.skill_folders.is_empty() {
+        for p in crate::skillpacks::discover(db).await {
+            if !sel.skill_folders.iter().any(|n| n.eq_ignore_ascii_case(&p.name)) {
+                continue;
+            }
+            let dir = Path::new(&p.dir);
+            let mut files = Map::new();
+            // Text files only (read_file refuses what isn't UTF-8 or is too big).
+            for rel in crate::skillpacks::list_files(dir).into_iter().take(MAX_SKILL_FILES) {
+                if let Ok(text) = crate::skillpacks::read_file(dir, &rel) {
+                    files.insert(rel, json!(text));
+                }
+            }
+            folders.push(json!({ "name": p.name, "description": p.description, "files": files }));
+        }
+    }
+    let saved_runs: Vec<Value> = runs
+        .iter()
+        .map(|r| json!({ "id": r.id, "name": r.name, "description": r.description, "template": r.template,
+                         "params": r.params(), "zoneId": r.zone_id }))
+        .collect();
+    let mut boards = Vec::new();
+    for id in &sel.board_ids {
+        let b = super::boards::get(db, id).await?;
+        boards.push(json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
+                            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages }));
+    }
+    let first = zones.first().or(skills.first()).or(folders.first()).or(saved_runs.first()).or(servers.first());
+    let fallback = first
+        .map(|v| str_of(v, "name").to_string())
+        .or(boards.first().map(|b| str_of(b, "title").to_string()))
+        .unwrap_or_else(|| "Pack".into());
+    let mut pack = json!({
+        "kind": PACK_KIND,
+        "version": PACK_VERSION,
+        "name": sel.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(fallback),
+        "description": sel.description,
+        "exportedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "appVersion": app_version,
+        "zones": zones,
+        "skills": skills,
+        "skillFolders": folders,
+        "mcpServers": servers,
+        "savedRuns": saved_runs,
+        "boards": boards,
+    });
+    scrub(&mut pack);
+    Ok(pack)
+}
+
+// ─── Install ─────────────────────────────────────────────────────────────────
+
+const LISTS: [&str; 6] = ["zones", "skills", "skillFolders", "mcpServers", "savedRuns", "boards"];
+
+/// `{pack: …}` or the pack itself; refuses what is not a pack this build reads.
+pub fn parse(raw: Value) -> AppResult<Value> {
+    let raw = match raw {
+        Value::Object(mut m) if !m.contains_key("kind") && m.contains_key("pack") => m.remove("pack").unwrap_or_default(),
+        other => other,
+    };
+    let bad = |m: &str| AppError::Invalid(m.to_string());
+    let Value::Object(mut p) = raw else { return Err(bad("That file isn't a MultiZone pack.")) };
+    if p.get("kind").and_then(Value::as_str) != Some(PACK_KIND) {
+        return Err(bad("That file isn't a MultiZone pack."));
+    }
+    let version = p.get("version").and_then(Value::as_i64).unwrap_or(i64::MAX);
+    if version > PACK_VERSION {
+        return Err(bad(&format!("That pack was made by a newer MultiZone (format v{version}). Update this install first.")));
+    }
+    for k in LISTS {
+        let list: Vec<Value> = p.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+        p.insert(k.into(), Value::Array(list.into_iter().filter(Value::is_object).collect()));
+    }
+    Ok(Value::Object(p))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewItem {
+    /// zone | skill | skillFolder | mcpServer | savedRun | board
+    pub kind: &'static str,
+    pub name: String,
+    /// The name it installs under: `name`, or a renamed one when that is taken here.
+    pub install_as: String,
+    /// One line on what it is: an MCP server's command or URL, a zone's prompt, a run's template…
+    pub detail: String,
+    /// Env or header names a friend fills in (their values never travel).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// A folder skill's script files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub name: String,
+    pub description: Option<String>,
+    pub app_version: Option<String>,
+    pub items: Vec<PreviewItem>,
+    /// Plain sentences on what can run code here, for the top of the preview.
+    pub runs_code: Vec<String>,
+    pub renamed: usize,
+}
+
+/// Names taken here, per kind, normalised.
+#[derive(Default, Clone)]
+pub struct Taken {
+    pub zones: HashSet<String>,
+    pub skills: HashSet<String>,
+    pub mcp_servers: HashSet<String>,
+    pub saved_runs: HashSet<String>,
+    pub boards: HashSet<String>,
+}
+
+pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
+    let names = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, String>(sql).fetch_all(db).await.map(|v| v.iter().map(|n| norm(n)).collect::<HashSet<_>>())
+    };
+    let mut skills = names("SELECT name FROM skills").await?;
+    skills.extend(crate::skillpacks::discover(db).await.iter().map(|p| norm(&p.name)));
+    Ok(Taken {
+        zones: names("SELECT name FROM zones").await?,
+        skills,
+        mcp_servers: names("SELECT name FROM mcp_servers").await?,
+        saved_runs: names("SELECT name FROM saved_runs").await?,
+        boards: names("SELECT title FROM boards").await?,
+    })
+}
+
+fn short(s: &str, n: usize) -> String {
+    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > n { format!("{}…", one.chars().take(n).collect::<String>()) } else { one }
+}
+
+fn keys(json_text: &str) -> Vec<String> {
+    serde_json::from_str::<Map<String, Value>>(json_text).map(|m| m.keys().cloned().collect()).unwrap_or_default()
+}
+
+/// What installing `pack` here would do, written nowhere. Pure, for the tests.
+pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
+    let mut t = taken.clone();
+    let list = |k: &str| pack.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let (mut items, mut runs_code) = (Vec::new(), Vec::new());
+    for s in list("mcpServers") {
+        let name = str_of(&s, "name").to_string();
+        let what = if str_of(&s, "transport") == "stdio" { str_of(&s, "command") } else { str_of(&s, "url") }.to_string();
+        let mut needs = keys(str_of(&s, "env"));
+        needs.extend(keys(str_of(&s, "headers")));
+        if str_of(&s, "transport") == "stdio" {
+            runs_code.push(format!("MCP server \"{name}\" starts a program on this computer: {}", short(&what, 120)));
+        }
+        items.push(PreviewItem { kind: "mcpServer", install_as: unique_name(&name, &mut t.mcp_servers, false), name, detail: what, needs, scripts: vec![] });
+    }
+    for z in list("zones") {
+        let name = str_of(&z, "name").to_string();
+        let tools = serde_json::from_str::<Vec<String>>(str_of(&z, "toolsEnabled")).map(|v| v.len()).unwrap_or(0);
+        let detail = format!("{tools} tools · {}", short(str_of(&z, "systemPrompt"), 160));
+        items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
+    }
+    for s in list("skills") {
+        let name = str_of(&s, "name").to_string();
+        let detail = short(if str_of(&s, "description").is_empty() { str_of(&s, "content") } else { str_of(&s, "description") }, 160);
+        items.push(PreviewItem { kind: "skill", install_as: unique_name(&name, &mut t.skills, true), name, detail, needs: vec![], scripts: vec![] });
+    }
+    for s in list("skillFolders") {
+        let name = str_of(&s, "name").to_string();
+        let files: Vec<String> = s.get("files").and_then(Value::as_object).map(|f| f.keys().cloned().collect()).unwrap_or_default();
+        let scripts: Vec<String> = files.iter().filter(|f| is_script(f)).cloned().collect();
+        if !scripts.is_empty() {
+            runs_code.push(format!("Skill \"{name}\" brings {} script{} an agent can run: {}", scripts.len(), if scripts.len() == 1 { "" } else { "s" }, scripts.join(", ")));
+        }
+        let detail = format!("{} files · {}", files.len(), short(str_of(&s, "description"), 140));
+        items.push(PreviewItem { kind: "skillFolder", install_as: unique_name(&slug(&name), &mut t.skills, true), name, detail, needs: vec![], scripts });
+    }
+    for r in list("savedRuns") {
+        let name = str_of(&r, "name").to_string();
+        let detail = short(str_of(&r, "template"), 160);
+        items.push(PreviewItem { kind: "savedRun", install_as: unique_name(&name, &mut t.saved_runs, false), name, detail, needs: vec![], scripts: vec![] });
+    }
+    for b in list("boards") {
+        let name = str_of(&b, "title").to_string();
+        let n = b.get("items").and_then(Value::as_array).map_or(0, Vec::len);
+        items.push(PreviewItem { kind: "board", install_as: unique_name(&name, &mut t.boards, false), name, detail: format!("{n} items"), needs: vec![], scripts: vec![] });
+    }
+    let renamed = items.iter().filter(|i| i.install_as != i.name.trim()).count();
+    Preview {
+        name: str_of(pack, "name").to_string(),
+        description: pack.get("description").and_then(Value::as_str).map(str::to_string),
+        app_version: pack.get("appVersion").and_then(Value::as_str).map(str::to_string),
+        items,
+        runs_code,
+        renamed,
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    pub kind: &'static str,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallResult {
+    pub installed: Vec<Installed>,
+    pub renamed: usize,
+    pub failures: Vec<String>,
+}
+
+/// `mcp__<old>__` → `mcp__<new>__` in a zone's tool list, tool config or rules.
+fn remap_mcp(text: &str, map: &HashMap<String, String>) -> String {
+    map.iter().fold(text.to_string(), |s, (old, new)| s.replace(&format!("mcp__{old}__"), &format!("mcp__{new}__")))
+}
+
+/// SKILL.md with its frontmatter `name:` set to `name` (a renamed folder skill).
+fn renamed_skill_md(raw: &str, name: &str) -> String {
+    let mut done = false;
+    raw.lines()
+        .map(|l| {
+            if !done && l.trim_start().starts_with("name:") {
+                done = true;
+                format!("name: {name}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Install a parsed pack, following its preview. Each item that fails is
+/// reported and the rest go on.
+pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
+    let state = app.state::<AppState>();
+    let db = state.db.clone();
+    let preview = preview_against(pack, &taken(&db).await?);
+    let mut out = InstallResult { renamed: preview.renamed, ..Default::default() };
+    let list = |k: &str| pack.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut names = preview.items.iter();
+    let mut next = || names.next().map(|i| i.install_as.clone()).unwrap_or_default();
+
+    let mut mcp_map = HashMap::new();
+    for s in list("mcpServers") {
+        let name = next();
+        let id = super::new_id();
+        let input = super::mcp::McpServerInput {
+            id: Some(id.clone()),
+            name: name.clone(),
+            transport: str_of(&s, "transport").to_string(),
+            command: s.get("command").and_then(Value::as_str).map(str::to_string),
+            url: s.get("url").and_then(Value::as_str).map(str::to_string),
+            env: s.get("env").and_then(Value::as_str).map(str::to_string),
+            headers: s.get("headers").and_then(Value::as_str).map(str::to_string),
+            catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
+            enabled: Some(true),
+        };
+        match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
+            Ok(_) => {
+                mcp_map.insert(crate::mcp::short_id(str_of(&s, "id")), crate::mcp::short_id(&id));
+                out.installed.push(Installed { kind: "mcpServer", id, name });
+            }
+            Err(e) => out.failures.push(format!("MCP server \"{name}\": {e}")),
+        }
+    }
+    let mut zone_map = HashMap::new();
+    for z in list("zones") {
+        let name = next();
+        let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, &mcp_map));
+        let input = super::zones::ZoneInput {
+            id: None,
+            name: name.clone(),
+            provider_id: None,
+            model: String::new(),
+            system_prompt: z.get("systemPrompt").and_then(Value::as_str).map(str::to_string),
+            temperature: z.get("temperature").and_then(Value::as_f64),
+            max_tokens: z.get("maxTokens").and_then(Value::as_i64),
+            top_p: z.get("topP").and_then(Value::as_f64),
+            tools_enabled: text("toolsEnabled"),
+            tool_config: text("toolConfig"),
+            thinking_enabled: z.get("thinkingEnabled").and_then(Value::as_bool),
+            thinking_effort: z.get("thinkingEffort").and_then(Value::as_str).map(str::to_string),
+            include_thinking_in_context: z.get("includeThinkingInContext").and_then(Value::as_bool),
+            icon: z.get("icon").and_then(Value::as_str).map(str::to_string),
+            accent_color: z.get("accentColor").and_then(Value::as_str).map(str::to_string),
+            is_leader: z.get("isLeader").and_then(Value::as_bool),
+            fallback_zone_id: None,
+            approvals: text("approvals"),
+            library_entry_id: None,
+        };
+        match super::zones::upsert_zone_in(&db, input).await {
+            Ok(zone) => {
+                zone_map.insert(str_of(&z, "id").to_string(), zone.id.clone());
+                out.installed.push(Installed { kind: "zone", id: zone.id, name });
+            }
+            Err(e) => out.failures.push(format!("zone \"{name}\": {e}")),
+        }
+    }
+    for s in list("skills") {
+        let name = next();
+        let input = super::skills::SkillInput {
+            id: None,
+            name: name.clone(),
+            description: s.get("description").and_then(Value::as_str).map(str::to_string),
+            content: s.get("content").and_then(Value::as_str).map(str::to_string),
+            enabled: Some(true),
+        };
+        match super::skills::upsert_skill(app.state(), input).await {
+            Ok(skill) => out.installed.push(Installed { kind: "skill", id: skill.id, name }),
+            Err(e) => out.failures.push(format!("skill \"{name}\": {e}")),
+        }
+    }
+    for s in list("skillFolders") {
+        let name = next();
+        let written = (|| -> AppResult<()> {
+            let root = crate::skillpacks::managed_root().ok_or_else(|| AppError::Other("no skills folder".into()))?;
+            let dir = root.join(&name);
+            if dir.exists() {
+                return Err(AppError::Conflict(format!("{} already exists", dir.display())));
+            }
+            let files = s.get("files").and_then(Value::as_object).cloned().unwrap_or_default();
+            if !files.contains_key("SKILL.md") {
+                return Err(AppError::Invalid("it has no SKILL.md".into()));
+            }
+            for (rel, text) in files.iter().take(MAX_SKILL_FILES) {
+                let Some(rel) = safe_rel(rel) else { continue };
+                let mut text = text.as_str().unwrap_or_default().to_string();
+                if rel == "SKILL.md" && name != str_of(&s, "name") {
+                    text = renamed_skill_md(&text, &name);
+                }
+                let path = dir.join(rel);
+                std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
+                std::fs::write(path, text)?;
+            }
+            Ok(())
+        })();
+        match written {
+            Ok(()) => out.installed.push(Installed { kind: "skillFolder", id: name.clone(), name }),
+            Err(e) => out.failures.push(format!("skill \"{name}\": {e}")),
+        }
+    }
+    for r in list("savedRuns") {
+        let name = next();
+        let input = super::runs::SavedRunInput {
+            id: None,
+            name: name.clone(),
+            description: r.get("description").and_then(Value::as_str).map(str::to_string),
+            template: str_of(&r, "template").to_string(),
+            params: serde_json::from_value(r.get("params").cloned().unwrap_or(json!([]))).unwrap_or_default(),
+            zone_id: r.get("zoneId").and_then(Value::as_str).and_then(|z| zone_map.get(z).cloned()),
+        };
+        match super::runs::upsert_saved_run(app.state(), input).await {
+            Ok(run) => out.installed.push(Installed { kind: "savedRun", id: run.id, name }),
+            Err(e) => out.failures.push(format!("saved run \"{name}\": {e}")),
+        }
+    }
+    for b in list("boards") {
+        let name = next();
+        let mut body = b.clone();
+        body["title"] = json!(name);
+        if let Some(o) = body.as_object_mut() {
+            o.remove("id");
+            o.remove("projectId");
+        }
+        match super::boards::create(&db, &body).await {
+            Ok(board) => {
+                super::boards::announce(app, &board.id, false, None);
+                out.installed.push(Installed { kind: "board", id: board.id, name });
+            }
+            Err(e) => out.failures.push(format!("board \"{name}\": {e}")),
+        }
+    }
+    Ok(out)
+}
+
+// ─── Commands ────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn export_pack(app: AppHandle, state: State<'_, AppState>, selection: PackSelection) -> AppResult<Value> {
+    build(&state.db, &selection, Some(app.package_info().version.to_string())).await
+}
+
+#[tauri::command]
+pub async fn preview_pack(state: State<'_, AppState>, pack: Value) -> AppResult<Preview> {
+    Ok(preview_against(&parse(pack)?, &taken(&state.db).await?))
+}
+
+#[tauri::command]
+pub async fn install_pack(app: AppHandle, pack: Value) -> AppResult<InstallResult> {
+    install(&app, &parse(pack)?).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stripping_takes_out_keys_tokens_secrets_and_home_paths() {
+        let mut v = json!({
+            "systemPrompt": "Read /Users/ann/notes and C:\\Users\\ann\\x; key sk-proj-abcdefghijklmnop1234 and ghp_abcdefghijklmnopqrstu1234",
+            "command": "npx -y srv --root /home/bob/code",
+            "url": "https://x.example/mcp?api_key=SECRET123&mode=a",
+            "toolConfig": "{\"web\":{\"apiKey\":\"abc123\",\"limit\":3}}",
+            "headers": {"Authorization": "Bearer abcdefghijklmnopqrstuv"},
+            "password": "hunter2",
+            "maxTokens": 4096,
+            "skill": "task-management-helper-tool",
+            "image": "data:image/png;base64,/Users/ann",
+        });
+        scrub(&mut v);
+        let s = v.to_string();
+        for leak in ["ann", "bob", "sk-proj", "ghp_", "SECRET123", "abc123", "hunter2", "abcdefghijklmnopqrstuv"] {
+            assert!(!s.replace("data:image/png;base64,/Users/ann", "").contains(leak), "{leak} in {s}");
+        }
+        assert_eq!(v["command"], "npx -y srv --root ~/code");
+        assert_eq!(v["url"], "https://x.example/mcp?api_key=&mode=a");
+        assert_eq!(v["toolConfig"], "{\"web\":{\"apiKey\":\"\",\"limit\":3}}");
+        assert_eq!((v["maxTokens"].clone(), v["skill"].clone()), (json!(4096), json!("task-management-helper-tool")));
+        assert_eq!(v["image"], "data:image/png;base64,/Users/ann", "a data URL is pixels, left alone");
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_next_free_number() {
+        let mut taken: HashSet<String> = ["research buddy", "research buddy (2)", "lint"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(unique_name("Research Buddy", &mut taken, false), "Research Buddy (3)");
+        assert_eq!(unique_name("Research  buddy", &mut taken, false), "Research  buddy (4)", "the one just taken counts");
+        assert_eq!(unique_name("Lint", &mut taken, true), "Lint-2");
+        assert_eq!(unique_name("New", &mut taken, false), "New");
+        assert_eq!(unique_name("  ", &mut taken, false), "Untitled");
+    }
+
+    #[test]
+    fn the_preview_renames_clashes_and_says_what_runs_code() {
+        let pack = parse(json!({
+            "kind": PACK_KIND, "version": 1, "name": "P",
+            "zones": [{"id": "z1", "name": "Coder", "toolsEnabled": "[\"read_file\"]", "systemPrompt": "hi"}, "junk"],
+            "skills": [{"name": "lint", "content": "x"}],
+            "skillFolders": [{"name": "deploy", "files": {"SKILL.md": "---\nname: deploy\n---\n", "scripts/go.sh": "echo"}}],
+            "mcpServers": [{"id": "abcd1234-0000", "name": "Files", "transport": "stdio", "command": "npx srv", "env": "{\"TOKEN\":\"\"}"}],
+        }))
+        .unwrap();
+        let mut t = Taken::default();
+        t.zones.insert("coder".into());
+        t.skills.insert("deploy".into());
+        let p = preview_against(&pack, &t);
+        let by = |k: &str| p.items.iter().find(|i| i.kind == k).unwrap();
+        assert_eq!(by("zone").install_as, "Coder (2)");
+        assert_eq!(by("skill").install_as, "lint");
+        assert_eq!(by("skillFolder").install_as, "deploy-2");
+        assert_eq!(by("skillFolder").scripts, vec!["scripts/go.sh"]);
+        assert_eq!(by("mcpServer").needs, vec!["TOKEN"]);
+        assert_eq!((p.renamed, p.runs_code.len(), p.items.len()), (2, 2, 4));
+    }
+
+    #[test]
+    fn a_foreign_or_newer_file_is_refused_and_paths_cannot_climb_out() {
+        assert!(parse(json!({"kind": "multizone.settings"})).is_err());
+        assert!(parse(json!({"kind": PACK_KIND, "version": 99})).is_err());
+        assert!(parse(json!({"pack": {"kind": PACK_KIND, "version": 1}})).is_ok());
+        for bad in ["../x", "/etc/passwd", "a/../../b", ""] {
+            assert!(safe_rel(bad).is_none(), "{bad}");
+        }
+        assert_eq!(safe_rel("scripts/go.sh"), Some("scripts/go.sh"));
+    }
+
+    #[test]
+    fn zone_tools_follow_the_mcp_server_to_its_new_id() {
+        let map = HashMap::from([("abcd1234".to_string(), "99990000".to_string())]);
+        assert_eq!(remap_mcp("[\"mcp__abcd1234__read\",\"web\"]", &map), "[\"mcp__99990000__read\",\"web\"]");
+        assert_eq!(renamed_skill_md("---\nname: deploy\ndescription: d\n---\nbody", "deploy-2"), "---\nname: deploy-2\ndescription: d\n---\nbody");
+    }
+}

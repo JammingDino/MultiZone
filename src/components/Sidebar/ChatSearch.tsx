@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Search, X, Loader2 } from "lucide-react";
+import { Search, X, Loader2, Library } from "lucide-react";
+import { openEverything } from "@/lib/everything";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { SearchHit } from "@/lib/types";
@@ -161,6 +162,12 @@ export function ChatSearch({
       </div>
       {trailing}
       </div>
+
+      {active && (
+        <button onClick={() => openEverything(query)} className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
+          <Library size={12} className="shrink-0" /> <span className="truncate">Search everything for “{query.trim()}”</span>
+        </button>
+      )}
 
       {active && !busy && hits.length === 0 && (
         <p className="px-1 py-3 text-xs text-[var(--color-text-muted)]">

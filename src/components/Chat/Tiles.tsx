@@ -1,10 +1,12 @@
 import "@danfessler/trellis/style.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronsRight, ClipboardList, GraduationCap, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
+import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
+import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
 import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
+import { openGoals } from "@/components/Goals/GoalTab";
 import { reportError } from "@/lib/reportError";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
@@ -24,12 +26,13 @@ import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import {
-  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
-  isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, type DropZone, type Section, type TabLayout,
+  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
+  isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
 import { clippedTabs, evenPanels, fromDocument, onScreen, resizePanel, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
+const EverythingView = lazy(() => import("@/components/Everything/EverythingView"));
 const SettingsView = lazy(() => import("@/components/Settings/SettingsModal").then((m) => ({ default: m.SettingsView })));
 
 type Phase = "move" | "drop" | "cancel";
@@ -89,6 +92,7 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
   if (tab === HOME_TAB) return "New chat";
   if (tab === SIDEBAR_TAB) return "Chats";
   if (tab === SETTINGS_TAB) return "Settings";
+  if (tab === EVERYTHING_TAB) return "Everything";
   const section = sectionOf(tab);
   if (section) return SECTION_NAMES[section];
   const study = studyOf(tab);
@@ -97,11 +101,13 @@ export function nameOf(tab: string, s: ReturnType<typeof useApp.getState>): stri
   if (planChat) return `Plan: ${s.chats.find((c) => c.id === planChat)?.title || "Untitled chat"}`;
   const board = boardOf(tab);
   if (board) return s.boards.find((b) => b.id === board)?.title || "Board";
+  const goal = goalOf(tab);
+  if (goal) return goal === "all" ? "Goals" : s.studyTabTitles[tab] || "Goal";
   return tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1);
 }
 
 const SECTION_NAMES: Record<Section, string> = {
-  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review",
+  files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review", browser: "Browser",
 };
 
 /**
@@ -236,6 +242,8 @@ export function Tiles({ renderTab, renderBar }: {
   const [drop, setDrop] = useState<{ tab: string; x: number; y: number; target: Target | null } | null>(null);
   const dropRef = useRef(drop);
   dropRef.current = drop;
+  // What the chat menu's "Include in Everything" tick reads.
+  useEffect(() => { void loadOptouts(); }, []);
   useEffect(() => {
     tilesDrag = (tab, x, y, phase) => {
       if (phase === "move") return setDrop({ tab, x, y, target: hit(x, y, host.current) });
@@ -246,7 +254,7 @@ export function Tiles({ renderTab, renderBar }: {
     return () => { tilesDrag = null; };
   }, [change]);
 
-  const kinds = ["chat", "home", "study", "plan", "board", "file", "sidebar", "section", "settings"] as const;
+  const kinds = ["chat", "home", "study", "plan", "board", "goal", "file", "sidebar", "section", "settings", "everything"] as const;
   return (
     <div ref={host} className="relative min-h-0 flex-1 overflow-hidden">
       <Workspace
@@ -342,6 +350,7 @@ function chatMenu(view: { id: string }): MenuEntry[] {
   return [
     ...boardEntries(),
     { label: "Rename…", run: () => renameChat(id) },
+    { label: "Include in Everything", checked: !optedOut.chats.has(id), run: () => void setOptout("chat", id, !optedOut.chats.has(id)).catch(reportError("Couldn't change it")) },
     { label: "View replay session", run: () => s.openReplay(id) },
     { label: "Workspace", checked: s.workspaceOpen, run: () => s.setWorkspaceOpen(!s.workspaceOpen) },
     settingsEntry(),
@@ -395,6 +404,8 @@ function boardEntries(): MenuEntry[] {
           ...boards.slice(0, 10).map(open) as MenuItem[],
           ...(boards.length > 10 ? [{ label: "All boards…", run: () => useApp.getState().openCommandPalette() }] : []),
         ] },
+    { label: "Goals", run: () => openGoals() },
+    { label: "Everything", run: openEverything },
     "separator",
   ];
 }
@@ -406,7 +417,7 @@ function sectionMenu(): MenuEntry[] {
   const study = open.has(sectionTab("study")) || inStudyProject(s);
   // Review only when it is open or the review queue is on (edits staged without it are rare and open it themselves).
   const review = open.has(sectionTab("review")) || s.appSettings.reviewQueue;
-  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), ...(review ? ["review" as const] : []), "research" as const];
+  const shown = [...DEFAULT_SECTIONS, ...(study ? ["study" as const] : []), ...(review ? ["review" as const] : []), "research" as const, "browser" as const];
   return [
     ...boardEntries(),
     ...shown.map((section): MenuEntry => {
@@ -614,6 +625,7 @@ function Tile({ render }: { render: (tab: string) => ReactNode }) {
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {view.id === SIDEBAR_TAB ? <Sidebar docked />
         : view.id === SETTINGS_TAB ? <Suspense fallback={null}><SettingsView /></Suspense>
+        : view.id === EVERYTHING_TAB ? <Suspense fallback={null}><EverythingView /></Suspense>
         : section ? <SectionView section={section} />
         : render(view.id)}
     </div>
@@ -723,6 +735,7 @@ function TabIcon() {
   const tab = useView().id;
   if (tab === SIDEBAR_TAB) return <PanelLeft size={12} />;
   if (tab === SETTINGS_TAB) return <Settings size={12} />;
+  if (tab === EVERYTHING_TAB) return <Library size={12} />;
   const section = sectionOf(tab);
   // The name as a tooltip: a narrow sections pane shows its tabs as icons alone (styles.css).
   if (section) return <span className="inline-flex" title={SECTION_NAMES[section]}>{SECTIONS.find((s) => s.id === section)?.icon}</span>;
@@ -737,6 +750,8 @@ function TabIcon() {
           ? { Icon: ClipboardList, color: "var(--color-accent)" }
         : boardOf(tab)
           ? { Icon: PenLine, color: "var(--color-accent)" }
+        : goalOf(tab)
+          ? { Icon: Flag, color: "var(--color-accent)" }
         : iconFor(tab.slice(Math.max(tab.lastIndexOf("/"), tab.lastIndexOf("\\")) + 1));
   return <Icon size={12} style={color ? { color } : undefined} />;
 }

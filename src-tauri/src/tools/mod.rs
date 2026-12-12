@@ -32,6 +32,7 @@ pub mod terminal;
 pub mod app_control;
 pub mod study;
 pub mod boards;
+pub mod browser;
 pub mod presets;
 
 use crate::commands::messages::{EngineCtx, StreamSink};
@@ -178,6 +179,10 @@ pub enum ToolId {
     Schedule,
     /// 0.21 — read and write the user's drawing boards (docs/WORKINGS.md).
     Boards,
+    /// Gmail and Google Calendar, read-only (docs/GOOGLE.md).
+    Google,
+    /// The agent's own browser in a throwaway profile (docs/BROWSER.md).
+    Browser,
 }
 
 impl ToolId {
@@ -219,6 +224,8 @@ impl ToolId {
             "app_control" => Some(Self::AppControl),
             "schedule" => Some(Self::Schedule),
             "boards" => Some(Self::Boards),
+            "google" => Some(Self::Google),
+            "browser" => Some(Self::Browser),
             // `save_output` is the legacy id for this group (briefly shipped as a
             // write+present tool); it now maps to the present-only tool.
             "present_file" | "save_output" => Some(Self::PresentFile),
@@ -255,6 +262,8 @@ impl ToolId {
             Self::AppControl => "app_control",
             Self::Schedule => "schedule",
             Self::Boards => "boards",
+            Self::Google => "google",
+            Self::Browser => "browser",
         }
     }
 
@@ -298,6 +307,8 @@ impl ToolId {
             Self::AppControl => app_control::definitions(),
             Self::Schedule => schedule::definitions(),
             Self::Boards => boards::definitions(),
+            Self::Google => crate::google::definitions(),
+            Self::Browser => browser::definitions(ctx.vision_capable),
         }
     }
 
@@ -328,7 +339,12 @@ impl ToolId {
             | Self::SmartCrawl | Self::FileSystem | Self::FileSearch
             | Self::SwitchZone | Self::Subchat | Self::Compact
             // Boards add to what the user sees and can undo or delete; nothing leaves the app.
-            | Self::Boards => 1,
+            | Self::Boards
+            // Mail is the most private data on the machine and goes to the model provider.
+            | Self::Google
+            // Browsing reaches the network like smart_fetch; a submit, sign-in or
+            // payment is asked about per call (the `submit` approval category).
+            | Self::Browser => 1,
             // FileManage contains `delete_file`; the group is dangerous so it never
             // lands in a default toolset, and per-call gating keeps move/copy at
             // moderate while every delete prompts.
@@ -354,7 +370,7 @@ impl ToolId {
 /// Every built-in tool group. The single source of truth for enumerating tools
 /// (e.g. `list_tool_functions`, which flattens each group into the functions the
 /// model actually sees). Keep in step with the `ToolId` variants.
-pub const ALL_TOOL_IDS: [ToolId; 26] = [
+pub const ALL_TOOL_IDS: [ToolId; 28] = [
     ToolId::DateTime,
     ToolId::SmartSearch,
     ToolId::SmartFetch,
@@ -381,6 +397,8 @@ pub const ALL_TOOL_IDS: [ToolId; 26] = [
     ToolId::AppControl,
     ToolId::Schedule,
     ToolId::Boards,
+    ToolId::Google,
+    ToolId::Browser,
 ];
 
 /// Tool ids classified as "safe" (safety level 0). Used as the default toolset
@@ -412,6 +430,7 @@ pub fn safe_tool_ids() -> Vec<&'static str> {
 /// phone offers the rest: chat, the web, memory, knowledge, plans and research.
 pub fn needs_computer(name: &str) -> bool {
     crate::mcp::is_mcp_tool(name)
+        || name.starts_with("browser_")
         || matches!(
             canonical_name(name),
             "execute_code" | "bash" | "wsl_exec" | "read" | "write" | "edit" | "glob" | "grep"
@@ -421,6 +440,7 @@ pub fn needs_computer(name: &str) -> bool {
                 | "app_control" | "app_read"
                 | "schedule_run" | "cancel_scheduled_run" | "list_scheduled_runs"
                 | "compete" | "compete_pick" | "compete_wait"
+                | "goal_plan" | "goal_card"
         )
 }
 
@@ -431,6 +451,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         "get_current_datetime" | "ask_user" | "tag_chat"
         | "plot_function" | "draw_diagram" | "render_chart"
         | "save_memory" | "read_memory" | "delete_memory"
+        // Everything (the second brain) is a read of the user's own index.
+        | "ask_everything"
         // Reading a subchat, listing the ones a chat already has, and waiting on
         // background subagents are all reads of work the user already approved
         // when the spawn went through.
@@ -465,6 +487,8 @@ pub fn tool_safety_by_name(name: &str) -> u8 {
         // the user is shown the moment it exists.
         // Reading a board is a read of the user's own drawing; writing is moderate below.
         | "board_read"
+        // Reading the calendar; mail reads stay moderate (docs/GOOGLE.md §5).
+        | "calendar_list_events"
         | "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress"
         // A research run's notebook (0.22.x): its own row, nothing else.
         | "research_note"
@@ -689,7 +713,7 @@ async fn dispatch_inner(
         "smart_search" | "web_search" => smart_search::run(args).await,
         "smart_fetch" | "extract_url" => smart_fetch::run(args).await,
         "smart_crawl" => smart_crawl::run(args).await,
-        "execute_code" => code_exec::run(args, zone_config).await,
+        "execute_code" => code_exec::run(args, zone_config, project_dir).await,
         // `sink` carries the window handle: a PDF's pages are rasterized by the
         // frontend's PDF.js (see `pdf_bridge`).
         "read" => filesystem::read_file(args, zone_config, project_dir, chat_id, sink).await,
@@ -708,6 +732,7 @@ async fn dispatch_inner(
         "save_memory" => memory::save(args, db, chat_id).await,
         "read_memory" => memory::read(args, db, chat_id).await,
         "delete_memory" => memory::delete(args, db, chat_id).await,
+        "ask_everything" => crate::brain::run_tool(args, db, http).await,
         "load_skill" => skills::run(args, db, project_dir.map(std::path::Path::new)).await,
         "create_skill" => skills::create(args, db, caller_zone_id).await,
         "update_skill" => skills::update(args, db).await,
@@ -759,6 +784,8 @@ async fn dispatch_inner(
         "study_progress" => study::progress(db, chat_id).await,
         "compete" => crate::compete::run::run_tool(args, ctx, sink, caller_zone_id, chat_id).await,
         "compete_wait" => crate::compete::run::wait_tool(args, ctx, sink, chat_id).await,
+        "goal_plan" => crate::goals::plan_tool(args, sink.app(), db, chat_id).await,
+        "goal_card" => crate::goals::card_tool(args, sink.app(), db, chat_id).await,
         "spawn_subagent" => subchat::spawn(args, ctx, sink, caller_zone_id, chat_id).await,
         "send_subchat_message" => subchat::send(args, ctx, sink, chat_id).await,
         "collect_subagents" => subchat::collect(args, db, chat_id).await,
@@ -772,9 +799,11 @@ async fn dispatch_inner(
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
         "board_read" if args["view"] == true => boards::view(args, db, sink.app(), zone_config.get("vision_capable").and_then(Value::as_bool).unwrap_or(true)).await,
         "board_read" => boards::read(args, db).await,
+        "gmail_search" | "gmail_read_message" | "calendar_list_events" => crate::google::run_tool(name, args, db, http).await,
         "board_write" => boards::write(args, db, chat_id, sink.app()).await,
         "app_read" => app_control::read(args, ctx, sink).await,
         "app_control" => app_control::control(args, ctx, sink).await,
+        n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id).await,
         "team_status" => teamwork::status(db, chat_id).await,
         "claim_files" | "release_files" => Ok(teamwork::retired_claim()),
         "post_note" => teamwork::note(args, db, chat_id, caller_zone_id).await,
@@ -918,7 +947,11 @@ mod tests {
         // 0.18 also adds the `schedule` group: `schedule_run` carries a real
         // schema (when, how often, where), and list/cancel are one line each.
         // 0.24 adds the picture options to `board_read` (view, items, around, rect): ~600 bytes.
-        const BUDGET_BYTES: usize = 48_800;
+        // Triggers add the `google` group (Gmail and Calendar, read-only): three short functions, ~1,000 bytes.
+        // Second brain phase 1 adds `ask_everything` to the memory group: one query, an optional kinds filter, ~330 bytes.
+        // The browser group (docs/BROWSER.md) adds ten small functions, ~3 KB,
+        // sent only to zones that enable it.
+        const BUDGET_BYTES: usize = 53_000;
 
         let ctx = ToolContext {
             project_dir: Some(r"C:\Users\me\project".to_string()),

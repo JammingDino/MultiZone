@@ -57,8 +57,13 @@ pub const FORWARDED: &[&str] = &[
     "knowledge-updated",
     // A study deck or quiz was made or answered (study mode).
     "study-changed",
+    // The agent's browser in a chat opened, moved, was taken over or closed (docs/BROWSER.md).
+    "browser-changed",
     // A board was made, renamed, drawn on or deleted (Workings phase 1).
     "boards-changed",
+    "notebooks-changed",
+    "reminders-changed",
+    "reminder-fired",
     // A board was put into, or taken out of, Present mode over the API (Workings phase 6).
     "board-present",
     // A picture of a board is wanted; a browser tab or phone draws it as the window does and answers with a command.
@@ -78,6 +83,10 @@ pub const FORWARDED: &[&str] = &[
     "files-changed",
     "mcp-status-changed",
     "schedules-changed",
+    // A trigger changed or fired, or a run waits for an approval (docs/TRIGGERS.md).
+    "triggers-changed",
+    // A goal changed: its plan, a worker, a merge, a card (docs/GOALS.md). `notify` asks for a notice.
+    "goals-changed",
     // Layout asked for over the API or by a model (0.21.0). A browser tab is
     // the app's only window when it opens in the browser, so agent control of
     // the layout has to reach it; a phone applies them to its one pane (0.22).
