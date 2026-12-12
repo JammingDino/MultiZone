@@ -548,7 +548,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Shell sandbox",
     "description": "",
     "keywords": [
-      "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own.",
+      "Sandboxed commands can write only inside the project, folders added to the chat, temp and tool caches. They can still read files and use the network. A zone can choose its own, and list extra folders it may write in (Zones, edit a zone, Behaviour).",
       "Not available on this OS yet: commands run with your normal rights whatever this says, and their result says so.",
       "Unattended runs",
       "On for scheduled runs, compete and their sub-agents; off in ordinary chats.",
@@ -1427,7 +1427,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Live sharing",
-    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings.",
+    "description": "Share a chat from its header or its pane menu: guests on your network or Tailscale open a link and join it live. You pay for their messages, up to a daily limit each (a spending cap). The Share dialog also has a public link, off by default, for friends without Tailscale. While a chat is shared, its agent only gets the tools ticked here, never files, commands, the browser, MCP servers, memories or settings. A zone can choose its own tools for guests: Zones, edit a zone, Behaviour, Tools for guests in a shared chat.",
     "keywords": [
       "Daily limit per guest, $"
     ]

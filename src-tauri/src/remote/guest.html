@@ -220,6 +220,9 @@
     }
   }
 
+  // Closing the page drops the stream, and with it the guest's chip, at once rather than at the server's next tick.
+  addEventListener("pagehide", () => { if (es) es.close(); });
+
   function connect() {
     es = new EventSource("/api/guest/events?token=" + encodeURIComponent(token));
     es.addEventListener("stream", (ev) => onStream(JSON.parse(ev.data)));
