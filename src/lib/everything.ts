@@ -15,6 +15,15 @@ export const openEverything = (query?: unknown) => {
   useApp.getState().updateTabLayout((l) => navigate(l, EVERYTHING_TAB, "tab"));
 };
 
+/** An email to show in the read view, handed to Everything the way a query is. */
+export let pendingMail = "";
+export const takePendingMail = () => { const m = pendingMail; pendingMail = ""; return m; };
+export const openMail = (id: string) => {
+  pendingMail = id;
+  window.dispatchEvent(new Event("everything-mail"));
+  useApp.getState().updateTabLayout((l) => navigate(l, EVERYTHING_TAB, "tab"));
+};
+
 /** Chats and projects left out, as last read; menus read it synchronously when they open. */
 export const optedOut = { chats: new Set<string>(), projects: new Set<string>() };
 
