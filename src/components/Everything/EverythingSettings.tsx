@@ -63,7 +63,7 @@ export function EverythingSettings() {
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Everything</h3>
       <p className="text-xs text-[var(--color-text-muted)]">
-        One search over your chats, boards, memories and files, with the decisions and to-dos in your chats. Locked chats are never included.
+        One search over your chats, boards, memories and files, with the decisions and to-dos in your chats, the people and topics that keep coming up, and email from each mailbox you tick below. Locked chats are never included.
       </p>
       <ToggleRow label="Index chats, boards and memories" description="Off stops indexing; what is indexed stays searchable." checked={b.enabled} onChange={(v) => save({ enabled: v })} />
       <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">

@@ -1,0 +1,20 @@
+// The "Try it" rows under a version's release notes. Pure data; WhatsNew.tsx maps each id to the action that opens it.
+
+export type TryId = "goals" | "automations" | "everything" | "notebook" | "share" | "packs" | "browser";
+
+export interface TryItem { id: TryId; title: string; blurb: string }
+
+const ITEMS: Record<string, TryItem[]> = {
+  "0.23.8": [
+    { id: "goals", title: "Goals", blurb: "A goal that takes days: a lead plans, workers do the items, you review the cards." },
+    { id: "automations", title: "Automations", blurb: "Start a run when a file lands, mail arrives or a calendar event nears." },
+    { id: "everything", title: "Everything", blurb: "Search and ask across chats, boards, memories, files and email." },
+    { id: "notebook", title: "New notebook", blurb: "Record a meeting: transcript with speakers, decisions and to-dos." },
+    { id: "share", title: "Share a chat", blurb: "A friend joins live from a browser and the agent answers in the room." },
+    { id: "packs", title: "Packs", blurb: "Send zones, skills and boards to a friend as one file." },
+    { id: "browser", title: "Agent browser", blurb: "Let an agent drive a browser: turn on Use a browser in a zone." },
+  ],
+};
+
+/** What to offer for a version; nothing for a version without a list. */
+export const tryItems = (version: string): TryItem[] => ITEMS[version] ?? [];

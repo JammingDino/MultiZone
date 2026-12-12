@@ -7,9 +7,35 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import { useApp } from "@/store/app";
 import { whatsNewDecision } from "@/lib/whatsNew";
 import { hasReleaseNotes, loadReleaseNotes } from "@/lib/whatsNewNotes";
+import { tryItems, type TryId } from "@/lib/whatsNewTry";
+import { openGoals } from "@/components/Goals/GoalTab";
+import { newNotebook } from "@/components/Sidebar/BoardList";
+import { openEverything } from "@/lib/everything";
+import { openPacks } from "@/lib/packs";
+import { openSettingAt } from "@/components/Settings/SettingsSearch";
+import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
+import { reportError } from "@/lib/reportError";
+
+/** Opens where a feature lives. Share needs a chat, so without one it opens that feature's help instead. */
+function openTry(id: TryId) {
+  const s = useApp.getState();
+  switch (id) {
+    case "goals": return openGoals();
+    case "automations": s.setSettingsTab("automations"); return s.openSettings();
+    case "everything": return openEverything();
+    case "notebook": return void newNotebook().catch(reportError("Couldn't start the notebook"));
+    case "share": return s.activeChatId ? s.openShare(s.activeChatId) : s.openHelp("live-sharing");
+    case "packs": return openPacks();
+    case "browser": {
+      const e = SETTINGS_INDEX.find((x) => x.heading === "Agent browser");
+      return e ? openSettingAt(e) : s.openHelp("the-agent-s-browser");
+    }
+  }
+}
 
 /** The release notes of one version, as a dialog. Also used from Settings → Data. */
 export function WhatsNewDialog({ version, onClose }: { version: string; onClose: () => void }) {
+  const tries = tryItems(version);
   const [notes, setNotes] = useState<string | null>(null);
   useEffect(() => {
     void loadReleaseNotes(version).then(setNotes);
@@ -28,6 +54,28 @@ export function WhatsNewDialog({ version, onClose }: { version: string; onClose:
     >
       <div className="min-h-0 max-h-[60vh] overflow-y-auto px-5 py-4">
         {notes ? <Markdown source={notes} fontSize="13px" plainTables /> : <span className="text-xs text-[var(--color-text-muted)]">No release notes for this version.</span>}
+        {tries.length > 0 && (
+          <div className="mt-4 border-t border-[var(--color-border)] pt-3" data-testid="whatsnew-try">
+            <div className="mb-2 text-[13px] font-semibold">Try it</div>
+            <ul className="space-y-2">
+              {tries.map((t) => (
+                <li key={t.id} className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium">{t.title}</div>
+                    <div className="text-xs text-[var(--color-text-muted)]">{t.blurb}</div>
+                  </div>
+                  <button
+                    data-testid={`try-${t.id}`}
+                    onClick={() => { onClose(); openTry(t.id); }}
+                    className="shrink-0 rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:py-2.5"
+                  >
+                    Try it
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 justify-end border-t border-[var(--color-border)] px-5 py-3">
         <button onClick={onClose} className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold ${PRIMARY_ACTION}`}>
