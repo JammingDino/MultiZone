@@ -1,6 +1,6 @@
 import { PX, inlineTex, unionBox, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
-import { paintItem, paintJunctions, paintPaper, startLabels } from "./paint";
+import { paintItem, paintJunctions, paintPaper, paperFill, startLabels } from "./paint";
 import { mathImage } from "./mathImage";
 
 const MAX_SIDE = 1600;
@@ -38,7 +38,7 @@ function render(items: BoardItem[], b: [number, number, number, number], paper: 
   cv.height = Math.max(1, Math.round(h * z));
   const ctx = cv.getContext("2d");
   if (!ctx) return Promise.resolve(null);
-  ctx.fillStyle = background;
+  ctx.fillStyle = paperFill.c = background;
   ctx.fillRect(0, 0, cv.width, cv.height);
   ctx.setTransform(z, 0, 0, z, -x0 * z, -y0 * z);
   ctx.lineCap = ctx.lineJoin = "round";

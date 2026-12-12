@@ -3242,6 +3242,8 @@ export interface BoardShape {
   rot?: number;
   /** A line or arrow drawn through more points (a polyline, or a moment's arc): x, y pairs from (x1, y1) to (x2, y2). */
   pts?: number[];
+  /** A straight line or arrow bent (the original's `curve`): where its middle sits, as fractions of the chord along it and across it (to the left of travel on screen is negative), so the bend survives moving, stretching and turning. */
+  cv?: [number, number];
 }
 /** Text on the board: (x, y) is its top-left; `size` is its font size in board units. */
 export interface BoardText { t: "text"; id?: string; /** a calc block: each line is a sum, and its answer is drawn after it */ calc?: boolean; x: number; y: number; s: string; c: string; size: number; /** the original's Hand font; Clean (sans) when absent */ font?: "hand"; /** lines centred or to the right of the widest; left when absent */ al?: "c" | "r" }

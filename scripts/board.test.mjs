@@ -656,3 +656,19 @@ test("a radius reads off a leader past the circle, toward the side it leans, ins
   assert.ok(b[2] > l.s[0] + 20 && b[0] <= 100, "the box takes in the words beyond the shoulder");
   assert.equal(dimLeader({ ...r, x2: 64.64 }).side, -1, "leaning left, the words go left");
 });
+
+import { bendPoint, bendTo, bounds as bounds4, connectorPath as path4, scaleItem as scale4 } from "../src/lib/board.ts";
+test("a line's middle bends it, as the original's handle: the curve runs through the bend, and back on the chord it is straight", () => {
+  const l = { t: "shape", k: "line", c: "ink", w: 2, x1: 0, y1: 0, x2: 100, y2: 0 };
+  const cv = bendTo(l, 50, 30, 10);
+  assert.deepEqual(cv, [0.5, 0.3]);
+  const b = { ...l, cv }, p = path4(b);
+  assert.equal(p.length, 50, "24 steps");
+  assert.deepEqual([p[24], p[25]].map(Math.round), [50, 30], "the curve's middle is where the handle was let go");
+  assert.deepEqual(bendPoint(b), [50, 30]);
+  assert.ok(bounds4(b)[3] >= 30, "its box takes in the bulge");
+  assert.equal(bendTo(l, 52, 4, 10), undefined, "near the chord's middle: straight again");
+  assert.deepEqual(bendPoint(scale4(b, 2, -1, 0, 0)), [100, -60], "a mirror bends it the other way; the bend is a share of the length, as the original's");
+  assert.equal(cleanItems([{ ...b, cv: [1] }]).length, 0, "a bend of the wrong shape does not load");
+  assert.equal(cleanItems([b]).length, 1);
+});

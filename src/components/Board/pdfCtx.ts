@@ -4,7 +4,7 @@
 import { inlineTex, type Units } from "@/lib/board";
 import type { BoardItem, BoardPaper } from "@/lib/types";
 import { mathImage } from "./mathImage";
-import { paintItem, paintJunctions, paintPaper, startLabels } from "./paint";
+import { paintItem, paintJunctions, paintPaper, paperFill, startLabels } from "./paint";
 import { SvgCtx } from "./svgCtx";
 
 const f2 = (v: number) => +v.toFixed(2);
@@ -105,6 +105,7 @@ export async function boardPdf(sheets: PdfSheet[], look: { paper: BoardPaper; ba
     const [W, H] = s.paper ?? [bw, bh], z = s.paper ? Math.min((W - 36) / bw, (H - 36) / bh) : 1; // a fitted drawing keeps half an inch round it
     const ctx = new PdfCtx(H, look.dpi ?? 200), c = ctx as unknown as CanvasRenderingContext2D, k = PT * z;
     const [ox, oy] = [(W - bw * z) / 2, (H - bh * z) / 2];
+    paperFill.c = look.background === "transparent" ? "" : look.background;
     if (look.background && look.background !== "transparent") { ctx.fillStyle = look.background; ctx.fillRect(0, 0, W, H); }
     ctx.setTransform(k, 0, 0, k, ox - s.box[0] * k, oy - s.box[1] * k);
     ctx.lineCap = ctx.lineJoin = "round";

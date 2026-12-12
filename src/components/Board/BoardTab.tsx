@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
+import { RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitView, isFlowchart, itemsText, eraseAt, erasePart, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -31,7 +31,7 @@ import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, setImageLoaded, startLabels, wrap } from "./paint";
+import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, paperFill, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
@@ -73,16 +73,16 @@ const SAVE_MS = 400;
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
-type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
+type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
 /** Tools drawn a corner at a time (press, drag, lift; tap the last point or Enter to finish): the polyline, and measuring a path or an area. */
 const POLY_TOOLS: string[] = ["polyline", "mpath", "marea"];
 /** A straight line or arrow (not a connector's elbow or a polyline): selected, it shows its two ends and no box, as the original's. */
 const bareLine = (it: BoardItem | undefined) => it?.t === "shape" && (it.k === "line" || it.k === "arrow") && !it.r && !it.pts;
 /** Tools whose points land on the ends, corners, middles and edges of what is near (Settings: Snap to points), as the original's shape, dimension and measure tools. */
-const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
-const BOX_TOOLS: string[] = ["rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
-const SHAPE_TOOLS = ["radius", "diameter", "mpath", "marea", "wire", "polyline", "force", "moment", "circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
+const SNAP_TOOLS: string[] = ["dim", "ruler", "angle", "measure", "mpath", "marea", "line", "arrow", "polyline", "force", "node", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "arc", "symbol", "wire"];
+const BOX_TOOLS: string[] = ["node", "rect", "ellipse", "circle", "diamond", "triangle", "polygon", "graph", "symbol", "frame"];
+const SHAPE_TOOLS = ["radius", "diameter", "mpath", "marea", "wire", "polyline", "force", "moment", "circle", "line", "arrow", "triangle", "polygon", "arc", "measure", "node", "rect", "ellipse", "diamond", "connector", "elbow", "dim", "ruler", "angle", "symbol", "graph", "frame"] as const;
 /** One board unit is this many of each unit on a printed page at 100% (a CSS pixel is 1/96 inch). */
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
@@ -136,7 +136,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symbol, setSymbol] = useState("resistor");
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
-  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
+  const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
   const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
@@ -314,12 +314,20 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const ink = inkOf(cv, metaRef.current.paperColor);
     const t0 = performance.now();
     oldInk.smooth = prefs.current.boardSmoothing ?? 0.5;
+    paperFill.c = metaRef.current.paperColor || getComputedStyle(cv).getPropertyValue("--color-bg").trim();
     paintPaper(ctx, metaRef.current.paper, v, cv.width / dpr, cv.height / dpr, ink);
-    const live = snap.current ?? draft.current ?? shapeDraft.current;
+    let live = snap.current ?? draft.current ?? shapeDraft.current, host: BoardItem | undefined;
+    if (live && live === shapeDraft.current && live.t === "shape" && (toolRef.current === "connector" || toolRef.current === "elbow")) {
+      // as the original's connector: while dragged, its ends already sit on the edges of what they are on, and what it would land on is outlined
+      const n = strokes.current.length, tied = relink(bindEnds([...strokes.current, live], n, 8 / v.z)), c = tied[n] as BoardShape;
+      live = c;
+      host = c.b ? tied.find((it) => "id" in it && it.id === c.b) : undefined;
+    }
     paintSettled(ctx, cv, shown, v, dpr, ink);
     if (live) paintItem(ctx, live, ink, metaRef.current);
     const accent = getComputedStyle(cv).getPropertyValue("--color-accent").trim() || "#3b82f6";
     ctx.strokeStyle = ctx.fillStyle = accent;
+    if (host) { const [x0, y0, x1, y1] = bounds(host), m = 3 / v.z; ctx.lineWidth = 2 / v.z; ctx.setLineDash([]); ctx.strokeRect(x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m); }
     ctx.lineWidth = 1.5 / v.z;
     ctx.setLineDash([5 / v.z, 4 / v.z]);
     for (const it of lockedOf(shown)) { // a small padlock at the top right of what is locked
@@ -374,10 +382,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const one = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (one?.t === "shape" && (one.k === "line" || one.k === "arrow")) { // as the original's: a straight line shows its centreline faintly and a round handle at each end, filled when that end is tied
       ctx.setLineDash([]);
-      if (bareLine(one)) { ctx.save(); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 / v.z; ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.beginPath(); ctx.moveTo(one.x1, one.y1); ctx.lineTo(one.x2, one.y2); ctx.stroke(); ctx.restore(); }
+      if (bareLine(one)) { ctx.save(); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 / v.z; ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.beginPath(); const q = connectorPath(one); ctx.moveTo(q[0], q[1]); for (let i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.stroke(); ctx.restore(); }
       const panel = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
       ctx.lineWidth = 1 / v.z;
       for (const [x, y, tied] of [[one.x1, one.y1, !!one.a], [one.x2, one.y2, !!one.b]] as const) { ctx.beginPath(); ctx.arc(x, y, 4.6 / v.z, 0, Math.PI * 2); ctx.fillStyle = tied ? accent : panel; ctx.fill(); ctx.stroke(); }
+      if (bareLine(one)) { const [x, y] = bendPoint(one), r = 4.96 / v.z; ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fillStyle = panel; ctx.fill(); ctx.stroke(); } // the bend diamond in the middle, as the original's
       ctx.fillStyle = accent;
     }
     if (gaps.current.length) { // equal gaps, each marked with its size
@@ -1747,7 +1756,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       eraseBase.current = strokes.current;
       const sb = unionBox(chosen());
       const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
-      const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : undefined) : undefined;
+      const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : bareLine(only) && Math.hypot(bx - bendPoint(only)[0], by - bendPoint(only)[1]) <= r ? 3 : undefined) : undefined; // 3: the bend
       const th = sb && !end && !cropRef.current && !bareLine(only) ? turnHandleAt(sb, view.current.z) : null;
       const corner = th && Math.hypot(bx - th[0], by - th[1]) <= r ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, r) : -1; // 8: the turn handle; a straight line has only its ends
       if (sb && end) { // a line's end: drag it off its item, or onto another
@@ -1814,6 +1823,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const link = tl === "connector" || tl === "elbow" || tl === "arrow";
       const look = { ...(fillIn && BOX_TOOLS.includes(tl) ? { f: fillIn } : {}), ...(dashIn ? { dash: dashIn } : {}), ...(opacity < 1 ? { o: opacity } : {}) };
       makeDraft.current = ([x, y], [fx, fy] = [sx0, sy0]) => {
+        if (tl === "node") return { t: "shape", k: "rect", rr: 12, c: colour, w: 2, size: 15, x1: fx, y1: fy, x2: x, y2: y, ...look, f: fillIn || "paper" }; // the original's process node: round corners, the paper's fill
         if (tl === "frame") return { t: "frame", x: Math.min(fx, x), y: Math.min(fy, y), w: Math.max(1, Math.abs(x - fx)), h: Math.max(1, Math.abs(y - fy)) };
         if (tl === "dim") return { t: "dim", c: colour, w: 2, x1: fx, y1: fy, x2: x, y2: y, off: -28 };
         if (tl === "measure") return { t: "dim", c: "#f0389b", w: 1.5, x1: fx, y1: fy, x2: x, y2: y, off: -22 };
@@ -1972,6 +1982,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const f = gesture.current === "move" && d.end
         ? (it: BoardItem) => {
             if (it.t !== "shape") return it;
+            if (d.end === 3) { const n = { ...it, cv: bendTo(it, x, y, (e.pointerType === "mouse" ? 10 : 16) / view.current.z) }; if (!n.cv) delete n.cv; return n; } // the bend: back on the chord, straight again
             const n = d.end === 1 ? { ...it, x1: x, y1: y } : { ...it, x2: x, y2: y };
             if (n.pts) n.pts = d.end === 1 ? [x, y, ...n.pts.slice(2)] : [...n.pts.slice(0, -2), x, y]; // a polyline's first or last point
             if (d.end === 1) delete n.a; else delete n.b;
@@ -2069,7 +2080,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       guides.current = []; gaps.current = [];
       if (e.type === "pointercancel" || !drag.current.moved) { if (dup) { sel.current = []; setSelN(0); } redraw(); return; }
       const ix = keep[0];
-      commit(drag.current.end && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
+      commit(drag.current.end && drag.current.end !== 3 && keep.length === 1 ? bindEnds(after, ix, 8 / view.current.z) : after); // an end let go lands on what it was dropped on
       sel.current = keep; // the same items, moved or resized: still selected
       setSelN(keep.length);
       redraw();
@@ -2095,6 +2106,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
         } else if (tool === "symbol") {
           const name = nextName(strokes.current, symbol); // named as placed: R1, R2, C1…
           commit([...strokes.current, { ...(far && s ? s : { ...symbolAt(symbol, from, null), c: colour }), ...(name ? { s: name } : {}) } as BoardItem]);
+        } else if (tool === "node" && s?.t === "shape") { // as the original's: a tap (or a box under 20) places a 170 by 68 node; either way its label opens to type
+          const n = Math.abs(s.x2 - s.x1) >= 20 && Math.abs(s.y2 - s.y1) >= 20 ? s : { ...s, x1: from[0] - 85, y1: from[1] - 34, x2: from[0] + 85, y2: from[1] + 34 };
+          commit([...strokes.current, n]);
+          setTool("select");
+          startEdit(strokes.current.length - 1);
+          return;
         } else if (s && far) {
           if (s.t === "frame") { commit([s, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); return; } // under what it frames
           const all = [...strokes.current, s];
@@ -2153,7 +2170,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     else if (it.t === "shape") {
       const [lx, ly] = labelPoint(it), closed = it.k !== "line" && it.k !== "arrow";
-      const w = closed ? Math.abs(it.x2 - it.x1) : 140, h = closed ? Math.abs(it.y2 - it.y1) : 30;
+      const w = closed ? Math.abs(it.x2 - it.x1) - 12 : 140, h = closed ? Math.abs(it.y2 - it.y1) - 12 : 30; // inside the outline, so the box shows round the words being typed, as the original's
       setEdit({ i, kind: "label", x: lx - w / 2, y: ly - h / 2, w, h, s: it.s ?? "" });
     } else setEdit({ i, kind: it.t, x: it.x, y: it.y, w: it.t === "note" ? it.w : 0, h: it.t === "note" ? it.h : 0, s: it.s });
     redraw();
@@ -2254,8 +2271,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     // 1 to 8: a colour, put on the selection when there is one
     if (/^[1-8]$/.test(e.key)) { const c = palette[+e.key - 1]; if (!c) return; e.preventDefault(); if (sel.current.length) applyAll((all, ks) => recolour(all, ks, c)); pickColour(c); return; }
     // The original's one-letter tools: V select, G lasso, P or B pen, H highlighter, E eraser, T text, K note, C connector, Q laser, F frame (its page tool),
-    // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols, M measure; N (its flowchart node) the box, which is our node (Tab and Enter grow a tree).
-    const to = ({ m: "measure", n: "rect", v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
+    // R O D box, ellipse, diamond, L A line and arrow, Y graph, S symbols, M measure, N a flowchart node (Tab and Enter grow a tree from it).
+    const to = ({ m: "measure", n: "node", v: "select", g: "lasso", p: "pen", b: "pen", h: "highlighter", e: "eraser", t: "text", k: "note", c: "connector", q: "laser", f: "frame", r: "rect", o: "ellipse", d: "diamond", l: "line", a: "arrow", y: "graph", s: "symbol" } as Record<string, Tool>)[k];
     if (k === "w" && !e.shiftKey && (tool === "symbol" || tool === "wire")) { e.preventDefault(); setTool(tool === "wire" ? "symbol" : "wire"); return; } // W, while the parts are out: wires and parts
     if (to && !e.shiftKey) { e.preventDefault(); setTool(to); }
   };
@@ -2276,7 +2293,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const railCls = (on: boolean) => `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${on ? "bg-[var(--color-accent)] text-[var(--color-accent-text,#fff)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`;
   const GROUPS: Record<string, [Tool, string, typeof Pen][]> = {
     select: [["select", "Rectangle select (V)", MousePointer2], ["lasso", "Lasso select (G)", Lasso]],
-    shapes: [["rect", "Rectangle (R, or N for a node)", Square], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["polyline", "Polyline: drag to each corner; tap the last point, or Enter, to finish", Waypoints], ["force", "Force: a heavy arrow", ArrowBigRight], ["moment", "Moment: drag from the centre to where the head lands", RotateCcw], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
+    shapes: [["rect", "Rectangle (R)", Square], ["node", "Node (N): a process box; type its label", RectangleHorizontal], ["ellipse", "Ellipse (O)", Circle], ["circle", "Circle, from its centre", CircleDot], ["diamond", "Diamond (D)", Diamond], ["triangle", "Triangle", Triangle], ["polygon", "Polygon: sides in the right-click menu", Hexagon], ["line", "Line (L)", Slash], ["arrow", "Arrow (A)", MoveUpRight], ["polyline", "Polyline: drag to each corner; tap the last point, or Enter, to finish", Waypoints], ["force", "Force: a heavy arrow", ArrowBigRight], ["moment", "Moment: drag from the centre to where the head lands", RotateCcw], ["arc", "Arc: drag the chord, then click for the bulge", Spline]],
     link: [["connector", "Connector (C): drag from one item to another", ArrowUpRight], ["elbow", "Elbow connector", CornerDownRight]],
     measure: [["measure", "Measure (M): drag to read a length and angle; nothing is drawn", Ruler], ["dim", "Dimension: drag along what to measure; ends on a shape stay with it", MoveHorizontal], ["radius", "Radius: drag out from a circle, or tap one", CircleDot], ["diameter", "Diameter: drag across a circle, or tap one", Circle], ["mpath", "Measure a path: tap along it; tap the last point again, or Enter", Waypoints], ["marea", "Measure an area: tap round it; tap the last point again, or Enter", Hexagon], ["ruler", "Ruler: drag a ticked strip", Ruler], ["angle", "Protractor: drag one arm from the corner, then click for the other", DraftingCompass]],
     insert: [["graph", "Graph (Y): drag a box, then type the functions", Activity], ["math", "Typeset maths (TeX)", Sigma], ["symbol", "Symbols (S): circuits, logic, mechanics", Zap], ["wire", "Wire: drag from a part's terminal to another; dots mark where three meet", Cable], ["frame", "Frame (F): a named page that holds what is inside it", Frame]],
@@ -2314,7 +2331,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const colourNow = picked.length ? sharedInk(strokes.current, pickedIx) : colour;
   const onColour = (c: string, kept = false) => { if (picked.length) applyAll((all, k) => recolour(all, k, c)); pickColour(c, kept); };
   const onLook = (p: Look) => { if (picked.length) applyAll((all, k) => restyle(all, k, p)); };
-  const FILLS = ["", "#eef1ff", "#e8f7ee", "#fff4e0", "#fde8e8", "#f3ebff", "ink"];
+  const FILLS = ["", "paper", "#eef1ff", "#e8f7ee", "#fff4e0", "#fde8e8", "#f3ebff", "ink"];
   const panelOpen = !present && chrome && (stylePanel ?? !narrow);
   const foldPanel = (open: boolean) => { setStylePanel(open); try { localStorage.setItem("mz.board.stylePanel", open ? "1" : "0"); } catch { /* private window */ } };
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
@@ -2338,7 +2355,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const swatch = (c: string, on: boolean, label: string, pick: () => void) => (
     <button key={c || "none"} type="button" aria-label={label} title={label} aria-pressed={on} onClick={pick}
       className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-[var(--color-accent)]" : "border-transparent"}`}>
-      <span className="block h-full w-full rounded-full border border-[var(--color-border)]" style={{ background: c === "ink" ? "var(--color-text)" : c || "transparent", ...(c ? {} : { backgroundImage: "linear-gradient(135deg, transparent 45%, var(--color-danger,#e5484d) 45%, var(--color-danger,#e5484d) 55%, transparent 55%)" }) }} />
+      <span className="block h-full w-full rounded-full border border-[var(--color-border)]" style={{ background: c === "ink" ? "var(--color-text)" : c === "paper" ? "var(--color-bg)" : c || "transparent", ...(c ? {} : { backgroundImage: "linear-gradient(135deg, transparent 45%, var(--color-danger,#e5484d) 45%, var(--color-danger,#e5484d) 55%, transparent 55%)" }) }} />
     </button>
   );
   const segCls = (on: boolean) => `flex-1 rounded-md px-1.5 py-1 ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`;
@@ -2437,7 +2454,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           </>)}
           {closedCtx && (<>
             {head("Fill")}
-            <div className="flex flex-wrap gap-1">{FILLS.map((f) => swatch(f, (picked.length ? firstShape?.f ?? "" : fillIn) === f, f ? (f === "ink" ? "Fill with ink" : `Fill ${f}`) : "No fill", () => { setFillIn(f); onLook({ f }); }))}</div>
+            <div className="flex flex-wrap gap-1">{FILLS.map((f) => swatch(f, (picked.length ? firstShape?.f ?? "" : fillIn) === f, f ? (f === "ink" ? "Fill with ink" : f === "paper" ? "Fill with the paper" : `Fill ${f}`) : "No fill", () => { setFillIn(f); onLook({ f }); }))}</div>
           </>)}
           {sizeCtx && (<>
             {head(shapeCtx && tool !== "pen" ? "Weight" : "Size")}
@@ -2488,6 +2505,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
               ))}
             </div>
           </>)}
+          {picked.some((it) => it.t === "shape" && it.cv) && ( // as the original's: a bent line straightens again
+            <button type="button" className="mt-3 w-full rounded-lg bg-[var(--color-bg)] px-2 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+              onClick={() => applyAll((all, ix) => all.map((it, i) => (ix.includes(i) && it.t === "shape" && it.cv ? { ...it, cv: undefined } : it)))}>Straighten</button>
+          )}
           {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (
             <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
               <span className="flex justify-between">Corners<span className="tabular-nums">{picked.length ? firstShape?.rr ?? 0 : corners}</span></span>
@@ -2542,7 +2563,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               {calibrateForm(len, "Set scale from this reading")}
             </>);
           })()}
-          {picked.length === 1 && ((picked[0]!.t === "shape" && (picked[0]!.k === "line" || picked[0]!.k === "arrow") && !picked[0]!.r) || picked[0]!.t === "dim") && (() => { // the original's Calibrate: this line is really …
+          {picked.length === 1 && ((picked[0]!.t === "shape" && (picked[0]!.k === "line" || picked[0]!.k === "arrow") && !picked[0]!.r && !picked[0]!.cv) || picked[0]!.t === "dim") && (() => { // the original's Calibrate: this line is really … (not a bent one, as there)
             const it = picked[0] as { x1: number; y1: number; x2: number; y2: number };
             return calibrateForm(Math.hypot(it.x2 - it.x1, it.y2 - it.y1), "Set scale from this line");
           })()}
@@ -2891,7 +2912,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           value={edit.s}
           onChange={(e) => setEdit({ ...edit, s: e.target.value })}
           onBlur={() => finishEdit(edit)}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") e.currentTarget.blur(); }}
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"
           style={edit.kind === "label"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, fontSize: 15 * view.current.z, lineHeight: 1.25, color: "var(--color-text)", background: "var(--color-bg)" }

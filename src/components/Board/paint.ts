@@ -11,6 +11,10 @@ export function dashFor(dash: number | undefined, w: number): number[] {
   return dash === 1 ? [s * 3, s * 2.2] : dash === 2 ? [0.1, s * 2.2] : dash === 3 ? [s * 7, s * 2.6, 0.1, s * 2.6] : dash === 4 ? [s * 1.6, s * 2.2] : [];
 }
 
+/** The board's paper colour, for a "paper" fill (the original's node fill, which follows the board's paper); set by whoever paints. */
+export const paperFill = { c: "" };
+const fillOf = (f: string, ink: string) => (f === "ink" ? ink : f === "paper" ? paperFill.c || (isLight(ink) ? "#1f2023" : "#ffffff") : f);
+
 function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
   const heads: [string, number, number, number, number][] = [];
   ctx.strokeStyle = s.c === "ink" ? ink : s.c;
@@ -35,7 +39,7 @@ function paintShape(ctx: CanvasRenderingContext2D, s: BoardShape, ink: string) {
     const h = Math.min(Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.3 * Math.max(1, s.hz ?? 1), (12 + s.w * 3) * (s.hz ?? 1)), [px, py, qx, qy] = p.slice(-4), [ax, ay, bx, by] = p.slice(0, 4);
     heads.push([s.he ?? (s.k === "arrow" ? "open" : "none"), qx, qy, Math.atan2(qy - py, qx - px), h], [s.hs ?? "none", ax, ay, Math.atan2(ay - by, ax - bx), h]);
   }
-  if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = s.f === "ink" ? ink : s.f; ctx.fill(); }
+  if (s.f && s.k !== "line" && s.k !== "arrow") { ctx.fillStyle = fillOf(s.f, ink); ctx.fill(); }
   ctx.stroke();
   ctx.setLineDash([]);
   for (const [kind, x, y, a, h] of heads) { // the heads, each its own path so a filled one does not fill the line

@@ -3,8 +3,9 @@
 //! or a bare `{v, items}`. What maps becomes board items; the rest is counted
 //! by type so the importer can say what was left behind.
 //!
-//! shortcut: fills, dashes, rotation and arrowheads are not carried over; PDF
-//! pages and controls are dropped. Add item types to boards before mapping more of them.
+//! Fills (the paper's too), line styles, opacity, hatching, turns, heads and bends come across.
+//! shortcut: PDF pages and controls are dropped, a data node is a box and a curved
+//! connector straight; add item types to boards before mapping more of them.
 
 use crate::error::{AppError, AppResult};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -40,6 +41,28 @@ fn colour(v: &Value, k: &str) -> String {
     }
 }
 
+/// A fill the board can paint: "ink", "paper" (the board's own) or a CSS colour; none for "none" or anything else.
+fn fill(v: &Value) -> Option<String> {
+    match v["fill"].as_str() {
+        Some(c) if c == "ink" || c == "paper" || (c.starts_with('#') && c.len() <= 9) || c.starts_with("rgb") || c.starts_with("hsl") => Some(c.to_string()),
+        _ => None,
+    }
+}
+
+/// Workings' heads as ours: a filled or half head is filled, a tick open.
+fn head(h: &str) -> &'static str {
+    match h { "filled" | "half" => "closed", "open" | "tick" => "open", "dot" => "dot", _ => "none" }
+}
+
+/// What a shape, node or edge looks like beyond colour and weight: fill, line style, opacity, hatching, turn.
+fn look(it: &Value, out: &mut Value) {
+    if let Some(f) = fill(it) { out["f"] = json!(f); }
+    if let Some(d) = it["dash"].as_u64().filter(|d| (1..=4).contains(d)) { out["dash"] = json!(d); }
+    if let Some(a) = it["alpha"].as_f64().filter(|a| *a < 0.999) { out["o"] = json!(a.max(0.1)); }
+    match it["hatch"].as_str() { Some("hatch") => out["hatch"] = json!(true), Some(h @ ("back" | "cross")) => out["hatch"] = json!(h), _ => {} }
+    if let Some(r) = it["rot"].as_f64().filter(|r| r.abs() > 1e-6) { out["rot"] = json!(r); }
+}
+
 fn text_item(x: f64, y: f64, text: &str, size: f64, c: &str) -> Value {
     json!({ "t": "text", "x": x, "y": y, "s": text, "c": c, "size": size })
 }
@@ -65,8 +88,9 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
         let (x, y, w, h) = (n(it, "x"), n(it, "y"), n(it, "w"), n(it, "h"));
         let kind = match (it["type"].as_str(), it["kind"].as_str()) {
             (Some("node"), Some("decision")) | (Some("shape"), Some("diamond")) => "diamond",
-            (Some("node"), Some("terminator" | "start" | "end")) | (Some("shape"), Some("ellipse")) => "ellipse",
+            (Some("shape"), Some("ellipse")) => "ellipse",
             (Some("node"), _) | (Some("shape"), Some("rect")) => "rect",
+            (Some("shape"), Some("triangle" | "polygon")) => "poly",
             _ => continue,
         };
         boxes.insert(s(it, "id"), (kind.into(), [x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)]));
@@ -89,18 +113,41 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                 out.items.push(st);
             }
             "shape" => match it["kind"].as_str().unwrap_or("") {
-                k @ ("rect" | "ellipse" | "diamond") => {
-                    out.items.push(json!({ "t": "shape", "k": k, "id": s(it, "id"), "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h }));
+                k @ ("rect" | "ellipse" | "diamond" | "triangle" | "polygon") => {
+                    let mut sh = json!({ "t": "shape", "k": if k == "triangle" || k == "polygon" { "poly" } else { k }, "id": s(it, "id"), "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h });
+                    if k == "rect" && n(it, "radius") > 0.0 { sh["rr"] = json!(n(it, "radius")); }
+                    if k != "rect" && k != "ellipse" && k != "diamond" { sh["n"] = json!(if k == "triangle" { 3 } else { it["sides"].as_u64().unwrap_or(6).clamp(3, 12) }); }
+                    look(it, &mut sh);
+                    out.items.push(sh);
                 }
                 k @ ("line" | "arrow") => {
-                    let kind = if k == "arrow" && it["head2"] != "none" { "arrow" } else { "line" };
-                    let mut line = json!({ "t": "shape", "k": kind, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h });
+                    let mut line = json!({ "t": "shape", "k": k, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h });
+                    // its heads as the original reads them (headsOf): a line's start only when it says, an arrow's end filled unless it says
+                    let (h1, h2) = (it["head1"].as_str().unwrap_or(if k == "line" && it["arrowStart"] == true { "filled" } else { "none" }), it["head2"].as_str().unwrap_or(if k == "arrow" { "filled" } else { "none" }));
+                    if k == "arrow" || head(h2) != "none" { line["he"] = json!(head(h2)); }
+                    if head(h1) != "none" { line["hs"] = json!(head(h1)); }
+                    if let Some(z) = it["headScale"].as_f64().filter(|z| (*z - 1.0).abs() > 1e-6 && *z > 0.0) { line["hz"] = json!(z); }
+                    let via: Vec<f64> = it["via"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+                    if !via.is_empty() && via.len() % 2 == 0 { line["pts"] = json!([vec![x, y], via, vec![x + w, y + h]].concat()); }
+                    else if let Some([u, v]) = it["curve"].as_array().and_then(|c| Some([c.first()?.as_f64()?, c.get(1)?.as_f64()?])) { line["cv"] = json!([u, v]); } // the same bend, along and across the chord
+                    look(it, &mut line);
                     // An end bound to a shape stays attached to it.
                     for (end, key) in [("a", "bind1"), ("b", "bind2")] {
                         let target = s(&it[key], "id");
                         if boxes.contains_key(&target) { line[end] = json!(target); }
                     }
                     out.items.push(line);
+                }
+                "moment" => { // its arc (arcOf: a0 and sweep in degrees, anticlockwise on screen) as the points of our moment arrow
+                    let (cx, cy, rx, ry) = (x.min(x + w) + w.abs() / 2.0, y.min(y + h) + h.abs() / 2.0, w.abs() / 2.0, h.abs() / 2.0);
+                    let (a0, sweep) = (it["a0"].as_f64().unwrap_or(0.0).to_radians(), it["sweep"].as_f64().unwrap_or(270.0).to_radians());
+                    let pts: Vec<f64> = (0..=48).flat_map(|i| { let t = a0 + sweep * i as f64 / 48.0; [cx + rx * t.cos(), cy - ry * t.sin()] }).collect();
+                    let l = pts.len();
+                    let mut m = json!({ "t": "shape", "k": "arrow", "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": pts[0], "y1": pts[1], "x2": pts[l - 2], "y2": pts[l - 1], "pts": pts });
+                    m["he"] = json!(head(it["head2"].as_str().unwrap_or("filled")));
+                    if let Some(h1) = it["head1"].as_str().filter(|h| head(h) != "none") { m["hs"] = json!(head(h1)); }
+                    look(it, &mut m);
+                    out.items.push(m);
                 }
                 k => drop(&mut out, format!("shape: {k}")),
             },
@@ -157,6 +204,9 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
             "node" => {
                 let k = boxes.get(&s(it, "id")).map_or("rect", |b| b.0.as_str()).to_string();
                 let mut node = json!({ "t": "shape", "k": k, "id": s(it, "id"), "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": x, "y1": y, "x2": x + w, "y2": y + h });
+                // the original's node: a process box's corners round at 12, a terminal's all the way (a stadium)
+                if k == "rect" { node["rr"] = json!(if matches!(it["kind"].as_str(), Some("terminal" | "terminator" | "start" | "end")) { h.abs() / 2.0 } else { 12.0 }); }
+                look(it, &mut node);
                 if !s(it, "text").is_empty() { node["s"] = json!(s(it, "text")); node["size"] = json!(it["textSize"].as_f64().unwrap_or(15.0)); }
                 out.items.push(node);
             }
@@ -169,6 +219,9 @@ pub fn convert(doc: &Value, title: &str, assets: &dyn Fn(&str) -> Option<(String
                 let ((ax, ay), (bx, by)) = (crate::tools::boards::anchor(&a.0, &a.1, c(&b.1).0, c(&b.1).1), crate::tools::boards::anchor(&b.0, &b.1, c(&a.1).0, c(&a.1).1));
                 let kind = if it["arrowEnd"] == false && it["arrowStart"] != true { "line" } else { "arrow" };
                 let mut edge = json!({ "t": "shape", "k": kind, "c": colour(it, "color"), "w": n(it, "size").max(1.0), "x1": ax, "y1": ay, "x2": bx, "y2": by, "a": s(&it["from"], "id"), "b": s(&it["to"], "id") });
+                edge["he"] = json!(if it["arrowEnd"] == false { "none" } else { "closed" });
+                if it["arrowStart"] == true { edge["hs"] = json!("closed"); }
+                look(it, &mut edge);
                 if it["style"] == "elbow" { edge["r"] = json!("elbow"); }
                 if !s(it, "label").is_empty() { edge["s"] = json!(s(it, "label")); edge["size"] = json!(14); }
                 out.items.push(edge);
@@ -240,10 +293,47 @@ mod tests {
         assert!(huge.units.is_none(), "a scale the board would refuse is dropped, not fatal");
         let graph = r.items.iter().find(|i| i["t"] == "graph").expect("a graph maps");
         assert_eq!((graph["fns"][1].as_str(), graph["x0"].as_f64(), graph["y0"].is_null()), (Some("x^2/4 - 3"), Some(-10.0), true), "yAuto leaves the y range to the curves");
-        for gone in ["pdfpage", "shape: moment"] {
+        assert!(r.items.iter().any(|i| i["k"] == "arrow" && i["pts"].as_array().is_some_and(|p| p.len() == 98) && i["he"] == "closed"), "a moment is our moment arrow");
+        for gone in ["pdfpage"] {
             assert!(r.dropped.contains_key(gone), "{gone} should be reported: {:?}", r.dropped);
         }
         assert!(!r.dropped.contains_key("stroke") && !r.dropped.contains_key("note"));
+    }
+
+    #[test]
+    fn fills_dashes_heads_hatching_and_bends_come_across() {
+        // the original's own fixture: its arrow's filled head, its turned box's corners, its nodes on the paper
+        let doc: Value = serde_json::from_str(include_str!("../../tests/fixtures/dpo-every-item.json")).unwrap();
+        let r = convert(&doc, "Beam", &|_| None);
+        let by = |id: &str| r.items.iter().find(|i| i["id"] == id).unwrap_or_else(|| panic!("{id}")).clone();
+        let a1 = r.items.iter().find(|i| i["k"] == "arrow" && i["a"] == "r1" && i["b"] == "e1" && i["he"] == "closed").expect("the arrow keeps its filled head");
+        assert!(a1["hs"].is_null());
+        let r1 = by("r1");
+        assert_eq!((r1["rr"].as_f64(), r1["rot"].as_f64().map(|x| (x * 1e4).round())), (Some(10.0), Some(2618.0)), "a box keeps its corners and its turn");
+        assert!(by("e1")["f"].is_null(), "a fill the board cannot paint is left off");
+        assert_eq!((by("d2")["f"].as_str(), by("d2")["rr"].as_f64()), (Some("paper"), Some(12.0)), "a process node is the node: round corners, on the paper");
+        let edge = r.items.iter().find(|i| i["a"] == "d1").unwrap();
+        assert_eq!((edge["he"].as_str(), edge["c"].as_str()), (Some("closed"), Some("#5b6472")));
+        // and every look the format has
+        let doc = json!({ "items": [
+            { "id": "h", "type": "shape", "kind": "rect", "x": 0, "y": 0, "w": 100, "h": 50, "color": "ink", "fill": "#eef1ff", "hatch": "cross", "dash": 3, "alpha": 0.5, "size": 2 },
+            { "id": "l", "type": "shape", "kind": "line", "x": 0, "y": 100, "w": 200, "h": 0, "color": "#e5484d", "size": 2, "dash": 1, "head1": "dot", "head2": "tick", "headScale": 1.4, "curve": [0.5, -0.25] },
+            { "id": "p", "type": "shape", "kind": "arrow", "x": 0, "y": 200, "w": 200, "h": 0, "color": "ink", "size": 2, "head2": "none", "via": [100, 250] },
+            { "id": "t", "type": "node", "kind": "terminal", "x": 0, "y": 300, "w": 170, "h": 68, "text": "End", "fill": "none" },
+            { "id": "g", "type": "shape", "kind": "triangle", "x": 0, "y": 400, "w": 60, "h": 60, "hatch": "back" },
+            { "id": "e", "type": "edge", "from": { "id": "h" }, "to": { "id": "t" }, "dash": 1, "arrowEnd": false, "arrowStart": true }
+        ] });
+        let r = convert(&doc, "Looks", &|_| None);
+        let h = &r.items[0];
+        assert_eq!((h["f"].as_str(), h["hatch"].as_str(), h["dash"].as_u64(), h["o"].as_f64()), (Some("#eef1ff"), Some("cross"), Some(3), Some(0.5)));
+        let l = &r.items[1];
+        assert_eq!((l["hs"].as_str(), l["he"].as_str(), l["hz"].as_f64(), l["dash"].as_u64(), l["cv"][1].as_f64()), (Some("dot"), Some("open"), Some(1.4), Some(1), Some(-0.25)));
+        let p = &r.items[2];
+        assert_eq!((p["he"].as_str(), p["pts"].as_array().map(Vec::len)), (Some("none"), Some(6)), "an arrow without its head, through its corner");
+        assert_eq!((r.items[3]["rr"].as_f64(), r.items[3]["f"].is_null()), (Some(34.0), true), "a terminal is a stadium");
+        assert_eq!((r.items[4]["k"].as_str(), r.items[4]["n"].as_u64(), r.items[4]["hatch"].as_str()), (Some("poly"), Some(3), Some("back")));
+        let e = &r.items[5];
+        assert_eq!((e["he"].as_str(), e["hs"].as_str(), e["dash"].as_u64()), (Some("none"), Some("closed"), Some(1)));
     }
 
     #[test]
