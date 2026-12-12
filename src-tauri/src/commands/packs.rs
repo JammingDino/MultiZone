@@ -197,6 +197,9 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
                 for k in ["providerId", "model", "fallbackZoneId", "libraryEntryId", "createdAt", "updatedAt"] {
                     m.remove(k);
                 }
+                if let Some(tc) = m.get("toolConfig").and_then(Value::as_str).map(without_machine_keys) {
+                    m.insert("toolConfig".into(), json!(tc));
+                }
             }
             v
         })
@@ -454,6 +457,23 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
 }
 
 /// A zone from a pack's zone, MCP ids remapped; provider, model and fallback left for this machine.
+/// Zone `toolConfig` keys that are this machine's own: the sandbox's extra
+/// writable folders and keeping a browser profile. A pack neither carries nor sets them.
+pub(super) const MACHINE_KEYS: [&str; 2] = ["shell_sandbox_allow", "browser_profile"];
+
+/// `toolConfig` text without [`MACHINE_KEYS`]; anything that isn't a JSON object stays as it is.
+pub(super) fn without_machine_keys(tool_config: &str) -> String {
+    match serde_json::from_str::<Value>(tool_config) {
+        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) => {
+            for k in MACHINE_KEYS {
+                m.remove(k);
+            }
+            Value::Object(m).to_string()
+        }
+        _ => tool_config.to_string(),
+    }
+}
+
 pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>) -> super::zones::ZoneInput {
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
@@ -466,7 +486,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
         max_tokens: z.get("maxTokens").and_then(Value::as_i64),
         top_p: z.get("topP").and_then(Value::as_f64),
         tools_enabled: text("toolsEnabled"),
-        tool_config: text("toolConfig"),
+        tool_config: text("toolConfig").map(|t| without_machine_keys(&t)),
         thinking_enabled: z.get("thinkingEnabled").and_then(Value::as_bool),
         thinking_effort: z.get("thinkingEffort").and_then(Value::as_str).map(str::to_string),
         include_thinking_in_context: z.get("includeThinkingInContext").and_then(Value::as_bool),

@@ -594,6 +594,14 @@ pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
     let nb = get(&st.db, id).await?;
     let _ = std::fs::remove_file(audio_path(&st.app_data_dir, id));
     sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
+    // Its pages on the board go too: the transcript and the bench photos are drawn there.
+    let board = boards::get(&st.db, &nb.board_id).await?;
+    let items: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
+    let kept: Vec<&Value> = items.iter().filter(|i| i["nb"] != id).collect();
+    if kept.len() < items.len() {
+        boards::update(&st.db, &nb.board_id, &json!({ "items": kept })).await?;
+        boards::announce(app, &nb.board_id, false, None);
+    }
     sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
     let _ = app.emit("notebooks-changed", json!({ "id": id, "boardId": nb.board_id, "deleted": true }));
     Ok(())

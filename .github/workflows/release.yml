@@ -185,11 +185,16 @@ jobs:
         run: |
           git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp "$RUNNER_TEMP/whisper.cpp"
           cmake -S "$RUNNER_TEMP/whisper.cpp" -B "$RUNNER_TEMP/whisper-build" -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_METAL_EMBED_LIBRARY=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_METAL_EMBED_LIBRARY=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
           cmake --build "$RUNNER_TEMP/whisper-build" --config Release --target whisper-server -j 4
           mkdir -p src-tauri/binaries
           cp "$RUNNER_TEMP/whisper-build/bin/whisper-server" src-tauri/binaries/whisper-server-aarch64-apple-darwin
           otool -L src-tauri/binaries/whisper-server-aarch64-apple-darwin
+          # Only system libraries: a Homebrew dylib (libomp, say) is missing on users' Macs.
+          if otool -L src-tauri/binaries/whisper-server-aarch64-apple-darwin | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            echo "whisper-server links a library users won't have"; exit 1
+          fi
 
       - name: Build Tauri app and upload to the release
         uses: tauri-apps/tauri-action@v0

@@ -170,6 +170,9 @@ fn norm(kind: &str, v: &Value) -> Map<String, Value> {
         _ => &[],
     };
     let mut m: Map<String, Value> = fields.iter().map(|k| (k.to_string(), v.get(*k).cloned().unwrap_or(Value::Null))).collect();
+    if let Some(tc) = m.get("toolConfig").and_then(Value::as_str).map(packs::without_machine_keys) {
+        m.insert("toolConfig".into(), json!(tc));
+    }
     match kind {
         "zone" => { m.insert("toolsEnabled".into(), names("toolsEnabled")); }
         "mcpServer" => { m.insert("env".into(), names("env")); m.insert("headers".into(), names("headers")); }
@@ -612,6 +615,20 @@ fn keep_values(existing: Option<&str>, new_text: &str) -> Option<String> {
     (!new.is_empty()).then(|| Value::Object(new.keys().map(|k| (k.clone(), old.get(k).cloned().unwrap_or(json!("")))).collect()).to_string())
 }
 
+/// The pack's `toolConfig` with this zone's own [`packs::MACHINE_KEYS`] put back.
+fn keep_machine_keys(cur: &str, new: Option<String>) -> Option<String> {
+    let cur: Map<String, Value> = serde_json::from_str(cur).unwrap_or_default();
+    let mine: Vec<(&str, &Value)> = packs::MACHINE_KEYS.iter().filter_map(|k| Some((*k, cur.get(*k)?))).collect();
+    if mine.is_empty() {
+        return new;
+    }
+    let mut m: Map<String, Value> = new.as_deref().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+    for (k, v) in mine {
+        m.insert(k.into(), v.clone());
+    }
+    Some(Value::Object(m).to_string())
+}
+
 /// Write the pack's version of one item over the one here, keeping what is this
 /// machine's own: a zone's provider and model, an MCP server's filled-in values, names, on/off.
 async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>) -> AppResult<()> {
@@ -627,6 +644,7 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
             input.provider_id = cur.provider_id;
             input.model = cur.model;
             input.fallback_zone_id = cur.fallback_zone_id;
+            input.tool_config = keep_machine_keys(&cur.tool_config, input.tool_config);
             super::zones::upsert_zone_in(&db, input).await?;
         }
         "skill" => {
@@ -879,5 +897,21 @@ mod tests {
         let kept = keep_values(Some(r#"{"KEY":"mine","OLD":"x"}"#), r#"{"KEY":"","REGION":""}"#).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"KEY": "mine", "REGION": ""}));
         assert_eq!(keep_values(Some("{}"), "{}"), None);
+    }
+
+    #[test]
+    fn a_zones_sandbox_folders_and_kept_browser_survive_an_update_and_no_pack_sets_them() {
+        let mut a = pack("Be brief.", "[]", "{}");
+        a["zones"][0]["toolConfig"] = json!(r#"{"shell_sandbox":"always"}"#);
+        let mut mine = a.clone();
+        mine["zones"][0]["toolConfig"] = json!(r#"{"shell_sandbox":"always","shell_sandbox_allow":["/Volumes/out"],"browser_profile":true}"#);
+        assert_eq!(item_fp("zone", &a["zones"][0]), item_fp("zone", &mine["zones"][0]), "setting them isn't an edit of the pack's zone");
+
+        let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new()).tool_config.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"shell_sandbox": "always"}), "a pack can't widen the sandbox");
+
+        let kept = keep_machine_keys(r#"{"shell_sandbox_allow":["/Volumes/out"],"browser_profile":true,"old":1}"#, Some(r#"{"shell_sandbox":"off"}"#.into())).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"shell_sandbox": "off", "shell_sandbox_allow": ["/Volumes/out"], "browser_profile": true}));
+        assert_eq!(keep_machine_keys("{}", Some("{}".into())), Some("{}".into()));
     }
 }
