@@ -1124,7 +1124,7 @@ mod tests {
     #[tokio::test]
     async fn upsert_keeps_secrets_and_tokens_and_counts_the_cap() {
         std::env::set_var("MULTIZONE_SECRETS", "db");
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let hook = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "Do {{json.x}}".into(), ..Default::default() }).await.unwrap();
         let path = hook.hook_path.clone().unwrap();

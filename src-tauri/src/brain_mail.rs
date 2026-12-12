@@ -333,7 +333,7 @@ mod tests {
 
     async fn db_with_imap(port: u16) -> (SqlitePool, String) {
         std::env::set_var("MULTIZONE_SECRETS", "db");
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let tid = new_id();
         sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, created_at, updated_at) VALUES (?1, 'Mail', 'imap', 'p', ?2, 1, 1)")
