@@ -272,7 +272,7 @@ function GoalView({ id }: { id: string }) {
                       onBlur={(e) => {
                         const v = e.target.value.trim();
                         if (v === (it.model ?? "")) return;
-                        const next = goal.items.filter((x) => x.status === "pending").map((x) => ({ title: x.title, detail: x.detail ?? undefined, model: (x.id === it.id ? v : x.model ?? "") || undefined }));
+                        const next = goal.items.filter((x) => x.status === "pending").map((x) => ({ title: x.title, detail: x.detail ?? undefined, model: x.id === it.id ? v : x.model ?? "" }));
                         void api.setGoalItems(id, next).then(reload, reportError("Couldn't set the model"));
                       }} />
                   </label>
