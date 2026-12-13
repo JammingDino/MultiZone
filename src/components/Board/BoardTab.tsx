@@ -688,6 +688,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           setAll(cleanItems(kept.items), kept.pages);
           live.current!.reset(kept.base, kept.basePages, kept.rev);
           setOffline(true);
+          live.current!.offline = true; // so the first answer from the host clears the note and the kept copy
           live.current!.save();
         }
         setState("ready");
