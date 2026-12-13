@@ -133,3 +133,22 @@ pub async fn join_board(app: AppHandle, state: State<'_, AppState>, link: String
     let _ = app.emit("chats-changed", serde_json::json!({}));
     Ok(v)
 }
+
+/// Ask the host's agent from a joined board: the same guest route and limits as a browser guest.
+#[tauri::command]
+pub async fn ask_host_agent(state: State<'_, AppState>, board_id: String, text: String) -> AppResult<()> {
+    let j = joined_of(&state.db, &board_id).await?;
+    crate::remote::joined::ask(&state.db, &j, &text).await
+}
+
+/// The host's room chat for a joined board, and whether its agent is answering.
+#[tauri::command]
+pub async fn get_host_agent(state: State<'_, AppState>, board_id: String) -> AppResult<Value> {
+    let j = joined_of(&state.db, &board_id).await?;
+    crate::remote::joined::ensure_relay(&state.db, &j);
+    crate::remote::joined::host_chat(&state.db, &j).await
+}
+
+async fn joined_of(db: &sqlx::SqlitePool, board_id: &str) -> AppResult<crate::remote::joined::Joined> {
+    crate::remote::joined::get(db, board_id).await.ok_or_else(|| crate::error::AppError::Invalid("Only a joined board has a host's agent to ask.".into()))
+}

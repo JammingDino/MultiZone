@@ -1,0 +1,61 @@
+/**
+ * Asking the host's agent from a joined board (live sharing phase 4): the host's room chat as a guest sees it,
+ * kept from its stream events the way the browser guest's page does (src-tauri/src/remote/guest.html).
+ * Pure, so the pitfall of that page (a missed `done` leaving it busy for good) is tested.
+ */
+export interface HostMsg { id: string; role: "user" | "assistant"; who: string; text: string; tool?: string }
+export interface HostAsk { busy: boolean; notice: string; msgs: HostMsg[]; canEdit: boolean; spentUsd: number; capUsd: number }
+export const emptyAsk: HostAsk = { busy: false, notice: "", msgs: [], canEdit: true, spentUsd: 0, capUsd: 0 };
+
+const stripThink = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
+function textOf(content: unknown): string {
+  if (typeof content !== "string") return "";
+  try {
+    const v = JSON.parse(content);
+    if (Array.isArray(v)) return v.filter((p) => p?.type === "text").map((p) => p.text).join("\n");
+    if (typeof v === "string") return v;
+  } catch { /* plain text */ }
+  return content;
+}
+function msgOf(m: any): HostMsg | null {
+  if (!m || (m.role !== "user" && m.role !== "assistant")) return null;
+  const text = stripThink(textOf(m.content));
+  if (m.role === "assistant" && !text) return null;
+  return { id: m.id, role: m.role, who: m.role === "assistant" ? "Host's agent" : (m.author || "Host"), text };
+}
+const put = (msgs: HostMsg[], m: HostMsg) => (msgs.some((x) => x.id === m.id) ? msgs.map((x) => (x.id === m.id ? m : x)) : [...msgs, m]);
+
+/** `GET /api/boards/:id/host-ask`. */
+export function fromChat(r: any): HostAsk {
+  return { busy: !!r.busy, notice: "", canEdit: r.canEdit !== false, spentUsd: r.spentUsd ?? 0, capUsd: r.capUsd ?? 0,
+    msgs: (r.messages ?? []).map(msgOf).filter(Boolean) as HostMsg[] };
+}
+
+/** One `host-ask` stream event from the host. The end of a turn (done, cancelled, error) always frees the panel. */
+export function onStream(s: HostAsk, e: any): HostAsk {
+  switch (e?.type) {
+    case "user_message_saved": { const m = msgOf(e.message); return m ? { ...s, msgs: put(s.msgs, m) } : s; }
+    case "assistant_start": return { ...s, busy: true, msgs: put(s.msgs, { id: e.messageId, role: "assistant", who: "Host's agent", text: "" }) };
+    case "token": {
+      const last = s.msgs[s.msgs.length - 1];
+      return last?.role === "assistant" ? { ...s, msgs: [...s.msgs.slice(0, -1), { ...last, text: last.text + (e.delta ?? "") }] } : s;
+    }
+    case "tool_call_start": {
+      const last = s.msgs[s.msgs.length - 1];
+      return last?.role === "assistant" ? { ...s, msgs: [...s.msgs.slice(0, -1), { ...last, tool: String(e.name ?? "").replace(/_/g, " ") }] } : s;
+    }
+    case "assistant_saved": {
+      const m = msgOf(e.message);
+      return { ...s, msgs: m ? put(s.msgs, m) : s.msgs.filter((x) => x.id !== e.message?.id) };
+    }
+    case "done": case "cancelled": return { ...s, busy: false, msgs: s.msgs.map((m) => (m.tool ? { ...m, tool: undefined } : m)) };
+    case "error": return { ...s, busy: false, notice: `The host's agent ran into a problem: ${e.message ?? "unknown"}` };
+    default: return s;
+  }
+}
+
+/** A question went out: busy until the stream ends the turn. */
+export const sent = (s: HostAsk): HostAsk => ({ ...s, busy: true, notice: "" });
+
+/** The host refused (daily cap, view-only, still answering, a /command): its own words, and the panel is free to try again. */
+export const refused = (s: HostAsk, why: string): HostAsk => ({ ...s, busy: false, notice: why });
