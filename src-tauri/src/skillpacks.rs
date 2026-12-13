@@ -184,31 +184,51 @@ pub async fn discover_in(db: &SqlitePool, project: Option<&Path>) -> Vec<SkillPa
         .into_iter()
         .map(|s| s.to_lowercase())
         .collect();
-    let mut roots = roots(db).await;
-    if let Some(p) = project.filter(|p| p.is_dir()) {
-        if !roots.iter().any(|r| r == p) {
-            roots.push(p.to_path_buf());
-        }
-    }
+    let roots = roots(db).await;
+    let project = project.filter(|p| p.is_dir() && !roots.iter().any(|r| r == p)).map(Path::to_path_buf);
 
     // Off the async runtime: this is real filesystem work on the path that
     // builds every system prompt.
-    tokio::task::spawn_blocking(move || {
-        let mut out: Vec<SkillPack> = Vec::new();
-        for root in roots {
-            for mut pack in scan_root(&root) {
-                if out.iter().any(|p| p.name.eq_ignore_ascii_case(&pack.name)) {
-                    continue;
-                }
-                pack.enabled = !disabled.contains(&pack.name.to_lowercase());
-                out.push(pack);
+    let mut out: Vec<SkillPack> = tokio::task::spawn_blocking(move || scan_roots(&roots, Vec::new()))
+        .await
+        .unwrap_or_default();
+    // The project folder may be one macOS guards (Downloads, Documents): its first
+    // read can sit on a permission prompt. A chat must not wait on that, so the
+    // project's skills are dropped for this turn if the scan is not back in time.
+    if let Some(p) = project {
+        let have = out.clone();
+        out.extend(bounded(PROJECT_SCAN_TIMEOUT, move || scan_roots(&[p], have)).await);
+    }
+    for pack in &mut out {
+        pack.enabled = !disabled.contains(&pack.name.to_lowercase());
+    }
+    out.sort_by_key(|p| p.name.to_lowercase());
+    out
+}
+
+const PROJECT_SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Run blocking `f` off the runtime; empty if it takes longer than `limit`.
+/// The stuck thread is left to finish on its own.
+async fn bounded(limit: std::time::Duration, f: impl FnOnce() -> Vec<SkillPack> + Send + 'static) -> Vec<SkillPack> {
+    let task = tokio::task::spawn_blocking(f);
+    match tokio::time::timeout(limit, task).await {
+        Ok(r) => r.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Packs under `roots`, skipping names already in `seen` (first root wins).
+fn scan_roots(roots: &[PathBuf], mut seen: Vec<SkillPack>) -> Vec<SkillPack> {
+    let before = seen.len();
+    for root in roots {
+        for pack in scan_root(root) {
+            if !seen.iter().any(|p| p.name.eq_ignore_ascii_case(&pack.name)) {
+                seen.push(pack);
             }
         }
-        out.sort_by_key(|p| p.name.to_lowercase());
-        out
-    })
-    .await
-    .unwrap_or_default()
+    }
+    seen.split_off(before)
 }
 
 /// One enabled pack by name, for `load_skill`, as the chat in `project` sees the catalog.
@@ -488,6 +508,18 @@ pub fn read_file(dir: &Path, rel: &str) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_blocked_scan_does_not_hold_up_the_caller() {
+        let t = std::time::Instant::now();
+        let got = bounded(std::time::Duration::from_millis(100), || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            Vec::new()
+        })
+        .await;
+        assert!(got.is_empty());
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+    }
 
     #[test]
     fn parses_frontmatter_and_body() {
