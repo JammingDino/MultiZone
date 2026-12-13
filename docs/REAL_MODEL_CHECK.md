@@ -110,7 +110,7 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 - **Not tried: 4. Notebook** (not quick; the usage budget for this check was spent).
 
 ### Left
-- Fixed 13 Dec: `board_write` has an `edits` list (by `#n`: text, colour, move, resize, delete), so "make it red" changes the box instead of drawing a duplicate. LIVE_RESULT_PLACEHOLDER
+- Fixed 13 Dec: `board_write` has an `edits` list (by `#n`: text, colour, move, resize, delete), so "make it red" changes the box instead of drawing a duplicate. Live check on the local Qwen: it drew four boxes and a note, then for "make the second box red and move the note under it" read the board and sent one `board_write` with two edits (`#1` red, `#4` to 130,120): still five items, box two filled red, note moved, nothing duplicated.
 - A straight arrow can cross other notes in its row; elbow routing around items is not done.
 - In one run a guest's second question from the same open page never reached the chat (a fresh page worked); not reproduced or chased.
 - The tool step list is not seen in the window (steps counted from the API).
