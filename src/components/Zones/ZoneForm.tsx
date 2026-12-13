@@ -1175,6 +1175,13 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               } catch { /* the JSON is mid-edit in More options; leave it */ }
             }}
           />
+          {/* The agent's browser has its own switch here so it isn't buried in the tool tree (Web group). */}
+          <ToggleRow
+            label="Use a browser"
+            description="The agent drives Chrome or Edge in a fresh, signed-out profile. You can watch it, take over and hand back."
+            checked={tools.includes("browser")}
+            onChange={() => toggleTool("browser")}
+          />
           {/* Questions mid-task (0.24): `ask_user: "off"` makes the tool answer "decide yourself" at once. */}
           {tools.includes("ask_user") && (
             <ToggleRow
