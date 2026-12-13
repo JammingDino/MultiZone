@@ -28,7 +28,7 @@ async function page({ busy }) {
   const fetch = async (path, o = {}) => {
     if (path === "/api/guest/me") return reply(200, { me: { id: "g", name: "Ana" }, chat: { title: "T" }, people: [], busy: server.busy });
     if (path === "/api/guest/messages" && o.method === "POST") { sent.push(JSON.parse(o.body).text); const r = server.post(); return reply(r.status, r.body); }
-    if (path === "/api/guest/messages") return reply(200, []);
+    if (path === "/api/guest/messages") { server.reads = (server.reads ?? 0) + 1; return reply(200, []); }
     return reply(204, {});
   };
   class ES { constructor() { this.l = {}; streams.push(this); } addEventListener(n, f) { this.l[n] = f; } close() {} emit(n, d) { this.l[n]?.({ data: JSON.stringify(d) }); } }
@@ -64,4 +64,12 @@ test("a page opened mid-answer knows it, and a refusal from the host is shown", 
   await p.submit("hello");
   assert.equal(p.els.notice.textContent, "daily limit reached");
   assert.equal(p.els.sendBtn.disabled, false);
+});
+
+test("a reconnect re-reads the messages, which arrived while the stream was down", async () => {
+  const p = await page({ busy: false });
+  const before = p.server.reads;
+  p.streams[0].emit("ready", {});
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(p.server.reads, before + 1);
 });
