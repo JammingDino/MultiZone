@@ -1118,6 +1118,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
             sqlx::query("UPDATE notebooks SET summary = ? WHERE id = ?").bind(s.to_string()).bind(id).execute(db).await?;
             let todos: Vec<Value> = named_value(&s, &nb.speakers)["todos"].as_array().cloned().unwrap_or_default();
             crate::reminders::from_todos(db, id, &nb.board_id, &nb.title, &todos).await?;
+            let _ = app.emit("reminders-changed", json!({ "id": id })); // the open panel lists them without a reload
             None
         }
         Err(e) => Some(format!("the transcript is done; the write-up failed: {e}")),
