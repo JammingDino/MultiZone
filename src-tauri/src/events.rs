@@ -126,6 +126,16 @@ pub async fn turn_error_since(db: &SqlitePool, chat_id: &str, since: i64) -> App
     }))
 }
 
+/// Did the user stop the chat's own turn at or after `since`?
+pub async fn cancelled_since(db: &SqlitePool, chat_id: &str, since: i64) -> AppResult<bool> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE chat_id = ?1 AND kind = 'cancelled' AND zone_id IS NULL AND created_at >= ?2")
+        .bind(chat_id)
+        .bind(since)
+        .fetch_one(db)
+        .await?;
+    Ok(n > 0)
+}
+
 /// Delete a chat's log — used when the chat itself goes.
 pub async fn clear(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     sqlx::query("DELETE FROM session_events WHERE chat_id = ?1")
