@@ -187,6 +187,10 @@ pub fn check_folder(path: &str, home: &Path) -> Result<PathBuf, String> {
     if !p.is_absolute() {
         return Err(format!("\"{path}\" is not an absolute folder path"));
     }
+    // `/tmp/x/../..` is `/`: the width check below reads the text, so a `..` would get past it.
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("\"{path}\" has a \"..\" in it: write the folder's full path"));
+    }
     let clean: PathBuf = p.components().collect();
     if clean.parent().is_none() || clean == home || home.starts_with(&clean) {
         return Err(format!("{} is too wide to allow: name the project or tool folder instead", clean.display()));
@@ -335,6 +339,15 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dotdot_cannot_widen_an_allowed_folder() {
+        let home = Path::new("/Users/x");
+        assert!(check_folder("/tmp/a/../..", home).is_err(), "that is /");
+        assert!(check_folder("/Users/x/proj/../..", home).is_err());
+        assert!(check_config(r#"{"shell_sandbox_allow":["/tmp/a/../.."]}"#, home).is_err());
+        assert!(check_folder("/Volumes/out", home).is_ok());
+    }
+
     use super::*;
 
     #[test]

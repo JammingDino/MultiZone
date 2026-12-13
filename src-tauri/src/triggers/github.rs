@@ -18,7 +18,7 @@ pub fn base() -> String {
 pub fn check(o: &mut serde_json::Map<String, Value>) -> Result<(), String> {
     let s = |o: &serde_json::Map<String, Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let repo = s(o, "repo");
-    let ok = repo.split('/').count() == 2 && repo.split('/').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)));
+    let ok = repo.split('/').count() == 2 && repo.split('/').all(|p| !p.is_empty() && !p.chars().all(|c| c == '.') && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)));
     if !ok {
         return Err("A GitHub trigger needs the repository as owner/name (config.repo).".into());
     }
@@ -180,6 +180,16 @@ pub async fn act(db: &sqlx::SqlitePool, http: &reqwest::Client, name: &str, args
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_repo_of_dots_is_not_a_repo() {
+        for bad in ["../a", "a/..", "./x", "a/b/c"] {
+            let mut o = json!({ "repo": bad }).as_object().unwrap().clone();
+            assert!(check(&mut o).is_err(), "{bad}");
+        }
+        let mut ok = json!({ "repo": "acme/widgets.js" }).as_object().unwrap().clone();
+        assert!(check(&mut ok).is_ok());
+    }
+
     use super::*;
 
     fn issues() -> Vec<Value> {
