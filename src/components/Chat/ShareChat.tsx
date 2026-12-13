@@ -160,7 +160,7 @@ function JoinBoardDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <Modal onClose={onClose} header={<ModalTitle>Join a shared board</ModalTitle>} size="dialog" className="w-[460px]">
-      <form className="flex flex-col gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); void join(); }}>
+      <form className="flex flex-col gap-3 px-5 py-4 text-sm" onSubmit={(e) => { e.preventDefault(); void join(); }}>
         <p className="text-[var(--color-text-muted)]">Paste the link someone sent you from their MultiZone. You draw on their board live, and your own agent can draw on it too, on your models.</p>
         <label className="flex flex-col gap-1">Share link
           <input autoFocus className={INPUT} value={link} onChange={(e) => setLink(e.target.value)} placeholder="http://100.101.102.103:8765/guest/board#ABCD-EFGH-JKMN" data-join-link />
@@ -171,7 +171,7 @@ function JoinBoardDialog({ onClose }: { onClose: () => void }) {
         {err && <p role="alert" className="text-[var(--color-danger,#c0392b)]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
-          <button type="submit" className={PRIMARY_ACTION} disabled={busy || !link.trim() || !name.trim()} data-join-go>
+          <button type="submit" className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`} disabled={busy || !link.trim() || !name.trim()} data-join-go>
             {busy ? <Loader2 size={14} className="animate-spin" /> : "Join"}
           </button>
         </div>
