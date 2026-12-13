@@ -182,6 +182,14 @@ pub fn speakers_for(prints: &[Option<Vec<f64>>]) -> Vec<usize> {
         let best = (2..=MAX_SPEAKERS.min(idx.len() - 1)).map(|k| { let l = cluster(&d, k); (silhouette(&d, &l), l) }).max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((s, l)) = best.filter(|(s, l)| *s >= MIN_SILHOUETTE && min_gap(&z, l) >= MIN_GAP) {
             tracing::info!("diarise: {} speakers (silhouette {s:.2}, gap {:.1})", l.iter().max().unwrap() + 1, min_gap(&z, &l));
+            // A group of one segment is a stray word (a clipped "entitlement."), not a speaker: it joins the nearest other group.
+            let mut l = l;
+            for j in 0..l.len() {
+                if l.iter().filter(|&&x| x == l[j]).count() == 1 {
+                    if let Some(n) = (0..l.len()).filter(|&o| l[o] != l[j]).min_by(|&a, &b| d[j][a].total_cmp(&d[j][b])) { l[j] = l[n]; }
+                }
+            }
+            let l = renumber(&l);
             for (j, &i) in idx.iter().enumerate() { labels[i] = l[j]; }
         }
     }
@@ -247,6 +255,16 @@ mod tests {
         let prints = vec![voice_print(&a), voice_print(&b), voice_print(&b[..1000]), voice_print(&a), voice_print(&b)];
         assert!(prints[2].is_none());
         assert_eq!(speakers_for(&prints), vec![0, 1, 1, 0, 1]);
+    }
+
+    #[test]
+    fn a_lone_stray_segment_is_not_a_speaker() {
+        let a = voice(110.0, (700.0, 1200.0), 2.5, 1);
+        let b = voice(220.0, (450.0, 2300.0), 2.5, 2);
+        let c = voice(160.0, (300.0, 3000.0), 2.5, 3);
+        let prints = vec![voice_print(&a), voice_print(&b), voice_print(&a), voice_print(&b), voice_print(&c)];
+        let s = speakers_for(&prints);
+        assert!(s.iter().all(|&x| s.iter().filter(|&&y| y == x).count() >= 2), "{s:?}");
     }
 
     #[test]

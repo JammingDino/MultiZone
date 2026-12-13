@@ -1144,7 +1144,7 @@ with the time and the speaker (\"Speaker 1\", \"Speaker 2\"… unless the transc
 Answer with ONLY a JSON object, no other words:\n\
 {{\"summary\": \"3 to 6 sentences: what it was about and where it ended up\",\n \"decisions\": [\"each thing that was decided, one short sentence each\"],\n \
 \"todos\": [{{\"text\": \"the action, starting with a verb\", \"who\": \"Speaker N or a name, or null\", \"due\": \"YYYY-MM-DD or YYYY-MM-DDTHH:MM if a day or time was said (work out words like Friday from today), else null\"}}]}}\n\
-Use empty lists when there are none. Refer to people as the transcript does.{}\n\nTranscript:\n{transcript}{readings}",
+Use empty lists when there are none. Refer to people as the transcript does. Speaker numbers can be wrong when two voices are alike, so when the talk shows who someone is (\"Karen, can you…\" then an answer, \"I'm Samantha\", \"thanks, Daniel\"), use that name for \"who\" and in the summary instead of \"Speaker N\".{}\n\nTranscript:\n{transcript}{readings}",
         if readings.is_empty() { "" } else { " The summary also gives the readings taken (below the transcript): what was read, the values, and how they changed." }
     );
     let reply = crate::project_setup::complete(&st.db, &st.http, None, prompt, 2048).await?;
