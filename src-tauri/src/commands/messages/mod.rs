@@ -339,6 +339,9 @@ pub enum StreamPayload<'a> {
     /// as it used to, refusing to send at all for thirty seconds. The turn's
     /// existing stop button ends it; see `llm::client::RetryHook`.
     Retrying { attempt: u32, max: u32, seconds_left: u64 },
+    /// An unattended run is waiting for its provider's free slot (`provider_queue`): the provider's
+    /// name, or `None` once it has one. Chat-level, like `Retrying`.
+    Queued { provider: Option<String> },
     /// Loop detection stopped the turn (0.14.1). The turn does not end here —
     /// one tool-free step follows so the model can report — but the reason is
     /// surfaced now, while the repeated calls are still on screen.
@@ -3270,8 +3273,9 @@ async fn run_participant_turn_inner(
         // Dropping the request here closes the connection, which is also what
         // tells llama.cpp and friends to abandon the prefill.
         // An unattended run waits here for its provider's slot, held until the reply has been read.
+        let on_wait = |n: Option<&str>| sink.emit_for(chat_id, persp, StreamPayload::Queued { provider: n.map(String::from) });
         let slot = tokio::select! {
-            s = crate::provider_queue::acquire(&ctx.db, &provider, sandbox.unattended, chat_id, &turn_id) => Some(s),
+            s = crate::provider_queue::acquire(&ctx.db, &provider, sandbox.unattended, chat_id, &turn_id, &on_wait) => Some(s),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
         let sent = if slot.is_none() { None } else { tokio::select! {
@@ -3280,6 +3284,7 @@ async fn run_participant_turn_inner(
         } };
         let Some(sent) = sent else {
             crate::provider_queue::clear_note(&ctx.db, chat_id, &format!("Waiting for {}", provider.name)).await;
+            sink.emit_for(chat_id, persp, StreamPayload::Queued { provider: None });
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
             return Ok(());
         };

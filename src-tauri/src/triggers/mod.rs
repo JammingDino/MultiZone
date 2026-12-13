@@ -413,6 +413,9 @@ pub struct TriggerRun {
     pub steps: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<String>,
+    /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_for: Option<String>,
 }
 
 pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str>, limit: i64) -> AppResult<Vec<TriggerRun>> {
@@ -433,13 +436,20 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
         }
         out
     };
-    Ok(rows.into_iter().map(|(r, name)| as_run(r, name)).collect())
+    let mut out: Vec<TriggerRun> = rows.into_iter().map(|(r, name)| as_run(r, name)).collect();
+    for r in out.iter_mut().filter(|r| r.row.status == "running") {
+        let Some(c) = &r.row.chat_id else { continue };
+        let last: Option<(String, String)> = sqlx::query_as("SELECT kind, label FROM session_events WHERE chat_id = ?1 AND kind IN ('queued', 'queue_done') ORDER BY created_at DESC, rowid DESC LIMIT 1")
+            .bind(c).fetch_optional(db).await?;
+        r.queued_for = last.filter(|(k, _)| k == "queued").map(|(_, l)| l);
+    }
+    Ok(out)
 }
 
 fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     let steps: Vec<Value> = serde_json::from_str(&row.steps_log).unwrap_or_default();
     let waiting_for = (row.status == "waiting").then(|| steps.last().and_then(|s| s["message"].as_str()).unwrap_or("Approve to carry on.").to_string());
-    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, trigger_name, row }
+    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, queued_for: None, trigger_name, row }
 }
 
 async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
@@ -802,6 +812,8 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
         Local::now().format("%b %-d %H:%M"),
     );
     sqlx::query("UPDATE chats SET title = ?1 WHERE id = ?2").bind(&title).bind(&chat.id).execute(&state.db).await?;
+    // The row links to its chat while it runs, not only at the end.
+    sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1) WHERE id = ?2").bind(&chat.id).bind(&run.id).execute(&state.db).await?;
     let _ = app.emit("chats-changed", json!({}));
     let fields: String = {
         let s = serde_json::to_string_pretty(event).unwrap_or_default();
@@ -1107,6 +1119,21 @@ mod tests {
                 .bind(id).execute(&db).await.unwrap();
         }
         assert_eq!(chat_cost_micros(&db, "step").await, 300_000, "the step, its worker and the worker's sub-agent; a branch is its own chat");
+    }
+
+    #[tokio::test]
+    async fn a_running_row_says_when_its_chat_waits_for_a_slot() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, chat_id, steps_log) VALUES ('r', ?1, 1, 's', '{}', 'running', 0, 'c', '[]')")
+            .bind(&t.id).execute(&db).await.unwrap();
+        assert_eq!(runs(&db, None, None, 5).await.unwrap()[0].queued_for, None);
+        crate::events::record(&db, "c", None, None, "queued", "Waiting for P", None).await;
+        assert_eq!(runs(&db, None, None, 5).await.unwrap()[0].queued_for.as_deref(), Some("Waiting for P"));
+        crate::events::record(&db, "c", None, None, "queue_done", "Got a slot", None).await;
+        assert_eq!(runs(&db, None, None, 5).await.unwrap()[0].queued_for, None, "it has its slot");
     }
 
     #[test]

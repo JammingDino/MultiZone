@@ -57,7 +57,7 @@ fn sem(id: &str, n: usize) -> Arc<Semaphore> {
 
 /// A slot for one request, or `None` when the provider has no limit or the run is the user's own. When the slot is not free, the run
 /// is marked "Waiting for <provider>" (a chat event, and the note of the goal item it works on) until it is.
-pub async fn acquire(db: &SqlitePool, p: &Provider, unattended: bool, chat_id: &str, turn_id: &str) -> Option<OwnedSemaphorePermit> {
+pub async fn acquire(db: &SqlitePool, p: &Provider, unattended: bool, chat_id: &str, turn_id: &str, on_wait: &(dyn Fn(Option<&str>) + Sync)) -> Option<OwnedSemaphorePermit> {
     // The user's own chat skips the queue.
     let s = sem(&p.id, limit(p).filter(|_| unattended)?);
     if let Ok(permit) = s.clone().try_acquire_owned() {
@@ -66,7 +66,12 @@ pub async fn acquire(db: &SqlitePool, p: &Provider, unattended: bool, chat_id: &
     let note = format!("Waiting for {}", p.name);
     crate::events::record(db, chat_id, Some(turn_id), None, "queued", &note, None).await;
     let _ = sqlx::query("UPDATE goal_items SET note = ?2 WHERE chat_id = ?1 AND status = 'working'").bind(chat_id).bind(&note).execute(db).await;
+    on_wait(Some(&p.name));
     let permit = s.acquire_owned().await.ok();
+    on_wait(None);
+    if permit.is_some() {
+        crate::events::record(db, chat_id, Some(turn_id), None, "queue_done", "Got a slot", None).await;
+    }
     clear_note(db, chat_id, &note).await;
     permit
 }
@@ -101,20 +106,20 @@ mod tests {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query("CREATE TABLE goal_items (chat_id TEXT, status TEXT, note TEXT)").execute(&db).await.unwrap();
         let local = prov("http://127.0.0.1:1/serial", None);
-        let first = acquire(&db, &local, true, "c1", "t").await;
+        let first = acquire(&db, &local, true, "c1", "t", &|_| {}).await;
         assert!(first.is_some());
         // The second unattended run waits behind the first.
         let (db2, l2) = (db.clone(), local.clone());
-        let second = tokio::spawn(async move { acquire(&db2, &l2, true, "c2", "t").await.is_some() });
+        let second = tokio::spawn(async move { acquire(&db2, &l2, true, "c2", "t", &|_| {}).await.is_some() });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(!second.is_finished(), "queued behind the first");
         // The user's own chat is not queued behind it.
-        assert!(acquire(&db, &local, false, "c3", "t").await.is_none());
+        assert!(acquire(&db, &local, false, "c3", "t", &|_| {}).await.is_none());
         drop(first);
         assert!(second.await.unwrap());
         // No limit: nothing to wait for, and nothing handed out.
         let cloud = prov("https://api.example.com/v1", None);
-        assert!(acquire(&db, &cloud, true, "c1", "t").await.is_none());
+        assert!(acquire(&db, &cloud, true, "c1", "t", &|_| {}).await.is_none());
     }
 
     #[tokio::test]
@@ -123,9 +128,9 @@ mod tests {
         sqlx::query("CREATE TABLE goal_items (chat_id TEXT, status TEXT, note TEXT)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO goal_items VALUES ('c2', 'working', NULL)").execute(&db).await.unwrap();
         let local = prov("http://127.0.0.1:1/stop", None);
-        let first = acquire(&db, &local, true, "c1", "t").await;
+        let first = acquire(&db, &local, true, "c1", "t", &|_| {}).await;
         // Stop = the waiting call is dropped, as the turn's select does.
-        let waiting = tokio::time::timeout(std::time::Duration::from_millis(100), acquire(&db, &local, true, "c2", "t")).await;
+        let waiting = tokio::time::timeout(std::time::Duration::from_millis(100), acquire(&db, &local, true, "c2", "t", &|_| {})).await;
         assert!(waiting.is_err());
         let note: Option<String> = sqlx::query_scalar("SELECT note FROM goal_items").fetch_one(&db).await.unwrap();
         assert_eq!(note.as_deref(), Some("Waiting for P"));
@@ -134,6 +139,6 @@ mod tests {
         assert_eq!(note, None);
         drop(first);
         // The next run proceeds at once.
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(500), acquire(&db, &local, true, "c3", "t")).await.unwrap().is_some());
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(500), acquire(&db, &local, true, "c3", "t", &|_| {})).await.unwrap().is_some());
     }
 }

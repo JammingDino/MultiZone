@@ -21,6 +21,7 @@ function ZoneStatusLine({
   turn,
   zoneId,
   approving,
+  queued,
 }: {
   streaming: StreamingState;
   /** This participant's whole-turn totals; undefined only on a first-paint race. */
@@ -28,6 +29,8 @@ function ZoneStatusLine({
   zoneId: string | null;
   /** The tool waiting on the user's approval, if one is. */
   approving?: string;
+  /** The provider this run waits on for a free slot. */
+  queued?: string;
 }) {
   // Prefer the turn-level aggregate so timer + token count survive across
   // iterations of the agentic loop; fall back to the per-iteration streaming
@@ -53,6 +56,8 @@ function ZoneStatusLine({
     // first token…" here sent people looking for a slow model.
     icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
     label = `Waiting for you to approve ${approving}`;
+  } else if (queued) {
+    label = `Waiting for ${queued}`;
   } else if (streaming.phase === "joined") {
     // Opened mid-step: the turn runs, but which part of the step it is in comes with the next event.
     icon = <Loader2 size={12} className="animate-spin" />;
@@ -169,7 +174,8 @@ export function PrimaryStatusLine({
 }) {
   const turn = useApp((s) => s.turnByChat[chatId]);
   const approving = useApp((s) => s.pendingApprovalByChat[chatId]?.find((a) => !a.zoneId)?.name);
-  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} approving={approving} />;
+  const queued = useApp((s) => s.queuedByChat[chatId]);
+  return <ZoneStatusLine streaming={streaming} turn={turn} zoneId={zoneId} approving={approving} queued={queued} />;
 }
 
 /** A perspective zone's status line, reading that zone's own turn aggregate. */
