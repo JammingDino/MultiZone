@@ -1633,7 +1633,7 @@ pub(crate) async fn participant_zone(db: &SqlitePool, chat_id: &str, zone_id: &s
 async fn resolve_zone_model(db: &SqlitePool, mut zone: Zone) -> AppResult<(Zone, Provider)> {
     let provider = match zone.provider_id.clone().filter(|p| !p.trim().is_empty()) {
         Some(pid) => sqlx::query_as::<_, Provider>(
-            "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+            "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
         )
         .bind(&pid)
         .fetch_optional(db)
@@ -1670,7 +1670,7 @@ async fn inherited_provider_and_model(db: &SqlitePool, asking_zone: &str) -> App
                 .await?;
         if let Some((Some(pid), model)) = pinned {
             let provider = sqlx::query_as::<_, Provider>(
-                "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+                "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
             )
             .bind(&pid)
             .fetch_optional(db)
@@ -1716,7 +1716,7 @@ async fn base_zone_id(db: &SqlitePool) -> Option<String> {
 /// only the floor under it (0.9.9).
 async fn default_provider(db: &SqlitePool) -> AppResult<Provider> {
     sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at FROM providers ORDER BY created_at ASC LIMIT 1",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers ORDER BY created_at ASC LIMIT 1",
     )
     .fetch_optional(db)
     .await?
@@ -1805,7 +1805,7 @@ pub async fn effective_zone_and_provider(
 async fn spec_provider(db: &SqlitePool, spec: Option<String>, provider: Provider) -> AppResult<Provider> {
     match spec {
         Some(pid) if pid != provider.id => sqlx::query_as::<_, Provider>(
-            "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+            "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
         )
         .bind(&pid)
         .fetch_optional(db)
@@ -3269,10 +3269,15 @@ async fn run_participant_turn_inner(
         // stream opened, so Stop did nothing visible until the model spoke.
         // Dropping the request here closes the connection, which is also what
         // tells llama.cpp and friends to abandon the prefill.
-        let sent = tokio::select! {
-            r = client.chat_stream(&req, &on_retry) => Some(r),
+        // An unattended run waits here for its provider's slot, held until the reply has been read.
+        let slot = tokio::select! {
+            s = crate::provider_queue::acquire(&ctx.db, &provider, sandbox.unattended, chat_id, &turn_id) => Some(s),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
+        let sent = if slot.is_none() { None } else { tokio::select! {
+            r = client.chat_stream(&req, &on_retry) => Some(r),
+            _ = crate::llm::streaming::until_cancelled(&cancel) => None,
+        } };
         let Some(sent) = sent else {
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
             return Ok(());
@@ -3459,6 +3464,7 @@ async fn run_participant_turn_inner(
             }
         })
         .await?;
+        drop(slot);
         // A reply cut off by the reply guard may hold a call whose arguments
         // were still arriving; it is never run.
         if agg.runaway.is_some() {

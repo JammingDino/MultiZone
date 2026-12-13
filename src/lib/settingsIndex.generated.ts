@@ -8,7 +8,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "providers",
     "tabLabel": "Providers",
     "heading": "Providers",
-    "description": "",
+    "description": "Open a provider to set its key, default model and requests at once (how many automation requests it takes in parallel).",
     "keywords": [
       "Add provider"
     ]
