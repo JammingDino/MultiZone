@@ -5,7 +5,9 @@ import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everythi
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
-import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
+import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
+import { JOIN } from "@/components/Chat/ShareChat";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { reportError } from "@/lib/reportError";
 import { useIsNarrow } from "@/lib/useIsNarrow";
@@ -405,6 +407,8 @@ function boardEntries(): MenuEntry[] {
           ...boards.slice(0, 10).map(open) as MenuItem[],
           ...(boards.length > 10 ? [{ label: "All boards…", run: () => useApp.getState().openCommandPalette() }] : []),
         ] },
+    { label: "New notebook", run: () => void newNotebook().catch(reportError("Couldn't start the notebook")) },
+    ...(phoneStandalone() ? [] : [{ label: "Join a shared board…", run: () => useApp.getState().openShare(JOIN) } as MenuEntry]),
     { label: "Goals", run: () => openGoals() },
     { label: "Everything", run: openEverything },
     "separator",

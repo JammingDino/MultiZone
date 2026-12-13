@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope, Flag, Library } from "lucide-react";
+import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope, Flag, Library, NotebookPen } from "lucide-react";
 import { useApp } from "@/store/app";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { JOIN } from "@/components/Chat/ShareChat";
@@ -37,7 +37,7 @@ import { resolveVisionCapable } from "@/lib/vision";
 import { useVisionDetected } from "@/lib/useVisionDetected";
 import { resolveBaseModel, resolveBaseZone } from "@/lib/baseZone";
 import { claimSettingsDrop } from "@/lib/importSettings";
-import { newBoard, openBoard } from "@/components/Sidebar/BoardList";
+import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { openEverything } from "@/lib/everything";
 import { useZoneModel } from "@/lib/useZoneModel";
@@ -1557,6 +1557,11 @@ function HomeBoards() {
         title="Draw, sketch flowcharts, mark up PDFs"
         className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
         <PenLine size={11} /> New board
+      </button>
+      <button type="button" onClick={() => void newNotebook().catch(reportError("Couldn't start the notebook"))}
+        title="Record a meeting: transcript with speakers, a write-up with decisions and to-dos"
+        className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
+        <NotebookPen size={11} /> New notebook
       </button>
       {!phoneStandalone() && (
         <button type="button" onClick={() => useApp.getState().openShare(JOIN)} title="Paste a share link from someone's MultiZone: draw on their board live"

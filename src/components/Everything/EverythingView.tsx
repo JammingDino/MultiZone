@@ -348,7 +348,7 @@ function EverythingBody() {
           {status ? `${counts} · searching by ${status.search === "keyword" ? "words" : "words and meaning"}${status.pendingChanges ? ` · ${status.pendingChanges} changes to read` : ""}` : ""}
         </span>
         <button onClick={() => void refresh()} title="Read new changes now" aria-label="Refresh" className="ml-auto rounded p-1 hover:text-[var(--color-text)]"><RefreshCw size={12} /></button>
-        <button onClick={() => setShowSettings(!showSettings)} title="Everything settings" aria-label="Everything settings" aria-pressed={showSettings} className="rounded p-1 hover:text-[var(--color-text)]"><Settings2 size={12} /></button>
+        <button onClick={() => setShowSettings(!showSettings)} title="Everything settings" aria-label="Everything settings" aria-pressed={showSettings} className="flex items-center gap-1 rounded p-1 hover:text-[var(--color-text)]"><Settings2 size={12} /> Sources &amp; settings</button>
       </div>
     </div>
   );
