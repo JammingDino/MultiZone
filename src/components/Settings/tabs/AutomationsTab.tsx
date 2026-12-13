@@ -7,6 +7,9 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { Field, SettingSelect } from "../controls";
+import { curatedEntries } from "@/lib/zoneLibrary";
+import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
+import { installEntry } from "@/lib/zoneLibrary";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
 const INLINE = INPUT.replace("w-full", "");
@@ -110,6 +113,21 @@ export function AutomationsTab() {
     setHistory({ id, runs });
   }
 
+  // The zone is made once (only memory, Google and the time), then reused.
+  async function replyPreset() {
+    try {
+      let zone = zones.find((z) => z.name === REPLY_ZONE);
+      if (!zone) {
+        const entry = curatedEntries().find((e) => e.id === curatedId(REPLY_ZONE))!;
+        zone = await installEntry(entry, zones.map((z) => z.name));
+        await useApp.getState().refreshZones();
+      }
+      setDraft({ ...blank("gmail"), name: REPLY_ZONE, zoneId: zone.id, prompt: REPLY_PROMPT });
+    } catch (e) {
+      reportError("Couldn't set up the preset")(e);
+    }
+  }
+
   const set = (patch: Partial<TriggerInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setConfig = (patch: Record<string, any>) => setDraft((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
   const kind = draft && KINDS.find((k) => k.id === draft.kind);
@@ -151,7 +169,10 @@ export function AutomationsTab() {
           Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives or before a calendar event. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.
         </p>
         {!draft && (
-          <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
+          <div className="flex gap-2">
+            <button onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
+            <button onClick={replyPreset} className={BTN} title="A new Gmail message gets a draft reply for you to approve">Reply to emails</button>
+          </div>
         )}
       </section>
 
