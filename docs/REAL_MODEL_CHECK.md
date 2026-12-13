@@ -139,8 +139,8 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 
 ### Left
 - Two similar voices are still one speaker (needs a speaker model, or the provider's labels).
-- The notebook keeps its title "Notebook 14 Dec 01:56"; the write-up could name it.
+- ~~The notebook keeps its title~~ Fixed (14 Dec, w3): the write-up names it, unless the user renamed it; the board follows.
 - A whisper part boundary can split a sentence across two transcript lines; a name can be misheard (no hint of the project's words, see the notebook's list of what is not built).
-- The floating panel covers most of the board's Summary page at 1400 px; the board is read from its own page or by closing the panel.
+- ~~The floating panel covers the Summary page~~ Fixed (14 Dec, w3): narrower, shorter, and it folds when the write-up is ready (checked at 1400, 1280, 390, light and dark, mock provider).
 - Not tried: a real microphone recording, a phone, a longer meeting (20+ minutes), other models, whisper larger than `base.en`.
 
