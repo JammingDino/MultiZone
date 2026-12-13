@@ -2751,7 +2751,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {divider}
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={16} /></button>
-        {!phoneStandalone() && (joined ? <JoinedBadge joined={joined} /> : <BoardShareButton boardId={boardId} onShare={onShare} />)}
+        {!phoneStandalone() && (joined ? <JoinedBadge boardId={boardId} joined={joined} /> : <BoardShareButton boardId={boardId} onShare={onShare} />)}
         {narrow && (
           <button type="button" aria-label="More tools" title="More: PDF, flowchart, calculator, sound, history, present" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
             className={`rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={16} /></button>

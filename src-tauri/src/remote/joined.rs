@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter};
 use crate::error::{AppError, AppResult};
 
 pub const ENDED: &str = "The share has ended: this copy is read-only.";
+pub const TOO_BIG: &str = "That picture is over 4 MB, the most the host takes from a guest. Make it smaller and add it again.";
 const SETTINGS: &str = "A joined board's settings are the host's: change them there.";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -105,17 +106,23 @@ fn host_error(v: &Value, status: reqwest::StatusCode) -> AppError {
 
 /// One call to a guest route of the host. 401 means the share ended or we were removed.
 async fn call(db: &SqlitePool, j: &Joined, method: reqwest::Method, path: &str, body: Option<Value>) -> AppResult<Value> {
+    call_with(db, j, method, path, |rq| match body {
+        Some(b) => rq.json(&b),
+        None => rq,
+    })
+    .await
+}
+
+async fn call_with(db: &SqlitePool, j: &Joined, method: reqwest::Method, path: &str, with: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder) -> AppResult<Value> {
     debug_assert!(path.starts_with("/api/guest/"));
     if j.ended {
         return Err(AppError::Invalid(ENDED.into()));
     }
     let Some(token) = crate::secret_store::get(db, &key(&j.board_id)).await? else {
+        end(db, &j.board_id).await; // no token to speak with: read-only, said plainly
         return Err(AppError::Invalid(ENDED.into()));
     };
-    let mut rq = http().request(method, format!("{}{path}", j.base)).bearer_auth(token).timeout(Duration::from_secs(10));
-    if let Some(b) = body {
-        rq = rq.json(&b);
-    }
+    let rq = with(http().request(method, format!("{}{path}", j.base)).bearer_auth(token).timeout(Duration::from_secs(30)));
     let r = rq.send().await.map_err(|_| unreachable(&j.base))?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
@@ -137,6 +144,11 @@ pub async fn end(db: &SqlitePool, board_id: &str) {
         .bind(crate::commands::now_ts())
         .execute(db)
         .await;
+    let _ = crate::secret_store::delete(db, &key(board_id)).await;
+}
+
+/// Leaving: the token goes (the board row, and with it the join, is deleted by the caller).
+pub async fn forget(db: &SqlitePool, board_id: &str) {
     let _ = crate::secret_store::delete(db, &key(board_id)).await;
 }
 
@@ -194,9 +206,55 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
     let items = body.get("items").cloned().unwrap_or_else(|| serde_json::from_str(&items).unwrap_or(json!([])));
     let pages = body.get("pages").cloned().unwrap_or_else(|| serde_json::from_str(&pages).unwrap_or(json!([])));
     let base = body.get("baseRev").and_then(Value::as_i64).unwrap_or(rev);
+    // A new picture (or PDF page) goes through the host's picture route, under its 4 MB guest limit, never in the save.
+    let have: Value = serde_json::from_str(&sqlx::query_scalar::<_, String>("SELECT items FROM boards WHERE id = ?1").bind(&j.board_id).fetch_one(db).await?).unwrap_or(json!([]));
+    let fresh = new_pictures(&have, items.as_array().map(Vec::as_slice).unwrap_or(&[]));
+    if !fresh.is_empty() {
+        for it in &fresh {
+            upload_picture(db, j, it).await?;
+        }
+        fetch(db, j).await?; // the host's board now has them, under the same `u`: the window merges and saves again
+        return Err(AppError::Conflict(crate::commands::boards::STALE.into()));
+    }
     let v = call(db, j, reqwest::Method::PUT, "/api/guest/board", Some(json!({ "items": items, "pages": pages, "baseRev": base }))).await?;
     let rev = v["rev"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no revision".into()))?;
     mirror(db, &j.board_id, &items, Some(&pages), None, rev).await
+}
+
+/// Pictures in a save the host does not have yet (by `u`): picture items carrying their bytes inline.
+pub fn new_pictures(have: &Value, items: &[Value]) -> Vec<Value> {
+    let known: HashSet<&str> = have.as_array().map(|a| a.iter().filter_map(|i| i["u"].as_str()).collect()).unwrap_or_default();
+    items
+        .iter()
+        .filter(|i| i["t"] == "image" && i["src"].as_str().is_some_and(|s| s.starts_with("data:")) && !i["u"].as_str().is_some_and(|u| known.contains(u)))
+        .cloned()
+        .collect()
+}
+
+/// The bytes of a `data:…;base64,…` picture, refused over the host's guest limit before anything is sent.
+pub fn picture_bytes(src: &str) -> AppResult<Vec<u8>> {
+    use base64::Engine;
+    let b64 = src.split_once(";base64,").map(|x| x.1).ok_or_else(|| AppError::Invalid("That picture can't be sent to the host.".into()))?;
+    // 4 MB of bytes is at most this much text: refuse before decoding.
+    if b64.len() > crate::remote::share::MAX_GUEST_IMAGE / 3 * 4 + 4 {
+        return Err(AppError::Invalid(TOO_BIG.into()));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| AppError::Invalid("That picture can't be sent to the host.".into()))?;
+    if bytes.len() > crate::remote::share::MAX_GUEST_IMAGE {
+        return Err(AppError::Invalid(TOO_BIG.into()));
+    }
+    Ok(bytes)
+}
+
+async fn upload_picture(db: &SqlitePool, j: &Joined, it: &Value) -> AppResult<()> {
+    let bytes = picture_bytes(it["src"].as_str().unwrap_or_default())?;
+    let mut q: Vec<(&str, String)> = ["x", "y", "w", "h"].iter().filter_map(|k| Some((*k, it[*k].as_f64()?.to_string()))).collect();
+    for k in ["u", "pg"] {
+        if let Some(v) = it[k].as_str() {
+            q.push((k, v.to_string()));
+        }
+    }
+    call_with(db, j, reqwest::Method::POST, "/api/guest/board/image", |rq| rq.query(&q).body(bytes)).await.map(|_| ())
 }
 
 /// This app's cursor (or its agent's) on the host's board.
@@ -327,6 +385,9 @@ async fn relay(app: &AppHandle, db: &SqlitePool, j: &Joined) -> AppResult<()> {
             let block = String::from_utf8_lossy(&buf[..i]).replace('\r', "");
             buf.drain(..i + 2);
             let (ev, data) = sse_block(&block);
+            if get(db, &j.board_id).await.is_none() {
+                return Ok(()); // left: the stream is dropped, so the host sees us go
+            }
             if ev == "ended" {
                 end(db, &j.board_id).await;
                 crate::commands::boards::announce(app, &j.board_id, false, Some("host"));
@@ -356,6 +417,26 @@ mod tests {
         for bad in ["http://h:8765/guest/board", "http://h:8765/api/chats#A", "file:///guest/board#A", "http://u:p@h/guest/board#A", "http://h/guest/board#A/../x", "nonsense"] {
             assert!(parse_link(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_new_pictures_go_through_the_picture_route_and_a_big_one_is_refused() {
+        use base64::Engine;
+        let have = json!([{ "t": "image", "u": "old", "src": "data:image/png;base64,AAAA" }, { "t": "note", "u": "n" }]);
+        let items = vec![
+            json!({ "t": "image", "u": "old", "src": "data:image/png;base64,AAAA" }),
+            json!({ "t": "image", "u": "new", "src": "data:image/png;base64,iVBOR" }),
+            json!({ "t": "image", "src": "data:image/png;base64,iVBOR" }),
+            json!({ "t": "note", "u": "fresh", "s": "hi" }),
+        ];
+        let fresh = new_pictures(&have, &items);
+        assert_eq!(fresh.len(), 2);
+        assert_eq!(fresh[0]["u"], "new");
+        let ok = base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3]);
+        assert_eq!(picture_bytes(&format!("data:image/png;base64,{ok}")).unwrap(), vec![1, 2, 3]);
+        let big = base64::engine::general_purpose::STANDARD.encode(vec![0u8; crate::remote::share::MAX_GUEST_IMAGE + 1]);
+        assert!(picture_bytes(&format!("data:image/png;base64,{big}")).unwrap_err().to_string().contains("4 MB"));
+        assert!(picture_bytes("data:,hello").is_err());
     }
 
     #[test]
