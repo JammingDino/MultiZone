@@ -1206,7 +1206,7 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
     // Asked from a shared board: the agent reads the board as it is now, before the question (it has no board tools here).
     if let Some(b) = ctx.board_id.as_deref() {
         if let Ok(board) = crate::commands::boards::get(&st.db, b).await {
-            parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text(&board)) });
+            parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text_for(&chat_id, &board)) });
         }
     }
     tokio::spawn(async move {
