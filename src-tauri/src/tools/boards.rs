@@ -134,7 +134,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x,y go below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. It only adds: an item already there cannot be changed, moved or deleted. Edges name nodes by id. Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -490,6 +490,7 @@ fn colour(name: &str) -> String {
         "pink" => "#fbcfe8",
         "orange" => "#fed7aa",
         "purple" => "#e9d5ff",
+        "red" => "#fecaca",
         _ => return name.chars().take(64).collect(),
     }
     .into()
@@ -706,7 +707,10 @@ pub fn graph_items(g: &Graph, existing: &[Value]) -> Vec<Value> {
             "text" => items.push(json!({ "t": "text", "id": id, "x": x, "y": y, "s": n.text, "c": "ink", "size": TEXT_SIZE })),
             k => {
                 kind = match k { "ellipse" => "ellipse", "diamond" => "diamond", _ => "rect" }.into();
-                items.push(json!({ "t": "shape", "k": kind, "id": id, "c": "ink", "w": 2, "x1": x, "y1": y, "x2": x + w, "y2": y + h, "s": n.text, "size": TEXT_SIZE }));
+                let mut sh = json!({ "t": "shape", "k": kind, "id": id, "c": "ink", "w": 2, "x1": x, "y1": y, "x2": x + w, "y2": y + h, "s": n.text, "size": TEXT_SIZE });
+                // A coloured box is filled (a real model asks for "a red box"); it was drawn plain before.
+                if let Some(c) = n.color.as_deref().filter(|c| !c.trim().is_empty()) { sh["f"] = json!(colour(c)); }
+                items.push(sh);
             }
         }
         rects.push(([x, y, x + w, y + h], kind, id));
@@ -766,6 +770,11 @@ pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Valu
     Err(AppError::Conflict(boards::STALE.into()))
 }
 
+/// An edge end as a node id: the id itself, else the node whose text it is.
+fn node_id(nodes: &[Node], k: &str) -> String {
+    nodes.iter().find(|n| n.id == k).or_else(|| nodes.iter().find(|n| n.text.eq_ignore_ascii_case(k.trim()))).map_or(k.to_string(), |n| n.id.clone())
+}
+
 pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::AppHandle) -> AppResult<String> {
     let err = |m: &str| Ok(json!({ "error": m }).to_string());
     let mut g = Graph { direction: if args["direction"] == "right" { "right".into() } else { "down".into() }, ..Default::default() };
@@ -784,7 +793,8 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         g.nodes.push(Node { id, text, kind: kind.into(), color: n["color"].as_str().map(str::to_string), at });
     }
     for e in args["edges"].as_array().into_iter().flatten() {
-        let (from, to) = (s(e, "from"), s(e, "to"));
+        // A model often names a node by its words ("Order") when it gave no id: take that as the node.
+        let (from, to) = (node_id(&g.nodes, &s(e, "from")), node_id(&g.nodes, &s(e, "to")));
         if ![&from, &to].iter().all(|id| g.nodes.iter().any(|n| &n.id == *id)) {
             return err(&format!("edge {from} -> {to} names a node that is not in this call; ids are {}", g.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>().join(", ")));
         }
@@ -857,6 +867,20 @@ mod tests {
         assert_eq!(resolve_page(&json!([]), &json!("Two")).unwrap().0, 1);
     }
     use super::*;
+
+    #[test]
+    fn an_edge_may_name_a_node_by_its_words() {
+        let n = |id: &str, t: &str| Node { id: id.into(), text: t.into(), kind: "box".into(), color: None, at: None };
+        let nodes = vec![n("n0", "Order"), n("n1", "Pay")];
+        assert_eq!((node_id(&nodes, "n1"), node_id(&nodes, "order"), node_id(&nodes, "Ship")), ("n1".into(), "n0".into(), "Ship".into()));
+    }
+
+    #[test]
+    fn a_coloured_box_is_filled_and_red_is_pale() {
+        let g = Graph { nodes: vec![Node { id: "a".into(), text: "Pay".into(), kind: "box".into(), color: Some("red".into()), at: None }], ..Default::default() };
+        assert_eq!(graph_items(&g, &[])[0]["f"], "#fecaca");
+        assert!(graph_items(&Graph { nodes: vec![Node { color: None, ..g.nodes[0].clone() }], ..Default::default() }, &[])[0].get("f").is_none());
+    }
 
     #[test]
     fn mermaid_flowchart_becomes_nodes_and_labelled_edges() {
