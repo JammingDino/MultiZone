@@ -1182,9 +1182,24 @@ pub fn refuse_send(text: &str, spent_micros: i64, cap_micros: i64, busy: bool) -
     None
 }
 
+/// Chats a guest's turn has been accepted for and not yet finished. `active_streams` only fills once the spawned turn
+/// starts, so two guests posting together both passed the busy check (both got 202) and one message was lost.
+static ACCEPTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+struct Accepted(String);
+impl Accepted {
+    fn claim(chat_id: &str) -> Option<Accepted> {
+        ACCEPTED.lock().unwrap().get_or_insert_default().insert(chat_id.to_string()).then(|| Accepted(chat_id.to_string()))
+    }
+}
+impl Drop for Accepted {
+    fn drop(&mut self) { if let Some(s) = ACCEPTED.lock().unwrap().as_mut() { s.remove(&self.0); } }
+}
+
 pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>, Json(body): Json<SayBody>) -> Result<Response, ApiError> {
     let spent = spent_today(ctx.guest.spent_day.as_deref(), ctx.guest.spent_micros, &today());
-    let busy = st.active_streams.read().await.contains_key(&ctx.chat_id);
+    let claim = Accepted::claim(&ctx.chat_id);
+    let busy = claim.is_none() || st.active_streams.read().await.contains_key(&ctx.chat_id);
     if !ctx.guest.can_edit {
         return Ok((StatusCode::FORBIDDEN, Json(json!({ "error": VIEW_ONLY }))).into_response());
     }
@@ -1210,6 +1225,7 @@ pub async fn say(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>
         }
     }
     tokio::spawn(async move {
+        let _claim = claim; // held until the turn ends
         if let Err(e) = run_send_entry(&engine, &sink, &chat_id, parts, ov).await {
             let mut e = e.to_string();
             scrub_key_of(&guest_id, &mut e);
@@ -1347,6 +1363,10 @@ mod tests {
 
     #[test]
     fn a_guest_send_is_refused_politely_at_the_cap_and_for_commands() {
+        let first = Accepted::claim("c-claim");
+        assert!(first.is_some() && Accepted::claim("c-claim").is_none(), "a second guest message waits while one is accepted");
+        drop(first);
+        assert!(Accepted::claim("c-claim").is_some(), "free again when the turn ends");
         assert!(refuse_send("hi", 0, 1_000_000, false).is_none());
         let (code, why) = refuse_send("hi", 1_000_000, 1_000_000, false).unwrap();
         assert_eq!(code, StatusCode::PAYMENT_REQUIRED);
