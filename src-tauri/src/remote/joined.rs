@@ -1,0 +1,404 @@
+//! Live sharing phase 4 (docs/designs/live-sharing.md): this app as a guest of another
+//! MultiZone app's shared board. Only the host's `/api/guest/…` routes are ever called, with
+//! the guest token, so the host's guest limits all apply (view-only, link expiry, removal).
+//! The local board row is a copy at the host's revision: `commands::boards::get` and `update`
+//! read and save through the host while the share is live (the window's `LiveSync` merges as
+//! for any shared board), and the copy is read-only once the share has ended.
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use tauri::{AppHandle, Emitter};
+
+use crate::error::{AppError, AppResult};
+
+pub const ENDED: &str = "The share has ended: this copy is read-only.";
+const SETTINGS: &str = "A joined board's settings are the host's: change them there.";
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// Set at startup: the host's events are relayed into this app's windows.
+pub fn set_app(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Link {
+    /// `scheme://host[:port]`: every call goes to `<base>/api/guest/…`.
+    pub base: String,
+    pub code: String,
+}
+
+/// A board's share link, `http(s)://host[:port]/guest/board#CODE`, as the host's address and the code.
+pub fn parse_link(s: &str) -> AppResult<Link> {
+    let bad = || AppError::Invalid("Paste the board's share link, like http://100.101.102.103:8765/guest/board#ABCD-EFGH-JKMN".into());
+    let u = reqwest::Url::parse(s.trim()).map_err(|_| bad())?;
+    if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() || !u.username().is_empty() || u.password().is_some() {
+        return Err(bad());
+    }
+    match u.path().trim_end_matches('/') {
+        "/guest/board" => {}
+        "/guest" => return Err(AppError::Invalid("That link is for a shared chat: open it in a browser. The app joins shared boards.".into())),
+        _ => return Err(bad()),
+    }
+    let code = u.fragment().unwrap_or("").trim().to_string();
+    if code.is_empty() || code.len() > 64 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(bad());
+    }
+    Ok(Link { base: u.origin().ascii_serialization(), code })
+}
+
+#[derive(Clone, Debug)]
+pub struct Joined {
+    pub board_id: String,
+    pub base: String,
+    pub guest_id: String,
+    pub name: String,
+    pub chat_id: Option<String>,
+    pub ended: bool,
+}
+
+/// The board's link to its host, if it is a joined board.
+pub async fn get(db: &SqlitePool, board_id: &str) -> Option<Joined> {
+    let r: Option<(String, String, String, Option<String>, Option<i64>)> =
+        sqlx::query_as("SELECT host, guest_id, name, chat_id, ended_at FROM joined_boards WHERE board_id = ?1")
+            .bind(board_id)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    r.map(|(base, guest_id, name, chat_id, ended)| Joined { board_id: board_id.into(), base, guest_id, name, chat_id, ended: ended.is_some() })
+}
+
+/// What the window is told about a joined board (`Board.joined`).
+pub fn view(j: &Joined) -> Value {
+    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended })
+}
+
+/// The joined board a chat is the local room of: your agent draws there, and only there,
+/// with the guest-safe tools (the board's text is someone else's). Still pinned after the share ends.
+pub async fn room(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT board_id FROM joined_boards WHERE chat_id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten()
+}
+
+fn key(board_id: &str) -> String {
+    format!("joined-board:{board_id}")
+}
+
+fn http() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    // No overall timeout here: the event stream stays open; each plain call sets its own.
+    C.get_or_init(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default())
+}
+
+fn unreachable(base: &str) -> AppError {
+    AppError::Other(format!("Couldn't reach the host at {base}: edits wait until it is back."))
+}
+
+/// The host's own words, cut short (what a host sends is untrusted).
+fn host_error(v: &Value, status: reqwest::StatusCode) -> AppError {
+    AppError::Invalid(v["error"].as_str().map(|e| e.chars().take(300).collect()).unwrap_or_else(|| format!("The host answered {status}")))
+}
+
+/// One call to a guest route of the host. 401 means the share ended or we were removed.
+async fn call(db: &SqlitePool, j: &Joined, method: reqwest::Method, path: &str, body: Option<Value>) -> AppResult<Value> {
+    debug_assert!(path.starts_with("/api/guest/"));
+    if j.ended {
+        return Err(AppError::Invalid(ENDED.into()));
+    }
+    let Some(token) = crate::secret_store::get(db, &key(&j.board_id)).await? else {
+        return Err(AppError::Invalid(ENDED.into()));
+    };
+    let mut rq = http().request(method, format!("{}{path}", j.base)).bearer_auth(token).timeout(Duration::from_secs(10));
+    if let Some(b) = body {
+        rq = rq.json(&b);
+    }
+    let r = rq.send().await.map_err(|_| unreachable(&j.base))?;
+    let status = r.status();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    match status.as_u16() {
+        200..=299 => Ok(v),
+        401 => {
+            end(db, &j.board_id).await;
+            Err(AppError::Invalid(ENDED.into()))
+        }
+        409 => Err(AppError::Conflict(crate::commands::boards::STALE.into())),
+        _ => Err(host_error(&v, status)),
+    }
+}
+
+/// The share is over: the copy turns read-only and the token is forgotten.
+pub async fn end(db: &SqlitePool, board_id: &str) {
+    let _ = sqlx::query("UPDATE joined_boards SET ended_at = COALESCE(ended_at, ?2) WHERE board_id = ?1")
+        .bind(board_id)
+        .bind(crate::commands::now_ts())
+        .execute(db)
+        .await;
+    let _ = crate::secret_store::delete(db, &key(board_id)).await;
+}
+
+/// What the host sent, as items fit to keep: checked like any save, and no `pdf` path
+/// (this app's Everything reads the file a path names).
+pub fn clean_items(items: &Value) -> Value {
+    let mut items: Vec<Value> = items.as_array().cloned().unwrap_or_default();
+    for i in &mut items {
+        if let Some(o) = i.as_object_mut() {
+            o.remove("pdf");
+        }
+    }
+    Value::Array(items)
+}
+
+/// Write the local copy at the host's revision (no version kept, no event: the caller says).
+async fn mirror(db: &SqlitePool, board_id: &str, items: &Value, pages: Option<&Value>, title: Option<&str>, rev: i64) -> AppResult<()> {
+    let items = crate::commands::boards::items_text(&clean_items(items))?;
+    let pages = match pages {
+        Some(p) => crate::commands::boards::pages_text(&json!({ "pages": p }))?,
+        None => None,
+    };
+    let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(200).collect::<String>());
+    sqlx::query("UPDATE boards SET items = ?2, pages = COALESCE(?3, pages), title = COALESCE(?4, title), updated_at = ?5 WHERE id = ?1")
+        .bind(board_id)
+        .bind(items)
+        .bind(pages)
+        .bind(title)
+        .bind(rev)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Read the host's board into the local copy.
+pub async fn fetch(db: &SqlitePool, j: &Joined) -> AppResult<()> {
+    ensure_relay(db, j);
+    let v = call(db, j, reqwest::Method::GET, "/api/guest/board", None).await?;
+    let b = &v["board"];
+    let rev = b["updatedAt"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no board".into()))?;
+    mirror(db, &j.board_id, &b["items"], b.get("pages").filter(|p| p.is_array()), b["title"].as_str(), rev).await
+}
+
+/// A save of the joined board (`commands::boards::update`): items and pages go to the host,
+/// naming the revision they were made from; 409 (someone saved first) comes back as `Conflict`.
+pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
+    if j.ended {
+        return Err(AppError::Invalid(ENDED.into()));
+    }
+    if body.get("items").is_none() && body.get("pages").is_none() {
+        return Err(AppError::Invalid(SETTINGS.into()));
+    }
+    let (items, pages, rev): (String, String, i64) =
+        sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?1").bind(&j.board_id).fetch_one(db).await?;
+    let items = body.get("items").cloned().unwrap_or_else(|| serde_json::from_str(&items).unwrap_or(json!([])));
+    let pages = body.get("pages").cloned().unwrap_or_else(|| serde_json::from_str(&pages).unwrap_or(json!([])));
+    let base = body.get("baseRev").and_then(Value::as_i64).unwrap_or(rev);
+    let v = call(db, j, reqwest::Method::PUT, "/api/guest/board", Some(json!({ "items": items, "pages": pages, "baseRev": base }))).await?;
+    let rev = v["rev"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no revision".into()))?;
+    mirror(db, &j.board_id, &items, Some(&pages), None, rev).await
+}
+
+/// This app's cursor (or its agent's) on the host's board.
+pub async fn cursor(db: &SqlitePool, j: &Joined, c: Value) -> AppResult<()> {
+    call(db, j, reqwest::Method::POST, "/api/guest/board/cursor", Some(c)).await.map(|_| ())
+}
+
+/// Join a shared board from its link: a guest of the host, a local copy, and a local chat
+/// where this app's own agent answers and draws. → `{boardId, chatId}`
+pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
+    let l = parse_link(link)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::Invalid("Give your name: the others see it beside your cursor.".into()));
+    }
+    let r = http()
+        .post(format!("{}/api/guest/join", l.base))
+        .json(&json!({ "code": l.code, "name": name }))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|_| unreachable(&l.base))?;
+    let status = r.status();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(host_error(&v, status));
+    }
+    let (Some(token), Some(guest_id)) = (v["token"].as_str(), v["guestId"].as_str()) else { return Err(host_error(&v, status)) };
+    if v["boardId"].as_str().is_none() {
+        return Err(AppError::Invalid("That link is for a shared chat: open it in a browser. The app joins shared boards.".into()));
+    }
+    let r = http().get(format!("{}/api/guest/board", l.base)).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| unreachable(&l.base))?;
+    let status = r.status();
+    let v2: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(host_error(&v2, status));
+    }
+    let b = &v2["board"];
+    let rev = b["updatedAt"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no board".into()))?;
+    let title = b["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Shared board").to_string();
+    let board = crate::commands::boards::create(db, &json!({ "title": title })).await?;
+    crate::secret_store::set(db, &key(&board.id), token).await?;
+    // The zone a new chat gets in the window (Settings' default zone), as a shared board's room chat does.
+    let zone: Option<String> = sqlx::query_scalar("SELECT z.id FROM settings s JOIN zones z ON z.id = s.value WHERE s.key = 'default_zone_id'").fetch_optional(db).await?;
+    let chat = crate::commands::chats::insert_titled_chat(db, zone, None, Some(&format!("{title} · joined board"))).await?;
+    sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, chat_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        .bind(&board.id)
+        .bind(&l.base)
+        .bind(guest_id)
+        .bind(v["name"].as_str().unwrap_or(name))
+        .bind(&chat.id)
+        .bind(crate::commands::now_ts())
+        .execute(db)
+        .await?;
+    mirror(db, &board.id, &b["items"], b.get("pages").filter(|p| p.is_array()), None, rev).await?;
+    if let Some(j) = get(db, &board.id).await {
+        ensure_relay(db, &j);
+    }
+    Ok(json!({ "boardId": board.id, "chatId": chat.id }))
+}
+
+fn relays() -> &'static Mutex<HashSet<String>> {
+    static R: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// Keep one relay of the host's event stream running per live joined board (started again by the next read if it drops).
+pub fn ensure_relay(db: &SqlitePool, j: &Joined) {
+    let Some(app) = APP.get().cloned() else { return };
+    if j.ended || !relays().lock().map(|mut r| r.insert(j.board_id.clone())).unwrap_or(false) {
+        return;
+    }
+    let (db, j) = (db.clone(), j.clone());
+    tauri::async_runtime::spawn(async move {
+        let _ = relay(&app, &db, &j).await;
+        if let Ok(mut r) = relays().lock() {
+            r.remove(&j.board_id);
+        }
+    });
+}
+
+/// One server-sent event block → (event name, data).
+pub fn sse_block(block: &str) -> (String, String) {
+    let (mut ev, mut data) = ("message".to_string(), Vec::new());
+    for l in block.lines() {
+        if let Some(x) = l.strip_prefix("event:") {
+            ev = x.trim().to_string();
+        } else if let Some(x) = l.strip_prefix("data:") {
+            data.push(x.strip_prefix(' ').unwrap_or(x));
+        }
+    }
+    (ev, data.join("\n"))
+}
+
+/// What a host event becomes in this app: `Some((event, payload))` to emit, with the board's local id.
+/// Our own saves and cursor come back from the host too; they are dropped.
+pub fn relayed(j: &Joined, ev: &str, data: &str) -> Option<(&'static str, Value)> {
+    let mut v: Value = serde_json::from_str(data).unwrap_or(json!({}));
+    match ev {
+        "boards-changed" if v["source"].as_str() != Some(&format!("guest:{}", j.guest_id)) => {
+            Some(("boards-changed", json!({ "id": j.board_id, "deleted": false, "source": "host" })))
+        }
+        "board-cursor" if v["id"].as_str() != Some(&j.guest_id) => {
+            v["boardId"] = json!(j.board_id);
+            v["kind"] = json!("peer"); // the window hides its own "host" cursor; here the host is someone else
+            Some(("board-cursor", v))
+        }
+        _ => None,
+    }
+}
+
+async fn relay(app: &AppHandle, db: &SqlitePool, j: &Joined) -> AppResult<()> {
+    let Some(token) = crate::secret_store::get(db, &key(&j.board_id)).await? else { return Ok(()) };
+    let r = http().get(format!("{}/api/guest/events", j.base)).bearer_auth(token).send().await.map_err(|_| unreachable(&j.base))?;
+    if r.status() == reqwest::StatusCode::UNAUTHORIZED {
+        end(db, &j.board_id).await;
+        crate::commands::boards::announce(app, &j.board_id, false, Some("host"));
+        return Ok(());
+    }
+    if !r.status().is_success() {
+        return Ok(());
+    }
+    let mut s = r.bytes_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = s.next().await {
+        buf.extend_from_slice(&chunk.map_err(|_| unreachable(&j.base))?);
+        while let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
+            let block = String::from_utf8_lossy(&buf[..i]).replace('\r', "");
+            buf.drain(..i + 2);
+            let (ev, data) = sse_block(&block);
+            if ev == "ended" {
+                end(db, &j.board_id).await;
+                crate::commands::boards::announce(app, &j.board_id, false, Some("host"));
+                return Ok(());
+            }
+            if let Some((name, payload)) = relayed(j, &ev, &data) {
+                let _ = app.emit(name, payload);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn j() -> Joined {
+        Joined { board_id: "local".into(), base: "http://h:8765".into(), guest_id: "g1".into(), name: "Ben".into(), chat_id: Some("c".into()), ended: false }
+    }
+
+    #[test]
+    fn a_board_link_parses_and_anything_else_is_refused() {
+        assert_eq!(parse_link(" http://100.1.2.3:8765/guest/board#ABCD-EFGH ").unwrap(), Link { base: "http://100.1.2.3:8765".into(), code: "ABCD-EFGH".into() });
+        assert_eq!(parse_link("https://me.tail.ts.net:8443/guest/board#X1").unwrap().base, "https://me.tail.ts.net:8443");
+        assert!(parse_link("http://h:8765/guest#ABCD").unwrap_err().to_string().contains("browser"));
+        for bad in ["http://h:8765/guest/board", "http://h:8765/api/chats#A", "file:///guest/board#A", "http://u:p@h/guest/board#A", "http://h/guest/board#A/../x", "nonsense"] {
+            assert!(parse_link(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_the_host_sends_loses_any_file_path() {
+        let v = clean_items(&json!([{ "t": "image", "u": "a", "pdf": "/Users/me/secret.pdf", "src": "data:" }, { "t": "note", "u": "b" }]));
+        assert!(v[0].get("pdf").is_none());
+        assert_eq!(v[0]["src"], "data:");
+        assert_eq!(v[1]["u"], "b");
+    }
+
+    #[test]
+    fn host_events_map_to_the_local_board_and_our_own_echo_is_dropped() {
+        let j = j();
+        let (n, v) = relayed(&j, "boards-changed", r#"{"id":"hostBoard","source":"guest:g2"}"#).unwrap();
+        assert_eq!((n, v["id"].as_str()), ("boards-changed", Some("local")));
+        assert!(relayed(&j, "boards-changed", r#"{"id":"hostBoard","source":"guest:g1"}"#).is_none());
+        let (n, v) = relayed(&j, "board-cursor", r#"{"id":"host","kind":"host","boardId":"hostBoard","name":"Host","x":1,"y":2}"#).unwrap();
+        assert_eq!((n, v["boardId"].as_str(), v["kind"].as_str()), ("board-cursor", Some("local"), Some("peer")));
+        assert!(relayed(&j, "board-cursor", r#"{"id":"g1","kind":"guest"}"#).is_none());
+        assert!(relayed(&j, "stream", "{}").is_none());
+        assert_eq!(sse_block("event: boards-changed\ndata: {\"a\":1}"), ("boards-changed".into(), "{\"a\":1}".into()));
+    }
+
+    #[tokio::test]
+    async fn a_joined_board_pins_its_chat_and_turns_read_only_when_the_share_ends() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "Plan" })).await.unwrap();
+        let c = crate::commands::chats::insert_titled_chat(&db, None, None, Some("Plan · joined board")).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, chat_id, created_at) VALUES (?1, 'http://127.0.0.1:9', 'g1', 'Ben', ?2, 0)")
+            .bind(&b.id).bind(&c.id).execute(&db).await.unwrap();
+        // The chat's agent may draw on this board only, with the guest-safe tools.
+        assert_eq!(crate::remote::share::room_board(&db, &c.id).await.as_deref(), Some(b.id.as_str()));
+        assert_eq!(room(&db, "another").await, None);
+        // Settings stay the host's; only its host shares it.
+        assert!(crate::commands::boards::update(&db, &b.id, &json!({ "paper": "grid" })).await.unwrap_err().to_string().contains("host"));
+        assert!(crate::remote::share::start_board(&db, &b.id, None, None).await.is_err());
+        // (Not `end`, which forgets the token in the keychain: the test leaves the keychain alone.)
+        sqlx::query("UPDATE joined_boards SET ended_at = 1").execute(&db).await.unwrap();
+        let got = crate::commands::boards::get(&db, &b.id).await.unwrap();
+        assert_eq!(got.joined.unwrap()["ended"], true);
+        assert!(crate::commands::boards::update(&db, &b.id, &json!({ "items": [] })).await.unwrap_err().to_string().contains("ended"));
+        // Still pinned after the end, so the agent never writes elsewhere.
+        assert_eq!(crate::remote::share::room_board(&db, &c.id).await.as_deref(), Some(b.id.as_str()));
+    }
+}

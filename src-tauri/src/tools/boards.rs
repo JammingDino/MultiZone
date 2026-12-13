@@ -818,11 +818,19 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
             Err(e) => return err(&e),
         }
     }
-    let added = match add_graph(db, &id, &g, &marks, page).await {
-        Ok((_, n)) => n,
+    let (after, added) = match add_graph(db, &id, &g, &marks, page).await {
+        Ok(r) => r,
         Err(e) => return err(&e.to_string()),
     };
     boards::announce(app, &id, false, Some("agent"));
+    // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.
+    if let Some(j) = if after.joined.is_some() { crate::remote::joined::get(db, &id).await } else { None } {
+        let all: Vec<Value> = after.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        if let Some(e) = extent(&all[all.len().saturating_sub(added)..]) {
+            let pg = page_ids(&after.pages).get(page).filter(|_| page > 0).cloned();
+            let _ = crate::remote::joined::cursor(db, &j, json!({ "x": e[2], "y": e[3], "pg": pg, "sel": [] })).await;
+        }
+    }
     // On a shared board the agent has a cursor of its own, at what it just drew.
     if let Some(room) = crate::remote::share::active_board(db, &id).await.ok().flatten() {
         if let Ok(b) = boards::get(db, &id).await {

@@ -445,6 +445,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/share/guests/:guestId", axum::routing::delete(h::remove_chat_guest).patch(h::set_chat_guest_access))
         .route("/api/boards/:id/share", get(h::get_board_share).post(h::start_board_share).delete(h::end_board_share))
         .route("/api/boards/:id/share/cursor", post(h::board_share_cursor))
+        .route("/api/boards/join", post(h::join_board))
         .route("/api/chats/:id/share/presence", post(h::chat_share_presence))
         .route("/api/goals", get(h::list_goals).post(h::create_goal))
         .route("/api/goals/:id", get(h::get_goal).delete(h::delete_goal))

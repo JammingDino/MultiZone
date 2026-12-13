@@ -22,6 +22,7 @@
 
 pub mod devices;
 pub mod funnel;
+pub mod joined;
 pub mod discovery;
 pub mod local;
 pub mod pairing;

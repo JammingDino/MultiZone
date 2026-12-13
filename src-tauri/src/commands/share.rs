@@ -112,10 +112,24 @@ pub async fn set_chat_guest_access(app: AppHandle, state: State<'_, AppState>, c
 /// The host's cursor and selection on a shared board, for the guests.
 #[tauri::command]
 pub async fn board_share_cursor(app: AppHandle, state: State<'_, AppState>, board_id: String, x: f64, y: f64, pg: Option<String>, sel: Option<Vec<String>>) -> AppResult<()> {
-    let Some(s) = share::active_board(&state.db, &board_id).await? else { return Ok(()) };
     let c = share::cursor_payload(&serde_json::json!({ "x": x, "y": y, "pg": pg, "sel": sel }))
         .ok_or_else(|| crate::error::AppError::Invalid("a cursor is {x, y, pg?, sel?}".into()))?;
+    // A joined board (phase 4): our cursor goes to its host, as a guest's.
+    if let Some(j) = crate::remote::joined::get(&state.db, &board_id).await {
+        return crate::remote::joined::cursor(&state.db, &j, c).await;
+    }
+    let Some(s) = share::active_board(&state.db, &board_id).await? else { return Ok(()) };
     share::touch(&app, &s.chat_id, "host", "Host", "host", None);
     share::emit_cursor(&app, &s.chat_id, &board_id, "host", "Host", "host", c);
     Ok(())
+}
+
+/// Join another MultiZone app's shared board from its link (live sharing phase 4): a local copy
+/// synced live with the host, and a local chat where this app's agent answers and draws. → `{boardId, chatId}`
+#[tauri::command]
+pub async fn join_board(app: AppHandle, state: State<'_, AppState>, link: String, name: String) -> AppResult<Value> {
+    let v = crate::remote::joined::join(&state.db, &link, &name).await?;
+    crate::commands::boards::announce(&app, v["boardId"].as_str().unwrap_or_default(), false, None);
+    let _ = app.emit("chats-changed", serde_json::json!({}));
+    Ok(v)
 }
