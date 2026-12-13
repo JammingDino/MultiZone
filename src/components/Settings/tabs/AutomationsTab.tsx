@@ -166,7 +166,7 @@ export function AutomationsTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Automations</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives or before a calendar event. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.
+          Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives, before a calendar event or when a GitHub issue or pull request turns up. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.
         </p>
         {!draft && (
           <div className="flex gap-2">
