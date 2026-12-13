@@ -110,7 +110,7 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 - **Not tried: 4. Notebook** (not quick; the usage budget for this check was spent).
 
 ### Left
-- No tool to edit, move, recolour or delete an item the agent drew; a "make it red" draws a duplicate on top. A `board_edit` tool is the real fix.
+- Fixed 13 Dec: `board_write` has an `edits` list (by `#n`: text, colour, move, resize, delete), so "make it red" changes the box instead of drawing a duplicate. LIVE_RESULT_PLACEHOLDER
 - A straight arrow can cross other notes in its row; elbow routing around items is not done.
 - In one run a guest's second question from the same open page never reached the chat (a fresh page worked); not reproduced or chased.
 - The tool step list is not seen in the window (steps counted from the API).
