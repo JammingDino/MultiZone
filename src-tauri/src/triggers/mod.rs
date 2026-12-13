@@ -783,7 +783,9 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
 /// The real-model check found drafts pasted into prose, where nothing can pick them out (docs/REAL_MODEL_CHECK.md).
 const DRAFTS: &str = "To answer by email or on GitHub, call gmail_create_draft, github_comment or github_add_label (load their group with load_tools if needed): \
      the user approves the exact text before anything is created, and an email only ever becomes a draft. Don't write the draft into your answer instead; \
-     afterwards say in one line what you proposed.";
+     afterwards say in one line what you proposed. \
+     Write only what the message and the user's own instructions support: don't answer yes or no for the user, promise a date, or state an address, licence or other fact you weren't given; put a [bracketed question] there instead. \
+     Search the mailbox only when the answer may be in it.";
 
 const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zone in the automation.";
 
@@ -1045,6 +1047,13 @@ pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::I
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_drafts_note_names_the_tools_and_forbids_invented_answers() {
+        for w in ["gmail_create_draft", "github_comment", "github_add_label", "load_tools", "don't answer yes or no for the user", "[bracketed question]"] {
+            assert!(DRAFTS.contains(w), "{w}");
+        }
+    }
 
     #[test]
     fn templates_fill_fields_paths_and_json() {
