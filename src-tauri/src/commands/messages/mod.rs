@@ -1315,6 +1315,13 @@ pub async fn run_send_entry(
             let held = ctx.active_streams.write().await;
             if held.contains_key(chat_id) {
                 drop(held);
+                // A shared chat's guest message is not queued: it would run later as the host's own (no guest name, no
+                // cost to the guest) after the guest page was told "sent". Say so on the stream; the page shows it and frees Send.
+                if !queues_when_busy(&ov) {
+                    let why = "The agent was still answering, so that message was not sent. Send it again.";
+                    sink.emit(chat_id, StreamPayload::Error { message: why.into() });
+                    return Err(AppError::Other(why.into()));
+                }
                 let mut text = Vec::new();
                 let mut hidden = Vec::new();
                 let mut has_media = false;
@@ -1393,6 +1400,11 @@ pub async fn run_send_entry(
         parts = crate::commands::pending::as_parts(&queued);
         ov = TurnOverride::default();
     }
+}
+
+/// Whether a send into a running turn waits as a follow-up (the host's own messages do; a guest's does not).
+fn queues_when_busy(ov: &TurnOverride) -> bool {
+    ov.guest.is_none()
 }
 
 /// Send anything the user queued during a turn that did not go through
@@ -5797,4 +5809,16 @@ mod tests {
         assert!(crate::tools::ask_zone::offer(&pool, "c1", "za").await.is_none(), "switched off");
     }
 
+}
+
+#[cfg(test)]
+mod guest_busy_tests {
+    use super::*;
+
+    #[test]
+    fn a_guest_message_into_a_running_turn_is_refused_not_queued_as_the_hosts() {
+        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into() }), ..TurnOverride::default() };
+        assert!(!queues_when_busy(&guest));
+        assert!(queues_when_busy(&TurnOverride::default()));
+    }
 }
