@@ -1137,12 +1137,14 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
         Ok(s) => {
             sqlx::query("UPDATE notebooks SET summary = ? WHERE id = ?").bind(s.to_string()).bind(id).execute(db).await?;
             let mut nb = nb.clone();
-            if let Some(t) = title_from_write_up(&s).filter(|_| is_default_title(&nb.title)) {
-                sqlx::query("UPDATE notebooks SET title = ? WHERE id = ?").bind(&t).bind(id).execute(db).await?;
+            // The title as it is now: the write-up can take a while, and a rename meanwhile is the user's.
+            let current = get(db, id).await?.title;
+            if let Some(t) = title_from_write_up(&s).filter(|_| is_default_title(&current)) {
+                sqlx::query("UPDATE notebooks SET title = ? WHERE id = ? AND title = ?").bind(&t).bind(id).bind(&current).execute(db).await?;
                 // The board it made carries the same name until someone renames it.
-                if boards::get(db, &nb.board_id).await?.title == nb.title { boards::update(db, &nb.board_id, &json!({ "title": t })).await?; }
-                nb.title = t;
+                if boards::get(db, &nb.board_id).await?.title == current { boards::update(db, &nb.board_id, &json!({ "title": t })).await?; }
             }
+            nb.title = get(db, id).await?.title;
             let todos: Vec<Value> = named_value(&s, &nb.speakers)["todos"].as_array().cloned().unwrap_or_default();
             crate::reminders::from_todos(db, id, &nb.board_id, &nb.title, &todos).await?;
             let _ = app.emit("reminders-changed", json!({ "id": id })); // the open panel lists them without a reload
