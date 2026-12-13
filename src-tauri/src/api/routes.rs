@@ -141,7 +141,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/boards/:id/share", "Stop sharing the board: every guest is out and the link is dead"),
     r("POST", "/api/boards/:id/share/cursor", "The host's cursor on the shared board ({x, y in board units, pg? page id, sel? the u of each selected item}), shown to the guests"),
     r("GET", "/api/boards/:id/host-ask", "A joined board's host agent (phase 4): the host's room chat as this guest sees it, {busy, spentUsd, capUsd, capped, canEdit, messages} (the host's GET /api/guest/me and /api/guest/messages). Its answer streams as `host-ask` events {boardId, event (the host's stream event: assistant_start, token, tool_call_start, assistant_saved, done, cancelled, error)}, or {boardId, ready: true} when the stream reconnected (read this again). 400 for a board that is not joined"),
-    r("POST", "/api/boards/:id/host-ask", "Ask the host's agent from a joined board: {text} → 202 {ok}. Goes through the host's guest message route, so its limits apply, and a refusal carries the host's own plain words: 409 while the agent is answering; 400 past the daily cap, for a view-only guest, for a /command or an empty text. Your own agent is the board's local chat (Board.joined.chatId)"),
+    r("POST", "/api/boards/:id/host-ask", "Ask the host's agent from a joined board: {text} → 202, no body. Goes through the host's guest message route, so its limits apply, and a refusal carries the host's own plain words: 409 while the agent is answering; 400 past the daily cap, for a view-only guest, for a /command or an empty text. Your own agent is the board's local chat (Board.joined.chatId)"),
     r("POST", "/api/boards/join", "Join another MultiZone app's shared board (phase 4): {link (its /guest/board#code share link), name} → {boardId, chatId}. This app joins as a guest (only the host's /api/guest/… routes, so its limits apply); the board is a local copy that GET/PATCH /api/boards/:id read and save on the host (409 stale as usual; Board.joined {host, name, chatId, ended}), read-only once the share ends. chatId is this app's own chat for the board: its agent draws there with board_write pinned to it, and the guest-safe tools. A chat link is refused (open it in a browser)"),
     open("GET", "/guest", "The guest's page (open the share's link): name yourself, then the one shared chat, live"),
     open("POST", "/api/guest/join", "A guest joins with an invite code: {code, name} → 201 {token, guestId, name, chatId, boardId (a shared board's, else null)}. The token works only on /api/guest/… (every other route answers 401)"),
@@ -1533,10 +1533,10 @@ pub async fn board_share_cursor(State(st): State<ApiState>, Path(id): Path<Strin
     Ok(NO_CONTENT)
 }
 
-pub async fn ask_host_agent(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
+pub async fn ask_host_agent(State(st): State<ApiState>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<StatusCode> {
     let text = b.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
     commands::share::ask_host_agent(app_state(&st), id, text).await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true }))).into_response())
+    Ok(StatusCode::ACCEPTED)
 }
 
 pub async fn get_host_agent(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {

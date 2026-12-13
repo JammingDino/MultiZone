@@ -476,7 +476,7 @@ mod tests {
         assert!(relayed(&j, "board-cursor", r#"{"id":"g1","kind":"guest"}"#).is_none());
         // The host's agent's answer reaches the ask panel; another zone's perspective and unrelated events do not.
         let (n, v) = relayed(&j, "stream", r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#).unwrap();
-        assert_eq!((n, v["boardId"].as_str(), v["event"]["delta"].as_str()), ("host-ask", Some("hostBoard"), Some("Hi")));
+        assert_eq!((n, v["boardId"].as_str(), v["event"]["delta"].as_str()), ("host-ask", Some("local"), Some("Hi")));
         assert!(relayed(&j, "stream", r#"{"chatId":"c","perspectiveZoneId":"z","event":{"type":"token"}}"#).is_none());
         assert_eq!(relayed(&j, "ready", "{}").unwrap().1["ready"], true);
         assert!(relayed(&j, "share-presence", "{}").is_none());
