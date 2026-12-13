@@ -171,12 +171,14 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> String {
     profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()))
 }
 
-/// The zone's allowed folders.
+/// The zone's allowed folders, minus any that fail [`check_folder`] (one saved
+/// before that check existed): they never take effect.
 pub fn allowed_folders(zone_config: &Value) -> Vec<String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     zone_config
         .get(ALLOW_KEY)
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| a.iter().filter_map(|v| v.as_str()).filter(|f| check_folder(f, &home).is_ok()).map(String::from).collect())
         .unwrap_or_default()
 }
 
@@ -198,10 +200,30 @@ pub fn check_folder(path: &str, home: &Path) -> Result<PathBuf, String> {
     Ok(clean)
 }
 
-/// Every allowed folder in a zone's `toolConfig` text passes [`check_folder`]; text that isn't JSON is not this check's business.
-pub fn check_config(tool_config: &str, home: &Path) -> Result<(), String> {
-    let cfg: Value = serde_json::from_str(tool_config).unwrap_or(Value::Null);
-    allowed_folders(&cfg).iter().try_for_each(|f| check_folder(f, home).map(drop))
+/// A zone's `toolConfig` text for saving: an allowed folder that fails [`check_folder`] is an error if it is new, and is dropped if the
+/// zone already had it (saved before the check existed), so an old entry never blocks a save. Text that isn't a JSON object is returned as is.
+pub fn clean_config(tool_config: &str, stored: &str, home: &Path) -> Result<String, String> {
+    let Ok(mut cfg) = serde_json::from_str::<Value>(tool_config) else { return Ok(tool_config.into()) };
+    let Some(obj) = cfg.as_object_mut().filter(|o| o.contains_key(ALLOW_KEY)) else { return Ok(tool_config.into()) };
+    let old: Vec<String> = serde_json::from_str::<Value>(stored)
+        .ok()
+        .and_then(|v| v.get(ALLOW_KEY).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
+        .unwrap_or_default();
+    let raw: Vec<String> = obj[ALLOW_KEY].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut keep = Vec::new();
+    for f in raw {
+        match check_folder(&f, home) {
+            Ok(_) => keep.push(f),
+            Err(e) if !old.contains(&f) => return Err(e),
+            Err(_) => {}
+        }
+    }
+    if keep.is_empty() {
+        obj.remove(ALLOW_KEY);
+    } else {
+        obj.insert(ALLOW_KEY.into(), json!(keep));
+    }
+    Ok(cfg.to_string())
 }
 
 /// Add (or, with `remove`, drop) a folder in a zone's `toolConfig` JSON and
@@ -344,7 +366,15 @@ mod tests {
         let home = Path::new("/Users/x");
         assert!(check_folder("/tmp/a/../..", home).is_err(), "that is /");
         assert!(check_folder("/Users/x/proj/../..", home).is_err());
-        assert!(check_config(r#"{"shell_sandbox_allow":["/tmp/a/../.."]}"#, home).is_err());
+        // One saved before the check: ignored at run time, dropped on save.
+        let old = r#"{"shell_sandbox_allow":["/tmp/a/../..","/Volumes/out"],"x":1}"#;
+        let cfg: Value = serde_json::from_str(old).unwrap();
+        assert_eq!(allowed_folders(&cfg), vec!["/Volumes/out"]);
+        assert!(!profile_for(None, &cfg).contains("(subpath \"/\")"));
+        let cleaned: Value = serde_json::from_str(&clean_config(old, old, home).unwrap()).unwrap();
+        assert_eq!(cleaned, json!({"shell_sandbox_allow":["/Volumes/out"],"x":1}));
+        assert_eq!(clean_config(r#"{"shell_sandbox_allow":["/tmp/a/../.."]}"#, old, home).unwrap(), "{}");
+        assert!(clean_config(old, "{}", home).is_err(), "a new one is refused");
         assert!(check_folder("/Volumes/out", home).is_ok());
     }
 

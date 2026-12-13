@@ -63,7 +63,8 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-    crate::sandbox::check_config(&tool_config, &home).map_err(crate::error::AppError::Invalid)?;
+    let stored: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(&id).fetch_optional(db).await?.unwrap_or_default();
+    let tool_config = crate::sandbox::clean_config(&tool_config, &stored, &home).map_err(crate::error::AppError::Invalid)?;
     crate::tools::lead::check(db, &tool_config).await.map_err(crate::error::AppError::Invalid)?;
     // Thinking is on unless a zone says otherwise (0.18.1): the profile turns
     // it into nothing for a model with no reasoning mode, so on costs nothing

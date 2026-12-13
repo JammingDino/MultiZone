@@ -180,7 +180,7 @@ export interface TriggerRun {
   firedAt: number;
   source: string;
   event: Record<string, any>;
-  status: "running" | "waiting" | "done" | "failed" | "rejected" | "skipped";
+  status: "running" | "waiting" | "done" | "failed" | "rejected" | "skipped" | "stopped";
   step: number;
   chatId: string | null;
   output: string | null;

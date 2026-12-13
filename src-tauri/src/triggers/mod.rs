@@ -743,7 +743,7 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
             if let Some(c) = &chat {
                 first_chat.get_or_insert(c.clone());
             }
-            let again = failed.is_some() && n as i64 <= retries && !gone;
+            let again = failed.is_some() && failed.as_deref() != Some(STOPPED) && n as i64 <= retries && !gone;
             // Retries cost money too: a failing step can't spend past the cap.
             let broke = again && !manual && match t.daily_cap_micros {
                 Some(cap) => spent_today(&db, &t.id).await + cost >= cap,
@@ -761,7 +761,7 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
         };
         let cut: String = answer.chars().take(4000).collect();
         log.push(json!({
-            "type": "run", "status": if failed.is_some() { "failed" } else { "done" }, "chatId": chat_id, "output": cut,
+            "type": "run", "status": if failed.as_deref() == Some(STOPPED) { "stopped" } else if failed.is_some() { "failed" } else { "done" }, "chatId": chat_id, "output": cut,
             "attempts": attempts, "costMicros": cost, "condition": condition, "error": failed, "at": now_ts(),
         }));
         sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = ?3, step = ?4, cost_micros = cost_micros + ?5 WHERE id = ?6")
@@ -776,6 +776,11 @@ async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
         let stopped = !manual && cap_reached(&db, t).await;
         if stopped {
             pause_at_cap(app, t, &run.id, chat_id.as_deref()).await;
+        }
+        if failed.as_deref() == Some(STOPPED) {
+            sqlx::query("UPDATE trigger_runs SET status = 'stopped', finished_at = ?1 WHERE id = ?2").bind(now_ts()).bind(&run.id).execute(&db).await?;
+            changed(app, json!({ "id": t.id, "runId": run.id }));
+            return Ok(());
         }
         if let Some(e) = failed {
             return Err(AppError::Other(e));
@@ -796,6 +801,9 @@ const DRAFTS: &str = "To answer by email or on GitHub, call gmail_create_draft, 
      afterwards say in one line what you proposed. \
      Write only what the message and the user's own instructions support: don't answer yes or no for the user, promise a date, or state an address, licence or other fact you weren't given; put a [bracketed question] there instead. \
      Search the mailbox only when the answer may be in it.";
+
+/// The run's chat was stopped by the user (Stop, also while it waited for a provider slot): the run ends "stopped", not "done" or "failed".
+const STOPPED: &str = "Stopped";
 
 const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zone in the automation.";
 
@@ -839,7 +847,10 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
     run_send_entry(&ctx, &sink, &chat.id, parts, TurnOverride { unattended: true, autonomous: true, ..Default::default() }).await?;
-    let failed = crate::events::turn_error_since(&state.db, &chat.id, start).await?;
+    let mut failed = crate::events::turn_error_since(&state.db, &chat.id, start).await?;
+    if failed.is_none() && crate::events::cancelled_since(&state.db, &chat.id, start).await? {
+        failed = Some(STOPPED.to_string());
+    }
     let texts: Vec<String> = sqlx::query_scalar(
         "SELECT content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND zone_id IS NULL AND content IS NOT NULL
           ORDER BY created_at ASC",
@@ -1119,6 +1130,18 @@ mod tests {
                 .bind(id).execute(&db).await.unwrap();
         }
         assert_eq!(chat_cost_micros(&db, "step").await, 300_000, "the step, its worker and the worker's sub-agent; a branch is its own chat");
+    }
+
+    #[tokio::test]
+    async fn a_stop_while_waiting_for_a_slot_is_seen_as_a_stop() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        assert!(!crate::events::cancelled_since(&db, "c", 0).await.unwrap());
+        crate::events::record(&db, "c", Some("t1"), None, "queued", "Waiting for P", None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "cancelled", "You stopped the turn", None).await;
+        assert!(crate::events::cancelled_since(&db, "c", 0).await.unwrap());
+        assert!(!crate::events::cancelled_since(&db, "c", i64::MAX).await.unwrap());
     }
 
     #[tokio::test]
