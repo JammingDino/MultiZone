@@ -10,6 +10,7 @@ import { Check, Copy, Eye, Loader2, Pencil, Users, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { Modal, ModalTitle } from "@/components/common/Modal";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { currentSession } from "@/lib/remote/transport";
@@ -180,8 +181,14 @@ function JoinBoardDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** On a joined board's toolbar, in place of Share: whose board it is, and your agent's chat for it. */
-export function JoinedBadge({ joined }: { joined: NonNullable<Board["joined"]> }) {
+export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonNullable<Board["joined"]> }) {
   const chat = joined.chatId;
+  const [ask, dialog] = useConfirmDelete();
+  const [err, setErr] = useState("");
+  const leave = async () => {
+    if (!(await ask({ name: "this board", action: "Leave", detail: "Your copy and its link are removed from this app. The host's board is untouched." }))) return;
+    try { await api.deleteBoard(boardId); } catch (e) { setErr(errorText(e)); }
+  };
   return (
     <span className="flex items-center gap-1 text-xs" data-joined={joined.ended ? "ended" : "live"}>
       <span className={`flex items-center gap-1 rounded p-1.5 ${joined.ended ? "text-[var(--color-text-muted)]" : "text-[var(--color-accent)]"}`}
@@ -197,6 +204,12 @@ export function JoinedBadge({ joined }: { joined: NonNullable<Board["joined"]> }
           Ask your agent
         </button>
       )}
+      <button type="button" data-joined-leave onClick={() => void leave()} title="Remove this board from this app and forget its link; the host is not touched"
+        className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-danger,#e5484d)] hover:text-[var(--color-danger,#e5484d)]">
+        Leave
+      </button>
+      {err && <span className="text-[var(--color-danger,#e5484d)]">{err}</span>}
+      {dialog}
     </span>
   );
 }

@@ -483,9 +483,14 @@ pub async fn delete_audio(db: &SqlitePool, id: &str) -> AppResult<Board> {
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
     // The room chat of a shared board goes with it (its shares and guests cascade); the share rows cascade from the board, so read them first.
     let rooms: Vec<String> = sqlx::query_scalar("SELECT DISTINCT chat_id FROM chat_shares WHERE board_id = ?1").bind(id).fetch_all(db).await?;
+    let joined = crate::remote::joined::get(db, id).await.is_some();
     let done = sqlx::query("DELETE FROM boards WHERE id = ?").bind(id).execute(db).await?;
     if done.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("board {id}")));
+    }
+    // Leaving a joined board: its token is forgotten here; the host is not told or touched (it lists the guest until it removes it).
+    if joined {
+        crate::remote::joined::forget(db, id).await;
     }
     // Its notebooks go with it (cascade); their to-dos would still fire and open a board that is gone.
     sqlx::query("DELETE FROM reminders_fired WHERE reminder_id IN (SELECT id FROM reminders WHERE board_id = ?1)").bind(id).execute(db).await?;

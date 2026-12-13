@@ -908,6 +908,16 @@ pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
     })
 }
 
+/// A guest's save may not carry a picture over the guest limit that the board did not already hold
+/// (by `u`, same bytes): new pictures go through `board_image`, which checks size and type.
+pub fn oversize_new_picture(current: &Value, incoming: &[Value]) -> bool {
+    let held: HashMap<&str, &str> = current.as_array().map(|a| a.iter().filter_map(|i| Some((i.get("u")?.as_str()?, i.get("src")?.as_str()?))).collect()).unwrap_or_default();
+    incoming.iter().any(|i| {
+        let Some(src) = i["src"].as_str().filter(|_| i["t"] == "image") else { return false };
+        src.split_once(',').map_or(src.len(), |x| x.1.len()) > MAX_GUEST_IMAGE / 3 * 4 + 4 && i["u"].as_str().and_then(|u| held.get(u)) != Some(&src)
+    })
+}
+
 /// What a guest saves keeps the host's PDF paths they were never shown (by `u`),
 /// and no path of the guest's own: the host's Everything reads the file a path names.
 pub fn keep_hidden(current: &Value, incoming: &mut [Value]) {
@@ -954,6 +964,9 @@ pub async fn board_save(State(st): State<ApiState>, Extension(ctx): Extension<Gu
     }
     let current = crate::commands::boards::get(&st.db, &id).await?;
     let mut items = body.items;
+    if oversize_new_picture(current.items.as_ref().unwrap_or(&Value::Null), &items) {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, "a picture can be at most 4 MB, and a new one goes through the picture route");
+    }
     keep_hidden(current.items.as_ref().unwrap_or(&Value::Null), &mut items);
     let mut patch = json!({ "items": items, "baseRev": body.base_rev });
     if let Some(p) = body.pages {
@@ -991,6 +1004,8 @@ pub fn image_mime(b: &[u8]) -> Option<&'static str> {
 #[derive(Deserialize)]
 pub struct UploadQuery {
     pg: Option<String>,
+    /// The item's own id when the guest's app already shows it (a joined app: its window merges by `u`).
+    u: Option<String>,
     x: Option<f64>,
     y: Option<f64>,
     w: Option<f64>,
@@ -1016,6 +1031,7 @@ pub async fn board_image(State(st): State<ApiState>, Extension(ctx): Extension<G
         let b = crate::commands::boards::get(&st.db, &id).await?;
         let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let mut it = json!({ "t": "image", "x": pos(q.x), "y": pos(q.y), "w": dim(q.w, 320.0), "h": dim(q.h, 240.0), "src": src });
+        if let Some(u) = q.u.as_deref().filter(|u| (1..=24).contains(&u.len()) && u.chars().all(|c| c.is_ascii_alphanumeric())) { it["u"] = json!(u); }
         let ids = crate::tools::boards::page_ids(&b.pages);
         let at = q.pg.as_deref().and_then(|p| ids.iter().position(|i| i == p)).unwrap_or(0);
         crate::tools::boards::tag_page(std::slice::from_mut(&mut it), &ids, at);
@@ -1569,6 +1585,16 @@ mod tests {
         keep_hidden(b.items.as_ref().unwrap(), &mut back);
         assert_eq!(back[1]["pdf"], "/Users/me/secret.pdf");
         assert!(back[0].get("pdf").is_none() && back[2].get("pdf").is_none(), "a guest can't point an item at a file of the host's");
+    }
+
+    #[test]
+    fn a_guest_save_cannot_smuggle_in_a_big_new_picture() {
+        let big = format!("data:image/png;base64,{}", "A".repeat(MAX_GUEST_IMAGE / 3 * 4 + 8));
+        let held = json!([{ "t": "image", "u": "a", "src": big.clone() }]);
+        assert!(!oversize_new_picture(&held, &[json!({ "t": "image", "u": "a", "src": big.clone() })]), "the host's own big picture stays");
+        assert!(oversize_new_picture(&held, &[json!({ "t": "image", "u": "b", "src": big.clone() })]));
+        assert!(oversize_new_picture(&json!([]), &[json!({ "t": "image", "src": big })]));
+        assert!(!oversize_new_picture(&json!([]), &[json!({ "t": "image", "u": "s", "src": "data:image/png;base64,AAAA" })]));
     }
 
     #[test]
