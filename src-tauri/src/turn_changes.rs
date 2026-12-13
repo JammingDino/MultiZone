@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 const MAX_FILES: usize = 20_000;
 const WALK_BUDGET: Duration = Duration::from_secs(2);
 /// Per turn. An agent that generated ten thousand files gets the first 500.
+/// A scan slower than this stops the per-tool-call rescans (see `Tracker::slow`).
+const SLOW_SCAN: Duration = Duration::from_millis(300);
 const MAX_LISTED: usize = 500;
 /// Line counts are only worked out for files up to this size.
 const COUNT_LINES_MAX: u64 = 1024 * 1024;
@@ -156,6 +158,12 @@ fn walk(dir: &Path, rel: &str, out: &mut HashMap<String, Entry>, deadline: Insta
     false
 }
 
+/// Whether an untracked path lies under one of the search tools' `SKIP_DIRS`.
+fn skipped_path(rel: &[u8]) -> bool {
+    let rel = String::from_utf8_lossy(rel);
+    rel.split('/').any(|c| crate::tools::filesystem::SKIP_DIRS.contains(&c))
+}
+
 fn scan(root: &Root) -> State {
     let deadline = Instant::now() + WALK_BUDGET;
     let mut state = State::default();
@@ -170,6 +178,10 @@ fn scan(root: &Root) -> State {
             .unwrap_or_default();
             for rec in out.split(|b| *b == 0).filter(|r| r.len() > 3) {
                 let code = &rec[..2];
+                // Untracked dependency / build folders (not in .gitignore) are as noisy as in a snapshot walk.
+                if code == b"??" && skipped_path(&rec[3..]) {
+                    continue;
+                }
                 let Some(rel) = String::from_utf8_lossy(&rec[3..]).strip_prefix(prefix.as_str()).map(str::to_string)
                 else {
                     continue;
@@ -290,6 +302,9 @@ fn numstat(root: &Root, head: &str, rels: &[String]) -> HashMap<String, (usize, 
 // ── The per-turn tracker ────────────────────────────────────────────────────
 
 struct Tracker {
+    /// The baseline scan took long enough that a rescan after every tool would cost more than it shows:
+    /// calls are no longer credited with their files (the final diff is unaffected).
+    slow: bool,
     roots: Vec<Root>,
     baseline: Vec<State>,
     last: Vec<State>,
@@ -298,8 +313,10 @@ struct Tracker {
 }
 
 struct Turn {
-    /// Locked while the baseline scan runs, so a tool waits for it.
+    /// `None` until the first tool that can write takes the baseline: a turn with no such tool never walks the
+    /// folder. Locked while that scan runs, so the tool waits for it.
     tracker: Arc<tokio::sync::Mutex<Option<Tracker>>>,
+    dirs: Vec<PathBuf>,
     message_id: Mutex<Option<String>>,
     /// When the turn began: a file-tool write from before it isn't what its diff saw.
     started: std::time::Instant,
@@ -330,30 +347,17 @@ fn usable_roots(dirs: Vec<String>) -> Vec<PathBuf> {
     out
 }
 
-/// Start tracking a turn: the baseline is taken in the background, so the
-/// model's request is not held up by it; [`before_tool`] waits for it.
+/// Start tracking a turn. Nothing is scanned yet: [`before_tool`] takes the baseline just before the first tool
+/// that can write, so a turn that only reads or answers costs no walk, here or in [`finish`].
 pub fn begin(turn_id: &str, dirs: Vec<String>) {
     let roots = usable_roots(dirs);
     if roots.is_empty() {
         return;
     }
-    let tracker = Arc::new(tokio::sync::Mutex::new(None));
-    let Ok(guard) = tracker.clone().try_lock_owned() else { return };
     if let Ok(mut map) = TURNS.lock() {
-        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, message_id: Mutex::new(None), started: std::time::Instant::now() }));
+        let tracker = Arc::new(tokio::sync::Mutex::new(None));
+        map.insert(turn_id.to_string(), Arc::new(Turn { tracker, dirs: roots, message_id: Mutex::new(None), started: std::time::Instant::now() }));
     }
-    tokio::spawn(async move {
-        let mut guard = guard;
-        let scanned = tokio::task::spawn_blocking(move || {
-            let roots: Vec<Root> = roots.iter().map(|d| root_for(d)).collect();
-            let states: Vec<State> = roots.iter().map(scan).collect();
-            (roots, states)
-        })
-        .await;
-        if let Ok((roots, states)) = scanned {
-            *guard = Some(Tracker { roots, baseline: states.clone(), last: states, by_call: HashMap::new() });
-        }
-    });
 }
 
 /// The first assistant message of the turn: where the transcript shows it.
@@ -365,10 +369,24 @@ pub fn note_message(turn_id: &str, message_id: &str) {
     }
 }
 
-/// Wait for the baseline before a tool that can write runs.
+/// Take the baseline (once) before a tool that can write runs.
 pub async fn before_tool(turn_id: &str) {
-    if let Some(t) = turn(turn_id) {
-        drop(t.tracker.lock().await);
+    let Some(t) = turn(turn_id) else { return };
+    let mut guard = t.tracker.lock().await;
+    if guard.is_some() {
+        return;
+    }
+    let dirs = t.dirs.clone();
+    let scanned = tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        let roots: Vec<Root> = dirs.iter().map(|d| root_for(d)).collect();
+        let states: Vec<State> = roots.iter().map(scan).collect();
+        (roots, states, started.elapsed())
+    })
+    .await;
+    if let Ok((roots, states, took)) = scanned {
+        let slow = took > SLOW_SCAN;
+        *guard = Some(Tracker { slow, roots, baseline: states.clone(), last: states, by_call: HashMap::new() });
     }
 }
 
@@ -376,7 +394,7 @@ pub async fn before_tool(turn_id: &str) {
 pub async fn after_tool(turn_id: &str, call_id: &str) {
     let Some(t) = turn(turn_id) else { return };
     let mut guard = t.tracker.lock().await;
-    let Some(tr) = guard.as_mut() else { return };
+    let Some(tr) = guard.as_mut().filter(|tr| !tr.slow) else { return };
     let roots = tr.roots.clone();
     let last = std::mem::take(&mut tr.last);
     let scanned = tokio::task::spawn_blocking(move || {
@@ -915,6 +933,44 @@ mod tests {
         assert!(file_diff(&db, "c1", "t1", "/etc/passwd").await.is_err());
     }
 
+    /// A turn that ran no tool able to write never walks the folder: a change made behind its back is not
+    /// looked for (and costs nothing), while one made after its first writing tool is.
+    #[tokio::test]
+    async fn a_turn_with_no_write_tool_scans_nothing() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
+        begin("t6", vec![slash(&d)]);
+        assert!(turn("t6").unwrap().tracker.lock().await.is_none());
+        write(&d, "late.txt", "x\n");
+        assert!(finish(&db, "c6", "t6", None).await.is_empty());
+
+        begin("t7", vec![slash(&d)]);
+        before_tool("t7").await;
+        write(&d, "now.txt", "x\n");
+        let files = finish(&db, "c7", "t7", None).await;
+        assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), vec!["now.txt"]);
+    }
+
+    /// In a git repo an untracked `node_modules` is not listed, but a tracked file under a skipped name still is.
+    #[test]
+    fn a_git_scan_prunes_untracked_heavy_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        sh(d, &["init", "-q"]);
+        write(d, "build/keep.txt", "a");
+        sh(d, &["add", "."]);
+        sh(d, &["-c", "user.email=a@b", "-c", "user.name=n", "commit", "-qm", "i"]);
+        write(d, "build/keep.txt", "b");
+        write(d, "node_modules/x/index.js", "x");
+        write(d, "src/new.rs", "x");
+        let s = scan(&root_for(d));
+        let mut keys: Vec<_> = s.files.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, vec!["build/keep.txt", "src/new.rs"]);
+    }
+
     /// A file another chat wrote during the turn (the change a refused edit
     /// conflicted with) is not this turn's; one this chat wrote is.
     #[tokio::test]
@@ -1013,3 +1069,4 @@ mod tests {
         assert_eq!(files.iter().map(|f| f.display_path.as_str()).collect::<Vec<_>>(), ["both.txt"]);
     }
 }
+
