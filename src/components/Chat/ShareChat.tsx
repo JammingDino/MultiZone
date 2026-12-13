@@ -214,7 +214,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       {joined.ended && (
         <button type="button" data-joined-copy onClick={() => void makeEditableCopy(boardId).catch((e) => setErr(errorText(e)))}
           title="A board of your own with this drawing: no link to the host. This copy stays as it is."
-          className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
           Make an editable copy
         </button>
       )}
