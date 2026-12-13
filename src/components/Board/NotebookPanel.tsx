@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Check, Circle, FileAudio, FileText, Mic, Pencil, Plus, RotateCw, Send, Square, Trash2, X } from "lucide-react";
+import { Camera, Check, ChevronDown, ChevronUp, Circle, FileAudio, FileText, Mic, Pencil, Plus, RotateCw, Send, Square, Trash2, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { isRemote } from "@/lib/remote/transport";
@@ -102,6 +102,13 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const fail = (e: unknown) => setError(plainError(e));
+  /** Folded to its title line: it does this by itself once the write-up lands, so the board shows. */
+  const [folded, setFolded] = useState(false);
+  const was = useRef<Notebook["status"] | null>(null);
+  useEffect(() => {
+    if (nb && was.current && busy(was.current) && nb.status === "ready") setFolded(true);
+    was.current = nb?.status ?? null;
+  }, [nb?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(() => api.getNotebook(notebookId).then(setNb).catch(fail), [notebookId]);
   const loadReminders = useCallback(() => api.listReminders({ notebookId }).then(setReminders).catch(fail), [notebookId]);
@@ -219,9 +226,10 @@ function NotebookBody({ notebookId }: { notebookId: string }) {
   const readings = nb.entries.filter((e) => e.state === "ok" && e.value !== null).sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity) || a.at - b.at);
   const names = Array.from({ length: nb.speakerCount }, (_, i) => nb.speakers[String(i)] || `Speaker ${i + 1}`);
   return (
-    <div role="group" aria-label="Notebook" className="pointer-events-auto flex max-h-[70vh] w-96 max-w-full flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md">
+    <div role="group" aria-label="Notebook" className={`pointer-events-auto flex max-h-[60vh] w-80 max-w-full flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs shadow-md${folded ? " [&>*:nth-child(n+2)]:hidden" : ""}`}>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-medium">{nb.title}</span>
+        <button type="button" aria-expanded={!folded} aria-label={folded ? "Open the notebook" : "Fold the notebook"} title={folded ? "Open the notebook" : "Fold it away to see the board"} onClick={() => setFolded(!folded)} className="rounded p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">{folded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</button>
         {recording
           ? <span role="status" className="flex items-center gap-1 rounded-full bg-[var(--color-danger,#e5484d)] px-2 py-0.5 text-white"><Circle size={8} fill="currentColor" className="animate-pulse" />Recording {clock(elapsed)}</span>
           : <span role="status" className="text-[var(--color-text-muted)]">{STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
