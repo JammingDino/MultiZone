@@ -292,6 +292,9 @@ function GoalView({ id }: { id: string }) {
                       }} />
                   </label>
                 )}
+                {it.status !== "pending" && (
+                  <div className="mt-1 pl-7 text-[11px] text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.model || goal.workerModel || "the worker zone's"}</span></div>
+                )}
                 {(it.note || it.chatId) && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-[11px] text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
