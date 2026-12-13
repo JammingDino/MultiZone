@@ -382,8 +382,10 @@ export function AutomationsTab() {
                           <span className="min-w-0 flex-1">
                             <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                             {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
+                            {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
                             {r.error && <span className="block text-[var(--color-danger)]">{r.error}</span>}
                           </span>
+                          {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>chat</button>}
                         </div>
                         <ul className="ml-[4.5rem] flex flex-col gap-0.5">
                           {r.steps.map((st, i) => (

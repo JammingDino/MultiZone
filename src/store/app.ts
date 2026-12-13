@@ -513,6 +513,8 @@ interface AppStore {
    * same ones either way. Absent when nothing is retrying.
    */
   retryByChat: Record<string, { attempt: number; max: number; secondsLeft: number }>;
+  /** The provider an unattended run waits on for a free slot (see `queued` stream event). */
+  queuedByChat: Record<string, string>;
   /** Smart routing state per chat. null = idle, "routing" = LLM call in progress, done = zone was resolved. */
   routingByChat: Record<string, { status: "routing" } | { status: "done"; zoneId: string; zoneName: string } | null>;
   /**
@@ -1488,6 +1490,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   pendingApprovalByChat: {},
   questionsByChat: {},
   retryByChat: {},
+  queuedByChat: {},
   routingByChat: {},
   errorsByChat: {},
   spendLimitByChat: {},
@@ -1720,7 +1723,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set((st) => {
       const retryByChat = { ...st.retryByChat };
       delete retryByChat[chatId];
-      return { retryByChat, routingByChat: { ...st.routingByChat, [chatId]: null } };
+      const queuedByChat = { ...st.queuedByChat };
+      delete queuedByChat[chatId];
+      return { retryByChat, queuedByChat, routingByChat: { ...st.routingByChat, [chatId]: null } };
     });
     await api.cancelStream(chatId);
   },
@@ -1800,6 +1805,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // is handled ahead of the primary/perspective split — and cleared by the
     // next event of any kind. A retry that succeeded goes on to emit tokens and
     // one that gave up emits an error; neither needs to say so twice.
+    if (event.type === "queued") {
+      set((s) => {
+        const queuedByChat = { ...s.queuedByChat };
+        if (event.provider) queuedByChat[chatId] = event.provider;
+        else delete queuedByChat[chatId];
+        return { queuedByChat };
+      });
+      return;
+    }
     if (event.type === "retrying") {
       set((s) => ({
         retryByChat: {

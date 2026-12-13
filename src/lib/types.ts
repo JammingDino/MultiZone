@@ -201,6 +201,8 @@ export interface TriggerRun {
     condition?: { type: string; text?: string; question?: string; step?: number; result: boolean } | null;
   }[];
   waitingFor?: string;
+  /** "Waiting for <provider>" while the run's chat is queued behind other runs on that provider. */
+  queuedFor?: string;
   finishedAt: number | null;
 }
 export interface GoogleStatus {
@@ -1087,6 +1089,8 @@ export type StreamEvent =
    * The turn's stop button ends it.
    */
   | { type: "retrying"; attempt: number; max: number; secondsLeft: number }
+  /** An unattended run waits for its provider's free slot; `provider: null` once it has one. */
+  | { type: "queued"; provider: string | null }
   /** Loop detection stopped the run (0.14.1); one tool-free step still follows. */
   | { type: "runaway"; kind: "repeat" | "stuck_error" | "oscillation" | "handoff"; label: string }
   /**
