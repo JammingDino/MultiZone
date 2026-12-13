@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  X, Download, Check, AlertTriangle, Loader2, Sparkles, Bookmark, ChevronLeft, ChevronRight,
+  X, Download, Check, AlertTriangle, Loader2, Sparkles, Bookmark, Package, ChevronLeft, ChevronRight,
   ChevronDown, Plus, Upload, Settings as SettingsIcon, MessageSquare, Trash2, Star, Crown,
   Users,
 } from "lucide-react";
@@ -568,9 +568,9 @@ function LibraryView(props: {
   return (
     <>
       {/* header */}
-      <div className="relative z-10 flex flex-shrink-0 items-center justify-between gap-4 px-5 pb-1 pt-4">
+      <div className="relative z-10 flex flex-shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pb-1 pt-4">
         <h3 className="text-sm font-medium">Library</h3>
-        <div className="relative flex flex-shrink-0 items-center gap-2">
+        <div className="relative flex flex-shrink-0 flex-wrap items-center gap-2">
           {/* Save a zone */}
           <div className="relative">
             <button
@@ -598,6 +598,14 @@ function LibraryView(props: {
               </>
             </Popover>
           </div>
+          {/* Packs: Settings > Data > Packs */}
+          <button
+            onClick={() => openPacks()}
+            title="Share or install packs: zones, skills, servers and boards"
+            className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[12.5px] font-medium transition hover:bg-[var(--color-panel-hover)]"
+          >
+            <Package size={13} /> Packs
+          </button>
           {/* Add zones */}
           <div className="relative">
             <button

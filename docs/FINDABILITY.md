@@ -10,7 +10,7 @@
 | Goals | sidebar footer **Goals** | 1 / 2 | obvious | obvious | |
 | New goal | home chip **New goal** | 1 / 1 | obvious | obvious | |
 | Automations | sidebar footer **Automations** | 1 / 2 | obvious | obvious | |
-| Gmail, Calendar, GitHub automations | Automations > New automation > "When" list | 3 / 4 | findable | findable | The Automations intro now names GitHub issues and pull requests (it only named mail and calendar). The kinds sit in one drop-down: **decision** below. |
+| Gmail, Calendar, GitHub automations | Automations > New automation > the **When** row of source buttons | 2 / 3 | findable | obvious | The Automations intro now names GitHub issues and pull requests. The "When" drop-down is now a row of buttons (File, Webhook, Schedule, Email (IMAP), Gmail, GitHub, Calendar) that wraps at 390 px; same saved values (w3). |
 | Reply to emails preset | Automations > **Reply to emails** button (also zone library card) | 2 / 3 | obvious | obvious | |
 | Approved drafts (opt-in) | Automations > "Let zones put drafts in Gmail" tick | 2 / 3 | obvious | obvious | A proposed draft raises its own card, the top bar ("Read it") and "Waiting for you"; not exercised here (needs real Google). |
 | Requests at once | Settings (opens on Providers) > open a provider | 2 / 3 | obvious | obvious | |
@@ -18,7 +18,7 @@
 | People & Topics | Everything > **People & Topics** tab | 2 / 2 | obvious | obvious | |
 | Mail sources for Everything | Everything > bottom-right control | 2 / 2 | findable | obvious | The control was a lone icon; it now reads **Sources & settings**. |
 | Notebook | sidebar icon beside New board (label only when the sidebar is wide) | 1 / 2 | findable | obvious | New home chip **New notebook** (1 click at both widths); **New notebook** also in the pane menu. |
-| Packs | Settings > Data > scroll to **Packs** | 2 + scroll / 3 + scroll | findable | findable | Also from a board's or zone's menu. **Decision** below. |
+| Packs | Zones > **Packs** button in the library header (or Settings > Data > Packs) | 2 / 3 | findable | obvious | The button opens Settings > Data > Packs; the header wraps at 390 px. Also from a board's or zone's menu (w3). |
 | Library (GitHub repo of packs) | Zones > the library address and pack cards sit under the curated zones | 1 + scroll / 2 + scroll | findable | findable | |
 | Live shared chat | open a chat > **Share** in its header | 2 / 3 | obvious | obvious | |
 | Public link | chat > Share > Share this chat > "Public link" tick | 4 / 5 | findable | findable | By design (off by default, after the share exists). |
@@ -31,12 +31,12 @@
 | Tools on demand | Settings > Runs > scroll | 2 + scroll / 3 + scroll | findable | findable | |
 | Boards parity options | Settings > Boards (the tool rail, style panel and zoom bar are on every board) | 2 / 3 | obvious | obvious | |
 
-**Counts (23 entry points):** before 12 obvious, 10 findable, 1 hidden; after 14 obvious, 9 findable, 0 hidden.
+**Counts (23 entry points):** before 12 obvious, 10 findable, 1 hidden; after 16 obvious, 7 findable, 0 hidden.
 
 ## Decisions needed
 
-1. **Gmail, Calendar and GitHub automations** are one drop-down ("When") inside the new-automation form. A row of source buttons ("File", "Schedule", "Gmail", "Calendar", "GitHub"...) would show them without a click, at the cost of a bigger form. Not done.
-2. **Packs and the library** live at the bottom of Settings > Data. A **Packs** button in the zone library header (beside Save a zone and Add zones) would put install, share and the library address one click from Zones. Not done: it needs a design for what the button opens.
+1. ~~Gmail, Calendar and GitHub automations~~ Done (w3, 13 Dec): the "When" drop-down is a row of source buttons.
+2. ~~Packs and the library~~ Done (w3, 13 Dec): a **Packs** button in the zone library header opens Settings > Data > Packs.
 3. **Share a board** is an unlabelled toolbar icon with a tooltip. Making the label visible needs a toolbar layout choice (the toolbar is already full at 1280).
 4. **What's New "Try it" rows** reach eight of these in one click but appear only once per version; afterwards it is Settings > Data > Updates > release notes. Whether they should have a permanent home (Help?) is a call.
 5. **Not exercised:** a pending approved draft or comment (needs the fake Google/GitHub servers), a goal that has actually run, and the native window (browser mode only).
