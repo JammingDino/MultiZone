@@ -357,13 +357,24 @@ pub fn read_text(b: &boards::Board) -> String {
     out
 }
 
-pub async fn read(args: &Value, db: &SqlitePool) -> AppResult<String> {
+/// The revision each chat last saw of each board (board_read), so `edits` without a `revision` still refuse a board that moved on.
+static LAST_READ: std::sync::Mutex<Option<std::collections::HashMap<(String, String), i64>>> = std::sync::Mutex::new(None);
+
+fn note_read(chat_id: &str, board_id: &str, rev: i64) {
+    LAST_READ.lock().unwrap().get_or_insert_with(Default::default).insert((chat_id.into(), board_id.into()), rev);
+}
+
+fn last_read(chat_id: &str, board_id: &str) -> Option<i64> {
+    LAST_READ.lock().unwrap().as_ref()?.get(&(chat_id.to_string(), board_id.to_string())).copied()
+}
+
+pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     let Some(id) = args["board_id"].as_str().filter(|i| !i.is_empty()) else {
         let all = boards::list(db, None).await?;
         return Ok(json!({ "boards": all.iter().map(|b| json!({ "id": b.id, "title": b.title })).collect::<Vec<_>>() }).to_string());
     };
     match boards::get(db, id).await {
-        Ok(b) => Ok(read_text(&b)),
+        Ok(b) => { note_read(chat_id, id, b.updated_at); Ok(read_text(&b)) }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
 }
@@ -948,7 +959,12 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
             Err(e) => return err(&e),
         }
     }
-    let (after, added, edited) = match add_graph_edits(db, &id, &g, &marks, &edits, args["revision"].as_i64(), page).await {
+    let mut revision = args["revision"].as_i64();
+    if !edits.is_empty() && revision.is_none() {
+        revision = last_read(chat_id, &id);
+        if revision.is_none() { return err("read the board first (board_read), then repeat the edit"); }
+    }
+    let (after, added, edited) = match add_graph_edits(db, &id, &g, &marks, &edits, revision, page).await {
         Ok(r) => r,
         Err(e) => return err(&e.to_string()),
     };
@@ -1090,7 +1106,8 @@ mod tests {
         ]).as_array().unwrap()).unwrap();
         assert_eq!((marks[6]["k"].as_str(), marks[6]["he"].as_str(), marks[6]["cv"][1].as_f64()), (Some("arrow"), Some("closed"), Some(0.25)));
         add_graph(&pool, &b.id, &Graph::default(), &marks, 0).await.unwrap();
-        let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
+        let text = read(&json!({ "board_id": b.id }), &pool, "c-t").await.unwrap();
+        assert!(last_read("c-t", &b.id).is_some(), "board_read remembers the revision");
         assert!(text.contains("measured in mm"), "{text}");
         assert!(text.contains("dimension 100.0 mm from 0,0 to 200,0"), "{text}");
         assert!(text.contains("symbol resistor") && text.contains(": R1"), "{text}");
@@ -1235,10 +1252,20 @@ mod tests {
         let g = parse_mermaid("flowchart TD\nA[Draft] -->|then| B[Ship]").unwrap();
         add_graph(&pool, &b.id, &g, &[], 0).await.unwrap();
         boards::update(&pool, &b.id, &json!({ "strokes": [{ "c": "#f00", "w": 2, "p": [0, 0, 0.5, 50, 50, 0.5], "e": true }] })).await.unwrap();
-        let text = read(&json!({ "board_id": b.id }), &pool).await.unwrap();
+        let text = read(&json!({ "board_id": b.id }), &pool, "c-t").await.unwrap();
+        assert!(last_read("c-t", &b.id).is_some(), "board_read remembers the revision");
         assert!(text.contains("Draft") && text.contains("Ship"), "{text}");
         assert!(text.contains("arrow #0 -> #1"), "arrow ends are items: {text}");
         assert!(text.contains("1 pen strokes (1 highlighter)"), "{text}");
-        assert!(read(&json!({}), &pool).await.unwrap().contains("Plan"), "no id lists the boards");
+        assert!(read(&json!({}), &pool, "c-t").await.unwrap().contains("Plan"), "no id lists the boards");
+    }
+
+    #[test]
+    fn the_last_read_revision_is_kept_per_chat_and_board() {
+        assert_eq!(last_read("c-unit", "b-unit"), None);
+        note_read("c-unit", "b-unit", 7);
+        assert_eq!((last_read("c-unit", "b-unit"), last_read("c-other", "b-unit"), last_read("c-unit", "b-other")), (Some(7), None, None));
+        note_read("c-unit", "b-unit", 9);
+        assert_eq!(last_read("c-unit", "b-unit"), Some(9));
     }
 }
