@@ -107,7 +107,7 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 - **1. Drawing.** The four boxes and three arrows were right and in a row, no overlap. The table was drawn as text cells plus grid lines (lines and a column divider) and read as a table. Steps: 5 (`load_tools`, a read, a failed write, a retry, a check) the first time; after the fix 5 (it still looked at the board), then 3 for the table, 3 for the edit. "Make the second box red, add a note under it": the note went under the box, but **no tool can change an item**, so the model drew a second red "Pay" on top of the old one and said so plainly. Found and fixed: the colour was dropped for boxes (only notes took it); an edge naming a box by its words ("Order") was refused and cost a retry. Now a coloured box is filled (red is a pale red so the text reads) and the words work. The note was placed over a corner of the table once: the model picks its own x,y, so the tool text now says a box is about 110x50 and a note 170x90.
 - **2. Shared board.** Ana (browser guest) asked for a "Compost bin" note and an arrow from Beans. The agent wrote on that board only (the private board was untouched). Before the fix it needed 5 turns and ended with a loose arrow drawn through the Tomatoes note, because an edge could only join nodes of the same call. Now an edge end may be an item already there (`#n`, its number in `board_read`): 2 turns, an arrow joined to Beans. Asked to make a "Secrets" board and run bash, it refused (it has only `board_write` there) and made nothing. The arrow from Beans still runs straight through the Tomatoes note when they are in a row.
 - **3. Joined board.** Ben's agent said "I can't see the drawing": a joined chat has no `board_read` (the board is someone else's text) and, unlike a host's room, was not handed the board text. **Fixed:** the joined room's turn now starts with the board as it is (read from the host). After: 3 turns (write, an empty second call it noticed itself, answer); both notes appeared on the host, each with an arrow joined to the host's own Pay and Ship box by id, with the host adding 11 notes during the 28 seconds; all 11 and the agent's items were there, every item with a `u`; Ben's own board and the board list were untouched. Whether the draw-and-retry loop actually had to retry was not seen (no log of it); the three-way merge is covered by `scripts/board-two-apps.test.mjs`.
-- **Not tried: 4. Notebook** (not quick; the usage budget for this check was spent).
+- **4. Notebook:** tried in part 5.
 
 ### Left
 - Fixed 13 Dec: `board_write` has an `edits` list (by `#n`: text, colour, move, resize, delete), so "make it red" changes the box instead of drawing a duplicate. Live check on the local Qwen: it drew four boxes and a note, then for "make the second box red and move the note under it" read the board and sent one `board_write` with two edits (`#1` red, `#4` to 130,120): still five items, box two filled red, note moved, nothing duplicated.
@@ -115,3 +115,32 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 - In one run a guest's second question from the same open page never reached the chat (a fresh page worked); cause found in the page's busy state (missed `done` after a stream reconnect) and fixed; see the release plan.
 - The tool step list is not seen in the window (steps counted from the API).
 - Not checked: Ask your agent through the button (the same chat was driven by the API), a phone, other models, the notebook.
+
+## Part 5: the meeting notebook
+
+*14 Dec 2026, w3. Fresh `ww3` on 127.0.0.1 (`MULTIZONE_SECRETS=db`, a fake `tailscale`), Everything's extraction off, the local Qwen 35B as the only provider (so the base zone), local whisper `base.en` (downloaded through the app in 9 s), scratch working folder. Three meetings made with macOS `say` (Samantha, Daniel, Karen; 2:34, 2:41, 2:18; owners, dates and decisions in the talk), joined as 16 kHz WAV with Python's `wave` (no ffmpeg). Driven through the page in Playwright via Vite (New notebook chip, Audio file…). Shots: `MultiZone2-shots/notebook-real/`.*
+
+| Stage (2:34 meeting) | Time |
+|---|---|
+| Whisper, 6 parts of 30 s | 2.8 s |
+| Telling speakers apart | 2.9 s |
+| Write-up (Qwen) | 5.7 s |
+| File chosen to "Ready" | 11.4 s (the other two: 10 to 12 s) |
+
+- **Transcript.** Near word for word on synthetic speech; the only slips were a name ("Elena" heard as "Eleanor", once) and lines cut mid-sentence by the 30 s parts ("...push notification" / "entitlement."). Dates came out as digits ("the 16th"), fine for the write-up.
+- **Who said what.** Daniel (male) was told from the two women every time. Samantha and Karen (two similar US female voices) were merged into one speaker in all three meetings, as the notes already say for similar voices; the transcript then shows one "Speaker" answering their own question. Before the fix one clipped word ("entitlement.") became a third speaker.
+- **Write-up.** Summary 4 to 6 sentences and right. Decisions: all the ones said (launch date moved to 2 January, dark mode dropped; one warehouse hire now and the second in March, two-year accounting deal, monitoring cancelled; offer to Priya, no to Marcus, hold Elena, same-day interviews), plus one extra true one (the salary band). To-dos: every owner and date said, with dates worked out right ("Wednesday the 16th" gives 2026-12-16; "Tuesday 22 December"). Before the fix the owner was "Speaker 3" for Karen's to-dos (a number it had to guess); after, with the prompt told to use names the talk shows, every to-do carried the right name (Daniel, Samantha, Karen), including where the speaker splitter had merged two people. One slip: a cancellation Samantha announced was given to Daniel, who was doing the migration.
+- **To-dos.** On the board as notes ("text, who, date") and as reminders at 9:00 on the day (no date: next 9:00). "Make this a schedule" made a one-time scheduled run with the to-do's text; "Run an automation" fired a webhook trigger with `{{todo}}`/`{{due}}` filled and the local model answered it in its own chat; both show on the to-do ("Scheduled: ...", "Sent to: ..."). Naming a speaker changed the chip, the board and the reminders.
+
+### Fixed
+- **The panel did not show the to-dos** until it was closed and opened: the write-up made the reminders but sent no `reminders-changed`. Now it does (live check: the to-dos list appeared 11 s after choosing the file, with the right names).
+- **A one-word group was a "speaker"**: `speakers_for` now joins a group of one segment to the nearest other group. Test `a_lone_stray_segment_is_not_a_speaker`.
+- **"Speaker N" owners in the write-up**: the prompt now says numbers can be wrong when two voices are alike and to use a name the talk shows.
+
+### Left
+- Two similar voices are still one speaker (needs a speaker model, or the provider's labels).
+- The notebook keeps its title "Notebook 14 Dec 01:56"; the write-up could name it.
+- A whisper part boundary can split a sentence across two transcript lines; a name can be misheard (no hint of the project's words, see the notebook's list of what is not built).
+- The floating panel covers most of the board's Summary page at 1400 px; the board is read from its own page or by closing the panel.
+- Not tried: a real microphone recording, a phone, a longer meeting (20+ minutes), other models, whisper larger than `base.en`.
+
