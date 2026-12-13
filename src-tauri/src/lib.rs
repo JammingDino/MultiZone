@@ -60,6 +60,7 @@ mod google;
 mod secret_store;
 mod goals;
 mod limit_resume;
+mod provider_queue;
 mod sync;
 mod wake;
 mod usage_history;

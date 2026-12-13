@@ -72,3 +72,7 @@ Everything is in `GET /api/routes`. In short:
 ## Not built (later phases)
 
 ICS calendar links, a visual editor, branching (an "else" path), a condition on a number, waiting out a retry across a restart, sending email (deliberately: drafts only), editing a draft on the approval card, Calendar writes, a GitHub token of its own for the tools (they borrow a watching automation's), a standalone phone's own Google sign-in, listing scheduled runs in the same list.
+
+## Requests at once
+
+Runs started by triggers, schedules and goal workers queue per provider: Settings > Providers > Requests at once (`maxParallel` on `POST /api/providers`) is how many model requests they may have open on it. Blank is 1 for a local or private address (localhost, 10.x, 192.168.x, tailnet) and no limit for a cloud one; 0 is no limit. A run that has to wait shows "Waiting for <provider>" in its events (and as the note of a goal item). Your own chats never wait.

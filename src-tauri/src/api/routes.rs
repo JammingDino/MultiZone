@@ -66,7 +66,7 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Providers & zones
     r("GET", "/api/providers", "Configured model providers"),
-    r("POST", "/api/providers", "Create or update a provider"),
+    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued"),
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "All zones"),

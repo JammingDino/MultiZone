@@ -218,7 +218,7 @@ async fn ask(
     let s = setting(&zone.tool_config).ok_or_else(|| AppError::Invalid("this zone has no lead".into()))?;
     let pid = s.provider_id.clone().or_else(|| zone.provider_id.clone()).ok_or_else(|| AppError::Invalid("no provider for the lead".into()))?;
     let provider = sqlx::query_as::<_, crate::db::models::Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
     )
     .bind(&pid)
     .fetch_optional(db)

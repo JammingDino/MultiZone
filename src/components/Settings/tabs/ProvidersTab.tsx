@@ -66,7 +66,10 @@ export function ProvidersTab() {
   return (
     <>
       <div className="mb-3 flex items-center justify-between gap-2">
+        <div>
         <h3 className="text-sm font-medium">Providers <HelpLink topic="local-models" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
+      <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">Open a provider to set its key, default model and requests at once (how many automation requests it takes in parallel).</p>
+        </div>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
           className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
@@ -191,6 +194,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
   const [baseUrl, setBaseUrl] = useState(value.baseUrl ?? "");
   const [apiKey, setApiKey] = useState(value.apiKey ?? "");
   const [defaultModel, setDefaultModel] = useState(value.defaultModel ?? "");
+  const [maxParallel, setMaxParallel] = useState(value.maxParallel == null ? "" : String(value.maxParallel));
   const [models, setModels] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
@@ -226,6 +230,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
       baseUrl: baseUrl.trim(),
       apiKey: apiKey.trim() || null,
       defaultModel: defaultModel.trim() || null,
+      maxParallel: /^\d+$/.test(maxParallel.trim()) ? Number(maxParallel) : null,
     };
     saves.current = saves.current.then(async (known) => {
       try {
@@ -248,7 +253,7 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
     if (!name.trim() || !baseUrl.trim()) return;
     timer.current = setTimeout(() => { timer.current = undefined; void save(); }, 500);
     return () => clearTimeout(timer.current);
-  }, [name, baseUrl, apiKey, defaultModel]);
+  }, [name, baseUrl, apiKey, defaultModel, maxParallel]);
   // Done within the debounce would otherwise drop the last edit with the timer.
   useEffect(() => () => { if (timer.current) void latestSave.current(); }, []);
 
@@ -362,6 +367,12 @@ function ProviderForm({ value, onClose, onDeleted }: { value: Partial<Provider>;
           placeholder={testing ? "Loading models…" : value.id ? "Pick or type a model" : "Add provider first, or type a model name"}
         />
       </Field>
+      <Field label="Requests at once">
+        <input value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} inputMode="numeric" className="input" placeholder="Automatic" />
+      </Field>
+      <p className="-mt-1 mb-2 text-[11px] text-[var(--color-text-muted)]">
+        How many requests automations, schedules and goal workers may send this provider at once; the rest wait their turn. Blank: 1 for a local or private address, no limit otherwise. 0: no limit. Your own chats never wait.
+      </p>
       {defaultModel.trim() && (
         <div className="mb-2">
           <MediaInputs model={defaultModel} />

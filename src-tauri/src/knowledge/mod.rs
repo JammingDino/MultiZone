@@ -323,7 +323,7 @@ pub(crate) async fn load_project(db: &SqlitePool, project_id: &str) -> AppResult
 
 pub(crate) async fn load_provider(db: &SqlitePool, provider_id: &str) -> AppResult<Provider> {
     sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
     )
     .bind(provider_id)
     .fetch_optional(db)

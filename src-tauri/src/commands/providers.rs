@@ -9,7 +9,7 @@ use tauri::State;
 #[tauri::command]
 pub async fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provider>> {
     let rows = sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at FROM providers ORDER BY name",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers ORDER BY name",
     )
     .fetch_all(&state.db)
     .await?;
@@ -24,6 +24,9 @@ pub struct ProviderInput {
     pub base_url: String,
     pub api_key: Option<String>,
     pub default_model: Option<String>,
+    /// Absent keeps the saved value; see `Provider::max_parallel`.
+    #[serde(default, deserialize_with = "crate::provider_queue::some_or_null")]
+    pub max_parallel: Option<Option<i64>>,
 }
 
 #[tauri::command]
@@ -41,13 +44,14 @@ pub async fn upsert_provider(
     let now = now_ts();
 
     sqlx::query(
-        "INSERT INTO providers (id, name, base_url, api_key, default_model, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO providers (id, name, base_url, api_key, default_model, created_at, max_parallel)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            base_url = excluded.base_url,
            api_key = excluded.api_key,
-           default_model = excluded.default_model",
+           default_model = excluded.default_model,
+           max_parallel = CASE WHEN ?8 THEN excluded.max_parallel ELSE providers.max_parallel END",
     )
     .bind(&id)
     .bind(&provider.name)
@@ -55,11 +59,13 @@ pub async fn upsert_provider(
     .bind(&provider.api_key)
     .bind(&provider.default_model)
     .bind(now)
+    .bind(provider.max_parallel.flatten().map(|n| n.max(0)))
+    .bind(provider.max_parallel.is_some())
     .execute(&state.db)
     .await?;
 
     let row = sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
     )
     .bind(&id)
     .fetch_one(&state.db)
@@ -85,7 +91,7 @@ pub async fn fetch_models(
     provider_id: String,
 ) -> AppResult<Vec<String>> {
     let row = sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at FROM providers WHERE id = ?1",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
     )
     .bind(&provider_id)
     .fetch_optional(&state.db)

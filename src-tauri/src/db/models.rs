@@ -11,6 +11,10 @@ pub struct Provider {
     /// alongside the provider during onboarding. None until set.
     pub default_model: Option<String>,
     pub created_at: i64,
+    /// Requests at once that unattended runs may have open on this provider: None = by address
+    /// (1 for a local or private one, else no limit), 0 = no limit, n = n. See `provider_queue`.
+    #[sqlx(default)]
+    pub max_parallel: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

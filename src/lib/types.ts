@@ -6,6 +6,8 @@ export interface Provider {
   /** Model used for quick/simple chats not bound to a zone. Null until set. */
   defaultModel: string | null;
   createdAt: number;
+  /** Requests at once for unattended runs: null = by address (1 when local), 0 = no limit. */
+  maxParallel?: number | null;
 }
 
 export interface Zone {
