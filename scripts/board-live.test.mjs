@@ -207,3 +207,16 @@ test("when the host stopped sharing meanwhile, the kept edits merge into the cop
   const copy = [note("a", "A"), note("z", "Z host")]; // the board as this app last mirrored it
   assert.deepEqual(merge3(kept.base, kept.items, copy).map((i) => i.s), ["A mine", "Z host", "new"]);
 });
+
+test("a save that timed out but landed on the host leaves nothing waiting: the offline note clears", async () => {
+  const server = { items: [note("a", "A")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [note("a", "A"), note("m", "mine")];
+  ed.sync.save();
+  await wait();
+  assert.equal(ed.sync.offline, true);
+  Object.assign(server, { items: ed.items, rev: 2 }); // the host did get it, after our side gave up
+  await wait(120);
+  assert.equal(ed.sync.offline, false);
+  assert.equal(server.rev, 2, "nothing sent twice");
+});

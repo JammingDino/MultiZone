@@ -229,5 +229,6 @@ export class LiveSync {
     this.reset(t.items, t.pages, t.rev);
     this.io.apply(merged, mergedPages);
     if (!sameList(merged, t.items) || !same(mergedPages, t.pages)) this.wantSave = true;
+    else this.back(); // the host already has everything of mine (a save that timed out landed late)
   }
 }
