@@ -845,7 +845,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Automations",
     "description": "Runs that start themselves when a file lands in a folder, a webhook is called, on a schedule, when mail arrives or before a calendar event. They use the zone's normal tools and approval rules, with the shell sandbox on. They run only while MultiZone is running.",
     "keywords": [
-      "New automation"
+      "New automation",
+      "A new Gmail message gets a draft reply for you to approve",
+      "Reply to emails"
     ]
   },
   {

@@ -288,6 +288,20 @@ Conversational and pointed. Make one strong argument per turn, then invite a reb
 - Tag the chat with the project or team so the notes are findable later.`,
   },
   {
+    name: "Reply to emails",
+    icon: "Mail",
+    accentColor: "#0ea5e9",
+    temperature: 0.3,
+    tools: ["memory", "google", "date_time"],
+    description: "Drafts a reply to a new email for you to approve. Only Everything search, Gmail drafts and the time, so it is quick.",
+    preinstall: false,
+    thinking: false,
+    examples: ["Used by the \"Reply to emails\" automation"],
+    systemPrompt: `You draft replies to emails. The email arrives in full in the message: sender, subject, body and thread. Answer from it.
+
+Search (Everything or the mailbox) only for a fact the email does not contain, and at most once or twice. Write a short, polite reply in the sender's language. Never invent a date, price, address or decision: put a [bracketed question] where the user must fill something in. If no reply is needed (a newsletter, a notice), say so and draft nothing. Save the draft with gmail_create_draft; the user approves it first and nothing is sent.`,
+  },
+  {
     name: "Translator",
     icon: "Globe",
     accentColor: "#06b6d4",
@@ -702,6 +716,10 @@ ${CODE_TEAM_RULES}`,
 
 /** Stable, content-independent id for a curated entry so re-seeding overwrites
  * the same file instead of creating duplicates. */
+/** What the "Reply to emails" preset in Automations uses (zone above, prompt below). */
+export const REPLY_ZONE = "Reply to emails";
+export const REPLY_PROMPT = "A new email came in from {{from}}, subject \"{{subject}}\":\n\n{{body}}\n\nDraft a reply for the user to approve.";
+
 export function curatedId(name: string): string {
   return "curated-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
