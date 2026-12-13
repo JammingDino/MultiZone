@@ -67,8 +67,13 @@ pub async fn acquire(db: &SqlitePool, p: &Provider, unattended: bool, chat_id: &
     crate::events::record(db, chat_id, Some(turn_id), None, "queued", &note, None).await;
     let _ = sqlx::query("UPDATE goal_items SET note = ?2 WHERE chat_id = ?1 AND status = 'working'").bind(chat_id).bind(&note).execute(db).await;
     let permit = s.acquire_owned().await.ok();
-    let _ = sqlx::query("UPDATE goal_items SET note = NULL WHERE chat_id = ?1 AND note = ?2").bind(chat_id).bind(&note).execute(db).await;
+    clear_note(db, chat_id, &note).await;
     permit
+}
+
+/// Also for a stopped wait: the caller drops `acquire` mid-wait (no slot is taken then), so the note is cleared there.
+pub async fn clear_note(db: &SqlitePool, chat_id: &str, note: &str) {
+    let _ = sqlx::query("UPDATE goal_items SET note = NULL WHERE chat_id = ?1 AND note = ?2").bind(chat_id).bind(note).execute(db).await;
 }
 
 #[cfg(test)]
@@ -110,5 +115,25 @@ mod tests {
         // No limit: nothing to wait for, and nothing handed out.
         let cloud = prov("https://api.example.com/v1", None);
         assert!(acquire(&db, &cloud, true, "c1", "t").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_stopped_wait_leaves_no_stuck_slot_and_no_note() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE goal_items (chat_id TEXT, status TEXT, note TEXT)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_items VALUES ('c2', 'working', NULL)").execute(&db).await.unwrap();
+        let local = prov("http://127.0.0.1:1/stop", None);
+        let first = acquire(&db, &local, true, "c1", "t").await;
+        // Stop = the waiting call is dropped, as the turn's select does.
+        let waiting = tokio::time::timeout(std::time::Duration::from_millis(100), acquire(&db, &local, true, "c2", "t")).await;
+        assert!(waiting.is_err());
+        let note: Option<String> = sqlx::query_scalar("SELECT note FROM goal_items").fetch_one(&db).await.unwrap();
+        assert_eq!(note.as_deref(), Some("Waiting for P"));
+        clear_note(&db, "c2", "Waiting for P").await;
+        let note: Option<String> = sqlx::query_scalar("SELECT note FROM goal_items").fetch_one(&db).await.unwrap();
+        assert_eq!(note, None);
+        drop(first);
+        // The next run proceeds at once.
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(500), acquire(&db, &local, true, "c3", "t")).await.unwrap().is_some());
     }
 }
