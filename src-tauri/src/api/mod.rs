@@ -1290,7 +1290,7 @@ async fn board_part(db: &SqlitePool, chat_id: &str, b: &BoardSend) -> Result<Inp
         .await
         .map_err(AppError::from)?;
     let tools = zone_tools.is_some_and(|(t,)| serde_json::from_str::<Vec<String>>(&t).is_ok_and(|v| v.iter().any(|x| x == "boards")));
-    let dump = if tools { String::new() } else { crate::tools::boards::read_text(&board) };
+    let dump = if tools { String::new() } else { crate::tools::boards::read_text_for(chat_id, &board) };
     Ok(InputPart::HiddenText { text: board_marker(&board.title, &board.id, b.page, pages, b.items.as_deref().unwrap_or(&[]), tools, &dump) })
 }
 

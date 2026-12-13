@@ -368,13 +368,19 @@ fn last_read(chat_id: &str, board_id: &str) -> Option<i64> {
     LAST_READ.lock().unwrap().as_ref()?.get(&(chat_id.to_string(), board_id.to_string())).copied()
 }
 
+/// The board text shown to a chat without it asking (injected before a question): remembers the revision like `board_read`, so a first edit needs no extra read.
+pub fn read_text_for(chat_id: &str, b: &boards::Board) -> String {
+    note_read(chat_id, &b.id, b.updated_at);
+    read_text(b)
+}
+
 pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<String> {
     let Some(id) = args["board_id"].as_str().filter(|i| !i.is_empty()) else {
         let all = boards::list(db, None).await?;
         return Ok(json!({ "boards": all.iter().map(|b| json!({ "id": b.id, "title": b.title })).collect::<Vec<_>>() }).to_string());
     };
     match boards::get(db, id).await {
-        Ok(b) => { note_read(chat_id, id, b.updated_at); Ok(read_text(&b)) }
+        Ok(b) => Ok(read_text_for(chat_id, &b)),
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
 }
@@ -1258,6 +1264,17 @@ mod tests {
         assert!(text.contains("arrow #0 -> #1"), "arrow ends are items: {text}");
         assert!(text.contains("1 pen strokes (1 highlighter)"), "{text}");
         assert!(read(&json!({}), &pool, "c-t").await.unwrap().contains("Plan"), "no id lists the boards");
+    }
+
+    #[tokio::test]
+    async fn a_board_shown_before_a_question_counts_as_read() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = boards::create(&pool, &json!({ "title": "Shown" })).await.unwrap();
+        assert_eq!(last_read("c-shown", &b.id), None);
+        let text = read_text_for("c-shown", &b);
+        assert!(text.contains(&format!("revision {}", b.updated_at)), "{text}");
+        assert_eq!(last_read("c-shown", &b.id), Some(b.updated_at));
     }
 
     #[test]

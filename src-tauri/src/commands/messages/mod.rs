@@ -1293,7 +1293,7 @@ pub async fn run_send_entry(
         if let Some(bid) = crate::remote::joined::room(&ctx.db, chat_id).await {
             if let Some(j) = crate::remote::joined::get(&ctx.db, &bid).await { let _ = crate::remote::joined::fetch(&ctx.db, &j).await; }
             if let Ok(board) = crate::commands::boards::get(&ctx.db, &bid).await {
-                parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text(&board)) });
+                parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text_for(chat_id, &board)) });
             }
         }
     }
