@@ -132,7 +132,8 @@ async fn call_with(db: &SqlitePool, j: &Joined, method: reqwest::Method, path: &
             end(db, &j.board_id).await;
             Err(AppError::Invalid(ENDED.into()))
         }
-        409 => Err(AppError::Conflict(crate::commands::boards::STALE.into())),
+        // On the message route a 409 is "the agent is still answering", in the host's own words, not a stale board.
+        409 if path != "/api/guest/messages" => Err(AppError::Conflict(crate::commands::boards::STALE.into())),
         _ => Err(host_error(&v, status)),
     }
 }
@@ -262,6 +263,19 @@ pub async fn cursor(db: &SqlitePool, j: &Joined, c: Value) -> AppResult<()> {
     call(db, j, reqwest::Method::POST, "/api/guest/board/cursor", Some(c)).await.map(|_| ())
 }
 
+/// A question for the host's agent, through the guest message route: the host's room chat, its models,
+/// its guest limits. A refusal (402 cap, 403 view-only, 409 still answering, 400) is the host's own plain words.
+pub async fn ask(db: &SqlitePool, j: &Joined, text: &str) -> AppResult<()> {
+    call(db, j, reqwest::Method::POST, "/api/guest/messages", Some(json!({ "text": text }))).await.map(|_| ())
+}
+
+/// The host's room chat as this guest sees it (what a re-read after a dropped stream needs).
+pub async fn host_chat(db: &SqlitePool, j: &Joined) -> AppResult<Value> {
+    let me = call(db, j, reqwest::Method::GET, "/api/guest/me", None).await?;
+    let msgs = call(db, j, reqwest::Method::GET, "/api/guest/messages", None).await?;
+    Ok(json!({ "busy": me["busy"], "spentUsd": me["spentUsd"], "capUsd": me["capUsd"], "capped": me["capped"], "canEdit": me["me"]["canEdit"], "messages": msgs }))
+}
+
 /// Join a shared board from its link: a guest of the host, a local copy, and a local chat
 /// where this app's own agent answers and draws. → `{boardId, chatId}`
 pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
@@ -362,6 +376,10 @@ pub fn relayed(j: &Joined, ev: &str, data: &str) -> Option<(&'static str, Value)
             v["kind"] = json!("peer"); // the window hides its own "host" cursor; here the host is someone else
             Some(("board-cursor", v))
         }
+        // The host's agent answering in its room chat (the stream a browser guest's page reads), for the ask panel.
+        "stream" if v["perspectiveZoneId"].is_null() => Some(("host-ask", json!({ "boardId": j.board_id, "event": v["event"] }))),
+        // The stream (re)connected: the panel re-reads whether the agent is still answering.
+        "ready" => Some(("host-ask", json!({ "boardId": j.board_id, "ready": true }))),
         _ => None,
     }
 }
@@ -456,7 +474,12 @@ mod tests {
         let (n, v) = relayed(&j, "board-cursor", r#"{"id":"host","kind":"host","boardId":"hostBoard","name":"Host","x":1,"y":2}"#).unwrap();
         assert_eq!((n, v["boardId"].as_str(), v["kind"].as_str()), ("board-cursor", Some("local"), Some("peer")));
         assert!(relayed(&j, "board-cursor", r#"{"id":"g1","kind":"guest"}"#).is_none());
-        assert!(relayed(&j, "stream", "{}").is_none());
+        // The host's agent's answer reaches the ask panel; another zone's perspective and unrelated events do not.
+        let (n, v) = relayed(&j, "stream", r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#).unwrap();
+        assert_eq!((n, v["boardId"].as_str(), v["event"]["delta"].as_str()), ("host-ask", Some("local"), Some("Hi")));
+        assert!(relayed(&j, "stream", r#"{"chatId":"c","perspectiveZoneId":"z","event":{"type":"token"}}"#).is_none());
+        assert_eq!(relayed(&j, "ready", "{}").unwrap().1["ready"], true);
+        assert!(relayed(&j, "share-presence", "{}").is_none());
         assert_eq!(sse_block("event: boards-changed\ndata: {\"a\":1}"), ("boards-changed".into(), "{\"a\":1}".into()));
     }
 

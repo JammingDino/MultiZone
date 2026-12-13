@@ -81,6 +81,8 @@ pub const FORWARDED: &[&str] = &[
     "share-presence",
     // Where each person on a shared board is pointing, and what they have selected (phase 2).
     "board-cursor",
+    // The host's agent answering a question asked from a joined board (phase 4).
+    "host-ask",
     // An install link was opened: the fetched pack, to show its preview (docs/PACKS.md).
     "pack-link",
     "pack-link-error",

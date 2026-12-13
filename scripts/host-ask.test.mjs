@@ -1,0 +1,52 @@
+// Asking the host's agent from a joined board (live sharing phase 4): the panel's state from the host's stream.
+// The pitfall (guest-chat-busy.test.mjs): a page left busy for good when a turn's end was never seen.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { emptyAsk, fromChat, onStream, refused, sent } from "../src/lib/hostAsk.ts";
+
+const run = (s, evs) => evs.reduce(onStream, s);
+const answer = [
+  { type: "user_message_saved", message: { id: "u1", role: "user", author: "Ben", content: "What is the plan?" } },
+  { type: "assistant_start", messageId: "a1" },
+  { type: "token", delta: "Draw " }, { type: "token", delta: "boxes." },
+];
+
+test("the answer shows as it streams, and the saved message replaces it", () => {
+  let s = run(sent(emptyAsk), answer);
+  assert.equal(s.busy, true);
+  assert.deepEqual(s.msgs.map((m) => [m.who, m.text]), [["Ben", "What is the plan?"], ["Host's agent", "Draw boxes."]]);
+  s = run(s, [{ type: "assistant_saved", message: { id: "a1", role: "assistant", content: JSON.stringify([{ type: "text", text: "Draw boxes." }]) } }, { type: "done" }]);
+  assert.equal(s.msgs.length, 2);
+  assert.equal(s.msgs[1].text, "Draw boxes.");
+});
+
+test("done, cancelled and error each clear busy, so the next question can go", () => {
+  for (const end of [{ type: "done" }, { type: "cancelled" }, { type: "error", message: "model offline" }]) {
+    const s = run(sent(emptyAsk), [...answer, end]);
+    assert.equal(s.busy, false, end.type);
+  }
+  assert.match(run(sent(emptyAsk), [{ type: "error", message: "model offline" }]).notice, /model offline/);
+});
+
+test("a missed done: the host's own word on a re-read frees the panel", () => {
+  const s = run(sent(emptyAsk), answer); // the stream dropped here; the answer finished on the host
+  assert.equal(s.busy, true);
+  const again = fromChat({ busy: false, messages: [{ id: "u1", role: "user", author: "Ben", content: "Q" }, { id: "a1", role: "assistant", content: "Done." }] });
+  assert.equal(again.busy, false);
+  assert.deepEqual(again.msgs.map((m) => m.text), ["Q", "Done."]);
+});
+
+test("a refusal shows the host's words and leaves the panel free to try again", () => {
+  for (const why of ["You've used today's limit of $1.00 on the host's agent.", "The host made you view-only.", "the agent is still answering; send yours when it's done"]) {
+    const s = refused(sent(emptyAsk), why);
+    assert.equal(s.busy, false);
+    assert.equal(s.notice, why);
+  }
+  assert.equal(sent(refused(emptyAsk, "x")).notice, "", "a new question clears the old refusal");
+});
+
+test("an empty reply of tools only is not shown, and view-only is read from the host", () => {
+  const s = run(emptyAsk, [{ type: "assistant_start", messageId: "a2" }, { type: "assistant_saved", message: { id: "a2", role: "assistant", content: "" } }]);
+  assert.equal(s.msgs.length, 0);
+  assert.equal(fromChat({ canEdit: false, messages: [] }).canEdit, false);
+});

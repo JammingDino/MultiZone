@@ -388,6 +388,12 @@ export const setChatGuestAccess = (chatId: string, guestId: string, canEdit: boo
 /** The host's cursor (board units) and the `u` of each selected item, for the guests. */
 /** Join another MultiZone app's shared board from its link (live sharing phase 4): a local copy synced live, and this app's own chat for it. */
 export const joinBoard = (link: string, name: string) => invoke<{ boardId: string; chatId: string }>("join_board", { link, name });
+/** Ask the host's agent from a joined board: the host's guest message route, so its cap, view-only and busy rules apply (the refusal is the host's words). */
+export const askHostAgent = (boardId: string, text: string) => invoke<void>("ask_host_agent", { boardId, text });
+export const getHostAgent = (boardId: string) => invoke<any>("get_host_agent", { boardId });
+export function onHostAsk(handler: (e: { boardId: string; event?: any; ready?: boolean }) => void): Promise<UnlistenFn> {
+  return listen<{ boardId: string; event?: any; ready?: boolean }>("host-ask", (e) => handler(e.payload));
+}
 export const boardShareCursor = (boardId: string, x: number, y: number, pg?: string, sel?: string[]) => invoke<void>("board_share_cursor", { boardId, x, y, pg, sel });
 export function onBoardCursor(handler: (e: import("./types").BoardCursor) => void): Promise<UnlistenFn> {
   return listen<import("./types").BoardCursor>("board-cursor", (e) => handler(e.payload));

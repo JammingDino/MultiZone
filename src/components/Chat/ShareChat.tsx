@@ -5,14 +5,15 @@
  * share (phase 2) is the same dialog keyed "board:<id>": its share is that of
  * the board's room chat, and guests can be made view-only.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, Loader2, Pencil, Users, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import { errorText } from "@/lib/errors";
+import { errorText, plainError } from "@/lib/errors";
+import { emptyAsk, fromChat, onStream, refused, sent, type HostAsk } from "@/lib/hostAsk";
 import { currentSession } from "@/lib/remote/transport";
 import { boardTab, chatTab, openBeside, openTab } from "@/lib/tabLayout";
 import type { Board, ChatShare } from "@/lib/types";
@@ -187,11 +188,75 @@ export async function makeEditableCopy(boardId: string): Promise<Board> {
   return b;
 }
 
+/** The host's agent, asked from a joined board: its room chat, answering as it streams. Same limits as a browser guest. */
+function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: string; onClose: () => void }) {
+  const [st, setSt] = useState<HostAsk>(emptyAsk);
+  const [text, setText] = useState("");
+  const log = useRef<HTMLDivElement>(null);
+  const reread = useCallback(() => api.getHostAgent(boardId).then(
+    (r) => setSt((s) => (s.busy && r.busy ? s : { ...fromChat(r), notice: s.notice })), // mid-answer: the stream is ahead of a read
+    (e) => setSt((s) => refused(s, plainError(e))),
+  ), [boardId]);
+  useEffect(() => {
+    void reread();
+    const off = api.onHostAsk((e) => {
+      if (e.boardId !== boardId) return;
+      if (e.ready) void reread(); // the stream came back: a `done` may have been missed
+      else setSt((s) => onStream(s, e.event));
+    });
+    return () => { void off.then((f) => f()); };
+  }, [boardId, reread]);
+  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [st.msgs]);
+  const send = async () => {
+    const q = text.trim();
+    if (!q || st.busy) return;
+    setSt(sent);
+    try {
+      // A refusal that says "still answering" right after a done is a moment's lag on the host: waited out here, panel busy.
+      for (let tries = 0; ; tries++) {
+        try { await api.askHostAgent(boardId, q); break; }
+        catch (e) { if (tries >= 5 || !/still answering/i.test(plainError(e))) throw e; await new Promise((r) => setTimeout(r, 1000)); }
+      }
+      setText("");
+      // A turn that fails before it starts says nothing on the stream: ask the host after a moment.
+      window.setTimeout(() => void reread(), 6000);
+    } catch (e) {
+      setSt((s) => refused(s, plainError(e)));
+      void reread(); // "still answering" should leave the box waiting, not free
+    }
+  };
+  return (
+    <div data-host-ask className="fixed bottom-4 right-4 z-40 flex h-[420px] w-[380px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] shadow-xl">
+      <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-sm">
+        <span className="font-medium" title={`The agent on ${host}, on the host's models. The host's limits apply to you.`}>Ask the host's agent</span>
+        <button type="button" aria-label="Close" onClick={onClose}><X size={14} /></button>
+      </div>
+      <div ref={log} className="flex-1 space-y-2 overflow-y-auto px-3 py-2 text-[13px]">
+        {st.msgs.length === 0 && <p className="text-[var(--color-text-muted)]">This is the host's chat for the board. Your question goes to their agent, on their models; everyone on the board sees it. Your own agent is "Ask my agent".</p>}
+        {st.msgs.map((m) => (
+          <div key={m.id} data-host-msg={m.role}>
+            <div className="text-[11px] text-[var(--color-text-muted)]">{m.who}</div>
+            <div className="whitespace-pre-wrap">{m.text}{m.tool && <span className="text-[var(--color-text-muted)]"> Using {m.tool}…</span>}</div>
+          </div>
+        ))}
+        {st.busy && <div className="text-[11px] text-[var(--color-text-muted)]" data-host-busy>The host's agent is answering…</div>}
+      </div>
+      {st.notice && <p role="alert" data-host-notice className="px-3 pb-1 text-xs text-[var(--color-danger,#e5484d)]">{st.notice}</p>}
+      {!st.canEdit && !st.notice && <p className="px-3 pb-1 text-xs text-[var(--color-text-muted)]">The host made you view-only: you can read along but not ask.</p>}
+      <form className="flex gap-2 border-t border-[var(--color-border)] p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        <input className={`${INPUT} flex-1`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask the host's agent…" maxLength={4000} data-host-text />
+        <button type="submit" disabled={st.busy || !text.trim()} data-host-send className={`rounded-lg px-3 py-1.5 text-[12.5px] font-semibold disabled:opacity-50 ${PRIMARY_ACTION}`}>Send</button>
+      </form>
+    </div>
+  );
+}
+
 /** On a joined board's toolbar, in place of Share: whose board it is, and your agent's chat for it. */
 export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonNullable<Board["joined"]> }) {
   const chat = joined.chatId;
   const [ask, dialog] = useConfirmDelete();
   const [err, setErr] = useState("");
+  const [asking, setAsking] = useState(false);
   const leave = async () => {
     if (!(await ask({ name: "this board", action: "Leave", detail: "Your copy and its link are removed from this app. The host's board is untouched." }))) return;
     try { await api.deleteBoard(boardId); } catch (e) { setErr(errorText(e)); }
@@ -206,11 +271,19 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       {chat && (
         <button type="button" data-joined-ask
           onClick={() => useApp.getState().updateTabLayout((l) => openBeside(l, chatTab(chat)))}
-          className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="Your own agent, on your models: it can draw on this board">
-          Ask your agent
+          Ask my agent
         </button>
       )}
+      {!joined.ended && (
+        <button type="button" data-joined-ask-host onClick={() => setAsking((a) => !a)}
+          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="Your question goes to the host's agent, in their chat for this board, on their models. Their limits apply.">
+          Ask the host's agent
+        </button>
+      )}
+      {asking && !joined.ended && <HostAskPanel boardId={boardId} host={joined.host} onClose={() => setAsking(false)} />}
       {joined.ended && (
         <button type="button" data-joined-copy onClick={() => void makeEditableCopy(boardId).catch((e) => setErr(errorText(e)))}
           title="A board of your own with this drawing: no link to the host. This copy stays as it is."
