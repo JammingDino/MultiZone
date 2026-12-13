@@ -33,7 +33,7 @@ import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, typ
 import { sharpen } from "./sharpPdf";
 import { LiveSync, merge3, withIds } from "@/lib/boardLive";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
-import { BoardShareButton, JOIN, JoinedBadge } from "@/components/Chat/ShareChat";
+import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
 import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, paperFill, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
@@ -1579,6 +1579,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           A("Save as PNG…", ImageDown, () => void savePicture("png")),
           A("Save as PDF…", ImageDown, () => void savePicture("pdf")),
           A("Send to chat", MessageSquarePlus, () => void sendToChat()),
+          ...(joined?.ended ? [A("Make an editable copy", Copy, () => void makeEditableCopy(boardId).then((b) => setNote(`Made "${b.title}", in a tab beside this one`), (e) => setNote(plainError(e))))] : []),
           ...(phoneStandalone() ? [] : [...(joined ? [] : [A("Share board…", Users, () => useApp.getState().openShare(`board:${boardId}`))]), A("Join a shared board…", Users, () => useApp.getState().openShare(JOIN))]),
         ] },
         redoUndo,

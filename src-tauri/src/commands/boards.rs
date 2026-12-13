@@ -447,6 +447,18 @@ pub async fn copy_version(db: &SqlitePool, id: &str, version_id: &str, title: Op
     create(db, &json!({ "title": title, "projectId": b.project_id, "items": parse(&items), "pages": parse(&pages), "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
 }
 
+/// "Make an editable copy" of a joined board whose share has ended: a plain local board (no join row, no token,
+/// no host), with the copy's items and pages and no file paths. The joined copy is left as it is.
+pub async fn copy_joined(db: &SqlitePool, id: &str) -> AppResult<Board> {
+    let j = crate::remote::joined::get(db, id).await.ok_or_else(|| AppError::Invalid("Only a joined board can be copied this way.".into()))?;
+    if !j.ended {
+        return Err(AppError::Invalid("The share is still live: the copy is the host's board. Copy it once the share has ended.".into()));
+    }
+    let b = get(db, id).await?;
+    let items = crate::remote::joined::clean_items(&b.items.clone().unwrap_or_else(|| json!([])));
+    create(db, &json!({ "title": format!("{} (copy)", b.title.chars().take(190).collect::<String>()), "items": items, "pages": b.pages, "paper": b.paper, "paperColor": b.paper_color, "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale })).await
+}
+
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
 
 /// The sound recorded with a board: `{mime, ms, src (a data URL)}`.
@@ -572,6 +584,13 @@ pub async fn save_board_version(state: State<'_, AppState>, board_id: String, la
 pub async fn restore_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String) -> AppResult<Board> {
     let b = restore_version(&state.db, &board_id, &version_id).await?;
     announce(&app, &board_id, false, None);
+    Ok(b)
+}
+
+#[tauri::command]
+pub async fn copy_joined_board(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<Board> {
+    let b = copy_joined(&state.db, &board_id).await?;
+    announce(&app, &b.id, false, None);
     Ok(b)
 }
 
