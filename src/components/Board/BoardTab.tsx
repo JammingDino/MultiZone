@@ -31,7 +31,7 @@ import { NotebookPanel } from "./NotebookPanel";
 import { useBoardSound } from "./useBoardSound";
 import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
-import { LiveSync, merge3, withIds } from "@/lib/boardLive";
+import { LiveSync, merge3, mergePages, withIds } from "@/lib/boardLive";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
@@ -115,6 +115,8 @@ const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "n
  * shortcut: every change redraws every stroke; fine for a page of notes, cache
  * the settled strokes in a bitmap if large boards start to lag.
  */
+type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number };
+
 export function BoardTab({ boardId }: { boardId: string }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -260,6 +262,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [joined, setJoined] = useState<Board["joined"]>();
   const readOnly = useRef(false);
   const noteJoined = (j: Board["joined"]) => { setJoined(j); readOnly.current = !!j?.ended; };
+  /** Edits made while the host of a joined board was unreachable: shown, kept (also across a restart), sent when it is back. */
+  const [offline, setOffline] = useState(false);
+  const offKey = `mz.board.offline.${boardId}`;
+  const keptRef = useRef<Kept | null>(null);
+  const readKept = (): Kept | null => keptRef.current ?? (() => { try { return JSON.parse(localStorage.getItem(offKey) ?? "null") as Kept | null; } catch { return null; } })();
   // Presenting: one page full-window, a laser and ink that fades.
   const [present, setPresent] = useState(false);
   const presenting = useRef(false);
@@ -675,6 +682,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
         redo.current = [];
         setHist({ u: 0, r: 0 });
         live.current?.reset(allItems(), pagesRef.current, b.updatedAt);
+        const kept = live.current && !b.joined?.ended ? readKept() : null;
+        if (kept) { // a restart (or a reload) with edits still waiting for the host: they are the board again, from the revision they were made at
+          keptRef.current = kept;
+          setAll(cleanItems(kept.items), kept.pages);
+          live.current!.reset(kept.base, kept.basePages, kept.rev);
+          setOffline(true);
+          live.current!.save();
+        }
         setState("ready");
         redraw();
       }).catch((e) => alive && setState(plainError(e)));
@@ -717,12 +732,29 @@ export function BoardTab({ boardId }: { boardId: string }) {
       },
       idle: () => !gesture.current && !pointers.current.size && editIdx.current < 0,
       error: (e) => setNote(plainError(e)),
+      offline: (on, kept) => {
+        setOffline(on);
+        keptRef.current = on ? kept ?? null : null;
+        try { if (on && kept) localStorage.setItem(offKey, JSON.stringify(kept)); else localStorage.removeItem(offKey); } catch { /* too big (pictures) or private window: kept until the app closes */ }
+      },
     });
     void loadRef.current(); // a fresh read: sharing gave every item its u
   }, [boardId, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
   // A joined board is live while its share is (its saves merge with the host's), plain once it has ended.
   const isJoined = !!joined, joinEnded = !!joined?.ended;
   useEffect(() => { if (isJoined) onShare(joinEnded ? null : ({ active: true, people: [] } as unknown as ChatShare)); }, [isJoined, joinEnded, onShare]);
+  // The host stopped sharing while edits were waiting: they go into an editable copy of your own instead of being lost.
+  useEffect(() => {
+    const kept = joinEnded ? readKept() : null;
+    if (!kept) return;
+    keptRef.current = null;
+    setOffline(false);
+    try { localStorage.removeItem(offKey); } catch { /* private window */ }
+    void makeEditableCopy(boardId).then(async (c) => {
+      await api.updateBoard(c.id, { items: merge3(kept.base, kept.items, cleanItems(c.items)), pages: mergePages(kept.basePages, kept.pages, normPages(c.pages)) }, SOURCE);
+      setNote(`The host stopped sharing while you were offline. Your changes are in "${c.title}", a board of your own, in a tab beside this one.`);
+    }).catch((e) => setNote(`The host stopped sharing and your waiting changes could not be copied: ${plainError(e)}`));
+  }, [joinEnded]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
   // The guests' cursors and selections.
   useEffect(() => {
     let off: (() => void) | undefined, dead = false;
@@ -2899,6 +2931,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
           ))}
         </div>
       , wrapRef.current)}
+      {offline && joined && !joined.ended && (
+        <p role="status" data-board-offline className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-danger,#e5484d)] shadow-sm">
+          Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</p>
+      )}
       {note && (
         <p role="status" className="pointer-events-auto max-w-full rounded-md bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)] shadow-sm" onClick={() => setNote(null)}>{note}
           {noteAct && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={(e) => { e.stopPropagation(); setNote(null); noteAct.run(); }}>{noteAct.label}</button>}</p>

@@ -112,6 +112,9 @@ export function mergePages(base: BoardPage[], mine: BoardPage[], theirs: BoardPa
 /** The server refused a save made from a stale read. */
 export const isStale = (e: unknown) => /stale:/.test(e instanceof Error ? e.message : String(e));
 
+/** The joined board's host could not be reached (the backend's words, `remote/joined.rs`). */
+export const isUnreachable = (e: unknown) => /Couldn't reach the host/.test(e instanceof Error ? e.message : String(e));
+
 /** A colour per person, the same on every screen. */
 export function personColour(id: string): string {
   let h = 0;
@@ -129,6 +132,8 @@ export interface LiveIo {
   /** False mid-gesture or mid-typing: a merge waits until the hand is lifted. */
   idle(): boolean;
   error?(e: unknown): void;
+  /** The host can't be reached (on) with these edits waiting, as made from `base` at `rev`; or it is back and they went (off). */
+  offline?(on: boolean, kept?: { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number }): void;
 }
 
 /**
@@ -143,6 +148,10 @@ export class LiveSync {
   private wantSave = false;
   private wantPull = false;
   private io: LiveIo;
+  offline = false;
+  /** How long to wait before trying the host again while it is unreachable. */
+  retryMs = 5000;
+  private retry = 0;
   constructor(io: LiveIo) { this.io = io; }
 
   /** A fresh read of the whole board. */
@@ -167,12 +176,14 @@ export class LiveSync {
           const { items, pages } = this.io.local();
           const ids = withIds(items);
           if (ids !== items) this.io.apply(ids, pages);
-          if (sameList(ids, this.base) && same(pages, this.basePages)) continue;
+          if (sameList(ids, this.base) && same(pages, this.basePages)) { this.back(); continue; }
           try {
             this.rev = await this.io.put(ids, pages, this.rev);
             this.base = ids;
             this.basePages = pages;
+            this.back();
           } catch (e) {
+            if (isUnreachable(e) && this.io.offline) { this.wait(ids, pages); break; }
             if (!isStale(e)) throw e;
             this.wantPull = this.wantSave = true; // someone saved first: merge onto theirs, then save
           }
@@ -183,6 +194,20 @@ export class LiveSync {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Edits wait for the host: kept (the window stores them), and tried again until it answers. */
+  private wait(items: BoardItem[], pages: BoardPage[]) {
+    this.offline = true;
+    this.io.offline?.(true, { items, pages, base: this.base, basePages: this.basePages, rev: this.rev });
+    if (!this.retry) this.retry = window.setTimeout(() => { this.retry = 0; this.wantPull = this.wantSave = true; void this.run(); }, this.retryMs);
+  }
+
+  /** The host answered, or nothing is waiting any more. */
+  private back() {
+    if (!this.offline) return;
+    this.offline = false;
+    this.io.offline?.(false);
   }
 
   private async merge() {
