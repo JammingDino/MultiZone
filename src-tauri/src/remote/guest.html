@@ -180,6 +180,7 @@
     const r = await call("/api/guest/me");
     if (!r.ok) return false;
     me = r.body.me;
+    setBusy(!!r.body.busy);
     $("title").textContent = r.body.chat.title || "Shared chat";
     document.title = (r.body.chat.title || "Shared chat") + " · shared";
     people(r.body.people); spend(r.body); keyBox(r.body);
@@ -229,6 +230,8 @@
     es.addEventListener("share-presence", (ev) => people(JSON.parse(ev.data).people));
     es.addEventListener("chat-title-updated", (ev) => { const t = JSON.parse(ev.data).title; if (t) $("title").textContent = t; });
     es.addEventListener("lagged", () => loadAll());
+    // Sent on every (re)connect: events missed while the stream was down may include the turn's "done".
+    es.addEventListener("ready", () => call("/api/guest/me").then((r) => r.ok && !ended && setBusy(!!r.body.busy)));
     es.addEventListener("ended", () => end("The host has stopped sharing this chat with you."));
     es.onerror = async () => {
       if (ended) return;
@@ -274,10 +277,16 @@
   $("say").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const text = $("text").value.trim();
-    if (!text || busy || ended) return;
+    if (!text || ended) return;
+    if (busy) return notice("The agent is still answering. Send yours when it's done.");
     setBusy(true);
     const r = await call("/api/guest/messages", { method: "POST", body: JSON.stringify({ text }) });
-    if (r.ok) { $("text").value = ""; typing(false); notice(""); return; }
+    if (r.ok) {
+      $("text").value = ""; typing(false); notice("");
+      // A turn that fails before it starts says nothing on the stream: ask the host after a moment.
+      setTimeout(async () => { const m = await call("/api/guest/me"); if (m.ok && !ended && busy && !m.body.busy) setBusy(false); }, 6000);
+      return;
+    }
     if (r.status === 401) return end("The host has stopped sharing this chat with you.");
     notice((r.body && r.body.error) || "Couldn't send that.");
     setBusy(false);

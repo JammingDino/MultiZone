@@ -112,6 +112,6 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 ### Left
 - No tool to edit, move, recolour or delete an item the agent drew; a "make it red" draws a duplicate on top. A `board_edit` tool is the real fix.
 - A straight arrow can cross other notes in its row; elbow routing around items is not done.
-- In one run a guest's second question from the same open page never reached the chat (a fresh page worked); not reproduced or chased.
+- In one run a guest's second question from the same open page never reached the chat (a fresh page worked); cause found in the page's busy state (missed `done` after a stream reconnect) and fixed; see the release plan.
 - The tool step list is not seen in the window (steps counted from the API).
 - Not checked: Ask your agent through the button (the same chat was driven by the API), a phone, other models, the notebook.
