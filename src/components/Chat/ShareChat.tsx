@@ -212,11 +212,10 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
     if (!q || st.busy) return;
     setSt(sent);
     try {
-      // The host keeps a turn "answering" for some seconds after its `done` (title, tidying up). A refusal that says so is
-      // waited out here, with the panel busy, instead of bouncing a question the person just typed.
+      // A refusal that says "still answering" right after a done is a moment's lag on the host: waited out here, panel busy.
       for (let tries = 0; ; tries++) {
         try { await api.askHostAgent(boardId, q); break; }
-        catch (e) { if (tries >= 20 || !/still answering/i.test(plainError(e))) throw e; await new Promise((r) => setTimeout(r, 1000)); }
+        catch (e) { if (tries >= 5 || !/still answering/i.test(plainError(e))) throw e; await new Promise((r) => setTimeout(r, 1000)); }
       }
       setText("");
       // A turn that fails before it starts says nothing on the stream: ask the host after a moment.

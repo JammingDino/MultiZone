@@ -2693,35 +2693,42 @@ async fn run_participant_turn(
         }
         crate::compete::run::announce(sink.app(), &run);
     }
-    let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
-    if !changed.is_empty() {
-        sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });
-    }
-    // The optional reviewer (0.24): once per response that changed something.
-    let review_turn = crate::reviewer::Turn {
-        lane: persp.is_some(),
-        agent_driven,
-        research,
-        finished: result.is_ok() && !cancel.load(Ordering::Relaxed),
-        changed_files: changed.len(),
-    };
-    crate::reviewer::after_turn(ctx, sink, chat_id, &turn_id, review_turn);
-    if !resume::turn_ended(&ctx.db, &turn_id).await {
-        let (kind, label, detail) = match &result {
-            Err(e) => {
-                let error = e.to_string();
-                let transient = resume::is_transient(e);
-                (
-                    "turn_error",
-                    format!("The turn failed: {}", crate::llm::repair::clip(first_line(&error), 160)),
-                    Some(serde_json::json!({ "error": error, "transient": transient })),
-                )
-            }
-            Ok(()) if cancel.load(Ordering::Relaxed) => ("cancelled", "You stopped the turn".to_string(), None),
-            Ok(()) => ("turn_end", "Turn finished".to_string(), None),
+    // What the ending is, as owned values, for the work that may outlive this call.
+    let failure = result.as_ref().err().map(|e| (e.to_string(), resume::is_transient(e)));
+    let stopped = cancel.load(Ordering::Relaxed);
+    let finished = result.is_ok() && !stopped;
+    // The changed-files diff walks the working folder, which can take seconds on a big one. The chat is "answering" until
+    // this returns, and a shared chat's next question is refused meanwhile: past 200 ms the rest carries on detached.
+    let (ctx, sink, chat_id, turn_id) = (ctx.clone(), sink.clone(), chat_id.to_string(), turn_id.clone());
+    let tail = tokio::spawn(crate::chat_lock::carry(async move {
+        let (ctx, sink, chat_id) = (&ctx, &sink, chat_id.as_str());
+        let changed = crate::turn_changes::finish(&ctx.db, chat_id, &turn_id, persp.as_deref()).await;
+        if !changed.is_empty() {
+            sink.emit_for(chat_id, persp.as_deref(), StreamPayload::FilesChanged { count: changed.len() });
+        }
+        // The optional reviewer (0.24): once per response that changed something.
+        let review_turn = crate::reviewer::Turn {
+            lane: persp.is_some(),
+            agent_driven,
+            research,
+            finished,
+            changed_files: changed.len(),
         };
-        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
-    }
+        crate::reviewer::after_turn(ctx, sink, chat_id, &turn_id, review_turn);
+        if !resume::turn_ended(&ctx.db, &turn_id).await {
+            let (kind, label, detail) = match &failure {
+                Some((error, transient)) => (
+                    "turn_error",
+                    format!("The turn failed: {}", crate::llm::repair::clip(first_line(error), 160)),
+                    Some(serde_json::json!({ "error": error, "transient": transient })),
+                ),
+                None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
+                None => ("turn_end", "Turn finished".to_string(), None),
+            };
+            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
+        }
+    }));
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), tail).await;
     result
 }
 
@@ -4773,7 +4780,7 @@ async fn run_participant_turn_inner(
     // summary sees the whole exchange, and the next turn is the first to send
     // it. Primary conversation only — perspectives and multi-model chats never
     // read the compacted prefix (see `build_message_history`).
-    if !cancelled_turn && persp.is_none() && !is_multi_model(&ctx.db, chat_id).await {
+    if !cancelled_turn && persp.is_none() && crate::tools::compact::worth_checking(last_context_tokens) && !is_multi_model(&ctx.db, chat_id).await {
         let window = crate::tools::compact::context_window_tokens(&ctx.http, &provider, &zone.model).await;
         if crate::tools::compact::should_compact(last_context_tokens, window) {
             use crate::tools::compact::Condensed;

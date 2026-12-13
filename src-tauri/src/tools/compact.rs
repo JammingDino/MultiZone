@@ -194,6 +194,13 @@ pub async fn context_window_tokens(
         .map(|w| w.tokens)
 }
 
+/// A context this small can never need compacting (`should_compact` wants it within RESERVE of a window over 2 × RESERVE),
+/// so the window lookup, a network call the first time per model, is skipped: it ran inside the turn's busy window, and a
+/// slow catalogue left the chat "still answering" for seconds after its answer, refusing a shared chat's next question.
+pub fn worth_checking(context_tokens: i64) -> bool {
+    context_tokens >= RESERVE_TOKENS
+}
+
 /// Whether `context_tokens` — the last request's measured or estimated prompt
 /// size — is past the point where the next turn risks overflowing.
 pub fn should_compact(context_tokens: i64, window: Option<i64>) -> bool {
@@ -424,6 +431,13 @@ mod tests {
 
     #[test]
     fn compaction_triggers_inside_the_reserve_and_never_with_the_window_off() {
+        // The cheap pre-check never hides a context that should compact.
+        for w in [20_000, 33_000, 128_000, 1_000_000] {
+            for c in (0..=w + 5_000).step_by(1_000) {
+                assert!(!should_compact(c, Some(w)) || worth_checking(c), "{c} of {w}");
+            }
+        }
+        assert!(!worth_checking(2_000));
         assert!(!should_compact(200_000, None));
         assert!(!should_compact(100_000, Some(128_000)));
         assert!(should_compact(128_000 - RESERVE_TOKENS, Some(128_000)));
