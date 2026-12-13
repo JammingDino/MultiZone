@@ -3214,6 +3214,8 @@ export interface TurnState {
   runaway: { id: string; label: string; zoneId: string | null; at: number }[];
   /** Waiting for the plan's usage limit to reset (0.23.0). */
   limitResume: LimitResume | null;
+  /** The provider an unattended run is waiting on for a free slot, when this is asked mid-wait. */
+  queuedFor?: string | null;
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */

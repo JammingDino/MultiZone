@@ -14,7 +14,7 @@ export function mcpServerName(servers: McpServer[], shortId: string): string | n
 
 /** `read_file` → "Read file". */
 export function humanizeTool(name: string): string {
-  const words = name.replace(/[_-]+/g, " ").trim();
+  const words = name.replace(/[_-]+/g, " ").trim().replace(/\bgithub\b/gi, "GitHub").replace(/\bgmail\b/gi, "Gmail");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
