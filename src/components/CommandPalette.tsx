@@ -43,6 +43,7 @@ import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
 import { newBoard, newNotebook, openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 import { boardOf, focusedGroup } from "@/lib/tabLayout";
+import { JOIN } from "@/components/Chat/ShareChat";
 
 const NAMES: Record<string, string> = { chat: "This chat", terminals: "Terminals", context: "Context", research: "Research", review: "Review" };
 const WORKSPACE_TABS = TABS.map((t) => ({ ...t, name: NAMES[t.id] ?? t.label }));
@@ -166,6 +167,7 @@ function Palette() {
         run: go(() => { useApp.setState({ settingsTab: "automations" }); s.openSettings(); }) }]),
       { id: "act:packs", label: "Share or install a pack…", detail: "Zones, skills, MCP servers, saved runs and boards as one file", group: "Actions", icon: <Package size={14} />,
         run: go(() => openPacks()) },
+      ...(phoneStandalone() ? [] : [{ id: "act:join-board", label: "Join a shared board…", detail: "Paste a share link from someone's MultiZone: draw on their board live, your own agent too", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(JOIN)) }]),
       ...(() => {
         const b = boardOf(focusedGroup(s.tabLayout).active);
         return b ? [{ id: "act:share-board", label: "Share this board…", detail: "Draw on it live with someone on your network or Tailscale, with everyone's cursors", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(`board:${b}`)) }] : [];

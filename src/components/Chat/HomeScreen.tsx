@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool, PenLine, Telescope, Flag, Library } from "lucide-react";
 import { useApp } from "@/store/app";
+import { phoneStandalone } from "@/lib/remote/phone";
+import { JOIN } from "@/components/Chat/ShareChat";
 import { reportError } from "@/lib/reportError";
 import * as api from "@/lib/tauri";
 import { getZoneIcon, ZONE_COLOR_PRESETS, ZONE_ICONS } from "@/lib/zoneIcons";
@@ -1556,6 +1558,12 @@ function HomeBoards() {
         className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
         <PenLine size={11} /> New board
       </button>
+      {!phoneStandalone() && (
+        <button type="button" onClick={() => useApp.getState().openShare(JOIN)} title="Paste a share link from someone's MultiZone: draw on their board live"
+          className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
+          <Users size={11} /> Join a board
+        </button>
+      )}
       <button type="button" onClick={() => openGoals()} title="A goal that takes days, code or research: a lead plans, workers do the items, you review cards"
         className={`flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-2.5 py-1 ${CHROME_QUIET}`}>
         <Flag size={11} /> New goal

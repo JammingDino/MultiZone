@@ -33,7 +33,7 @@ import { joinPages, newPageId, normPages, pageName, replayFrame, splitPages, typ
 import { sharpen } from "./sharpPdf";
 import { LiveSync, merge3, withIds } from "@/lib/boardLive";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
-import { BoardShareButton } from "@/components/Chat/ShareChat";
+import { BoardShareButton, JOIN, JoinedBadge } from "@/components/Chat/ShareChat";
 import type { ChatShare } from "@/lib/types";
 import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintItem, paintJunctions, paintPaper, paperFill, setImageLoaded, startLabels, wrap } from "./paint";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
@@ -256,6 +256,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [panel, setPanel] = useState<"history" | "notebook" | null>(null);
   /** The meeting notebook on this board (docs/NOTEBOOK.md); its panel opens with the board. */
   const [notebookId, setNotebookId] = useState<string | null>(null);
+  /** Joined from another app's share (live sharing phase 4): live with its host, read-only once it has ended. */
+  const [joined, setJoined] = useState<Board["joined"]>();
+  const readOnly = useRef(false);
+  const noteJoined = (j: Board["joined"]) => { setJoined(j); readOnly.current = !!j?.ended; };
   // Presenting: one page full-window, a laser and ink that fades.
   const [present, setPresent] = useState(false);
   const presenting = useRef(false);
@@ -653,6 +657,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       api.getBoard(boardId).then((b) => {
         if (!alive) return;
         titleRef.current = b.title;
+        noteJoined(b.joined);
         setAll(cleanItems(b.items ?? b.strokes?.map((x) => ({ ...x, t: "stroke" as const }))), b.pages);
         if (!viewRestored.current) { // the first load: each page's view as it was left last time
           viewRestored.current = true;
@@ -696,7 +701,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (on === !!live.current) { redraw(); return; }
     if (!on) { live.current = null; redraw(); return; }
     live.current = new LiveSync({
-      get: () => api.getBoard(boardId).then((b) => ({ items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt })),
+      get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: cleanItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => api.updateBoard(boardId, { items, pages, baseRev }, SOURCE).then((b) => b.updatedAt),
       local: () => ({ items: allItems(), pages: pagesRef.current }),
       apply: (items, pages) => { // keep the page in front, the view and the selection (by u)
@@ -715,6 +720,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     });
     void loadRef.current(); // a fresh read: sharing gave every item its u
   }, [boardId, redraw]); // eslint-disable-line react-hooks/exhaustive-deps -- refs and stable setters
+  // A joined board is live while its share is (its saves merge with the host's), plain once it has ended.
+  const isJoined = !!joined, joinEnded = !!joined?.ended;
+  useEffect(() => { if (isJoined) onShare(joinEnded ? null : ({ active: true, people: [] } as unknown as ChatShare)); }, [isJoined, joinEnded, onShare]);
   // The guests' cursors and selections.
   useEffect(() => {
     let off: (() => void) | undefined, dead = false;
@@ -1571,7 +1579,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           A("Save as PNG…", ImageDown, () => void savePicture("png")),
           A("Save as PDF…", ImageDown, () => void savePicture("pdf")),
           A("Send to chat", MessageSquarePlus, () => void sendToChat()),
-          ...(phoneStandalone() ? [] : [A("Share board…", Users, () => useApp.getState().openShare(`board:${boardId}`))]),
+          ...(phoneStandalone() ? [] : [...(joined ? [] : [A("Share board…", Users, () => useApp.getState().openShare(`board:${boardId}`))]), A("Join a shared board…", Users, () => useApp.getState().openShare(JOIN))]),
         ] },
         redoUndo,
       );
@@ -1744,6 +1752,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     tapDown(e);
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
+    if (readOnly.current && e.button === 0) { setNote("The share has ended: this copy is read-only."); return; } // pan and zoom still work
     if (e.button === 0) { // a link's badge takes the tap before the tool does
       const p = at(e), it = linkedOf(strokes.current).find((it) => { const q = badgeAt(it, view.current); return q && Math.hypot(p.x - q[0], p.y - q[1]) <= BADGE_R + 5; });
       if (it?.ln) { followLink(it.ln); return; }
@@ -2742,7 +2751,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         {divider}
         <button type="button" aria-label="Send to chat" title={selN ? "Send the selection to the chat" : "Send the board to the chat"} onClick={() => void sendToChat()}
           className="rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><MessageSquarePlus size={16} /></button>
-        {!phoneStandalone() && <BoardShareButton boardId={boardId} onShare={onShare} />}
+        {!phoneStandalone() && (joined ? <JoinedBadge joined={joined} /> : <BoardShareButton boardId={boardId} onShare={onShare} />)}
         {narrow && (
           <button type="button" aria-label="More tools" title="More: PDF, flowchart, calculator, sound, history, present" aria-pressed={moreOpen} onClick={() => setMoreOpen((m) => !m)}
             className={`rounded p-1.5 ${moreOpen ? "text-[var(--color-accent)]" : "text-[var(--color-text-muted)]"}`}><MoreHorizontal size={16} /></button>

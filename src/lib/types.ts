@@ -3445,6 +3445,8 @@ export interface Board {
   items?: BoardItem[];
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];
+  /** Joined from another app's share (live sharing phase 4): saves go to that host; read-only once `ended`. */
+  joined?: { host: string; name: string; chatId: string | null; ended: boolean };
 }
 
 /** One stretch of a notebook's transcript: ms into the audio, the speaker (0 is "Speaker 1"). */
