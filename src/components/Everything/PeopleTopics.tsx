@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil,
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { openBoard } from "@/components/Sidebar/BoardList";
+import { Snippet } from "./Snippet";
 import { openMail } from "@/lib/everything";
 import type { BrainEntity, BrainEntityItem, BrainEntityPage, BrainKind } from "@/lib/types";
 
@@ -27,7 +28,7 @@ function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
         <li key={`${it.sourceId}:${it.ref}:${i}`}>
           <button onClick={() => onOpen(it.kind, it.sourceId, it.ref)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
             <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{it.title || "(untitled)"}</span><span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(it.at)}</span></div>
-            {it.text && <div className="line-clamp-2 text-xs text-[var(--color-text-muted)]">{it.text}</div>}
+            {it.text && <Snippet text={it.text} />}
           </button>
         </li>
       ))}
@@ -152,7 +153,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs narrow:ml-0 narrow:w-full" />
       </div>
       {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
-        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics are found as chats go quiet, in mail you opted in and in notebooks with named speakers.") : "Finding people and topics is off (it goes with finding decisions and to-dos, in the settings below)."}</p>
+        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics are found as chats go quiet, in mail you opted in and in notebooks with named speakers.") : "Finding people and topics is off (it goes with finding decisions and to-dos, in Everything settings)."}</p>
         : (
           <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
             {list.map((e) => (
