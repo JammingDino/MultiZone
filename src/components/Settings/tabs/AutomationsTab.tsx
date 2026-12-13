@@ -6,7 +6,8 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
-import { Field, SettingSelect } from "../controls";
+import { Field, SettingSelect, radioKeys } from "../controls";
+import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
 import { REPLY_PROMPT, REPLY_ZONE, curatedId } from "@/lib/defaultZones";
 import { installEntry } from "@/lib/zoneLibrary";
@@ -16,6 +17,8 @@ const INLINE = INPUT.replace("w-full", "");
 const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
 const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)]";
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const CHIP: Record<string, string> = { folder: "File", webhook: "Webhook", schedule: "Schedule", imap: "Email (IMAP)", gmail: "Gmail", github: "GitHub", calendar: "Calendar" };
 
 const KINDS: { id: TriggerKind; label: string; fields: string; example: string }[] = [
   { id: "folder", label: "A file lands in a folder", fields: "{{name}} {{path}} {{change}}", example: "Read {{path}}, OCR it if it is a scan, and file it under Documents by type." },
@@ -179,9 +182,24 @@ export function AutomationsTab() {
       {draft && kind && (
         <section className="rounded border border-[var(--color-border)] p-3">
           <Field label="When">
-            <SettingSelect value={draft.kind} onChange={(v) => !draft.id && setDraft({ ...blank(v as TriggerKind), name: draft.name })}>
-              {KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
-            </SettingSelect>
+            <div role="radiogroup" aria-label="When" onKeyDown={radioKeys} className="flex flex-wrap gap-1.5">
+              {KINDS.map((k, i) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.kind === k.id}
+                  tabIndex={rovingTab(draft.kind === k.id, i, true)}
+                  title={k.label}
+                  disabled={!!draft.id && draft.kind !== k.id}
+                  onClick={() => !draft.id && setDraft({ ...blank(k.id), name: draft.name })}
+                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
+                >
+                  {CHIP[k.id]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-[var(--color-text-muted)]">{kind.label}</p>
           </Field>
           {draft.kind === "folder" && (
             <>

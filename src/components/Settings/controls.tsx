@@ -7,7 +7,7 @@ import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
  * A radio group from the keyboard (0.21): one Tab stop, the arrows move the
  * choice, as native radios do.
  */
-const radioKeys = (e: React.KeyboardEvent<HTMLElement>) => rovingKeyDown(e, "[role=radio]", { select: true });
+export const radioKeys = (e: React.KeyboardEvent<HTMLElement>) => rovingKeyDown(e, "[role=radio]", { select: true });
 
 /** A labelled checkbox row used by the export selector. */
 export function CheckLine({
