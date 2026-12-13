@@ -244,7 +244,27 @@ pub fn parse_summary(reply: &str) -> Option<Value> {
         Some(json!({ "text": text, "who": opt(t, "who"), "due": opt(t, "due") }))
     }).collect();
     let summary = v["summary"].as_str().unwrap_or("").trim().to_string();
-    (!summary.is_empty() || !todos.is_empty() || !strs("decisions").is_empty()).then(|| json!({ "summary": summary, "decisions": strs("decisions"), "todos": todos }))
+    let title = opt(&v, "title");
+    (!summary.is_empty() || !todos.is_empty() || !strs("decisions").is_empty()).then(|| {
+        let mut o = json!({ "summary": summary, "decisions": strs("decisions"), "todos": todos });
+        if !title.is_null() { o["title"] = title; }
+        o
+    })
+}
+
+/// "Notebook 14 Dec 01:56": the name it was given when nobody named it.
+fn is_default_title(t: &str) -> bool {
+    t.strip_prefix("Notebook ").is_some_and(|r| r.split_whitespace().count() == 3 && r.contains(':'))
+}
+
+/// The write-up's own short title, else its first sentence trimmed.
+fn title_from_write_up(s: &Value) -> Option<String> {
+    let t = s["title"].as_str().map(str::to_string).unwrap_or_else(|| {
+        let first = s["summary"].as_str().unwrap_or("").split(|c| c == '.' || c == '\n').next().unwrap_or("").trim().to_string();
+        if first.chars().count() > 50 { format!("{}…", first.chars().take(49).collect::<String>().trim_end()) } else { first }
+    });
+    let t = t.trim().trim_matches('"').trim().to_string();
+    (!t.is_empty()).then(|| t.chars().take(60).collect())
 }
 
 /// A photo or a reading added at the bench (phase 2), stamped when it was added.
@@ -1116,6 +1136,13 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
     let note = match summarise(&st, &nb.title, &segs, &nb.entries).await {
         Ok(s) => {
             sqlx::query("UPDATE notebooks SET summary = ? WHERE id = ?").bind(s.to_string()).bind(id).execute(db).await?;
+            let mut nb = nb.clone();
+            if let Some(t) = title_from_write_up(&s).filter(|_| is_default_title(&nb.title)) {
+                sqlx::query("UPDATE notebooks SET title = ? WHERE id = ?").bind(&t).bind(id).execute(db).await?;
+                // The board it made carries the same name until someone renames it.
+                if boards::get(db, &nb.board_id).await?.title == nb.title { boards::update(db, &nb.board_id, &json!({ "title": t })).await?; }
+                nb.title = t;
+            }
             let todos: Vec<Value> = named_value(&s, &nb.speakers)["todos"].as_array().cloned().unwrap_or_default();
             crate::reminders::from_todos(db, id, &nb.board_id, &nb.title, &todos).await?;
             let _ = app.emit("reminders-changed", json!({ "id": id })); // the open panel lists them without a reload
@@ -1143,7 +1170,7 @@ async fn summarise(st: &AppState, title: &str, segs: &[Seg], entries: &[Entry]) 
         "You are the meeting notebook's note-taker. Today is {today}. Below is the transcript of \"{title}\", one line per turn, \
 with the time and the speaker (\"Speaker 1\", \"Speaker 2\"… unless the transcript shows their names).\n\n\
 Answer with ONLY a JSON object, no other words:\n\
-{{\"summary\": \"3 to 6 sentences: what it was about and where it ended up\",\n \"decisions\": [\"each thing that was decided, one short sentence each\"],\n \
+{{\"title\": \"a title of 2 to 6 words for this meeting\", \"summary\": \"3 to 6 sentences: what it was about and where it ended up\",\n \"decisions\": [\"each thing that was decided, one short sentence each\"],\n \
 \"todos\": [{{\"text\": \"the action, starting with a verb\", \"who\": \"Speaker N or a name, or null\", \"due\": \"YYYY-MM-DD or YYYY-MM-DDTHH:MM if a day or time was said (work out words like Friday from today), else null\"}}]}}\n\
 Use empty lists when there are none. Refer to people as the transcript does. Speaker numbers can be wrong when two voices are alike, so when the talk shows who someone is (\"Karen, can you…\" then an answer, \"I'm Samantha\", \"thanks, Daniel\"), use that name for \"who\" and in the summary instead of \"Speaker N\".{}\n\nTranscript:\n{transcript}{readings}",
         if readings.is_empty() { "" } else { " The summary also gives the readings taken (below the transcript): what was read, the values, and how they changed." }
@@ -1368,6 +1395,17 @@ mod tests {
         assert_eq!(s, json!({"summary": "We met.", "decisions": ["Ship Friday"], "todos": [{"text": "Send notes", "who": "Speaker 2", "due": null}, {"text": "Book room", "who": null, "due": null}]}));
         assert!(parse_summary("no idea").is_none());
         assert!(parse_summary("{\"summary\": \"\"}").is_none());
+    }
+
+    #[test]
+    fn a_notebook_is_named_from_its_write_up_unless_someone_named_it() {
+        assert!(is_default_title("Notebook 14 Dec 01:56"));
+        assert!(!is_default_title("Notebook for Ana"));
+        assert!(!is_default_title("Weekly sync"));
+        assert_eq!(title_from_write_up(&json!({"title": " \"Launch plan\" ", "summary": "x"})).unwrap(), "Launch plan");
+        assert_eq!(title_from_write_up(&json!({"summary": "We planned the launch. Then lunch."})).unwrap(), "We planned the launch");
+        assert!(title_from_write_up(&json!({"summary": ""})).is_none());
+        assert_eq!(parse_summary("{\"title\": \"Launch\", \"summary\": \"s\"}").unwrap()["title"], "Launch");
     }
 
     #[test]
