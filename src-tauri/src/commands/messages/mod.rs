@@ -1287,6 +1287,16 @@ pub async fn run_send_entry(
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
     let mut ov = ov;
+    // The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
+    // (it has no board_read there: the board's text is someone else's).
+    if ov.guest.is_none() {
+        if let Some(bid) = crate::remote::joined::room(&ctx.db, chat_id).await {
+            if let Some(j) = crate::remote::joined::get(&ctx.db, &bid).await { let _ = crate::remote::joined::fetch(&ctx.db, &j).await; }
+            if let Ok(board) = crate::commands::boards::get(&ctx.db, &bid).await {
+                parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text(&board)) });
+            }
+        }
+    }
     loop {
         // One turn per chat at a time — enforced here, where every sender
         // (GUI, HTTP API, sub-agents) passes, rather than trusted to the

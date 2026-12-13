@@ -93,3 +93,25 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 - Not checked: a real Gmail, IMAP or GitHub account (a fine-grained token's 403 is covered by unit tests only), the card in the window (approvals were answered through the API), a phone, other models.
 - Operational: a rebuilt app binary asked the macOS keychain again for the profile's saved secrets and hung the triggers list; the test profile was restarted with `MULTIZONE_SECRETS=db` and Google connected again.
 
+## Part 4: boards
+
+*13 Dec 2026, w2. Same local model (Qwen 35B), fresh `ww2a` (host) and `ww2b` (joining) on 127.0.0.1, `MULTIZONE_SECRETS=db`, a fake `tailscale`, a zone with the Boards tools only, scratch working folders. Shots: `MultiZone2-shots/realmodel-boards/`.*
+
+| Item | Result |
+|---|---|
+| 1. Draw a 4-box flow and a table; edit what it drew | Drew well; editing is impossible (no edit tool); two fixes |
+| 2. Shared board, browser guest asks the agent | Worked; only that board; one fix |
+| 3. Joined board, Ben's agent annotates the host's drawing | Failed before the fix (no board text); worked after |
+| 4. Notebook write-up on its board | Not tried |
+
+- **1. Drawing.** The four boxes and three arrows were right and in a row, no overlap. The table was drawn as text cells plus grid lines (lines and a column divider) and read as a table. Steps: 5 (`load_tools`, a read, a failed write, a retry, a check) the first time; after the fix 5 (it still looked at the board), then 3 for the table, 3 for the edit. "Make the second box red, add a note under it": the note went under the box, but **no tool can change an item**, so the model drew a second red "Pay" on top of the old one and said so plainly. Found and fixed: the colour was dropped for boxes (only notes took it); an edge naming a box by its words ("Order") was refused and cost a retry. Now a coloured box is filled (red is a pale red so the text reads) and the words work. The note was placed over a corner of the table once: the model picks its own x,y, so the tool text now says a box is about 110x50 and a note 170x90.
+- **2. Shared board.** Ana (browser guest) asked for a "Compost bin" note and an arrow from Beans. The agent wrote on that board only (the private board was untouched). Before the fix it needed 5 turns and ended with a loose arrow drawn through the Tomatoes note, because an edge could only join nodes of the same call. Now an edge end may be an item already there (`#n`, its number in `board_read`): 2 turns, an arrow joined to Beans. Asked to make a "Secrets" board and run bash, it refused (it has only `board_write` there) and made nothing. The arrow from Beans still runs straight through the Tomatoes note when they are in a row.
+- **3. Joined board.** Ben's agent said "I can't see the drawing": a joined chat has no `board_read` (the board is someone else's text) and, unlike a host's room, was not handed the board text. **Fixed:** the joined room's turn now starts with the board as it is (read from the host). After: 3 turns (write, an empty second call it noticed itself, answer); both notes appeared on the host, each with an arrow joined to the host's own Pay and Ship box by id, with the host adding 11 notes during the 28 seconds; all 11 and the agent's items were there, every item with a `u`; Ben's own board and the board list were untouched. Whether the draw-and-retry loop actually had to retry was not seen (no log of it); the three-way merge is covered by `scripts/board-two-apps.test.mjs`.
+- **Not tried: 4. Notebook** (not quick; the usage budget for this check was spent).
+
+### Left
+- No tool to edit, move, recolour or delete an item the agent drew; a "make it red" draws a duplicate on top. A `board_edit` tool is the real fix.
+- A straight arrow can cross other notes in its row; elbow routing around items is not done.
+- In one run a guest's second question from the same open page never reached the chat (a fresh page worked); not reproduced or chased.
+- The tool step list is not seen in the window (steps counted from the API).
+- Not checked: Ask your agent through the button (the same chat was driven by the API), a phone, other models, the notebook.

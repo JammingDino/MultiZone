@@ -134,7 +134,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. Nodes without x,y go below what is there. Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. It only adds: an item already there cannot be changed, moved or deleted. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -490,6 +490,7 @@ fn colour(name: &str) -> String {
         "pink" => "#fbcfe8",
         "orange" => "#fed7aa",
         "purple" => "#e9d5ff",
+        "red" => "#fecaca",
         _ => return name.chars().take(64).collect(),
     }
     .into()
@@ -706,22 +707,33 @@ pub fn graph_items(g: &Graph, existing: &[Value]) -> Vec<Value> {
             "text" => items.push(json!({ "t": "text", "id": id, "x": x, "y": y, "s": n.text, "c": "ink", "size": TEXT_SIZE })),
             k => {
                 kind = match k { "ellipse" => "ellipse", "diamond" => "diamond", _ => "rect" }.into();
-                items.push(json!({ "t": "shape", "k": kind, "id": id, "c": "ink", "w": 2, "x1": x, "y1": y, "x2": x + w, "y2": y + h, "s": n.text, "size": TEXT_SIZE }));
+                let mut sh = json!({ "t": "shape", "k": kind, "id": id, "c": "ink", "w": 2, "x1": x, "y1": y, "x2": x + w, "y2": y + h, "s": n.text, "size": TEXT_SIZE });
+                // A coloured box is filled (a real model asks for "a red box"); it was drawn plain before.
+                if let Some(c) = n.color.as_deref().filter(|c| !c.trim().is_empty()) { sh["f"] = json!(colour(c)); }
+                items.push(sh);
             }
         }
         rects.push(([x, y, x + w, y + h], kind, id));
     }
     for e in &g.edges {
         let (Some(a), Some(b)) = (g.nodes.iter().position(|n| n.id == e.from), g.nodes.iter().position(|n| n.id == e.to)) else { continue };
-        let c = |r: &[f64; 4]| ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
-        let ((ax, ay), (bx, by)) = (anchor(&rects[a].1, &rects[a].0, c(&rects[b].0).0, c(&rects[b].0).1), anchor(&rects[b].1, &rects[b].0, c(&rects[a].0).0, c(&rects[a].0).1));
-        let mut conn = json!({ "t": "shape", "k": if e.arrow { "arrow" } else { "line" }, "c": "ink", "w": 2, "x1": ax, "y1": ay, "x2": bx, "y2": by, "a": rects[a].2, "b": rects[b].2 });
-        if e.elbow { conn["r"] = json!("elbow"); }
-        if !e.label.is_empty() { conn["s"] = json!(e.label); conn["size"] = json!(14); }
-        items.push(conn);
+        items.push(connector(e, (&rects[a].0, &rects[a].1, &rects[a].2), (&rects[b].0, &rects[b].1, &rects[b].2)));
     }
     items
 }
+
+/// An arrow or line between two items, each as (box, shape kind, id), leaving each at its outline.
+fn connector(e: &Edge, a: (&[f64; 4], &str, &str), b: (&[f64; 4], &str, &str)) -> Value {
+    let c = |r: &[f64; 4]| ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+    let ((ax, ay), (bx, by)) = (anchor(a.1, a.0, c(b.0).0, c(b.0).1), anchor(b.1, b.0, c(a.0).0, c(a.0).1));
+    let mut conn = json!({ "t": "shape", "k": if e.arrow { "arrow" } else { "line" }, "c": "ink", "w": 2, "x1": ax, "y1": ay, "x2": bx, "y2": by, "a": a.2, "b": b.2 });
+    if e.elbow { conn["r"] = json!("elbow"); }
+    if !e.label.is_empty() { conn["s"] = json!(e.label); conn["size"] = json!(14); }
+    conn
+}
+
+/// `#3` or `3`: an item of the board as `board_read` numbers them.
+fn item_ref(k: &str) -> Option<usize> { k.trim().trim_start_matches('#').parse().ok() }
 
 /// Add a graph to a board's items and save; returns the board and what was added.
 /// Page `page` (0 is the first), by number or name; a name that is not there makes a new page. `(index, pages to write, if any)`.
@@ -754,6 +766,19 @@ pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Valu
         let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let here: Vec<Value> = all.iter().filter(|i| page_of(i, &ids) == page).cloned().collect();
         let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &here) };
+        // An edge may end at an item already on the board ("#3"): joined to it by id, the item given one if it had none.
+        let nodes_at = |k: &str| g.nodes.iter().position(|n| n.id == k);
+        for e in &g.edges {
+            let mut end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
+                if let Some(i) = nodes_at(k) { let it = &added[i]; return Some((rect_of(it)?, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into())); }
+                let it = all.get_mut(item_ref(k)?)?;
+                let r = rect_of(it)?;
+                if it["id"].as_str().is_none() { it["id"] = json!(new_id()); }
+                Some((r, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into()))
+            };
+            if nodes_at(&e.from).is_some() && nodes_at(&e.to).is_some() { continue; }
+            if let (Some(a), Some(b)) = (end(&e.from, &mut all, &added), end(&e.to, &mut all, &added)) { added.push(connector(e, (&a.0, &a.1, &a.2), (&b.0, &b.1, &b.2))); }
+        }
         added.extend(marks.iter().cloned());
         tag_page(&mut added, &ids, page);
         let n = added.len();
@@ -764,6 +789,11 @@ pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Valu
         }
     }
     Err(AppError::Conflict(boards::STALE.into()))
+}
+
+/// An edge end as a node id: the id itself, else the node whose text it is.
+fn node_id(nodes: &[Node], k: &str) -> String {
+    nodes.iter().find(|n| n.id == k).or_else(|| nodes.iter().find(|n| n.text.eq_ignore_ascii_case(k.trim()))).map_or(k.to_string(), |n| n.id.clone())
 }
 
 pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::AppHandle) -> AppResult<String> {
@@ -784,14 +814,15 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         g.nodes.push(Node { id, text, kind: kind.into(), color: n["color"].as_str().map(str::to_string), at });
     }
     for e in args["edges"].as_array().into_iter().flatten() {
-        let (from, to) = (s(e, "from"), s(e, "to"));
-        if ![&from, &to].iter().all(|id| g.nodes.iter().any(|n| &n.id == *id)) {
+        // A model often names a node by its words ("Order") when it gave no id: take that as the node.
+        let (from, to) = (node_id(&g.nodes, &s(e, "from")), node_id(&g.nodes, &s(e, "to")));
+        if ![&from, &to].iter().all(|id| g.nodes.iter().any(|n| &n.id == *id) || item_ref(id).is_some()) {
             return err(&format!("edge {from} -> {to} names a node that is not in this call; ids are {}", g.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>().join(", ")));
         }
         g.edges.push(Edge { from, to, label: s(e, "label"), arrow: true, elbow: e["route"] == "elbow" });
     }
     let marks = match marks_items(args["marks"].as_array().map(Vec::as_slice).unwrap_or(&[])) { Ok(m) => m, Err(e) => return err(&e) };
-    if g.nodes.is_empty() && marks.is_empty() { return err("nothing to add: give nodes, mermaid or marks"); }
+    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() { return err("nothing to add: give nodes, mermaid, edges or marks"); }
     if g.nodes.len() > MAX_NODES || g.edges.len() > MAX_EDGES { return err(&format!("at most {MAX_NODES} nodes and {MAX_EDGES} edges a call")); }
     let (id, created) = match args["board_id"].as_str().filter(|i| !i.is_empty()) {
         Some(id) => (id.to_string(), false),
@@ -857,6 +888,20 @@ mod tests {
         assert_eq!(resolve_page(&json!([]), &json!("Two")).unwrap().0, 1);
     }
     use super::*;
+
+    #[test]
+    fn an_edge_may_name_a_node_by_its_words() {
+        let n = |id: &str, t: &str| Node { id: id.into(), text: t.into(), kind: "box".into(), color: None, at: None };
+        let nodes = vec![n("n0", "Order"), n("n1", "Pay")];
+        assert_eq!((node_id(&nodes, "n1"), node_id(&nodes, "order"), node_id(&nodes, "Ship")), ("n1".into(), "n0".into(), "Ship".into()));
+    }
+
+    #[test]
+    fn a_coloured_box_is_filled_and_red_is_pale() {
+        let g = Graph { nodes: vec![Node { id: "a".into(), text: "Pay".into(), kind: "box".into(), color: Some("red".into()), at: None }], ..Default::default() };
+        assert_eq!(graph_items(&g, &[])[0]["f"], "#fecaca");
+        assert!(graph_items(&Graph { nodes: vec![Node { color: None, ..g.nodes[0].clone() }], ..Default::default() }, &[])[0].get("f").is_none());
+    }
 
     #[test]
     fn mermaid_flowchart_becomes_nodes_and_labelled_edges() {
@@ -958,6 +1003,23 @@ mod tests {
         assert!(marks_items(json!([{ "type": "graph", "x": 0, "y": 0, "functions": [] }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "symbol", "kind": "flux-capacitor", "x": 0, "y": 0 }]).as_array().unwrap()).is_err());
         assert!(marks_items(json!([{ "type": "dimension", "x1": 0 }]).as_array().unwrap()).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_arrow_joins_a_new_note_to_an_item_already_there_and_gives_it_an_id() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = boards::create(&pool, &json!({ "title": "Plan" })).await.unwrap();
+        boards::update(&pool, &b.id, &json!({ "items": [{ "t": "note", "x": 0, "y": 0, "w": 100, "h": 90, "s": "Beans", "bg": "#fff" }] })).await.unwrap();
+        let g = Graph { nodes: vec![Node { id: "c".into(), text: "Compost".into(), kind: "note".into(), color: None, at: Some((300.0, 0.0)) }],
+            edges: vec![Edge { from: "#0".into(), to: "c".into(), label: String::new(), arrow: true, elbow: false }], ..Default::default() };
+        let (after, added) = add_graph(&pool, &b.id, &g, &[], 0).await.unwrap();
+        assert_eq!(added, 2);
+        let items = after.items.unwrap();
+        let (beans, note, arrow) = (&items[0], &items[1], &items[2]);
+        assert!(beans["id"].is_string(), "the old note got an id to be joined by");
+        assert_eq!((arrow["a"].as_str(), arrow["b"].as_str()), (beans["id"].as_str(), note["id"].as_str()));
+        assert!(arrow["x1"].as_f64().unwrap() >= 100.0 && arrow["x2"].as_f64().unwrap() <= 300.0, "it runs between the two notes: {arrow}");
     }
 
     #[tokio::test]
