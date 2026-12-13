@@ -144,8 +144,8 @@ async fn setting(db: &SqlitePool, key: &str) -> AppResult<Option<Value>> {
 
 /// Build the file's contents from what is stored now.
 pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<String>) -> AppResult<Value> {
-    let providers: Vec<(String, String, String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT id, name, base_url, api_key, default_model FROM providers ORDER BY name").fetch_all(db).await?;
+    let providers: Vec<(String, String, String, Option<String>, Option<String>, Option<i64>)> =
+        sqlx::query_as("SELECT id, name, base_url, api_key, default_model, max_parallel FROM providers ORDER BY name").fetch_all(db).await?;
     let zones: Vec<crate::db::models::Zone> =
         sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let skills: Vec<(String, String, Option<String>, Option<String>, bool)> =
@@ -165,9 +165,9 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
     let providers: Vec<Value> = providers
         .iter()
         .filter(|p| picked(&p.0, &sel.provider_ids))
-        .map(|(id, name, base_url, key, model)| {
+        .map(|(id, name, base_url, key, model, max)| {
             json!({ "id": id, "name": name, "baseUrl": base_url,
-                    "apiKey": if sel.include_secrets { json!(key) } else { Value::Null }, "defaultModel": model })
+                    "apiKey": if sel.include_secrets { json!(key) } else { Value::Null }, "defaultModel": model, "maxParallel": max })
         })
         .collect();
     for p in &providers {
@@ -735,6 +735,19 @@ mod tests {
         assert_eq!((with["includesSecrets"].clone(), with["providers"][0]["apiKey"].clone()), (json!(true), json!("sk-secret")));
         // The API token is this machine's, keys or not.
         assert!(with["appSettings"].get("apiToken").is_none());
+    }
+
+    #[tokio::test]
+    async fn requests_at_once_survives_the_round_trip() {
+        use crate::commands::providers::ProviderInput;
+        let db = db().await;
+        sqlx::query("DELETE FROM providers").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at, max_parallel) VALUES ('a', 'A', 'http://x/v1', 0, 3), ('b', 'B', 'http://y/v1', 0, NULL)").execute(&db).await.unwrap();
+        let b = build(&db, &ExportSelection::default(), None).await.unwrap();
+        // What import hands upsert_provider: a number stays a number, null stays "by address".
+        let got: Vec<Option<Option<i64>>> =
+            b["providers"].as_array().unwrap().iter().map(|p| serde_json::from_value::<ProviderInput>(p.clone()).unwrap().max_parallel).collect();
+        assert_eq!(got, [Some(Some(3)), Some(None)]);
     }
 
     #[test]

@@ -3279,6 +3279,7 @@ async fn run_participant_turn_inner(
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         } };
         let Some(sent) = sent else {
+            crate::provider_queue::clear_note(&ctx.db, chat_id, &format!("Waiting for {}", provider.name)).await;
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
             return Ok(());
         };
