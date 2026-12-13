@@ -10,6 +10,7 @@ import { hasReleaseNotes, loadReleaseNotes } from "@/lib/whatsNewNotes";
 import { tryItems, type TryId } from "@/lib/whatsNewTry";
 import { openGoals } from "@/components/Goals/GoalTab";
 import { tryNotebook } from "@/components/Sidebar/BoardList";
+import { JOIN } from "@/components/Chat/ShareChat";
 import { openEverything } from "@/lib/everything";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
@@ -30,6 +31,7 @@ function openTry(id: TryId) {
     case "everything": return openEverything();
     case "notebook": return void tryNotebook().catch(reportError("Couldn't start the notebook"));
     case "share": return s.activeChatId ? s.openShare(s.activeChatId) : s.openHelp("live-sharing");
+    case "join": return s.openShare(JOIN);
     case "packs": return openSection("data", "Packs");
     case "browser": return openSection("agents", "Agent browser");
   }
