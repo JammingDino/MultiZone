@@ -71,8 +71,24 @@
 - **3. Exactly what was approved.** Approved: the Hemi draft, the three first labels (bug, feature, question), the comment on the crash issue, the label on the second injection issue. Denied: the supplier draft, the feature comment, both licence comments, the second site-visit draft. Each fake had precisely the approved things: one draft, four labels and one comment, nothing else, no `wontfix`, no second copy. The denied runs said so in plain words ("you declined that comment, so nothing was posted").
 - **4. Steps** (model turns, the `load_tools` step and the closing answer included): newsletter 1 (no tools); GitHub issues 3 or 4 (load, label and comment together, answer); mail 6 to 7 (load, three to five search steps, draft, answer). The searches are the waste.
 
+### Mail replies made faster (13 Dec, w2)
+
+The slow part was the model searching the mailbox and calendar before drafting. Changes: a mail trigger's run (IMAP, Gmail) has the Google tool group loaded before the first step (no `load_tools` step) and its note says the email is below in full and to search only for a fact it does not contain, then once; the event already carried sender, subject, body and (Gmail) id and thread id. A "Reply to emails" zone (Everything search, Gmail, the time only) and a **Reply to emails** button in Settings, Automations, which makes that zone if it is missing and fills a Gmail trigger.
+
+Same local model, three fake mails (a delivery address and a signer, a move of the install to Thursday 2pm, a site visit asking address, parking and head count), a fresh `ww2` each time, one run at a time; steps are model turns, time is the run's start to its end, including the approval answered at once by the script.
+
+| | Steps (3 mails) | Time per run |
+|---|---|---|
+| Before: Gmail & Calendar zone, `load_tools` first, old note | 5, 4, 4 (avg 4.3) | 17, 22, 11 s (avg 16.7) |
+| After: Reply to emails zone, group preloaded, new note | 3, 5, 3 (avg 3.7) | 11, 15, 9 s (avg 11.7) |
+
+- Before: `load_tools`, then 2 or 3 searches (two Gmail searches, a calendar list), then the draft. After: mails 1 and 3 made one Everything search and the draft; mail 2 still called `load_tools` out of habit (the index stays offered, so the tool list does not change mid-chat) and listed the calendar twice. Searches per run fell from 2.7 to 1.3.
+- Quality kept: every draft went to `gmail_create_draft` with the right `to`, `Re:` subject and `replyTo`; unknowns were placeholders ("[delivery address]", "[street address]", "[parking instructions]", "[Your name]") and nothing was invented (no address, no confirmed time, no signer). The Thursday 2pm draft asked the user rather than agreeing in both runs.
+- Caveat: "before" was run through a webhook with the same fields (the pre-change path: no preload, no mail note), since the old binary could not be rebuilt safely here; the replies differ in wording from run to run, so three mails are a small sample.
+- Found on the way: with the profile's default working folder unset or `~/Downloads`, any zone with a tool hangs before its first model request (a plain zone is fine); setting a scratch folder fixed it (the same hang as bug sweep 55 noted).
+
 ### Left
-- The mail model still searches a lot before drafting a reply; a mail zone with only the draft tool would be faster.
+- ~~The mail model still searches a lot before drafting a reply~~ (fewer now, see above).
 - Issues fired at once run at once against the one local server; three at a time were slow (about 6 minutes to the last approval).
 - Not checked: a real Gmail, IMAP or GitHub account (a fine-grained token's 403 is covered by unit tests only), the card in the window (approvals were answered through the API), a phone, other models.
 - Operational: a rebuilt app binary asked the macOS keychain again for the profile's saved secrets and hung the triggers list; the test profile was restarted with `MULTIZONE_SECRETS=db` and Google connected again.
