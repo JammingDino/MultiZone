@@ -1,3 +1,4 @@
+import { switchSource } from "../../../lib/triggerSwitch";
 import { useEffect, useState } from "react";
 import { Check, ExternalLink, History, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -192,7 +193,7 @@ export function AutomationsTab() {
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
-                  onClick={() => !draft.id && setDraft({ ...blank(k.id), name: draft.name })}
+                  onClick={() => !draft.id && setDraft(switchSource(draft, blank(k.id), kind.example))}
                   className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
@@ -277,7 +278,7 @@ export function AutomationsTab() {
               <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain, never in MultiZone's database. Use an app password, not your normal one.</p>
+              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain when this app can use it, otherwise in MultiZone's own database on this device. Use an app password, not your normal one.</p>
               <Field label="Folder">
                 <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
               </Field>
@@ -302,7 +303,7 @@ export function AutomationsTab() {
               <Field label={draft.id ? "Token (leave empty to keep it)" : "Token"}>
                 <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
               </Field>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain, never in MultiZone's database. The first check only notes what is already there.</p>
+              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">Kept in the macOS keychain when this app can use it, otherwise in MultiZone's own database on this device. The first check only notes what is already there.</p>
               <Field label="Fire on">
                 <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
                   <option value="issue">A new issue</option>
