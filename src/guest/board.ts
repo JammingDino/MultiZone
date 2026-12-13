@@ -379,7 +379,7 @@ function setup() {
     e.preventDefault();
     const t = $<HTMLTextAreaElement>("text"), text = t.value.trim();
     if (!text) return;
-    call("POST", "/api/guest/messages", { text }).then(() => { t.value = ""; void loadMessages(); }).catch((err) => { const n = $("notice"); n.textContent = err.message; n.classList.remove("hidden"); });
+    call("POST", "/api/guest/messages", { text }).then(() => { t.value = ""; $("notice").classList.add("hidden"); void loadMessages(); }).catch((err) => { const n = $("notice"); n.textContent = err.message; n.classList.remove("hidden"); });
   };
   $("joinForm").onsubmit = async (e) => {
     e.preventDefault();

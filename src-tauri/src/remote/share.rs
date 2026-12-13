@@ -1133,6 +1133,8 @@ pub async fn me(State(st): State<ApiState>, Extension(ctx): Extension<GuestCtx>)
     let title: String = sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(&ctx.chat_id).fetch_one(&st.db).await.map_err(AppError::from)?;
     let mut v = guest_view(&ctx, &title);
     v["ownKey"] = json!(own_key_provider(&ctx.guest.id).is_some());
+    // The page re-reads this after a dropped stream: a missed "done" must not leave it believing the agent is still answering.
+    v["busy"] = json!(st.active_streams.read().await.contains_key(&ctx.chat_id));
     match key_target(&st.db, &ctx.chat_id).await {
         Ok((_, name, host)) => v["keyFor"] = json!({ "provider": name, "host": host }),
         Err(why) => v["keyWhy"] = json!(why),
