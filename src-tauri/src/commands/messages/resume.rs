@@ -74,6 +74,8 @@ pub struct TurnState {
     pub runaway: Vec<RunawayNotice>,
     /// Waiting for the plan's usage limit to reset (0.23.0).
     pub limit_resume: Option<crate::limit_resume::LimitResume>,
+    /// The provider an unattended run is queued behind, for a window opened after the wait began (the `queued` stream event is gone by then).
+    pub queued_for: Option<String>,
 }
 
 /// Has this turn written its ending?
@@ -227,7 +229,18 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     .into_iter()
     .map(|(id, label, zone_id, at)| RunawayNotice { id, label, zone_id, at })
     .collect();
-    TurnState { running, interrupted, runaway, limit_resume }
+    let queued_for = if running { queued_provider(&ctx.db, chat_id).await } else { None };
+    TurnState { running, interrupted, runaway, limit_resume, queued_for }
+}
+
+/// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).
+async fn queued_provider(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    let (kind, label): (String, String) = sqlx::query_as("SELECT kind, label FROM session_events WHERE chat_id = ?1 AND kind IN ('queued', 'queue_done') ORDER BY created_at DESC, rowid DESC LIMIT 1")
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await
+        .ok()??;
+    (kind == "queued").then(|| label.strip_prefix("Waiting for ").unwrap_or(&label).to_string())
 }
 
 /// Why the chat's latest turn stopped short, if it did — for a leader reading
@@ -334,6 +347,18 @@ pub async fn run_resume_entry(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_window_opened_mid_wait_learns_which_provider_the_run_waits_for() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        assert_eq!(queued_provider(&db, "c").await, None);
+        crate::events::record(&db, "c", None, None, "queued", "Waiting for Local box", None).await;
+        assert_eq!(queued_provider(&db, "c").await.as_deref(), Some("Local box"));
+        crate::events::record(&db, "c", None, None, "queue_done", "Got a slot", None).await;
+        assert_eq!(queued_provider(&db, "c").await, None, "it has its slot");
+    }
 
     fn ev(kinds: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
         kinds.iter().map(|(k, d)| (k.to_string(), d.map(str::to_string))).collect()

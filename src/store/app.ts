@@ -2528,7 +2528,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
       fresh.forEach((r) => seededRunaway.add(r.id));
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
-      if (st.running || shown || fresh.length === 0) return { interruptedByChat, limitResumeByChat, ...joined };
+      // Opened mid-wait for a provider slot: the `queued` event already went by.
+      const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
+      if (st.running || shown || fresh.length === 0) return { interruptedByChat, limitResumeByChat, queuedByChat, ...joined };
       return {
         ...joined,
         interruptedByChat,

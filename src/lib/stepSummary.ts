@@ -32,6 +32,9 @@ const VISUAL_TOOLS = new Set([
  * map going out of date degrades to "Wsl exec" rather than to nothing.
  */
 const TOOL_LABELS: Record<string, string> = {
+  gmail_create_draft: "Drafting an email",
+  github_comment: "Commenting on GitHub",
+  github_add_label: "Labelling on GitHub",
   browser_open: "Opening a page",
   browser_look: "Looking at the page",
   browser_read: "Reading the page",
