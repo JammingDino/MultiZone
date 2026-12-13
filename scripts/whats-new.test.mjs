@@ -16,3 +16,11 @@ test("off, no notes, and fresh installs stay silent but record the version", () 
 test("an upgrade from a build that recorded nothing still shows", () => {
   assert.deepEqual(d({ ...base, seen: "" }), { show: true, record: false });
 });
+
+import { tryItems } from "../src/lib/whatsNewTry.ts";
+test("0.23.8 offers each Try it once, including Join a shared board", () => {
+  const ids = tryItems("0.23.8").map((t) => t.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.includes("join"));
+  assert.deepEqual(tryItems("0.0.0"), []);
+});
