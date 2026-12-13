@@ -134,7 +134,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Pass `revision` (from board_read) with edits: if the board changed since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Pass `revision` (from board_read, or the one this call returned) with edits: if someone else changed the board since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -163,7 +163,7 @@ pub fn definitions() -> Vec<Tool> {
                                 "required": ["from", "to"]
                             }
                         },
-                        "revision": { "type": "number", "description": "The board's revision from board_read; with edits, refused if the board has changed since" },
+                        "revision": { "type": "number", "description": "The board's revision from board_read or from your last board_write; with edits, refused if someone else changed the board since" },
                         "edits": {
                             "type": "array",
                             "description": "Change items already on the board by #n: text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
@@ -357,15 +357,24 @@ pub fn read_text(b: &boards::Board) -> String {
     out
 }
 
-/// The revision each chat last saw of each board (board_read), so `edits` without a `revision` still refuse a board that moved on.
-static LAST_READ: std::sync::Mutex<Option<std::collections::HashMap<(String, String), i64>>> = std::sync::Mutex::new(None);
+/// The revisions each chat has seen of each board: the one it last read, then those its own checked edits made after it,
+/// so a revision it was told earlier in that chain still stands (nobody else changed the board in between).
+static LAST_READ: std::sync::Mutex<Option<std::collections::HashMap<(String, String), Vec<i64>>>> = std::sync::Mutex::new(None);
 
 fn note_read(chat_id: &str, board_id: &str, rev: i64) {
-    LAST_READ.lock().unwrap().get_or_insert_with(Default::default).insert((chat_id.into(), board_id.into()), rev);
+    LAST_READ.lock().unwrap().get_or_insert_with(Default::default).insert((chat_id.into(), board_id.into()), vec![rev]);
+}
+
+fn note_own_edit(chat_id: &str, board_id: &str, rev: i64) {
+    if let Some(v) = LAST_READ.lock().unwrap().get_or_insert_with(Default::default).get_mut(&(chat_id.to_string(), board_id.to_string())) { v.push(rev); }
+}
+
+fn chain(chat_id: &str, board_id: &str) -> Vec<i64> {
+    LAST_READ.lock().unwrap().as_ref().and_then(|m| m.get(&(chat_id.to_string(), board_id.to_string())).cloned()).unwrap_or_default()
 }
 
 fn last_read(chat_id: &str, board_id: &str) -> Option<i64> {
-    LAST_READ.lock().unwrap().as_ref()?.get(&(chat_id.to_string(), board_id.to_string())).copied()
+    chain(chat_id, board_id).last().copied()
 }
 
 /// The board text shown to a chat without it asking (injected before a question): remembers the revision like `board_read`, so a first edit needs no extra read.
@@ -970,10 +979,13 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         revision = last_read(chat_id, &id);
         if revision.is_none() { return err("read the board first (board_read), then repeat the edit"); }
     }
+    // A revision from earlier in this chat's own chain of edits still stands.
+    if !edits.is_empty() && revision.is_some_and(|r| chain(chat_id, &id).contains(&r)) { revision = last_read(chat_id, &id); }
     let (after, added, edited) = match add_graph_edits(db, &id, &g, &marks, &edits, revision, page).await {
         Ok(r) => r,
         Err(e) => return err(&e.to_string()),
     };
+    if !edits.is_empty() { note_own_edit(chat_id, &id, after.updated_at); }
     boards::announce(app, &id, false, Some("agent"));
     // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.
     if let Some(j) = if after.joined.is_some() { crate::remote::joined::get(db, &id).await } else { None } {
@@ -998,7 +1010,7 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
         use tauri::Emitter;
         let _ = app.emit("show-tab", json!({ "tab": format!("board:{id}"), "fromChatId": chat_id, "show": "beside" }));
     }
-    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "edited_items": edited, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped }).to_string())
+    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "edited_items": edited, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped, "revision": after.updated_at }).to_string())
 }
 
 #[cfg(test)]
@@ -1275,6 +1287,16 @@ mod tests {
         let text = read_text_for("c-shown", &b);
         assert!(text.contains(&format!("revision {}", b.updated_at)), "{text}");
         assert_eq!(last_read("c-shown", &b.id), Some(b.updated_at));
+    }
+
+    #[test]
+    fn a_chats_own_edits_keep_its_earlier_revisions_standing_until_it_reads_again() {
+        note_read("c-chain", "b", 5);
+        note_own_edit("c-chain", "b", 6);
+        note_own_edit("c-nobody", "b", 9); // never read: nothing to extend
+        assert_eq!((chain("c-chain", "b"), last_read("c-chain", "b"), last_read("c-nobody", "b")), (vec![5, 6], Some(6), None));
+        note_read("c-chain", "b", 8);
+        assert_eq!(chain("c-chain", "b"), vec![8]);
     }
 
     #[test]
