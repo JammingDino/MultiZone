@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, merge3, mergePages, withIds } from "../src/lib/boardLive.ts";
+import { LiveSync, isStale, isUnreachable, merge3, mergePages, withIds } from "../src/lib/boardLive.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
 const ink = (u, x) => ({ t: "stroke", u, c: "ink", w: 2, p: [x, 0, 0.5, x + 10, 10, 0.5] });
@@ -140,4 +140,83 @@ test("a change of drawing order is kept when the other side added or edited arou
 test("a reorder of mine does not bring back what they deleted", () => {
   const base = [note("a", "A"), note("b", "B"), note("c", "C")];
   assert.deepEqual(us(merge3(base, [base[2], base[0], base[1]], [base[0], base[2]])), ["c", "a"]);
+});
+
+// Joined board, host unreachable (docs/LIVE_SHARING.md, "Offline").
+const GONE = "Couldn't reach the host at http://h:8765: edits wait until it is back.";
+function offlineEditor(server) {
+  globalThis.window ??= { setTimeout };
+  const ed = { items: server.items, pages: [], states: [], kept: null, up: false };
+  ed.sync = new LiveSync({
+    get: async () => ({ items: server.items, pages: server.pages, rev: server.rev }),
+    put: async (items, pages, baseRev) => {
+      if (!ed.up) throw new Error(GONE);
+      if (baseRev !== server.rev) throw new Error("stale: the board changed since you read it");
+      Object.assign(server, { items, pages, rev: server.rev + 1 });
+      return server.rev;
+    },
+    local: () => ed,
+    apply: (items, pages) => Object.assign(ed, { items, pages }),
+    idle: () => true,
+    offline: (on, kept) => { ed.states.push(on); ed.kept = on ? kept : null; },
+  });
+  ed.sync.retryMs = 10;
+  ed.sync.reset(server.items, [], server.rev);
+  return ed;
+}
+const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+
+test("edits made while the host is unreachable are kept, then sent and merged with the host's when it is back", async () => {
+  assert.ok(isUnreachable(new Error(GONE)) && !isUnreachable("stale: x"));
+  const server = { items: [note("a", "A"), note("b", "B")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [note("a", "A mine"), server.items[1], ink("m", 3)];
+  ed.sync.save();
+  await wait();
+  assert.equal(ed.sync.offline, true);
+  assert.deepEqual(ed.kept.items.map((i) => i.u), ["a", "b", "m"], "the edits are kept");
+  assert.equal(ed.kept.rev, 1);
+  assert.equal(server.rev, 1, "nothing reached the host");
+  ed.items = [...ed.items, ink("m2", 4)]; // drawn after the failed save, before the next try
+  ed.sync.save();
+  assert.deepEqual(ed.kept.items.map((i) => i.u), ["a", "b", "m", "m2"], "kept at once, not at the next failure");
+  // Meanwhile the host's side changes b and adds a stroke; then the host is back.
+  Object.assign(server, { items: [server.items[0], note("b", "B host"), ink("h", 1)], rev: 2 });
+  ed.up = true;
+  await wait(120);
+  assert.equal(ed.sync.offline, false);
+  assert.deepEqual(server.items.map((i) => i.s ?? i.u), ["A mine", "B host", "h", "m", "m2"], "the host's changes stay, nothing is doubled");
+  assert.deepEqual(ed.items.map((i) => i.u), ["a", "b", "h", "m", "m2"]);
+  assert.equal(ed.kept, null);
+  assert.equal(ed.states.at(-1), false);
+});
+
+test("kept edits restored after a restart go through the same merge", async () => {
+  const server = { items: [note("a", "A host"), note("z", "Z")], pages: [], rev: 5 };
+  const ed = offlineEditor(server);
+  ed.up = true;
+  ed.items = [note("a", "A"), note("n", "new")];
+  ed.sync.reset([note("a", "A")], [], 1); // what the window does with the kept base and revision
+  ed.sync.save();
+  await wait();
+  assert.deepEqual(server.items.map((i) => i.s), ["A host", "Z", "new"]);
+});
+
+test("when the host stopped sharing meanwhile, the kept edits merge into the copy (the editable-copy path)", () => {
+  const kept = { base: [note("a", "A")], items: [note("a", "A mine"), note("n", "new")] };
+  const copy = [note("a", "A"), note("z", "Z host")]; // the board as this app last mirrored it
+  assert.deepEqual(merge3(kept.base, kept.items, copy).map((i) => i.s), ["A mine", "Z host", "new"]);
+});
+
+test("a save that timed out but landed on the host leaves nothing waiting: the offline note clears", async () => {
+  const server = { items: [note("a", "A")], pages: [], rev: 1 };
+  const ed = offlineEditor(server);
+  ed.items = [note("a", "A"), note("m", "mine")];
+  ed.sync.save();
+  await wait();
+  assert.equal(ed.sync.offline, true);
+  Object.assign(server, { items: ed.items, rev: 2 }); // the host did get it, after our side gave up
+  await wait(120);
+  assert.equal(ed.sync.offline, false);
+  assert.equal(server.rev, 2, "nothing sent twice");
 });
