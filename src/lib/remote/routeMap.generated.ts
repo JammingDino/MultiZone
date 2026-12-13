@@ -176,6 +176,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   install_local_stt: { method: "POST", path: "/api/voice/local-stt/install" },
   install_pack: { method: "POST", path: "/api/packs/install" },
   invoke_skill: { method: "POST", path: "/api/skills/invoke" },
+  join_board: { method: "POST", path: "/api/boards/join" },
   layout_board_tree: { method: "POST", path: "/api/boards/:id/tree" },
   library_install: { method: "POST", path: "/api/library/install" },
   library_packs: { method: "GET", path: "/api/library/packs" },

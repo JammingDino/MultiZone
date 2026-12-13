@@ -386,6 +386,8 @@ export const endBoardShare = (boardId: string) => invoke<void>("end_board_share"
 /** `canEdit: false` makes a guest view-only. */
 export const setChatGuestAccess = (chatId: string, guestId: string, canEdit: boolean) => invoke<ChatShare>("set_chat_guest_access", { chatId, guestId, canEdit });
 /** The host's cursor (board units) and the `u` of each selected item, for the guests. */
+/** Join another MultiZone app's shared board from its link (live sharing phase 4): a local copy synced live, and this app's own chat for it. */
+export const joinBoard = (link: string, name: string) => invoke<{ boardId: string; chatId: string }>("join_board", { link, name });
 export const boardShareCursor = (boardId: string, x: number, y: number, pg?: string, sel?: string[]) => invoke<void>("board_share_cursor", { boardId, x, y, pg, sel });
 export function onBoardCursor(handler: (e: import("./types").BoardCursor) => void): Promise<UnlistenFn> {
   return listen<import("./types").BoardCursor>("board-cursor", (e) => handler(e.payload));

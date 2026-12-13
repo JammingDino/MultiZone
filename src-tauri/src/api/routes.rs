@@ -140,6 +140,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/boards/:id/share", "Share a board ({capUsd?, hours?, public?}): guests draw on it live with you and ask the agent in its room chat (made on the first share, guest-safe tools, the cap per guest). Every item gets a `u`, and saves carrying baseRev merge instead of overwriting → as GET"),
     r("DELETE", "/api/boards/:id/share", "Stop sharing the board: every guest is out and the link is dead"),
     r("POST", "/api/boards/:id/share/cursor", "The host's cursor on the shared board ({x, y in board units, pg? page id, sel? the u of each selected item}), shown to the guests"),
+    r("POST", "/api/boards/join", "Join another MultiZone app's shared board (phase 4): {link (its /guest/board#code share link), name} → {boardId, chatId}. This app joins as a guest (only the host's /api/guest/… routes, so its limits apply); the board is a local copy that GET/PATCH /api/boards/:id read and save on the host (409 stale as usual; Board.joined {host, name, chatId, ended}), read-only once the share ends. chatId is this app's own chat for the board: its agent draws there with board_write pinned to it, and the guest-safe tools. A chat link is refused (open it in a browser)"),
     open("GET", "/guest", "The guest's page (open the share's link): name yourself, then the one shared chat, live"),
     open("POST", "/api/guest/join", "A guest joins with an invite code: {code, name} → 201 {token, guestId, name, chatId, boardId (a shared board's, else null)}. The token works only on /api/guest/… (every other route answers 401)"),
     r("GET", "/api/guest/me", "Guest token only: {chat: {id, title}, me: {id, name}, spentUsd, capUsd, capped, people}"),
@@ -617,6 +618,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("share::end_board_share", Route("DELETE /api/boards/:id/share")),
     ("share::set_chat_guest_access", Route("PATCH /api/chats/:id/share/guests/:guestId")),
     ("share::board_share_cursor", Route("POST /api/boards/:id/share/cursor")),
+    ("share::join_board", Route("POST /api/boards/join")),
     ("goals::list_goals", Route("GET /api/goals")),
     ("goals::create_goal", Route("POST /api/goals")),
     ("goals::get_goal", Route("GET /api/goals/:id")),
@@ -1523,6 +1525,11 @@ pub async fn board_share_cursor(State(st): State<ApiState>, Path(id): Path<Strin
     let sel = b.get("sel").and_then(|v| serde_json::from_value(v.clone()).ok());
     commands::share::board_share_cursor(st.app.clone(), app_state(&st), id, f("x")?, f("y")?, pg, sel).await?;
     Ok(NO_CONTENT)
+}
+
+pub async fn join_board(State(st): State<ApiState>, Json(b): Json<Value>) -> ApiResult<Response> {
+    let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    Ok(Json(commands::share::join_board(st.app.clone(), app_state(&st), s("link"), s("name")).await?).into_response())
 }
 
 pub async fn list_goals(State(st): State<ApiState>) -> ApiResult<Response> {

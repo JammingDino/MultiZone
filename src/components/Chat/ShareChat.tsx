@@ -13,7 +13,8 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { currentSession } from "@/lib/remote/transport";
-import type { ChatShare } from "@/lib/types";
+import { boardTab, chatTab, openBeside, openTab } from "@/lib/tabLayout";
+import type { Board, ChatShare } from "@/lib/types";
 
 const INPUT =
   "rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
@@ -128,7 +129,76 @@ export function BoardShareButton({ boardId, onShare }: { boardId: string; onShar
 export function ShareDialogHost() {
   const chatId = useApp((s) => s.shareChatId);
   const openShare = useApp((s) => s.openShare);
+  if (chatId === JOIN) return <JoinBoardDialog onClose={() => openShare(null)} />;
   return chatId ? <ShareDialog chatId={chatId} onClose={() => openShare(null)} /> : null;
+}
+
+/** `openShare(JOIN)` opens "Join a shared board…" (live sharing phase 4). */
+export const JOIN = "join";
+
+/** Join another MultiZone app's shared board by its link: the board opens as a tab synced live with the host. */
+function JoinBoardDialog({ onClose }: { onClose: () => void }) {
+  const [link, setLink] = useState("");
+  const [name, setName] = useState(() => { try { return localStorage.getItem("mz.joinName") ?? ""; } catch { return ""; } });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const join = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api.joinBoard(link, name);
+      try { localStorage.setItem("mz.joinName", name.trim()); } catch { /* private window */ }
+      await useApp.getState().loadBoards();
+      useApp.getState().updateTabLayout((l) => openTab(l, boardTab(r.boardId)));
+      onClose();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal onClose={onClose} header={<ModalTitle>Join a shared board</ModalTitle>} size="dialog" className="w-[460px]">
+      <form className="flex flex-col gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); void join(); }}>
+        <p className="text-[var(--color-text-muted)]">Paste the link someone sent you from their MultiZone. You draw on their board live, and your own agent can draw on it too, on your models.</p>
+        <label className="flex flex-col gap-1">Share link
+          <input autoFocus className={INPUT} value={link} onChange={(e) => setLink(e.target.value)} placeholder="http://100.101.102.103:8765/guest/board#ABCD-EFGH-JKMN" data-join-link />
+        </label>
+        <label className="flex flex-col gap-1">Your name, as the others see it
+          <input className={INPUT} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} data-join-name />
+        </label>
+        {err && <p role="alert" className="text-[var(--color-danger,#c0392b)]">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
+          <button type="submit" className={PRIMARY_ACTION} disabled={busy || !link.trim() || !name.trim()} data-join-go>
+            {busy ? <Loader2 size={14} className="animate-spin" /> : "Join"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** On a joined board's toolbar, in place of Share: whose board it is, and your agent's chat for it. */
+export function JoinedBadge({ joined }: { joined: NonNullable<Board["joined"]> }) {
+  const chat = joined.chatId;
+  return (
+    <span className="flex items-center gap-1 text-xs" data-joined={joined.ended ? "ended" : "live"}>
+      <span className={`flex items-center gap-1 rounded p-1.5 ${joined.ended ? "text-[var(--color-text-muted)]" : "text-[var(--color-accent)]"}`}
+        title={joined.ended ? "The share has ended: this copy is read-only." : `Joined from ${joined.host} as ${joined.name}`}>
+        <Users size={16} />
+        <span className="max-w-[160px] truncate whitespace-nowrap">{joined.ended ? "Share ended · read-only" : `Joined as ${joined.name}`}</span>
+      </span>
+      {chat && (
+        <button type="button" data-joined-ask
+          onClick={() => useApp.getState().updateTabLayout((l) => openBeside(l, chatTab(chat)))}
+          className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          title="Your own agent, on your models: it can draw on this board">
+          Ask your agent
+        </button>
+      )}
+    </span>
+  );
 }
 
 function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {

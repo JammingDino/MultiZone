@@ -49,6 +49,9 @@ pub struct Board {
     /// The stroke items without their `t`, for clients from before items.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strokes: Option<Value>,
+    /// A board joined from another app's share (live sharing phase 4): `{host, name, chatId, ended}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<Value>,
 }
 
 type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>);
@@ -83,6 +86,7 @@ fn board(r: Row, with_items: bool) -> Board {
         notebook_id,
         strokes: if with_items { strokes.map(Value::Array) } else { None },
         items: with_items.then_some(items),
+        joined: None,
     }
 }
 
@@ -99,11 +103,25 @@ pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Bo
 }
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Board> {
+    let mut joined = crate::remote::joined::get(db, id).await;
+    if let Some(j) = joined.as_ref().filter(|j| !j.ended) {
+        // A joined board is the host's: read it there. If the host can't be reached, the copy as it was.
+        if crate::remote::joined::fetch(db, j).await.is_err() {
+            joined = crate::remote::joined::get(db, id).await; // a 401 ended it
+        }
+    }
+    local(db, id, joined.as_ref()).await
+}
+
+/// The board as this app holds it (for a joined board, the copy, at the host's revision).
+async fn local(db: &SqlitePool, id: &str, joined: Option<&crate::remote::joined::Joined>) -> AppResult<Board> {
     let row: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM boards WHERE id = ?"))
         .bind(id)
         .fetch_optional(db)
         .await?;
-    row.map(|r| board(r, true)).ok_or_else(|| AppError::NotFound(format!("board {id}")))
+    let mut b = row.map(|r| board(r, true)).ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+    b.joined = joined.map(crate::remote::joined::view);
+    Ok(b)
 }
 
 fn clean_title(title: &str) -> AppResult<String> {
@@ -114,7 +132,7 @@ fn clean_title(title: &str) -> AppResult<String> {
     Ok(t.chars().take(200).collect())
 }
 
-fn items_text(items: &Value) -> AppResult<String> {
+pub(crate) fn items_text(items: &Value) -> AppResult<String> {
     if !items.as_array().is_some_and(|a| a.iter().all(|i| i.get("t").is_some_and(Value::is_string))) {
         return Err(AppError::Invalid("items must be an array of {t: stroke|shape|text|note|image, ...}".into()));
     }
@@ -167,7 +185,7 @@ fn scale_of(body: &Value) -> AppResult<Option<f64>> {
 }
 
 /// `pages`: `[{id, name}]`, at most 100, ids unique. `[]` is one unnamed page.
-fn pages_text(body: &Value) -> AppResult<Option<String>> {
+pub(crate) fn pages_text(body: &Value) -> AppResult<Option<String>> {
     let Some(p) = body.get("pages").filter(|p| !p.is_null()) else { return Ok(None) };
     let bad = || AppError::Invalid("pages must be an array of {id, name}: at most 100, each id 1 to 40 characters and unique".into());
     let a = p.as_array().filter(|a| a.len() <= 100).ok_or_else(bad)?;
@@ -222,6 +240,12 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
 
 /// Any of `{title, items, strokes, paper, paperColor, touch, pressure, unit, scale}`; what is left out stays.
 pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board> {
+    if let Some(j) = crate::remote::joined::get(db, id).await {
+        // Saved on the host (409 when stale, as here); read-only once the share has ended.
+        // What was saved, at the revision the host gave it: a fresh read here could hand back others' edits as if they were the base.
+        crate::remote::joined::save(db, &j, body).await?;
+        return local(db, id, Some(&j)).await;
+    }
     let title = body.get("title").and_then(Value::as_str).map(clean_title).transpose()?;
     let paper = one_of(body, "paper", PAPERS)?;
     let touch = one_of(body, "touch", TOUCH)?;

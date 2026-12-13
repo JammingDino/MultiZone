@@ -99,7 +99,8 @@ async fn app_guest_tools(db: &SqlitePool) -> Value {
 }
 
 pub async fn apply_guest_tools(db: &SqlitePool, chat_id: &str, zone_tool_config: &str, tools: &mut Vec<Tool>) {
-    if !is_shared(db, chat_id).await {
+    // A joined board's local chat too: the board's text comes from someone else.
+    if !is_shared(db, chat_id).await && super::joined::room(db, chat_id).await.is_none() {
         return;
     }
     let mut allowed = guest_tool_set(&app_guest_tools(db).await, zone_tool_config);
@@ -111,8 +112,12 @@ pub async fn apply_guest_tools(db: &SqlitePool, chat_id: &str, zone_tool_config:
 }
 
 /// The board a chat is the live room of, if it is one and still shared.
+/// Or the joined board it is the local room of (phase 4): this app's agent draws there.
 pub async fn room_board(db: &SqlitePool, chat_id: &str) -> Option<String> {
-    active(db, chat_id).await.ok().flatten().and_then(|s| s.board_id)
+    match active(db, chat_id).await.ok().flatten().and_then(|s| s.board_id) {
+        Some(b) => Some(b),
+        None => super::joined::room(db, chat_id).await,
+    }
 }
 
 /// A guest's message as the model reads it: their name in front of the text.
@@ -799,6 +804,9 @@ pub fn with_ids(items: &mut [Value]) -> bool {
 /// Share a board, or change its live share. Its room chat is made on the first
 /// share and used again on the next, so the questions asked stay together.
 pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, hours: Option<i64>) -> AppResult<Share> {
+    if super::joined::get(db, board_id).await.is_some() {
+        return Err(AppError::Invalid("This board is joined from another app's share: only its host can share it.".into()));
+    }
     let board = crate::commands::boards::get(db, board_id).await?;
     if let Some(s) = active_board(db, board_id).await? {
         return update(db, &s.chat_id, cap_usd, hours, false).await;

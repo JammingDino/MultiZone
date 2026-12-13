@@ -284,6 +284,7 @@ pub fn run() {
             // Paths for dropped files and folders (0.19.3), without giving up
             // the webview's own HTML5 drag-and-drop — see `dropbridge`.
             dropbridge::init(&handle);
+            remote::joined::set_app(&handle);
             // ⌘M, ⌃⌘F and the Window menu, for a window with no title bar.
             #[cfg(target_os = "macos")]
             {
@@ -727,6 +728,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::share::end_board_share,
         commands::share::set_chat_guest_access,
         commands::share::board_share_cursor,
+        commands::share::join_board,
         commands::goals::list_goals,
         commands::goals::get_goal,
         commands::goals::create_goal,
