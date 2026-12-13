@@ -399,6 +399,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/boards/:id/versions", get(h::board_versions).post(h::board_save_version))
         .route("/api/boards/:id/versions/:versionId/restore", post(h::board_restore_version))
         .route("/api/boards/:id/versions/:versionId/copy", post(h::board_copy_version))
+        .route("/api/boards/:id/copy", post(h::board_copy_joined))
         .route("/api/boards/:id/audio", get(h::board_get_audio).put(h::board_set_audio).delete(h::board_delete_audio).layer(axum::extract::DefaultBodyLimit::max(BOARD_BODY)))
         .route("/api/boards/import-dpo", post(h::board_import_dpo))
         .route("/api/reviews/:id/dismiss", post(h::dismiss_review))

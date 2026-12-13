@@ -180,6 +180,13 @@ function JoinBoardDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** An ended joined board as an ordinary board of yours, opened in a tab beside it. */
+export async function makeEditableCopy(boardId: string): Promise<Board> {
+  const b = await api.copyJoinedBoard(boardId);
+  useApp.getState().updateTabLayout((l) => openTab(l, boardTab(b.id), true));
+  return b;
+}
+
 /** On a joined board's toolbar, in place of Share: whose board it is, and your agent's chat for it. */
 export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonNullable<Board["joined"]> }) {
   const chat = joined.chatId;
@@ -202,6 +209,13 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
           className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="Your own agent, on your models: it can draw on this board">
           Ask your agent
+        </button>
+      )}
+      {joined.ended && (
+        <button type="button" data-joined-copy onClick={() => void makeEditableCopy(boardId).catch((e) => setErr(errorText(e)))}
+          title="A board of your own with this drawing: no link to the host. This copy stays as it is."
+          className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">
+          Make an editable copy
         </button>
       )}
       <button type="button" data-joined-leave onClick={() => void leave()} title="Remove this board from this app and forget its link; the host is not touched"

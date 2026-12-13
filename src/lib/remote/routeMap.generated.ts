@@ -79,6 +79,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   connect_mcp_server: { method: "POST", path: "/api/mcp/servers/:id/connect" },
   continue_plan: { method: "POST", path: "/api/plans/:id/continue" },
   copy_board_version: { method: "POST", path: "/api/boards/:id/versions/:versionId/copy" },
+  copy_joined_board: { method: "POST", path: "/api/boards/:id/copy" },
   create_board: { method: "POST", path: "/api/boards" },
   create_chat: { method: "POST", path: "/api/chats" },
   create_goal: { method: "POST", path: "/api/goals" },

@@ -482,4 +482,25 @@ mod tests {
         // Still pinned after the end, so the agent never writes elsewhere.
         assert_eq!(crate::remote::share::room_board(&db, &c.id).await.as_deref(), Some(b.id.as_str()));
     }
+
+    #[tokio::test]
+    async fn an_editable_copy_is_a_plain_board_with_the_content_and_no_paths() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "Plan", "items": [{ "t": "note", "x": 1, "y": 2, "w": 10, "h": 10, "s": "hi", "bg": "#fff", "u": "n1" }, { "t": "image", "x": 0, "y": 0, "w": 5, "h": 5, "src": "data:image/png;base64,AAAA", "pdf": "/Users/x/a.pdf" }] })).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES (?1, 'http://h:1', 'g', 'Ben', 1)").bind(&b.id).execute(&db).await.unwrap();
+        crate::secret_store::set(&db, &key(&b.id), "tok").await.unwrap();
+        assert!(crate::commands::boards::copy_joined(&db, &b.id).await.is_err(), "a live share is not copied");
+        end(&db, &b.id).await;
+        let c = crate::commands::boards::copy_joined(&db, &b.id).await.unwrap();
+        assert_ne!(c.id, b.id);
+        assert_eq!(c.title, "Plan (copy)");
+        assert!(get(&db, &c.id).await.is_none(), "not joined");
+        assert!(crate::secret_store::get(&db, &key(&c.id)).await.unwrap().is_none(), "no token");
+        let items = c.items.unwrap();
+        assert_eq!(items[0]["s"], "hi");
+        assert_eq!(items[0]["u"], "n1");
+        assert!(items[1].get("pdf").is_none());
+        assert!(get(&db, &b.id).await.is_some_and(|j| j.ended), "the original stays joined, ended");
+    }
 }
