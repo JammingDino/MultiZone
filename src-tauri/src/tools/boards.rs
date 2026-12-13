@@ -134,7 +134,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Pass `revision` (from board_read) with edits: if the board changed since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -163,6 +163,7 @@ pub fn definitions() -> Vec<Tool> {
                                 "required": ["from", "to"]
                             }
                         },
+                        "revision": { "type": "number", "description": "The board's revision from board_read; with edits, refused if the board has changed since" },
                         "edits": {
                             "type": "array",
                             "description": "Change items already on the board by #n: text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
@@ -270,7 +271,7 @@ fn r0(r: &[f64; 4]) -> String {
 /// says which items its ends land on.
 pub fn read_text(b: &boards::Board) -> String {
     let items: Vec<Value> = b.items.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let mut out = format!("Board \"{}\" (id {}), paper {}, {} items", b.title, b.id, b.paper, items.len());
+    let mut out = format!("Board \"{}\" (id {}, revision {}), paper {}, {} items", b.title, b.id, b.updated_at, b.paper, items.len());
     if b.unit != "px" { out += &format!(", measured in {} (1 board unit = {} {})", b.unit, b.scale, b.unit); }
     if let Some(e) = extent(&items) {
         out += &format!(", covering {}", r0(&e));
@@ -825,20 +826,40 @@ pub fn drop_items(all: &mut Vec<Value>, gone: &[usize]) {
     relink(all);
 }
 
+/// On a retry: each edit's item found again where it is now (by its id, else exactly as it was read); one that is gone is refused.
+fn repin(all: &[Value], edits: &[Value], pinned: &[Value]) -> Result<Vec<Value>, String> {
+    edits.iter().zip(pinned).map(|(e, was)| {
+        let at = all.iter().position(|i| !was.is_null() && if was["id"].is_string() { i["id"] == was["id"] } else { i == was });
+        let at = at.ok_or_else(|| format!("{} was removed or changed by someone else since you read the board; read it again", s(e, "item")))?;
+        Ok(json!({ "item": format!("#{at}") }).as_object().unwrap().iter().fold(e.clone(), |mut e, (k, v)| { e[k] = v.clone(); e }))
+    }).collect()
+}
+
 pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], page: usize) -> AppResult<(boards::Board, usize)> {
-    let (b, added, _) = add_graph_edits(db, board_id, g, marks, &[], page).await?;
+    let (b, added, _) = add_graph_edits(db, board_id, g, marks, &[], None, page).await?;
     Ok((b, added))
 }
 
 /// `add_graph` after applying `edits` to what is there; returns the board, items added, items edited (or deleted).
-pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], edits: &[Value], page: usize) -> AppResult<(boards::Board, usize, usize)> {
+pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], edits: &[Value], revision: Option<i64>, page: usize) -> AppResult<(boards::Board, usize, usize)> {
     // Read, add, save naming what was read (`baseRev`): if someone saved in between (a shared board), read again.
+    let mut pinned: Option<Vec<Value>> = None; // the items the edits meant, as first read: a retry finds them again, never by number
     for _ in 0..6 {
         let b = boards::get(db, board_id).await?;
+        if pinned.is_none() && !edits.is_empty() && revision.is_some_and(|r| r != b.updated_at) {
+            return Err(AppError::Invalid("The board changed since you read it; read it again (board_read) and repeat the edit".into()));
+        }
         let ids = page_ids(&b.pages);
         let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let here: Vec<Value> = all.iter().filter(|i| page_of(i, &ids) == page).cloned().collect();
-        let gone = apply_edits(&mut all, edits).map_err(AppError::Invalid)?;
+        let resolved = match &pinned {
+            None => {
+                pinned = Some(edits.iter().map(|e| item_ref(&s(e, "item")).and_then(|i| all.get(i).cloned()).unwrap_or(Value::Null)).collect());
+                edits.to_vec()
+            }
+            Some(p) => repin(&all, edits, p).map_err(AppError::Invalid)?,
+        };
+        let gone = apply_edits(&mut all, &resolved).map_err(AppError::Invalid)?;
         let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &here) };
         // An edge may end at an item already on the board ("#3"): joined to it by id, the item given one if it had none.
         let nodes_at = |k: &str| g.nodes.iter().position(|n| n.id == k);
@@ -927,7 +948,7 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
             Err(e) => return err(&e),
         }
     }
-    let (after, added, edited) = match add_graph_edits(db, &id, &g, &marks, &edits, page).await {
+    let (after, added, edited) = match add_graph_edits(db, &id, &g, &marks, &edits, args["revision"].as_i64(), page).await {
         Ok(r) => r,
         Err(e) => return err(&e.to_string()),
     };
@@ -1107,7 +1128,7 @@ mod tests {
         add_graph(pool, &b.id, &g, &[], 0).await.unwrap().0
     }
     async fn edit(pool: &SqlitePool, id: &str, edits: Value) -> AppResult<(boards::Board, usize, usize)> {
-        add_graph_edits(pool, id, &Graph::default(), &[], edits.as_array().unwrap(), 0).await
+        add_graph_edits(pool, id, &Graph::default(), &[], edits.as_array().unwrap(), None, 0).await
     }
 
     #[tokio::test]
@@ -1159,6 +1180,40 @@ mod tests {
         assert_eq!((items.as_array().unwrap().len(), items[3]["f"].as_str(), items[5]["s"].as_str()), (6, Some("#bbf7d0"), Some("late")));
         // A save naming an old revision is refused, as the loop relies on.
         assert!(matches!(boards::update(&pool, &b.id, &json!({ "items": [], "baseRev": 1 })).await, Err(AppError::Conflict(_))));
+    }
+
+    #[tokio::test]
+    async fn someone_deleting_an_item_between_read_and_write_never_moves_the_edit_to_another_item() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = four_boxes(&pool).await; // #0..#3 boxes, #4 the arrow
+        let read = boards::get(&pool, &b.id).await.unwrap();
+        let mut items = read.items.clone().unwrap().as_array().unwrap().clone();
+        items.remove(0); // someone deletes Box 0: every number above it shifts down
+        boards::update(&pool, &b.id, &json!({ "items": items })).await.unwrap();
+        let red = |n: &str| json!([{ "item": n, "color": "red" }]);
+        let g = Graph::default();
+        // With the revision from the read: refused, nothing saved.
+        let e = add_graph_edits(&pool, &b.id, &g, &[], red("#1").as_array().unwrap(), Some(read.updated_at), 0).await.unwrap_err().to_string();
+        assert!(e.contains("changed since you read it"), "{e}");
+        assert!(boards::get(&pool, &b.id).await.unwrap().items.unwrap().as_array().unwrap().iter().all(|i| i.get("f").is_none()));
+        // The stale-retry path: first attempt pins #1 (Box 1) by its id; if the board moves under it, the retry finds Box 1 where it is now.
+        let items = boards::get(&pool, &b.id).await.unwrap().items.unwrap();
+        let box1 = items.as_array().unwrap().iter().position(|i| i["s"] == "Box 1").unwrap();
+        let (a, _, _) = add_graph_edits(&pool, &b.id, &g, &[], red(&format!("#{box1}")).as_array().unwrap(), None, 0).await.unwrap();
+        assert_eq!(a.items.unwrap().as_array().unwrap().iter().filter(|i| i.get("f").is_some()).map(|i| s(i, "s")).collect::<Vec<_>>(), vec!["Box 1"]);
+    }
+
+    #[test]
+    fn a_retry_follows_an_item_by_id_and_refuses_one_that_is_gone() {
+        let (a, b, c) = (json!({ "id": "a", "s": "A" }), json!({ "id": "b", "s": "B" }), json!({ "s": "no id" }));
+        let edits = vec![json!({ "item": "#1", "color": "red" }), json!({ "item": "#2", "color": "red" })];
+        // A was deleted by someone: B is now #0, the id-less item #1.
+        let r = repin(&[b.clone(), c.clone()], &edits, &[b.clone(), c.clone()]).unwrap();
+        assert_eq!((r[0]["item"].as_str(), r[1]["item"].as_str(), r[0]["color"].as_str()), (Some("#0"), Some("#1"), Some("red")));
+        // B itself deleted: refused, not moved on to whatever now has number 1.
+        let e = repin(&[a.clone(), c.clone()], &edits, &[b, c]).unwrap_err();
+        assert!(e.contains("#1 was removed"), "{e}");
     }
 
     #[tokio::test]
