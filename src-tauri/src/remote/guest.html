@@ -230,8 +230,9 @@
     es.addEventListener("share-presence", (ev) => people(JSON.parse(ev.data).people));
     es.addEventListener("chat-title-updated", (ev) => { const t = JSON.parse(ev.data).title; if (t) $("title").textContent = t; });
     es.addEventListener("lagged", () => loadAll());
-    // Sent on every (re)connect: events missed while the stream was down may include the turn's "done".
-    es.addEventListener("ready", () => call("/api/guest/me").then((r) => r.ok && !ended && setBusy(!!r.body.busy)));
+    // Sent on every (re)connect: events missed while the stream was down may include the turn's "done" and whole
+    // messages (the guest's question, the answer), so re-read both.
+    es.addEventListener("ready", () => { if (!ended) loadAll(); });
     es.addEventListener("ended", () => end("The host has stopped sharing this chat with you."));
     es.onerror = async () => {
       if (ended) return;
