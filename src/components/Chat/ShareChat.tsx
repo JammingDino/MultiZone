@@ -212,7 +212,12 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
     if (!q || st.busy) return;
     setSt(sent);
     try {
-      await api.askHostAgent(boardId, q);
+      // The host keeps a turn "answering" for some seconds after its `done` (title, tidying up). A refusal that says so is
+      // waited out here, with the panel busy, instead of bouncing a question the person just typed.
+      for (let tries = 0; ; tries++) {
+        try { await api.askHostAgent(boardId, q); break; }
+        catch (e) { if (tries >= 20 || !/still answering/i.test(plainError(e))) throw e; await new Promise((r) => setTimeout(r, 1000)); }
+      }
       setText("");
       // A turn that fails before it starts says nothing on the stream: ask the host after a moment.
       window.setTimeout(() => void reread(), 6000);
@@ -267,7 +272,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
       {chat && (
         <button type="button" data-joined-ask
           onClick={() => useApp.getState().updateTabLayout((l) => openBeside(l, chatTab(chat)))}
-          className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
           title="Your own agent, on your models: it can draw on this board">
           Ask my agent
         </button>
