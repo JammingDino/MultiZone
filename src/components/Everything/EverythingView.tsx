@@ -10,6 +10,7 @@ import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { BrainAnswer, BrainEntity, BrainFact, BrainMail, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
 import { EverythingSettings } from "./EverythingSettings";
 import { PeopleTopics } from "./PeopleTopics";
+import { Snippet } from "./Snippet";
 
 const KINDS: { id: BrainKind; label: string; icon: React.ReactNode }[] = [
   { id: "chat", label: "Chats", icon: <MessageSquare size={12} /> },
@@ -187,6 +188,15 @@ function EverythingBody() {
   const counts = status ? KINDS.map((k) => `${status.sources[k.id]?.documents ?? 0} ${k.label.toLowerCase()}`).join(", ") : "";
 
   if (mailId) return <MailView id={mailId} onBack={() => setMailId("")} />;
+  if (showSettings) return (
+    <div className="flex h-full min-h-0 flex-col" data-testid="everything-settings">
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] p-3">
+        <button onClick={() => setShowSettings(false)} className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> Back</button>
+        <span className="text-sm font-medium">Everything settings</span>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4"><EverythingSettings /></div>
+    </div>
+  );
   const askAbout = (e: BrainEntity) => { setWho([e]); setMode("search"); setAnswer(null); };
 
   return (
@@ -202,7 +212,6 @@ function EverythingBody() {
       {mode === "people" ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           <PeopleTopics onOpen={openSource} onAsk={askAbout} extracting={status?.extract !== false} />
-          {showSettings && <div className="mt-6 border-t border-[var(--color-border)] pt-4"><EverythingSettings /></div>}
         </div>
       ) : (<>
       <div className="border-b border-[var(--color-border)] p-3">
@@ -213,7 +222,7 @@ function EverythingBody() {
               autoFocus
               value={query}
               onChange={(e) => { setQuery(e.target.value); setAnswer(null); }}
-              placeholder="Search everything, or ask: what did I decide about…"
+              placeholder="Search or ask Everything"
               aria-label="Search everything"
               className="input h-9 w-full pl-8"
             />
@@ -305,7 +314,7 @@ function EverythingBody() {
                         <span className="min-w-0 truncate font-medium">{h.title}</span>
                         <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-muted)]">{day(h.at)}</span>
                       </div>
-                      <div className="mt-0.5 line-clamp-2 text-xs text-[var(--color-text-muted)]">{h.text}</div>
+                      <Snippet text={h.text} className="mt-0.5" />
                     </button>
                   </li>
                 );
@@ -313,7 +322,7 @@ function EverythingBody() {
             </ul>
           )
         ) : facts.length === 0 ? (
-          <p className="text-xs text-[var(--color-text-muted)]">{status?.extract === false ? "Finding decisions and to-dos is off (settings below)." : "None found yet. Chats are read once they have been quiet a while."}</p>
+          <p className="text-xs text-[var(--color-text-muted)]">{status?.extract === false ? "Finding decisions and to-dos is off (see settings)." : "None found yet. Chats are read once they have been quiet a while."}</p>
         ) : (
           <ul className="flex flex-col gap-1" data-testid="everything-facts">
             {facts.map((f) => (
@@ -331,8 +340,6 @@ function EverythingBody() {
             ))}
           </ul>
         )}
-
-        {showSettings && <div className="mt-6 border-t border-[var(--color-border)] pt-4"><EverythingSettings /></div>}
       </div>
       </>)}
 
