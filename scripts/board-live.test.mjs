@@ -177,13 +177,16 @@ test("edits made while the host is unreachable are kept, then sent and merged wi
   assert.deepEqual(ed.kept.items.map((i) => i.u), ["a", "b", "m"], "the edits are kept");
   assert.equal(ed.kept.rev, 1);
   assert.equal(server.rev, 1, "nothing reached the host");
+  ed.items = [...ed.items, ink("m2", 4)]; // drawn after the failed save, before the next try
+  ed.sync.save();
+  assert.deepEqual(ed.kept.items.map((i) => i.u), ["a", "b", "m", "m2"], "kept at once, not at the next failure");
   // Meanwhile the host's side changes b and adds a stroke; then the host is back.
   Object.assign(server, { items: [server.items[0], note("b", "B host"), ink("h", 1)], rev: 2 });
   ed.up = true;
   await wait(120);
   assert.equal(ed.sync.offline, false);
-  assert.deepEqual(server.items.map((i) => i.s ?? i.u), ["A mine", "B host", "h", "m"], "the host's changes stay, nothing is doubled");
-  assert.deepEqual(ed.items.map((i) => i.u), ["a", "b", "h", "m"]);
+  assert.deepEqual(server.items.map((i) => i.s ?? i.u), ["A mine", "B host", "h", "m", "m2"], "the host's changes stay, nothing is doubled");
+  assert.deepEqual(ed.items.map((i) => i.u), ["a", "b", "h", "m", "m2"]);
   assert.equal(ed.kept, null);
   assert.equal(ed.states.at(-1), false);
 });

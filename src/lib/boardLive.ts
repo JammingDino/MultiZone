@@ -161,7 +161,11 @@ export class LiveSync {
     this.rev = rev;
   }
 
-  save() { this.wantSave = true; void this.run(); }
+  save() {
+    this.wantSave = true;
+    if (this.offline) this.keep(); // a restart now must not lose this edit
+    void this.run();
+  }
   pull() { this.wantPull = true; void this.run(); }
 
   private async run() {
@@ -183,7 +187,7 @@ export class LiveSync {
             this.basePages = pages;
             this.back();
           } catch (e) {
-            if (isUnreachable(e) && this.io.offline) { this.wait(ids, pages); break; }
+            if (isUnreachable(e) && this.io.offline) { this.wait(); break; }
             if (!isStale(e)) throw e;
             this.wantPull = this.wantSave = true; // someone saved first: merge onto theirs, then save
           }
@@ -197,10 +201,16 @@ export class LiveSync {
   }
 
   /** Edits wait for the host: kept (the window stores them), and tried again until it answers. */
-  private wait(items: BoardItem[], pages: BoardPage[]) {
+  private wait() {
     this.offline = true;
-    this.io.offline?.(true, { items, pages, base: this.base, basePages: this.basePages, rev: this.rev });
+    this.keep();
     if (!this.retry) this.retry = window.setTimeout(() => { this.retry = 0; this.wantPull = this.wantSave = true; void this.run(); }, this.retryMs);
+  }
+
+  /** What the editor holds now (edits made since the failed save too), with the host's board it was made from. */
+  private keep() {
+    const { items, pages } = this.io.local();
+    this.io.offline?.(true, { items: withIds(items), pages, base: this.base, basePages: this.basePages, rev: this.rev });
   }
 
   /** The host answered, or nothing is waiting any more. */
