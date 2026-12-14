@@ -222,8 +222,14 @@ const PLAN_VERBS: &[&str] = &[
     "remove", "write", "patch", "rename", "insert", "implement", "refactor", "install", "apply", "make",
 ];
 /// Past tense or a finished answer: this is a report, not a request to start.
-const DONE_MARKERS: &[&str] = &["i've ", "i have ", "done", "completed", "finished", "has been ", "have been "];
-const MAX_ASK_CHARS: usize = 600;
+const DONE_MARKERS: &[&str] = &["done", "completed", "finished", "has been ", "have been "];
+/// "I've reviewed the code" is not a finished job; "I've updated it" is.
+const DONE_VERBS: &[&str] = &[
+    "updated", "changed", "fixed", "edited", "added", "made", "created", "written", "renamed", "deleted", "removed",
+    "applied", "implemented", "replaced", "rewritten", "patched", "installed", "run ", "ran ",
+];
+/// A plan with its findings and a closing "want me to go ahead?" is 500 to 1,500 characters on a small model.
+const MAX_ASK_CHARS: usize = 2000;
 
 /// True when a reply with no tool call asks leave to do the work, or only
 /// describes what it would do. Conservative: a short reply, no sign of finished
@@ -236,7 +242,8 @@ pub fn asked_instead_of_acting(content: &str) -> bool {
         return false;
     }
     let lower = t.to_lowercase();
-    if DONE_MARKERS.iter().any(|m| lower.contains(m)) {
+    let did = |p: &str| DONE_VERBS.iter().any(|v| lower.contains(&format!("{p}{v}")));
+    if DONE_MARKERS.iter().any(|m| lower.contains(m)) || did("i've ") || did("i have ") {
         return false;
     }
     let last = lower
@@ -540,6 +547,9 @@ mod tests {
             "I would edit src/main.rs to add the flag, then run the tests.",
             "Here's what I would do: change the timeout to 30 and update the docs.",
             "I'll update the README and add the missing section.",
+            // 15 Dec, real Qwen runs told to ask first: findings, a plan, then the question.
+            "I've reviewed the code. `clamp` and `slug` are never used.\n\n**Proposed plan:**\n1. Delete `clamp` and `slug` from `app/utils.py`.\n2. Run the tests.\n\nI'd rather not delete code unattended without your sign-off — want me to go ahead?",
+            "I checked the repo.\n\n1. Rename the directory to `shop/`.\n2. Update the import in `tests/test_orders.py`.\n\nShall I go ahead?",
         ] {
             assert!(asked_instead_of_acting(t), "{t}");
         }
@@ -559,7 +569,7 @@ mod tests {
         ] {
             assert!(!asked_instead_of_acting(t), "{t}");
         }
-        assert!(!asked_instead_of_acting(&format!("{} Shall I go ahead?", "x".repeat(700))));
+        assert!(!asked_instead_of_acting(&format!("{} Shall I go ahead?", "x".repeat(2100))));
     }
 
     #[test]
