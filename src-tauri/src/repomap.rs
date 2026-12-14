@@ -540,34 +540,51 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
         }
     }
 
-    let built = tokio::task::spawn_blocking(move || build_from(&entries, budget))
-        .await
-        .ok()
-        .flatten()?;
-
-    let _ = sqlx::query(
-        "INSERT INTO repo_maps (directory, signature, token_budget, content, files, symbols, generated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(directory) DO UPDATE SET
-             signature = excluded.signature,
-             token_budget = excluded.token_budget,
-             content = excluded.content,
-             files = excluded.files,
-             symbols = excluded.symbols,
-             generated_at = excluded.generated_at",
-    )
-    .bind(&key)
-    .bind(&sig)
-    .bind(budget as i64)
-    .bind(&built.text)
-    .bind(built.files as i64)
-    .bind(built.symbols as i64)
-    .bind(chrono::Utc::now().timestamp())
-    .execute(db)
-    .await;
-
-    Some(built)
+    // A big folder (a fresh chat's default, Downloads) can take a while to map. The
+    // turn waits at most BUILD_WAIT; the build carries on and caches its map for the
+    // next turn, and only one build of a folder runs at a time.
+    if !BUILDING.lock().map_or(false, |mut b| b.insert(key.clone())) {
+        return None;
+    }
+    let db = db.clone();
+    let build = tokio::spawn(async move {
+        let built = tokio::task::spawn_blocking(move || build_from(&entries, budget)).await.ok().flatten();
+        if let Some(built) = &built {
+            let _ = sqlx::query(
+                "INSERT INTO repo_maps (directory, signature, token_budget, content, files, symbols, generated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(directory) DO UPDATE SET
+                     signature = excluded.signature,
+                     token_budget = excluded.token_budget,
+                     content = excluded.content,
+                     files = excluded.files,
+                     symbols = excluded.symbols,
+                     generated_at = excluded.generated_at",
+            )
+            .bind(&key)
+            .bind(&sig)
+            .bind(budget as i64)
+            .bind(&built.text)
+            .bind(built.files as i64)
+            .bind(built.symbols as i64)
+            .bind(chrono::Utc::now().timestamp())
+            .execute(&db)
+            .await;
+        }
+        if let Ok(mut b) = BUILDING.lock() {
+            b.remove(&key);
+        }
+        built
+    });
+    tokio::time::timeout(BUILD_WAIT, build).await.ok()?.ok().flatten()
 }
+
+/// How long a turn waits for a repository map that isn't cached yet.
+const BUILD_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Folders whose map is being built right now.
+static BUILDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[cfg(test)]
 mod tests {
