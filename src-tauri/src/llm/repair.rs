@@ -15,6 +15,7 @@
 
 use crate::llm::types::Tool;
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -31,6 +32,12 @@ pub enum Outcome {
 /// A name that matches no offered tool and no near miss is left alone: the
 /// loop already answers withheld and retired names in its own words.
 pub fn repair(name: &str, arguments: &str, tools: &[Tool]) -> Outcome {
+    repair_with(name, arguments, tools, &mut HashSet::new())
+}
+
+/// [`repair`], remembering which tools' schema was already sent this turn, so a
+/// model that repeats a mistake is not sent the same schema and example again.
+pub fn repair_with(name: &str, arguments: &str, tools: &[Tool], shown: &mut HashSet<String>) -> Outcome {
     let mut fixes = Vec::new();
     let tool = match tools.iter().find(|t| t.function.name == name) {
         Some(t) => t,
@@ -51,7 +58,7 @@ pub fn repair(name: &str, arguments: &str, tools: &[Tool]) -> Outcome {
                 "The arguments for `{}` were not valid JSON and could not be repaired without guessing \
                  (a cut-off string is never completed). Send one JSON object. {}{}",
                 tool.function.name,
-                schema_hint(&tool.function.name, schema),
+                guide(tool, shown),
                 resend_hint(arguments, schema)
             ))
         }
@@ -71,7 +78,7 @@ pub fn repair(name: &str, arguments: &str, tools: &[Tool]) -> Outcome {
             "The arguments for `{}` must be a JSON object, not {}. {}",
             tool.function.name,
             kind_of(&value),
-            schema_hint(&tool.function.name, schema)
+            guide(tool, shown)
         ));
     };
     fit_to_schema(obj, schema, &mut fixes);
@@ -83,7 +90,17 @@ pub fn repair(name: &str, arguments: &str, tools: &[Tool]) -> Outcome {
             tool.function.name,
             if missing.len() == 1 { "" } else { "s" },
             missing.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", "),
-            schema_hint(&tool.function.name, schema)
+            guide(tool, shown)
+        ));
+    }
+    let wrong = wrong_types(obj, schema);
+    if !wrong.is_empty() {
+        return Outcome::Invalid(format!(
+            "`{}` was sent wrong-typed argument{}: {}. {}",
+            tool.function.name,
+            if wrong.len() == 1 { "" } else { "s" },
+            wrong.join("; "),
+            guide(tool, shown)
         ));
     }
     if fixes.is_empty() {
@@ -114,6 +131,193 @@ pub fn schema_hint(name: &str, schema: &Value) -> String {
         })
         .collect();
     format!("`{name}` expects {{{}}}.", fields.join(", "))
+}
+
+/// The schema line plus one valid example call, capped; after the first time for
+/// a tool in a turn, only a pointer back to it.
+fn guide(tool: &Tool, shown: &mut HashSet<String>) -> String {
+    let name = &tool.function.name;
+    if !shown.insert(name.clone()) {
+        return format!("Use the schema and example `{name}` was given earlier in this turn.");
+    }
+    let schema = &tool.function.parameters;
+    let example = clip(&Value::Object(example_args(schema, 0)).to_string(), 300);
+    format!("{} Valid example: {name}({example})", clip(&schema_hint(name, schema), 500))
+}
+
+/// An argument object that satisfies the schema: the required fields (or the
+/// first one when none are), each with a plausible value of its type.
+fn example_args(schema: &Value, depth: usize) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else { return out };
+    let req = required(schema);
+    for (k, p) in props.iter().filter(|(k, _)| req.contains(&k.as_str())) {
+        out.insert(k.clone(), example_value(p, depth));
+    }
+    if out.is_empty() {
+        if let Some((k, p)) = props.iter().next() {
+            out.insert(k.clone(), example_value(p, depth));
+        }
+    }
+    out
+}
+
+fn example_value(prop: &Value, depth: usize) -> Value {
+    if let Some(v) = prop.get("enum").and_then(Value::as_array).and_then(|a| a.first()) {
+        return v.clone();
+    }
+    if let Some(d) = prop.get("default").filter(|d| !d.is_null()) {
+        return d.clone();
+    }
+    match declared_type(prop) {
+        Some("integer") => prop.get("minimum").cloned().unwrap_or(Value::from(1)),
+        Some("number") => Value::from(1.0),
+        Some("boolean") => Value::Bool(true),
+        Some("array") => match prop.get("items") {
+            Some(i) if depth < 2 => Value::Array(vec![example_value(i, depth + 1)]),
+            _ => Value::Array(vec![]),
+        },
+        Some("object") if depth < 2 => Value::Object(example_args(prop, depth + 1)),
+        Some("object") => Value::Object(Map::new()),
+        _ => Value::String("example".into()),
+    }
+}
+
+/// Fields that are present but not of their declared (plain, single) type.
+/// Scalars repair could coerce are already coerced; `null` is let through.
+fn wrong_types(obj: &Map<String, Value>, schema: &Value) -> Vec<String> {
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else { return vec![] };
+    let mut out = vec![];
+    for (k, v) in obj {
+        let Some(ty) = props.get(k).and_then(|p| p.get("type")).and_then(Value::as_str) else { continue };
+        let ok = match ty {
+            "string" => v.is_string(),
+            "integer" => v.is_i64() || v.is_u64(),
+            "number" => v.is_number(),
+            "boolean" => v.is_boolean(),
+            "array" => v.is_array(),
+            "object" => v.is_object(),
+            _ => true,
+        };
+        if !ok && !v.is_null() {
+            out.push(format!("`{k}` must be {ty}, got {}", kind_of(v)));
+        }
+    }
+    out
+}
+
+/// The `n` offered tool names closest to `name`, for an unknown name.
+pub fn nearest_names(name: &str, tools: &[Tool], n: usize) -> Vec<String> {
+    let want = squash(name);
+    let mut scored: Vec<(usize, &str)> = tools
+        .iter()
+        .map(|t| {
+            let have = squash(&t.function.name);
+            let near = !want.is_empty() && (have.contains(&want) || want.contains(&have));
+            (levenshtein(&want, &have).saturating_sub(if near { 100 } else { 0 }), t.function.name.as_str())
+        })
+        .collect();
+    scored.sort();
+    scored.into_iter().take(n).map(|(_, n)| n.to_string()).collect()
+}
+
+/// Calls a model wrote as text instead of making: a JSON object in a code
+/// fence, `<tool_call>…</tool_call>`, `[TOOL_CALLS][…]`, or Qwen/Hermes
+/// `<function=name><parameter=k>v</parameter></function>`. Only calls to an
+/// offered tool whose arguments pass [`repair`] come back, as (name, arguments).
+pub fn rescue_text_calls(text: &str, tools: &[Tool]) -> Vec<(String, String)> {
+    let mut found: Vec<(String, Value)> = Vec::new();
+    let json_in = |s: &str, found: &mut Vec<(String, Value)>| {
+        let s = s.trim();
+        let Some(at) = s.find(['{', '[']) else { return };
+        let mut it = serde_json::Deserializer::from_str(&s[at..]).into_iter::<Value>();
+        match it.next() {
+            Some(Ok(v)) => calls_in_json(&v, found),
+            _ => {
+                let mut fx = Vec::new();
+                if let Some(v) = parse_lenient(&s[at..], &mut fx) {
+                    calls_in_json(&v, found)
+                }
+            }
+        }
+    };
+    for (i, seg) in text.split("```").enumerate() {
+        if i % 2 == 1 {
+            // Drop the language tag line (`json`).
+            let body = seg.split_once('\n').map(|(a, b)| if a.trim().chars().all(|c| c.is_alphanumeric()) { b } else { seg }).unwrap_or(seg);
+            if body.contains("<function=") {
+                hermes_in(body, &mut found);
+            } else {
+                json_in(body, &mut found);
+            }
+        }
+    }
+    for part in text.split("<tool_call>").skip(1) {
+        let body = part.split("</tool_call>").next().unwrap_or(part);
+        if body.contains("<function=") {
+            hermes_in(body, &mut found);
+        } else {
+            json_in(body, &mut found);
+        }
+    }
+    if let Some((_, after)) = text.split_once("[TOOL_CALLS]") {
+        json_in(after, &mut found);
+    }
+    if !text.contains("<tool_call>") {
+        hermes_in(text, &mut found);
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (name, args) in found {
+        let args = args.to_string();
+        let ok = match repair(&name, &args, tools) {
+            Outcome::Unchanged => tools.iter().any(|t| t.function.name == name).then(|| (name, args)),
+            Outcome::Repaired { name, arguments, .. } => Some((name, arguments)),
+            Outcome::Invalid(_) => None,
+        };
+        if let Some(c) = ok {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+fn calls_in_json(v: &Value, out: &mut Vec<(String, Value)>) {
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| calls_in_json(x, out)),
+        Value::Object(o) => {
+            // OpenAI style: {"type":"function","function":{"name":…,"arguments":…}}
+            let o = o.get("function").and_then(Value::as_object).unwrap_or(o);
+            let name = ["name", "tool", "tool_name", "function"].iter().find_map(|k| o.get(*k)?.as_str());
+            let args = ["arguments", "parameters", "args", "input", "tool_input"].iter().find_map(|k| o.get(*k));
+            if let Some(name) = name {
+                let args = match args {
+                    Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
+                    Some(a) => a.clone(),
+                    None => Value::Object(Map::new()),
+                };
+                out.push((name.to_string(), args));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `<function=name>` with `<parameter=k>v</parameter>` children; values stay
+/// strings, and repair coerces them to the declared types.
+fn hermes_in(text: &str, out: &mut Vec<(String, Value)>) {
+    for part in text.split("<function=").skip(1) {
+        let Some((name, rest)) = part.split_once('>') else { continue };
+        let body = rest.split("</function>").next().unwrap_or(rest);
+        let mut args = Map::new();
+        for p in body.split("<parameter=").skip(1) {
+            let Some((k, v)) = p.split_once('>') else { continue };
+            let v = v.split("</parameter>").next().unwrap_or(v);
+            args.insert(k.trim().to_string(), Value::String(v.trim_matches('\n').to_string()));
+        }
+        out.push((name.trim().to_string(), Value::Object(args)));
+    }
 }
 
 /// How to send it again, for the slip Haiku makes in `edit` (5 Dec, 31 of 32
@@ -636,5 +840,71 @@ mod tests {
         // Go source and Makefiles are indented with tabs, and a Windows file has \r\n.
         let (_, v, _) = fixed("edit", "{\"path\": \"a.go\", \"old_string\": \"x\", \"new_string\": \"func f() {\r\n\treturn\r\n}\"}");
         assert_eq!(v["new_string"], "func f() {\r\n\treturn\r\n}");
+    }
+
+    #[test]
+    fn an_invalid_call_gets_the_schema_and_one_example_once() {
+        let mut shown = HashSet::new();
+        let Outcome::Invalid(first) = repair_with("edit", r#"{"path": "a"}"#, &tools(), &mut shown) else { panic!() };
+        assert!(first.contains("`old_string`") && first.contains("`new_string`"), "{first}");
+        assert!(first.contains(r#"Valid example: edit({"new_string":"example","old_string":"example","path":"example"})"#), "{first}");
+        let Outcome::Invalid(again) = repair_with("edit", r#"{"path": "a"}"#, &tools(), &mut shown) else { panic!() };
+        assert!(!again.contains("expects") && again.contains("earlier in this turn"), "{again}");
+        assert!(first.len() < 700, "{}", first.len());
+    }
+
+    #[test]
+    fn a_wrong_typed_field_is_named() {
+        let Outcome::Invalid(m) = repair("read", r#"{"path": "a", "offset": "lots"}"#, &tools()) else { panic!() };
+        assert!(m.contains("`offset` must be integer, got a string") && m.contains("Valid example: read("), "{m}");
+        let Outcome::Invalid(m) = repair("read", r#"{"path": ["a"]}"#, &tools()) else { panic!() };
+        assert!(m.contains("`path` must be string, got an array"), "{m}");
+    }
+
+    #[test]
+    fn an_unknown_name_lists_the_three_nearest() {
+        assert_eq!(nearest_names("read_files", &tools(), 3).len(), 3);
+        assert_eq!(nearest_names("creat_folder", &tools(), 3)[0], "create_folder");
+        assert_eq!(nearest_names("fetch", &tools(), 3)[0], "smart_fetch");
+    }
+
+    fn rescued(text: &str) -> Vec<(String, Value)> {
+        rescue_text_calls(text, &tools()).into_iter().map(|(n, a)| (n, serde_json::from_str(&a).unwrap())).collect()
+    }
+
+    #[test]
+    fn a_call_in_a_json_fence_is_rescued() {
+        let r = rescued("I will read it.\n```json\n{\"name\": \"read\", \"arguments\": {\"path\": \"a.txt\"}}\n```");
+        assert_eq!(r, vec![("read".to_string(), json!({"path": "a.txt"}))]);
+        let r = rescued("```\n{\"tool\": \"Read\", \"parameters\": {\"file_path\": \"b\"}}\n```");
+        assert_eq!(r, vec![("read".to_string(), json!({"path": "b"}))]);
+    }
+
+    #[test]
+    fn a_tool_call_tag_is_rescued() {
+        let r = rescued("<tool_call>\n{\"name\": \"grep\", \"arguments\": {\"query\": \"x\"}}\n</tool_call>");
+        assert_eq!(r, vec![("grep".to_string(), json!({"query": "x"}))]);
+    }
+
+    #[test]
+    fn mistral_tool_calls_are_rescued() {
+        let r = rescued(r#"[TOOL_CALLS][{"name": "read", "arguments": {"path": "a"}}, {"name": "grep", "arguments": {"query": "q"}}]"#);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[1].0, "grep");
+    }
+
+    #[test]
+    fn hermes_function_blocks_are_rescued_and_coerced() {
+        let r = rescued("<tool_call>\n<function=read>\n<parameter=path>\nsrc/a.rs\n</parameter>\n<parameter=offset>\n5\n</parameter>\n</function>\n</tool_call>");
+        assert_eq!(r, vec![("read".to_string(), json!({"path": "src/a.rs", "offset": 5}))]);
+        assert_eq!(rescued("<function=create_folder><parameter=path>d</parameter></function>").len(), 1);
+    }
+
+    #[test]
+    fn unknown_tools_bad_arguments_and_plain_json_are_not_rescued() {
+        assert!(rescued("```json\n{\"name\": \"rm_rf\", \"arguments\": {}}\n```").is_empty());
+        assert!(rescued("```json\n{\"name\": \"read\", \"arguments\": {}}\n```").is_empty());
+        assert!(rescued("```json\n{\"path\": \"a\"}\n```").is_empty());
+        assert!(rescued("just words").is_empty());
     }
 }
