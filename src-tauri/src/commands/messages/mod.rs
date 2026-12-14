@@ -3119,6 +3119,8 @@ async fn run_participant_turn_inner(
     // Stall recovery state, tracked across the whole turn.
     let mut used_tools_this_turn = false;
     let mut nudges_used = 0usize;
+    // The "asked instead of acted" re-prompt is sent at most once a turn (14 Dec).
+    let mut ask_nudged = false;
     // A research run's early answers sent back, and its searches + pages at the last.
     let (mut research_nudges, mut research_spent_then) = (0usize, None::<i64>);
     // Did any step of this turn yield something the user can see? Drives the
@@ -3985,6 +3987,36 @@ async fn run_participant_turn_inner(
                 )
                 .await;
                 push_system_note(&mut api_messages, note);
+                continue;
+            }
+            // The model asked leave to do the work, or only described it, where
+            // nobody will answer (14 Dec): send it back once to do it.
+            if stall == Stall::None
+                && !ask_nudged
+                && !final_step
+                && !stop_after_step
+                && !planning
+                && !researching
+                && req.tools.as_ref().is_some_and(|t| !t.is_empty())
+                && continuity::asked_instead_of_acting(&strip_thinking_blocks(&agg.content))
+                && continuity::nudge_ask_applies(
+                    serde_json::from_str::<Value>(&zone.tool_config).ok().as_ref().and_then(|v| v.get("nudge_ask")).and_then(Value::as_str),
+                    unattended || agent_driven || sandbox.unattended,
+                    latest.as_deref().unwrap_or(""),
+                )
+            {
+                ask_nudged = true;
+                crate::events::record(
+                    &ctx.db,
+                    chat_id,
+                    Some(&turn_id),
+                    persp,
+                    "nudge",
+                    "The model asked instead of acting; told it to go ahead".to_string(),
+                    Some(serde_json::json!({ "kind": "asked_instead", "note": continuity::ASKED_NUDGE })),
+                )
+                .await;
+                push_system_note(&mut api_messages, continuity::ASKED_NUDGE.to_string());
                 continue;
             }
             if stall == Stall::None {
