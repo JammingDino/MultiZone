@@ -2168,12 +2168,12 @@ mod section_tests {
     /// The dry run builds the request the turn would send: the system message
     /// is the joined sections, the tools are the zone's, the body is the wire
     /// JSON — and no key is in it.
-    /// A working folder whose AGENTS.md can't be opened (a FIFO blocks open()
-    /// until a writer appears, as a macOS-guarded folder blocks until its prompt
-    /// is answered) must not hold up the request (0.23.8).
-    #[cfg(unix)]
+    /// A working folder that doesn't answer (a guarded folder waiting on its
+    /// macOS prompt, simulated by the probe seam) must not hold up the request,
+    /// and is read again once it answers (0.23.8).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_blocking_working_folder_does_not_hold_up_the_request() {
+        use crate::util::folder_read::{seam, stuck};
         let pool = pool().await;
         sqlx::query("INSERT INTO providers (id, name, base_url, api_key, default_model, created_at) VALUES ('p1', 'L', 'http://127.0.0.1:1/v1', 'k', 'm', 0)")
             .execute(&pool).await.unwrap();
@@ -2183,30 +2183,31 @@ mod section_tests {
         )
         .execute(&pool).await.unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let fifo = tmp.path().join("AGENTS.md");
-        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        std::fs::write(tmp.path().join("AGENTS.md"), "Use pnpm.").unwrap();
         std::fs::write(tmp.path().join("lib.rs"), "pub fn f() {}").unwrap();
         sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = 'c1'")
             .bind(tmp.path().to_string_lossy().as_ref())
             .execute(&pool).await.unwrap();
 
+        seam::block(tmp.path());
         let t = std::time::Instant::now();
         let fr = first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
         assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
-        assert!(!fr.body.contains("# Project instructions"));
-        assert!(crate::util::folder_read::stuck(tmp.path()));
+        assert!(!fr.body.contains("Use pnpm."));
+        assert!(stuck(tmp.path()));
         // The next turn skips the folder at once rather than waiting again.
         let t = std::time::Instant::now();
         first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
         assert!(t.elapsed() < std::time::Duration::from_millis(500), "took {:?}", t.elapsed());
 
-        // Answer the "prompt": the stuck read finishes and the folder reads again.
-        drop(std::fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+        // The prompt is answered: the folder reads again.
+        seam::release(tmp.path());
         for _ in 0..200 {
-            if !crate::util::folder_read::stuck(tmp.path()) { break; }
+            if !stuck(tmp.path()) { break; }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert!(!crate::util::folder_read::stuck(tmp.path()));
+        let fr = first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
+        assert!(fr.body.contains("Use pnpm."));
     }
 
     #[tokio::test]
