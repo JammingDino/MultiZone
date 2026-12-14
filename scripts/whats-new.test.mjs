@@ -24,3 +24,7 @@ test("0.23.8 offers each Try it once, including Join a shared board", () => {
   assert.ok(ids.includes("join"));
   assert.deepEqual(tryItems("0.0.0"), []);
 });
+
+test("0.23.9 offers Secrets and MCP approval", () => {
+  assert.deepEqual(tryItems("0.23.9").map((t) => t.id), ["secrets", "mcp"]);
+});
