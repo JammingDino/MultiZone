@@ -683,7 +683,9 @@ pub async fn cancel_chat(
                 "stream",
                 serde_json::json!({ "chatId": id, "event": held_event(&kept) }),
             );
+            let ids: Vec<String> = kept.iter().map(|p| p.id.clone()).collect();
             crate::commands::pending::hold(id, kept);
+            crate::commands::pending::mark_held(&db, &ids).await;
         }
     }
     {
@@ -1130,7 +1132,7 @@ pub async fn run_regenerate_entry(
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }
-    flush_pending_after(ctx, sink, chat_id).await;
+    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result)).await;
     result
 }
 
@@ -1220,7 +1222,7 @@ pub async fn run_regenerate_participant_entry(
     }
     // This path bypasses run_turn, so mirror here too (0.7.2).
     crate::commands::mirror::mirror_chat_best_effort(&ctx.db, chat_id).await;
-    flush_pending_after(ctx, sink, chat_id).await;
+    flush_pending_after(ctx, sink, chat_id, turn_failed(chat_id, &result)).await;
     result
 }
 
@@ -1358,6 +1360,7 @@ pub async fn run_send_entry(
                     hidden,
                     crate::commands::pending::Mode::Next,
                 );
+                crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
@@ -1375,7 +1378,7 @@ pub async fn run_send_entry(
         let result = run_send(ctx, sink, chat_id, parts, &ov, cancel.clone()).await;
         drop(guest_turn);
         // A provider error is reported on the stream and the turn still returns Ok, so `result` alone misses it.
-        let failed = FAILED_TURNS.lock().unwrap().remove(chat_id) || result.is_err();
+        let failed = turn_failed(chat_id, &result);
 
         let stopped = cancel.load(Ordering::SeqCst);
         end_turn(ctx, sink, chat_id, stopped).await;
@@ -1399,11 +1402,11 @@ pub async fn run_send_entry(
         // Send now / Discard. (`cancel_chat` holds a stop's queue at the moment
         // of the stop, so what is here after a stop was sent after it.)
         if failed {
-            sink.emit(chat_id, held_event(&queued));
-            crate::commands::pending::hold(chat_id, queued);
+            hold_after_failure(ctx, sink, chat_id, queued).await;
             return result;
         }
         let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+        crate::commands::pending::forget(&ctx.db, &ids).await;
         sink.emit(chat_id, StreamPayload::PendingCleared { ids });
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
@@ -1425,6 +1428,18 @@ pub struct PendingHeldItem {
     text: String,
 }
 
+async fn hold_after_failure(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, queued: Vec<crate::commands::pending::Pending>) {
+    let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+    sink.emit(chat_id, held_event(&queued));
+    crate::commands::pending::hold(chat_id, queued);
+    crate::commands::pending::mark_held(&ctx.db, &ids).await;
+}
+
+/// Whether a turn that just ended failed: an error returned, or one reported on the stream.
+fn turn_failed<T>(chat_id: &str, result: &AppResult<T>) -> bool {
+    FAILED_TURNS.lock().unwrap().remove(chat_id) || result.is_err()
+}
+
 fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'static> {
     StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone() }).collect() }
 }
@@ -1438,12 +1453,18 @@ fn queues_when_busy(ov: &TurnOverride) -> bool {
 /// [`run_send_entry`] (regenerate, and per-participant regenerate). Same rule:
 /// the queue a stop left behind was dropped by `cancel_chat`, so whatever is
 /// here now is delivered as a new turn.
-async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) {
+async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, failed: bool) {
     let queued = crate::commands::pending::take_all(chat_id);
     if queued.is_empty() {
         return;
     }
+    // A failed regenerate holds the queue like a failed send: retrying could fail the same way.
+    if failed {
+        hold_after_failure(ctx, sink, chat_id, queued).await;
+        return;
+    }
     let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
+    crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
     if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride::default()).await {
@@ -2654,6 +2675,7 @@ async fn deliver_steers(
     if queued.is_empty() {
         return Ok(());
     }
+    crate::commands::pending::forget(&ctx.db, &queued.iter().map(|p| p.id.clone()).collect::<Vec<_>>()).await;
     for p in queued {
         let mut content = vec![ContentPart::Text { text: p.text.clone() }];
         content.extend(p.hidden.iter().map(|t| ContentPart::HiddenText { text: t.clone() }));
