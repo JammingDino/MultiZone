@@ -499,26 +499,55 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
         return None;
     }
     let key = root.to_string_lossy().to_string();
-    let root = root.to_path_buf();
-    let budget = token_budget;
+    // A guarded folder (Downloads) that doesn't answer a cheap probe is skipped.
+    if !crate::util::folder_read::probe(root).await {
+        return None;
+    }
+    // A big folder can take a while to walk and map. The turn waits at most
+    // BUILD_WAIT, else uses the last map cached (if any); the work carries on and
+    // caches its map for the next turn, and only one runs per folder at a time.
+    let running = !BUILDING.lock().map_or(false, |mut b| b.insert(key.clone()));
+    if !running {
+        let (db, key, root) = (db.clone(), key.clone(), root.to_path_buf());
+        let work = tokio::spawn(async move {
+            let out = map_now(&db, &key, root, token_budget).await;
+            if let Ok(mut b) = BUILDING.lock() {
+                b.remove(&key);
+            }
+            out
+        });
+        if let Ok(Ok(out)) = tokio::time::timeout(build_wait(), work).await {
+            return out;
+        }
+    }
+    let last: Option<(String, i64)> =
+        sqlx::query_as("SELECT content, symbols FROM repo_maps WHERE directory = ?1 AND token_budget = ?2")
+            .bind(&key)
+            .bind(token_budget as i64)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    last.map(|(text, symbols)| RepoMap { text, files: 0, symbols: symbols as usize })
+}
 
-    let scanned = tokio::task::spawn_blocking(move || {
+/// Walk `root`, and use the cached map or build and cache a new one.
+async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Option<RepoMap> {
+    let (entries, sig) = tokio::task::spawn_blocking(move || {
         let entries = walk(&root);
         let sig = signature(&entries);
         (entries, sig)
     })
     .await
     .ok()?;
-    let (entries, sig) = scanned;
     if entries.is_empty() {
         return None;
     }
-
     let hit: Option<(String, i64, String, i64)> = sqlx::query_as(
         "SELECT content, symbols, signature, generated_at FROM repo_maps
           WHERE directory = ?1 AND token_budget = ?2",
     )
-    .bind(&key)
+    .bind(key)
     .bind(budget as i64)
     .fetch_optional(db)
     .await
@@ -539,11 +568,11 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
         }
     }
 
-    let built = tokio::task::spawn_blocking(move || build_from(&entries, budget))
-        .await
-        .ok()
-        .flatten()?;
-
+    #[cfg(test)]
+    if SLOW.lock().unwrap().contains(key) {
+        tokio::time::sleep(build_wait() * 2).await;
+    }
+    let built = tokio::task::spawn_blocking(move || build_from(&entries, budget)).await.ok().flatten()?;
     let _ = sqlx::query(
         "INSERT INTO repo_maps (directory, signature, token_budget, content, files, symbols, generated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -555,7 +584,7 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
              symbols = excluded.symbols,
              generated_at = excluded.generated_at",
     )
-    .bind(&key)
+    .bind(key)
     .bind(&sig)
     .bind(budget as i64)
     .bind(&built.text)
@@ -564,9 +593,22 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
     .bind(chrono::Utc::now().timestamp())
     .execute(db)
     .await;
-
     Some(built)
 }
+
+/// How long a turn waits for a repository map that isn't cached yet.
+fn build_wait() -> std::time::Duration {
+    std::time::Duration::from_millis(if cfg!(test) { 1_000 } else { 3_000 })
+}
+
+/// Test seam: folders whose map takes longer than the turn waits.
+#[cfg(test)]
+static SLOW: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Folders whose map is being built right now.
+static BUILDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[cfg(test)]
 mod tests {
@@ -776,6 +818,27 @@ pub fn two() {}
 ");
         let second = cached(&pool, &t.0, 500).await.unwrap().text;
         assert_eq!(first, second, "the map moved under the prefix cache mid-session");
+    }
+
+    /// A map that takes longer than a turn waits doesn't hold the turn up; it
+    /// finishes in the background and the next turn gets it from the cache.
+    #[tokio::test]
+    async fn a_slow_map_is_not_waited_for_and_lands_in_the_cache() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let t = Tree::new("slowmap");
+        t.write("src/a.rs", "pub fn one() {}\n");
+        let key = t.0.to_string_lossy().to_string();
+        SLOW.lock().unwrap().insert(key.clone());
+        let started = std::time::Instant::now();
+        assert!(cached(&pool, &t.0, 500).await.is_none());
+        assert!(started.elapsed() < build_wait() + std::time::Duration::from_millis(500));
+        SLOW.lock().unwrap().remove(&key);
+        for _ in 0..100 {
+            if !BUILDING.lock().unwrap().contains(&key) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(cached(&pool, &t.0, 500).await.unwrap().text.contains("one"));
     }
 
     /// The signature has to move when a file's content does, or an edited

@@ -353,6 +353,9 @@ pub enum StreamPayload<'a> {
     /// specific new limit rather than a text box.
     SpendLimit { spent: i64, cap: i64, mid_turn: bool },
     Done,
+    /// A one-line aside about this turn (0.23.8): the working folder couldn't be
+    /// read in time, so it went without the project's instructions, skills or map.
+    Notice { text: String },
     /// The finished turn's changed files were recorded (0.22.1) — sent after
     /// `Done`, so the window re-reads them rather than racing the diff.
     FilesChanged { count: usize },
@@ -2955,6 +2958,9 @@ async fn run_participant_turn_inner(
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
+    if let Some(dir) = project_dir.as_deref().map(std::path::Path::new).filter(|d| crate::util::folder_read::stuck(d)) {
+        sink.emit_for(chat_id, persp, StreamPayload::Notice { text: crate::util::folder_read::note(dir) });
+    }
     // The user's own message asked for a plan (4 Dec): `enter_plan_mode` then
     // needs no approval card. Read before any note is appended as a user message.
     let latest = api_messages.last().filter(|m| m.role == "user").and_then(|_| last_user_text(&api_messages));

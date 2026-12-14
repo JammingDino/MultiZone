@@ -172,7 +172,10 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<ChatPath>> {
             if out.iter().any(|p| p.path == path) {
                 continue;
             }
-            let exists = Path::new(&path).exists();
+            // Off the runtime and bounded (a folder inside Downloads can sit on a macOS
+            // prompt); one that can't be checked yet was granted, so it counts as there.
+            let p = PathBuf::from(&path);
+            let exists = crate::util::folder_read::read(&p.clone(), move || p.exists()).await.unwrap_or(true);
             out.push(ChatPath { path, is_dir, source, created_at, exists, inherited: i > 0 });
         }
     }
@@ -195,7 +198,17 @@ pub async fn recent_folders(db: &SqlitePool, limit: usize) -> AppResult<Vec<Stri
     .bind(hidden)
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().map(|(p,)| p).filter(|p| Path::new(p).is_dir()).take(limit).collect())
+    let mut out = Vec::new();
+    for (p,) in rows {
+        if out.len() == limit {
+            break;
+        }
+        let dir = PathBuf::from(&p);
+        if crate::util::folder_read::read(&dir.clone(), move || dir.is_dir()).await.unwrap_or(true) {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 /// Just the paths, for the tools and the prompt. Stale ones are left out: a

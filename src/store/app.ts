@@ -450,7 +450,7 @@ export interface ChatError {
    * provider advice — check your key, try again — applies. The card reads
    * differently for it.
    */
-  kind?: "runaway";
+  kind?: "runaway" | "notice";
 }
 
 /** A settings bundle staged for import, raised from Settings, onboarding or a file drop. */
@@ -2227,6 +2227,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             ...(errorsByChat[chatId] ?? []),
             { message: event.label, at: now, kind: "runaway" },
           ];
+          break;
+
+        case "notice":
+          // An aside, not a failure: the turn goes on.
+          errorsByChat[chatId] = [...(errorsByChat[chatId] ?? []), { message: event.text, at: now, kind: "notice" }];
           break;
 
         case "spend_limit":
