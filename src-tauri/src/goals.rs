@@ -836,8 +836,11 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
         (PathBuf::new(), String::new())
     } else {
         let folder = PathBuf::from(input.folder.trim());
-        if input.folder.trim().is_empty() || !folder.is_dir() {
+        if input.folder.trim().is_empty() {
             return Err(bad("give `folder`: a git folder on this computer (or `kind: \"general\"` for a goal that isn't code)"));
+        }
+        if !folder.is_dir() {
+            return Err(bad(&format!("{} isn't a folder on this computer: check the path", folder.display())));
         }
         let top = git(&folder, &["rev-parse", "--show-toplevel"])
             .await
