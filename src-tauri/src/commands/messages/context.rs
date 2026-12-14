@@ -676,7 +676,7 @@ fn tool_groups(zone: &Zone, ctx: &ToolContext, tools: &[Tool]) -> Vec<(String, S
                         "make_flashcards" | "make_quiz" | "make_cheatsheet" | "scratchpad_write" | "study_progress" => "study mode".to_string(),
                         "research_note" => "research".to_string(),
                         "ask_zone" => "zones".to_string(),
-                        crate::tools::load_tools::NAME => "tools on demand".to_string(),
+                        crate::tools::load_tools::NAME | crate::tools::tool_search::NAME => "tools on demand".to_string(),
                         _ => "plan mode".to_string(),
                     })
             });
@@ -1842,6 +1842,14 @@ pub(super) async fn apply_plan_mode(
     planning
 }
 
+/// Whether this zone's MCP tools are held back behind `tool_search`. Not for a CLI zone (its MCP list is fixed at session start) or a shared chat.
+async fn on_demand_search(db: &SqlitePool, chat_id: &str, zone: &Zone, mcp: &[Tool]) -> bool {
+    use crate::tools::tool_search;
+    tool_search::should_defer(tool_search::mode(&zone.tool_config), mcp, &zone.model)
+        && !zone_is_cli(db, zone).await
+        && !crate::remote::share::is_shared(db, chat_id).await
+}
+
 pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &Zone, ctx: &ToolContext) -> Vec<Tool> {
     use crate::tools::load_tools;
     let ids: Vec<String> = serde_json::from_str(&zone.tools_enabled).unwrap_or_default();
@@ -1865,7 +1873,15 @@ pub(super) async fn build_tools_for_zone(db: &SqlitePool, chat_id: &str, zone: &
         }
     }
     // MCP tools enabled on this zone (qualified ids `mcp__<server>__<tool>`).
-    tools.extend(crate::mcp::tool_defs_for_ids(db, &ids).await);
+    let mcp = crate::mcp::tool_defs_for_ids(db, &ids).await;
+    // Tool search (docs/research/tool-descriptions-harnesses.md, idea 5): many MCP tools go out as names behind `tool_search`.
+    if on_demand_search(db, chat_id, zone, &mcp).await {
+        tools.push(crate::tools::tool_search::definition(db, &mcp).await);
+        let loaded = crate::tools::tool_search::loaded(db, chat_id).await;
+        tools.extend(mcp.into_iter().filter(|t| loaded.contains(&t.function.name)).collect::<Vec<_>>());
+    } else {
+        tools.extend(mcp);
+    }
     // Loaded groups go last, in load order, so a load only appends.
     if !deferred.is_empty() {
         tools.push(load_tools::definition(&deferred));
@@ -2022,6 +2038,35 @@ mod section_tests {
         }
         let want = std::fs::read_to_string(&golden).unwrap().replace("\r\n", "\n");
         assert_eq!(got, want);
+    }
+
+    /// Tool search: many MCP tools go out as names behind `tool_search`; a search loads them by appending; off sends all.
+    #[tokio::test]
+    async fn many_mcp_tools_are_held_behind_tool_search() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO mcp_servers (id, name, created_at, updated_at) VALUES ('aaaaaaaa-0000', 'Big', 0, 0)").execute(&pool).await.unwrap();
+        let mut ids = vec!["read".to_string()];
+        for i in 0..60 {
+            sqlx::query("INSERT INTO mcp_tools (id, server_id, name, description, input_schema, created_at, updated_at) VALUES (?1, 'aaaaaaaa-0000', ?2, ?3, '{\"type\":\"object\",\"properties\":{}}', 0, 0)")
+                .bind(format!("t{i}")).bind(format!("tool{i}")).bind("Does something quite involved with lots of words. ".repeat(12)).execute(&pool).await.unwrap();
+            ids.push(format!("mcp__aaaaaaaa__tool{i}"));
+        }
+        let mut z = zone();
+        z.tools_enabled = serde_json::to_string(&ids).unwrap();
+        let ctx = ToolContext::default();
+        let count = |t: &[Tool]| t.iter().filter(|t| t.function.name.starts_with("mcp__")).count();
+        let before = build_tools_for_zone(&pool, "c1", &z, &ctx).await;
+        assert_eq!(count(&before), 0);
+        assert!(before.iter().any(|t| t.function.name == "tool_search" && t.function.description.contains("mcp__aaaaaaaa__tool59") && t.function.description.contains("Big:")));
+        let held = crate::tools::tool_search::held(&pool, Some("z1")).await;
+        assert!(held.is_empty(), "the zone row is not stored in this test");
+        crate::tools::tool_search::run(&serde_json::json!({"query": "select:tool3"}), &pool, "c1", &crate::mcp::tool_defs_for_ids(&pool, &ids).await).await;
+        let after = build_tools_for_zone(&pool, "c1", &z, &ctx).await;
+        assert_eq!(count(&after), 1);
+        let json = |t: &[Tool]| serde_json::to_string(t).unwrap();
+        assert!(json(&after).starts_with(json(&before).trim_end_matches(']')), "a load only appends");
+        z.tool_config = r#"{"mcp_tool_search":"off"}"#.into();
+        assert_eq!(count(&build_tools_for_zone(&pool, "c1", &z, &ctx).await), 60);
     }
 
     /// Tools on demand: the held-back groups are one `load_tools` index; a load
