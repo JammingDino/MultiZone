@@ -2190,7 +2190,7 @@ pub async fn list_pending(Path(id): Path<String>) -> ApiResult<Response> {
 
 pub async fn send_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
     commands::pending::send_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
-    Ok(Json(json!({ "sent": true })).into_response())
+    Ok(NO_CONTENT.into_response())
 }
 
 pub async fn discard_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
