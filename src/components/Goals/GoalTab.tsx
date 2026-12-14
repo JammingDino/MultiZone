@@ -10,6 +10,7 @@ import { boardTab, GOALS_TAB, goalOf, goalTab, openTab, closeTab } from "@/lib/t
 import { cardOpen, cardsByDay, STATUS_LABEL, type GoalCard, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { Modal, ModalTitle } from "@/components/common/Modal";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
 /** Open the goals list (with the new-goal form), or one goal, in the focused pane. */
 export const openGoals = (id?: string) => useApp.getState().updateTabLayout((l) => openTab(l, id ? goalTab(id) : GOALS_TAB));
@@ -207,6 +208,8 @@ function GoalView({ id }: { id: string }) {
   const [goal, setGoal] = useState<GoalDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [ask, askDialog] = useConfirmDelete();
+  const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
   const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, () => setMissing(true)); }, [id]);
   useGoalsChanged(reload, id);
   // The tab strip's name for this tab (the store's tab-title map).
@@ -236,14 +239,10 @@ function GoalView({ id }: { id: string }) {
           {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
           {(goal.status === "paused" || goal.status === "capped") && (
-            <button type="button" className={BTN} onClick={act(() => {
-              if (goal.status !== "capped") return api.resumeGoal(id);
-              const more = window.prompt("New cap in $ (more than now):", String(Math.ceil((goal.capUsd ?? 0) * 2)));
-              return more ? api.resumeGoal(id, Number(more)) : Promise.resolve();
-            }, "Couldn't resume")}><Play size={13} /> Resume</button>
+            <button type="button" className={BTN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
           )}
           {(live || goal.status === "paused" || goal.status === "capped") && (
-            <button type="button" className={BTN} onClick={act(() => (window.confirm("Cancel this goal? Workers stop; branches are kept.") ? api.cancelGoal(id) : Promise.resolve()), "Couldn't cancel")}><Square size={13} /> Cancel</button>
+            <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: "Workers stop; branches are kept." }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
           )}
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
@@ -252,6 +251,20 @@ function GoalView({ id }: { id: string }) {
           )}
         </div>
       </header>
+      {askDialog}
+      {raise !== null && (
+        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the cap</ModalTitle>} size="dialog" className="w-[380px]">
+          <form className="p-4" onSubmit={(e) => { e.preventDefault(); const n = Number(raise); if (!(n > (goal.capUsd ?? 0))) return; setRaise(null); act(() => api.resumeGoal(id, n), "Couldn't resume")(); }}>
+            <label className="mb-4 flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">New cap in $ (more than {money(goal.capUsd ?? 0)})
+              <input autoFocus type="number" min="0" step="any" value={raise} onChange={(e) => setRaise(e.target.value)} aria-label="New cap in dollars" className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRaise(null)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">Cancel</button>
+              <button type="submit" disabled={!(Number(raise) > (goal.capUsd ?? 0))} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] disabled:opacity-50">Resume</button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {asking && (
         <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[380px]">
           <div className="p-4">

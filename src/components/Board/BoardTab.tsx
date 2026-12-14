@@ -184,7 +184,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [selN, setSelN] = useState(0);
   const [paperMenu, setPaperMenu] = useState(false);
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
-  const [narrow, setNarrow] = useState(false), [midW, setMidW] = useState(false); // under 560 px; under 1000 px (the page strip moves right of the zoom bar's way)
+  const [narrow, setNarrow] = useState(false), [midW, setMidW] = useState(false), [compact, setCompact] = useState(false); // under 560 px; under 1000 px (the page strip moves right of the zoom bar's way)
   const [moreOpen, setMoreOpen] = useState(false);
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number } | null>(null);
@@ -922,7 +922,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const wrap = wrapRef.current, cv = canvasRef.current;
     if (!wrap || !cv) return;
     const fit = () => {
-      setNarrow(wrap.clientWidth < 560); setMidW(wrap.clientWidth < 1000);
+      setNarrow(wrap.clientWidth < 560); setMidW(wrap.clientWidth < 1000); setCompact(wrap.clientWidth < 760); // under 760 the style panel would cover the toolbar: it starts folded
       const dpr = window.devicePixelRatio || 1;
       cv.width = Math.round(wrap.clientWidth * dpr);
       cv.height = Math.round(wrap.clientHeight * dpr);
@@ -2442,7 +2442,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const onColour = (c: string, kept = false) => { if (picked.length) applyAll((all, k) => recolour(all, k, c)); pickColour(c, kept); };
   const onLook = (p: Look) => { if (picked.length) applyAll((all, k) => restyle(all, k, p)); };
   const FILLS = ["", "paper", "#eef1ff", "#e8f7ee", "#fff4e0", "#fde8e8", "#f3ebff", "ink"];
-  const panelOpen = !present && chrome && (stylePanel ?? !narrow);
+  const panelOpen = !present && chrome && (stylePanel ?? !compact);
   const foldPanel = (open: boolean) => { setStylePanel(open); try { localStorage.setItem("mz.board.stylePanel", open ? "1" : "0"); } catch { /* private window */ } };
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
   /** The original's Calibrate: a length on the board is really … (a number, or with mm, cm, m or in) sets the board's scale. */
