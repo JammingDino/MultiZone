@@ -671,6 +671,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::mcp::upsert_mcp_server,
         commands::mcp::delete_mcp_server,
         commands::mcp::connect_mcp_server,
+        commands::mcp::approve_mcp_server,
         commands::mcp::disconnect_mcp_server,
         commands::mcp::set_mcp_tool_danger,
         commands::connectors::list_connectors,

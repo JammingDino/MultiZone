@@ -332,6 +332,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/mcp/servers/:id/resources/read", "Read one resource as text. Body: { \"uri\" }"),
     r("GET", "/api/mcp/servers/:id/prompts", "Every prompt template the server offers"),
     r("POST", "/api/mcp/servers/:id/prompts/get", "Expand a prompt. Body: { \"name\", \"arguments\"? }"),
+    r("POST", "/api/mcp/servers/:id/approve", "Approve a stdio server's command as it is now (a new server, or one whose command, arguments or environment changed, does not start until this). Body: { \"fingerprint\"? } from the server's `trust` — if it no longer matches, nothing is approved. Connects it → the server view"),
     r("POST", "/api/mcp/servers/:id/disconnect", "Drop the live connection"),
     r("POST", "/api/mcp/tools/:toolId/danger", "Set an MCP tool's danger level ({dangerLevel: 0 safe, 1 moderate (the default), 2 dangerous}; clamped to 0-2)"),
     r("GET", "/api/mcp/servers/:id/diagnose", "Why a server isn't working: the first check that fails, and what to do"),
@@ -870,6 +871,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("mcp::read_mcp_resource", Route("POST /api/mcp/servers/:id/resources/read -> text")),
     ("mcp::list_mcp_prompts", Route("GET /api/mcp/servers/:id/prompts")),
     ("mcp::get_mcp_prompt", Route("POST /api/mcp/servers/:id/prompts/get -> text")),
+    ("mcp::approve_mcp_server", Route("POST /api/mcp/servers/:id/approve")),
     ("mcp::disconnect_mcp_server", Route("POST /api/mcp/servers/:id/disconnect")),
     ("mcp::set_mcp_tool_danger", Route("POST /api/mcp/tools/:toolId/danger")),
     ("connectors::list_connectors", Route("GET /api/connectors")),
@@ -2793,6 +2795,15 @@ pub async fn get_mcp_prompt(
     )
     .await?;
     Ok(Json(serde_json::json!({ "text": text })).into_response())
+}
+
+pub async fn approve_mcp_server(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> ApiResult<Response> {
+    let fingerprint = body.and_then(|Json(b)| b.get("fingerprint").and_then(Value::as_str).map(str::to_string));
+    Ok(Json(commands::mcp::approve_mcp_server(st.app.clone(), app_state(&st), id, fingerprint).await?).into_response())
 }
 
 pub async fn disconnect_mcp_server(
