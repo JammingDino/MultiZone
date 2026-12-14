@@ -27,6 +27,7 @@ Open WebUI (MCP since v0.6.31, pipelines, RBAC, Python function tools), Anything
 **Agent harnesses (the interesting comparison)**
 - **Goose** — MCP-native, 70+ extensions, 15+ providers, minimal chat UX.
 - **Reasonix** — DeepSeek-native terminal coding agent, ~9K stars, MIT. Its entire architecture is built around prefix-cache stability. See "Prompt-cache economics" below; this is the most directly actionable thing in this document.
+- **Alter Zero** — publishes its idle memory (about 12 MiB RSS) against other agents. A webview app will not get near that: MultiZone's Rust process alone idles at about 30 MB (Activity Monitor's footprint) and the macOS webview it draws in adds about 110 MB on top, so about 150 MB in all, with CPU at zero. What is comparable is the part we control, the Rust side, and idle CPU: see [PERFORMANCE_IDLE.md](PERFORMANCE_IDLE.md) (method, numbers, what is left). Compare footprint with footprint: `ps` RSS looks smaller than it is once macOS has compressed the pages of an idle process.
 - **Cursor / Windsurf** — coding IDEs with real multi-agent (Cursor runs up to 8 concurrent agents; Windsurf's Cascade does autonomous multi-file refactors and its Memories system learns the codebase). Different market, but they set user expectations for what "multi-agent" should feel like.
 - **CrewAI, AutoGen, OpenAkita, LangChain** — developer frameworks, not desktop GUIs. Closest conceptually to our leader/sub-agent model, but no end-user product.
 
