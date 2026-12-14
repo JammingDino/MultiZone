@@ -282,6 +282,22 @@ pub async fn end_turn(db: &SqlitePool, turn_id: &str) -> Vec<Run> {
     out
 }
 
+/// The lead's turn could not start: the armed run fails with the error.
+pub async fn fail(db: &SqlitePool, chat_id: &str, error: &str) -> Option<Run> {
+    let id: Option<String> = sqlx::query_scalar(
+        "UPDATE compete_runs SET status = 'failed', error = ?2, updated_at = ?3
+         WHERE chat_id = ?1 AND status IN ('armed', 'running') RETURNING id",
+    )
+    .bind(chat_id)
+    .bind(error)
+    .bind(now_ts())
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    get(db, &id?).await.ok()
+}
+
 /// Stop a run: it ends, and its copies go. Its candidates' diffs stay.
 pub async fn stop(db: &SqlitePool, id: &str) -> AppResult<Run> {
     let run = get(db, id).await?;
@@ -1346,6 +1362,15 @@ mod tests {
 
     fn tool(name: &str) -> Tool {
         Tool { tool_type: "function".into(), function: ToolFunction { name: name.into(), description: String::new(), parameters: json!({}) } }
+    }
+
+    #[tokio::test]
+    async fn a_lead_turn_that_cannot_start_fails_the_armed_run() {
+        let db = pool().await;
+        let run = arm(&db, "lead", "task").await.unwrap();
+        let failed = fail(&db, "lead", "no model").await.unwrap();
+        assert_eq!((failed.id, failed.status.as_str(), failed.error.as_deref()), (run.id, "failed", Some("no model")));
+        assert!(fail(&db, "lead", "x").await.is_none());
     }
 
     #[test]

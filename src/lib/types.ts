@@ -2607,7 +2607,7 @@ export interface ResearchRun {
   sources: { n: number; url: string; title: string }[];
   subQuestions: string[];
   notes: { text: string; sources: number[] }[];
-  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | "dry" | "stuck" | "nudges" | "limit" | null;
+  stopReason: "budget" | "answered" | "ended" | "replaced" | "cancelled" | "interrupted" | "dry" | "stuck" | "nudges" | "limit" | `failed: ${string}` | null;
   answerMessageId: string | null;
   createdAt: number;
   updatedAt: number;
