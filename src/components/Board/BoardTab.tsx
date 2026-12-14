@@ -2103,7 +2103,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (gesture.current === "move" || gesture.current === "resize") {
       const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
       if (gesture.current === "move" && d.carry) for (const i of d.carry) chosenSet.add(i);
-      if (!d.moved && gesture.current === "move" && downAt.current && Math.hypot(p.x - downAt.current.x, p.y - downAt.current.y) < MOVE_SLOP) return; // a click does not nudge it
+      if (!d.moved && downAt.current && Math.hypot(p.x - downAt.current.x, p.y - downAt.current.y) < MOVE_SLOP) return; // a click does not nudge it (or, on a handle, size it)
       d.moved = true;
       let mv: [number, number] = [x - d.from[0], y - d.from[1]];
       if (gesture.current === "move" && !d.end && e.shiftKey) mv = axisLock(mv[0], mv[1]); // Shift keeps to one axis, as the original
