@@ -682,6 +682,8 @@ export const upsertMcpServer = (server: {
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
+export const approveMcpServer = (id: string, fingerprint?: string | null) =>
+  invoke<McpServerView>("approve_mcp_server", { id, fingerprint: fingerprint ?? null });
 export const disconnectMcpServer = (id: string) =>
   invoke<void>("disconnect_mcp_server", { id });
 export const setMcpToolDanger = (toolId: string, dangerLevel: number) =>

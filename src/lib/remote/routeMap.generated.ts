@@ -30,6 +30,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   answer_trigger_approval: { method: "POST", path: "/api/trigger-runs/:id/answer" },
   apply_all_staged_edits: { method: "POST", path: "/api/chats/:id/staged-edits/apply" },
   apply_staged_edit: { method: "POST", path: "/api/staged-edits/:id/apply" },
+  approve_mcp_server: { method: "POST", path: "/api/mcp/servers/:id/approve" },
   approve_plan: { method: "POST", path: "/api/plans/:id/approve" },
   arm_pairing: { method: "POST", path: "/api/pairing/arm" },
   ask_host_agent: { method: "POST", path: "/api/boards/:id/host-ask" },
