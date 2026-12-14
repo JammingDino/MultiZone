@@ -1043,7 +1043,8 @@ pub async fn start_processing(app: &AppHandle, id: &str, write_up_only: bool) ->
         let done = if write_up_only { write_up(&app, &id).await } else { process(&app, &id).await };
         if let Err(e) = done {
             tracing::warn!("notebook {id} failed: {e}");
-            let _ = set_status(&app, &id, "failed", "", Some(&e.to_string())).await;
+            let why = e.to_string(); // the panel shows this: no "invalid input:" jargon
+            let _ = set_status(&app, &id, "failed", "", Some(why.strip_prefix("invalid input: ").unwrap_or(&why))).await;
         }
         RUNNING.lock().unwrap().get_or_insert_with(HashSet::new).remove(&id);
     });
