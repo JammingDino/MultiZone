@@ -215,9 +215,10 @@ async fn start(target: &str) -> Result<String, String> {
     let cli = cli_path().ok_or_else(|| NOT_INSTALLED.to_string())?;
     let name = parse_status(&run(&cli, &["status", "--json"]).await.map_err(|e| explain(&e))?)?;
     let (before, _) = port_use(&run(&cli, &SERVE_STATUS).await.map_err(|e| explain(&e))?)?;
+    let prev = ours();
     match before {
         Port::Free => {}
-        Port::Proxy(p) if ours().as_deref() == Some(p.as_str()) => {}
+        Port::Proxy(p) if prev.as_deref() == Some(p.as_str()) => {}
         _ => return Err(PORT_TAKEN.into()),
     }
     // Written before serving, so a crash in between still gets cleaned up.
@@ -226,21 +227,28 @@ async fn start(target: &str) -> Result<String, String> {
     }
     state(|s| s.target = Some(target.to_string()));
     if let Err(e) = run(&cli, &serve_args(target)).await {
-        return undo(target, explain(&e)).await;
+        return undo(target, prev, explain(&e)).await;
     }
     // Check what Tailscale now holds: ours on 443, and not public.
     match run(&cli, &SERVE_STATUS).await.map_err(|e| explain(&e)).and_then(|o| port_use(&o)) {
         Ok((Port::Proxy(p), false)) if p == target => Ok(name),
-        Ok((_, true)) => undo(target, FUNNELED.into()).await,
-        Ok(_) => undo(target, PORT_TAKEN.into()).await,
-        Err(e) => undo(target, e).await,
+        Ok((_, true)) => undo(target, prev, FUNNELED.into()).await,
+        Ok(_) => undo(target, prev, PORT_TAKEN.into()).await,
+        Err(e) => undo(target, prev, e).await,
     }
 }
 
-/// A failed or half-applied start: take back what was ours, and say why.
-async fn undo(target: &str, why: String) -> Result<String, String> {
+/// A failed or half-applied start: take back what was ours (this target, or
+/// the one a restart was moving away from), and say why.
+async fn undo(target: &str, prev: Option<String>, why: String) -> Result<String, String> {
     let t = target.to_string();
-    let _ = tokio::task::spawn_blocking(move || off_blocking(&t)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        off_blocking(&t);
+        if let Some(p) = prev.filter(|p| *p != t) {
+            off_blocking(&p);
+        }
+    })
+    .await;
     state(|s| s.target = None);
     Err(why)
 }
