@@ -465,6 +465,14 @@ impl Manager {
     /// return its advertised tools. Replaces any existing connection. Updates the
     /// cached status to connected/error.
     pub async fn connect(&self, server: &McpServer) -> AppResult<Vec<DiscoveredTool>> {
+        // Waiting for approval is not a failure: no red "Error" on the row.
+        if !trust::is_trusted(&self.db, server).await {
+            self.conns.lock().await.remove(&server.id);
+            self.set_status(&server.id, ServerStatus::disconnected()).await;
+            return Err(AppError::Other(
+                "Waiting for your approval: this command has not been approved to run (Settings → MCP)".into(),
+            ));
+        }
         match self.connect_inner(server).await {
             Ok(tools) => {
                 self.set_status(&server.id, ServerStatus::connected()).await;
@@ -479,11 +487,6 @@ impl Manager {
     }
 
     async fn connect_inner(&self, server: &McpServer) -> AppResult<Vec<DiscoveredTool>> {
-        if !trust::is_trusted(&self.db, server).await {
-            return Err(AppError::Invalid(
-                "Waiting for your approval: this command has not been approved to run (Settings → MCP)".into(),
-            ));
-        }
         let conn = Arc::new(self.open(server).await?);
 
         // initialize handshake
