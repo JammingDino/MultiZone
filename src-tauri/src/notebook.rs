@@ -1043,11 +1043,17 @@ pub async fn start_processing(app: &AppHandle, id: &str, write_up_only: bool) ->
         let done = if write_up_only { write_up(&app, &id).await } else { process(&app, &id).await };
         if let Err(e) = done {
             tracing::warn!("notebook {id} failed: {e}");
-            let _ = set_status(&app, &id, "failed", "", Some(&e.to_string())).await;
+            let _ = set_status(&app, &id, "failed", "", Some(&plain_reason(&e))).await;
         }
         RUNNING.lock().unwrap().get_or_insert_with(HashSet::new).remove(&id);
     });
     Ok(nb)
+}
+
+/// What the notebook panel says when processing failed: the reason, without the "invalid input: " prefix.
+fn plain_reason(e: &AppError) -> String {
+    let s = e.to_string();
+    s.strip_prefix("invalid input: ").unwrap_or(&s).to_string()
 }
 
 /// The transcriber: `notebookSttProviderId` if set, else this computer's whisper with
@@ -1316,6 +1322,12 @@ mod tests {
 
     fn seg(start: i64, end: i64, speaker: usize, text: &str) -> Seg { Seg { start, end, speaker, text: text.into(), label: None } }
     fn ts(start: f64, end: f64, text: &str) -> TranscriptSegment { serde_json::from_value(json!({"start": start, "end": end, "text": text})).unwrap() }
+
+    #[test]
+    fn a_failed_notebook_shows_the_reason_not_the_error_type() {
+        assert_eq!(plain_reason(&AppError::Invalid("download a speech model first".into())), "download a speech model first");
+        assert!(!plain_reason(&AppError::Other("boom".into())).starts_with("invalid input"));
+    }
 
     #[test]
     fn segments_move_to_their_slice_and_lose_silence_markers() {
