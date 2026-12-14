@@ -72,3 +72,27 @@ Cleanup: `mzh stop wres` (app and mock), the headless Chromium and the poll scri
 
 ## MultiZone's own run (retry, 14 Dec)
 
+## MultiZone's own run (retry), 14 Dec 2026
+
+Setup: `mzh fresh ww2` from the w2 worktree build (with the guarded-folder fix), 127.0.0.1, `MULTIZONE_SECRETS=db`, fake Tailscale script. `brain.extract=false` and `defaultDirectory=/private/tmp/w2/scratch` set BEFORE adding the provider (http://192.168.1.3:8000/v1, key `ollama`, model mlx-community--Qwen4-35B-A3B-oQ4e-mtp). Zone with `smart_search`, `smart_fetch`, `date_time`. `POST /api/chats/:id/research` with the question and default budget (20 searches, 15 pages), one request, nothing parallel.
+
+Result: it worked. queued -> running in 3 s, first search about 1 minute in, first page read about 3 minutes in, done (`answered`) at **427 s (7 min 7 s)** with 20 searches, 15 pages, 15 sources. The earlier hang on a fresh profile is gone (it was the macOS-guarded default folder).
+
+Answer: 12 numbered entries with links and a technique each, a closing "pattern" paragraph and a numbered source list. It also said honestly what it could not read (two JS-only pages, one 404 it dropped).
+
+Spot-check (5 of 12, plus 2): all real and matching the claims: arXiv 2610.02001 (Mingbird, "local-first agent harness for small open models"), andreglegg/forge (local-first coding agent CLI for small models), SWE-agent/mini-swe-agent, badlogic/pi-mono (now redirects to earendil-works/pi), nexusflowai/NexusRaven, the gptme Grepository page. The MarkTechPost survey sits behind a bot wall (403) so I could not check it. No invented links.
+
+Versus the manual report:
+- Overlap: mini-swe-agent, Forge (but a different repo: it found andreglegg/forge, the manual report's forge is antoinezambelli/forge, the one with rescue parsing and the 2.3k stars), and the minimal-toolset idea.
+- Found that the manual report missed: Mingbird (completion control), gptme multi-format tools, a Pi minimal-toolset angle.
+- Missed that the manual report found: alter-zero (tool search with description-on-bad-call), oh-my-pi hashline edits, Chaty (escalation ladder), whet, copair, agent-harness-rs, pydantic-ai-harness, openclaw, the ToolRet numbers. These are the most useful items; the run never searched for the freshest (Dec 2026) repos.
+- Quality: about half of its 12 are not "lesser-known harnesses": aider, SWE-agent, smolagents are well known, and Gorilla, NexusRaven, XGrammar, llama.cpp are models or serving layers, not harnesses. No star counts, activity dates or evidence figures beyond what the pages said, no comparison with MultiZone, no ranking of ideas. Source list has junk: [7] is an unrelated boostlets paper, [2] and [6] are listed but not cited in the text, and two sources are bare URLs.
+- Verdict: a usable first pass for 7 minutes and no cost, good for breadth and honest about gaps; the manual report is better for recency and for what to do next.
+
+Friction and bugs:
+1. (fixed, bf3950fe) A failed turn start left the run open forever; the API start routes swallowed the error. Now the run ends `stopped` with `stop_reason: "failed: <error>"` (compete: status `failed`, `error`), announced to the window, and the strip shows "could not start: ...".
+2. Stop on a run whose turn never began: a queued run already ended correctly ("cancelled"), and a running one with no live turn is closed as "interrupted"; I added a test for the queued case. I could not reproduce "stop does nothing" without the hang; with the failure now ending the run it should not recur.
+3. `/api/zones` is empty on a fresh profile until the page loads (the page seeds starter zones, and only once a provider exists). Not cheap to seed server-side; documented in docs/CONNECTIVITY.md.
+4. The first minute of a run shows 0 searches / 0 pages with no sign of life (the local model is thinking). The strip says "Researching" only; a "waiting for the model" hint would help.
+5. Reading PDFs prints `Unicode mismatch` / `unknown glyph name` lines to app.log on every PDF (noise, harmless).
+6. Default budget 20/15 was spent in full; the model chose searches for named projects (smolagents, gorilla, XGrammar) it already knew, not for new discoveries.
