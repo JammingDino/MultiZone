@@ -723,6 +723,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   const askUserOn = (() => { try { return JSON.parse(toolConfig || "{}").ask_user !== "off"; } catch { return true; } })();
   const researchAlways = (() => { try { return JSON.parse(toolConfig || "{}").research === "always"; } catch { return false; } })();
   const browserKept = (() => { try { return JSON.parse(toolConfig || "{}").browser_profile === true; } catch { return false; } })();
+  const mcpSearch = (() => { try { return String(JSON.parse(toolConfig || "{}").mcp_tool_search ?? ""); } catch { return ""; } })();
   const shellSandbox = (() => { try { return String(JSON.parse(toolConfig || "{}").shell_sandbox ?? ""); } catch { return ""; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
   const toolLabel = (id: string) =>
@@ -1244,6 +1245,33 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
           )}
           {(tools.includes("shell_exec") || tools.includes("code_exec")) && IS_MAC && (
             <ZoneSandboxFolders toolConfig={toolConfig} setToolConfig={setToolConfig} />
+          )}
+          {/* MCP tool search: `mcp_tool_search` in the tool config; no key means automatic. */}
+          {tools.some((t) => t.startsWith("mcp__")) && (
+            <label className="mb-2 flex items-center justify-between gap-3 text-sm">
+              <span>
+                Load MCP tools on demand
+                <span className="block text-[11px] text-[var(--color-text-muted)]">
+                  Many MCP tools are listed by name and loaded when the agent searches for them, so each request is smaller.
+                </span>
+              </span>
+              <select
+                className="input w-auto text-xs"
+                data-testid="zone-mcp-search"
+                value={mcpSearch}
+                onChange={(e) => {
+                  try {
+                    const o = JSON.parse(toolConfig || "{}");
+                    if (e.target.value) o.mcp_tool_search = e.target.value; else delete o.mcp_tool_search;
+                    setToolConfig(JSON.stringify(o));
+                  } catch { /* the JSON is mid-edit in More options; leave it */ }
+                }}
+              >
+                <option value="">Automatic (default)</option>
+                <option value="always">Always</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
           )}
           <ZoneGuestTools toolConfig={toolConfig} setToolConfig={setToolConfig} />
           {/* Leader and worker, option A: `lead` in the tool config gives the zone `consult_lead`. */}
