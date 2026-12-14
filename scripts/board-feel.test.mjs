@@ -46,3 +46,11 @@ test("fit: 90 px clear and at most 200%, as the original's Shift+1", () => {
 test("the turn handle stands further up after a pen or finger", () => {
   assert.ok(turnHandleAt([0, 100, 50, 200], 1, true)[1] < turnHandleAt([0, 100, 50, 200], 1)[1]);
 });
+
+test("a resized box, dimension or angle keeps its line weight; ink grows with it (as the original)", async () => {
+  const { scaleItem } = await import("../src/lib/board.ts");
+  assert.equal(scaleItem({ t: "shape", k: "rect", c: "ink", w: 3, x1: 0, y1: 0, x2: 10, y2: 10 }, 2, 2, 0, 0).w, 3);
+  assert.equal(scaleItem({ t: "shape", k: "rect", c: "ink", w: 3, x1: 0, y1: 0, x2: 10, y2: 10, rot: 0.5 }, 2, 2, 0, 0).w, 3);
+  assert.equal(scaleItem({ t: "dim", c: "ink", w: 1.5, off: 10, x1: 0, y1: 0, x2: 10, y2: 0 }, 2, 2, 0, 0).w, 1.5);
+  assert.equal(scaleItem({ t: "stroke", c: "ink", w: 2, p: [0, 0, 0.5] }, 2, 2, 0, 0).w, 4);
+});

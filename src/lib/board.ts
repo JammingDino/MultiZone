@@ -324,16 +324,17 @@ export function scaleItem(it: BoardItem, sx: number, sy: number, ox: number, oy:
   switch (it.t) {
     case "stroke": return { ...it, w: it.w * m, p: it.p.map((n, i) => (i % 3 === 0 ? X(n) : i % 3 === 1 ? Y(n) : n)) };
     case "shape": {
-      if (!it.rot) return withPts({ ...it, w: it.w * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
+      // a shape keeps its line weight, as the original's (only ink, drawn by hand, grows thicker with it)
+      if (!it.rot) return withPts({ ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2), ...(it.cv && sx * sy < 0 ? { cv: [it.cv[0], -it.cv[1]] as [number, number] } : {}) }, (x, y) => [X(x), Y(y)]); // a mirror turns a bend the other way
       // a turned box: its middle moves with the scale; each of its own sides stretches by how much the scale stretches that direction (exact at quarter turns)
       const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], fx = Math.hypot(sx * c, sy * s), fy = Math.hypot(sx * s, sy * c);
       const [cx, cy, ex, ey] = [X((it.x1 + it.x2) / 2), Y((it.y1 + it.y2) / 2), ((it.x2 - it.x1) / 2) * fx, ((it.y2 - it.y1) / 2) * fy];
-      return { ...it, w: it.w * m, x1: cx - ex, y1: cy - ey, x2: cx + ex, y2: cy + ey };
+      return { ...it, x1: cx - ex, y1: cy - ey, x2: cx + ex, y2: cy + ey };
     }
     case "text": case "math": return { ...it, x: X(it.x), y: Y(it.y), size: it.size * m };
-    case "dim": return { ...it, w: it.w * m, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+    case "dim": return { ...it, off: it.off * m, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     case "ruler": return { ...it, x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
-    case "angle": return { ...it, w: it.w * m, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
+    case "angle": return { ...it, x: X(it.x), y: Y(it.y), x1: X(it.x1), y1: Y(it.y1), x2: X(it.x2), y2: Y(it.y2) };
     default: {
       if (it.t === "symbol" && it.rot) { // as a turned box shape: the middle moves, each own side stretches as the scale does that way
         const [c, s] = [Math.cos(it.rot), Math.sin(it.rot)], w = it.w * Math.hypot(sx * c, sy * s), h = it.h * Math.hypot(sx * s, sy * c), [cx, cy] = [X(it.x + it.w / 2), Y(it.y + it.h / 2)];

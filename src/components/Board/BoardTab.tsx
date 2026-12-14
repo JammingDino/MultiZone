@@ -1244,8 +1244,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
     return true;
   };
-  const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, 90 px clear, at most 200%
-    view.current = fitView(sel.current.length ? chosen() : strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0, 90, 2);
+  const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, 90 px clear, at most 200%; an empty page goes to 100% where it is
+    const these = sel.current.length ? chosen() : strokes.current, w = canvasRef.current?.clientWidth ?? 0, h = canvasRef.current?.clientHeight ?? 0;
+    view.current = these.length ? fitView(these, w, h, 90, 2) : zoomAt(view.current, w / 2, h / 2, 1 / view.current.z);
     redraw();
   };
   /** A colour for the next note, and for the notes selected now. */
