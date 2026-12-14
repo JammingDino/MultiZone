@@ -508,6 +508,9 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/approval", post(h::respond_approval))
         .route("/api/chats/:id/queue", post(h::queue_message))
         .route("/api/chats/:id/queue/:messageId", axum::routing::delete(h::cancel_queued))
+        .route("/api/chats/:id/pending", get(h::list_pending))
+        .route("/api/chats/:id/pending/:pid/send", post(h::send_pending))
+        .route("/api/chats/:id/pending/:pid", axum::routing::delete(h::discard_pending))
         .route("/api/chats/:id/terminals", get(h::list_terminals).post(h::start_terminal))
         .route(
             "/api/chats/:id/terminals/:terminalId",

@@ -315,6 +315,7 @@ pub fn run() {
                 tray::sync(&handle.state::<AppState>().db).await;
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
+                commands::pending::restore(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();
                     commands::skills::warn_duplicate_names(&st.db).await;
@@ -822,6 +823,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::messages::cancel_stream,
         commands::pending::queue_chat_message,
         commands::pending::cancel_pending_message,
+        commands::pending::list_pending_messages,
+        commands::pending::send_pending_message,
+        commands::pending::discard_pending_message,
         commands::terminals::list_terminals,
         commands::terminals::read_terminal,
         commands::terminals::write_terminal,

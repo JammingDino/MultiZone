@@ -893,7 +893,13 @@ export const queueChatMessage = (
 ) => invoke<{ running: boolean; id: string | null }>("queue_chat_message", { chatId, id, text, hidden, mode });
 /** Drop a queued message that hasn't reached the model yet. */
 export const cancelPendingMessage = (chatId: string, id: string) =>
-  invoke<boolean>("cancel_pending_message", { chatId, messageId: id });
+  invoke<boolean>("discard_pending_message", { chatId, pid: id });
+/** The chat's queued and held messages, as every window and the phone see them. */
+export const listPendingMessages = (chatId: string) =>
+  invoke<{ id: string; text: string; mode: PendingMode; held: boolean }[]>("list_pending_messages", { chatId });
+/** Send now on a held message: the backend sends it with the hidden parts it carried. */
+export const sendPendingMessage = (chatId: string, id: string) =>
+  invoke<void>("send_pending_message", { chatId, pid: id });
 
 // Workspace files (0.17.9).
 export const chatWorkingDir = (chatId: string) =>

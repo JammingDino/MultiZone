@@ -254,6 +254,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for a perspective zone's request, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
+    r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
+    r("POST", "/api/chats/:id/pending/:pid/send", "Send now on a held message: sent as an ordinary message with the hidden parts it carried (a /skill); 404 if it is not held"),
+    r("DELETE", "/api/chats/:id/pending/:pid", "Discard a queued or held message"),
     r("GET", "/api/chats/:id/terminals", "The chat's long-lived terminals (the set its agent sees)"),
     r("POST", "/api/chats/:id/terminals", "Open a terminal in the chat's session ({command?, shell?, cwd?, name?}); without cwd it starts in the chat's folder, as the agent's terminal_start does"),
     r("GET", "/api/chats/:id/terminals/:terminalId", "Read a terminal; with `cursor` holds until new output, exit, or `timeoutMs`"),
@@ -797,6 +800,9 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("layout::report_layout", GuiOnly("the window reporting its own layout; read it with GET /api/layout")),
     ("pending::queue_chat_message", Route("POST /api/chats/:id/queue")),
     ("pending::cancel_pending_message", Route("DELETE /api/chats/:id/queue/:messageId -> removed")),
+    ("pending::list_pending_messages", Route("GET /api/chats/:id/pending")),
+    ("pending::send_pending_message", Route("POST /api/chats/:id/pending/:pid/send")),
+    ("pending::discard_pending_message", Route("DELETE /api/chats/:id/pending/:pid -> removed")),
     ("terminals::list_terminals", Route("GET /api/chats/:id/terminals")),
     ("terminals::start_terminal", Route("POST /api/chats/:id/terminals")),
     ("terminals::read_terminal", Route("GET /api/chats/:id/terminals/:terminalId")),
@@ -2158,6 +2164,7 @@ pub async fn queue_message(
         _ => commands::pending::Mode::Steer,
     };
     let out = commands::pending::queue_chat_message(
+        st.app.clone(),
         app_state(&st),
         id,
         s(&body, "id"),
@@ -2170,9 +2177,24 @@ pub async fn queue_message(
 }
 
 pub async fn cancel_queued(
+    State(st): State<ApiState>,
     Path((chat_id, message_id)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let removed = commands::pending::cancel_pending_message(chat_id, message_id).await?;
+    let removed = commands::pending::cancel_pending_message(app_state(&st), chat_id, message_id).await?;
+    Ok(Json(json!({ "removed": removed })).into_response())
+}
+
+pub async fn list_pending(Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::pending::list_pending_messages(id).await?).into_response())
+}
+
+pub async fn send_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
+    commands::pending::send_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
+    Ok(Json(json!({ "sent": true })).into_response())
+}
+
+pub async fn discard_pending(State(st): State<ApiState>, Path((id, pid)): Path<(String, String)>) -> ApiResult<Response> {
+    let removed = commands::pending::discard_pending_message(st.app.clone(), app_state(&st), id, pid).await?;
     Ok(Json(json!({ "removed": removed })).into_response())
 }
 
