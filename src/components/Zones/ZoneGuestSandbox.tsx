@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import * as api from "@/lib/tauri";
 import { X } from "lucide-react";
 import { open as pickDir } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
@@ -77,6 +78,39 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
         {!phoneStandalone() && <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" onClick={() => void browse()}>Browse</button>}
       </div>
       {err && <div className="mt-1 text-[11px] text-[var(--color-danger,#c44)]">{err}</div>}
+    </div>
+  );
+}
+
+/** Which saved secrets this zone may have filled in (docs/designs/secrets.md); its tool config's `secrets`. None by default. */
+export function ZoneSecrets({ toolConfig, setToolConfig }: Props) {
+  const [names, setNames] = useState<string[] | null>(null);
+  useEffect(() => { api.listSecrets().then(setNames).catch(() => setNames([])); }, []);
+  let cfg: Record<string, unknown> = {};
+  try { cfg = JSON.parse(toolConfig || "{}"); } catch { /* not JSON: shown as none ticked */ }
+  const on = Array.isArray(cfg.secrets) ? (cfg.secrets as string[]) : [];
+  const toggle = (n: string, tick: boolean) => {
+    const next = tick ? [...on.filter((x) => x !== n), n] : on.filter((x) => x !== n);
+    const { secrets: _, ...rest } = cfg;
+    setToolConfig(JSON.stringify(next.length ? { ...rest, secrets: next } : rest));
+  };
+  if (!names) return null;
+  return (
+    <div className="mb-2" data-testid="zone-secrets">
+      <div className="text-sm">
+        Secrets this zone may use
+        <span className="block text-[11px] text-[var(--color-text-muted)]">
+          {names.length ? "The model writes <secret:NAME>; the value is filled in when a command, HTTP request or MCP tool runs, and hidden from results." : "None saved yet: add them in Settings → Secrets."}
+        </span>
+      </div>
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        {names.map((n) => (
+          <label key={n} className="flex items-center gap-1.5 text-xs">
+            <input type="checkbox" data-testid={`zone-secret-${n}`} checked={on.includes(n)} onChange={(e) => toggle(n, e.target.checked)} />
+            <code>{n}</code>
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

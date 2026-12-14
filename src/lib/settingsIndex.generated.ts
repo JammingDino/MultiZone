@@ -1224,6 +1224,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     ]
   },
   {
+    "tab": "secrets",
+    "tabLabel": "Secrets",
+    "heading": "Secrets",
+    "description": "Tokens and passwords an agent can use without seeing them. The model writes <secret:NAME>; the value is filled in when a command, code run, HTTP request, terminal or MCP tool runs, and shows as <secret:NAME> in every result. A zone uses only the secrets ticked in its settings. Values are kept in the keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick a secret for zones you trust with it.",
+    "keywords": [
+      "No secrets yet.",
+      "GITHUB_TOKEN",
+      "Add"
+    ]
+  },
+  {
     "tab": "knowledge",
     "tabLabel": "Knowledge",
     "heading": "Knowledge",

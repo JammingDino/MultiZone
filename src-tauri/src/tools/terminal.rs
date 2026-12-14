@@ -746,6 +746,9 @@ fn pump<R>(mut reader: R, out: Arc<Mutex<Buffer>>, bell: Arc<Notify>)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
+    // Saved secrets never reach the buffer, even split across two reads
+    // (docs/designs/secrets.md). Taken here: the reader runs on its own task.
+    let mut hide = crate::secrets::active().map(crate::secrets::Stream::new);
     tokio::spawn(async move {
         let mut raw = [0u8; 4096];
         // A multi-byte character split across two reads would decode as garbage,
@@ -753,11 +756,21 @@ where
         let mut carry: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut raw).await {
-                Ok(0) | Err(_) => break,
+                Ok(0) | Err(_) => {
+                    if let Some(rest) = hide.as_mut().map(|h| h.finish()).filter(|r| !r.is_empty()) {
+                        out.lock().await.push(&rest);
+                        bell.notify_waiters();
+                    }
+                    break;
+                }
                 Ok(n) => {
                     carry.extend_from_slice(&raw[..n]);
                     let (text, rest) = decode(&carry);
                     carry = rest;
+                    let text = match hide.as_mut() {
+                        Some(h) => h.push(&text),
+                        None => text,
+                    };
                     if text.is_empty() {
                         continue;
                     }
