@@ -72,7 +72,7 @@ fn public_chats() -> Vec<String> {
 
 /// `MULTIZONE_TAILSCALE` (tests point it at a fake), else `tailscale` on PATH,
 /// else where the installers put it (an app opened from the Dock has a short PATH).
-fn cli_path() -> Option<PathBuf> {
+pub(crate) fn cli_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("MULTIZONE_TAILSCALE") {
         let p = PathBuf::from(p);
         return p.is_file().then_some(p);
@@ -97,7 +97,7 @@ fn cli_path() -> Option<PathBuf> {
 /// Run the CLI, stdout and stderr together. A command that waits (Funnel not
 /// yet allowed: it prints a link and waits for the admin) is stopped after
 /// [`CLI_TIMEOUT`] and what it printed so far is the error.
-async fn run(cli: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) async fn run<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
     let mut child = tokio::process::Command::new(cli)
         .args(args)

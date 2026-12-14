@@ -1395,6 +1395,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "remote",
     "tabLabel": "Phone & remote",
+    "heading": "Web app over Tailscale",
+    "description": "Open MultiZone in a browser on any of your devices on Tailscale, at a secure https address where the microphone, copy buttons and install as an app work.",
+    "keywords": [
+      "Serve the web app over Tailscale HTTPS",
+      "Change this on the computer itself.",
+      "Only devices on your Tailscale network can reach it, never the public internet. Each browser still has to be paired, and one unused for 30 days is signed out.",
+      "Asking Tailscale…",
+      "Open this in a browser on a device signed in to your Tailscale, then pair it below:"
+    ]
+  },
+  {
+    "tab": "remote",
+    "tabLabel": "Phone & remote",
     "heading": "Pair a device",
     "description": "Tap below, then pick this computer on the device. A one-time code appears here.",
     "keywords": [

@@ -52,6 +52,10 @@ pub struct RemoteStatus {
     /// laptop. The UI says that rather than offering a LAN bind that cannot
     /// work.
     pub lan_available: bool,
+    /// The web app's `https://<name>.ts.net` address while Tailscale serves it
+    /// (`apiTailnetHttps`, `remote::tailnet`), and why not when switching it on failed.
+    pub tailnet_url: Option<String>,
+    pub tailnet_error: Option<String>,
 }
 
 /// The bindable addresses on this machine.
@@ -95,6 +99,8 @@ pub async fn remote_status(state: State<'_, AppState>) -> AppResult<RemoteStatus
         discovery_error: advert.error.clone(),
         lan_available: interfaces.iter().any(|i| !i.loopback),
         interfaces,
+        tailnet_url: crate::remote::tailnet::status().0,
+        tailnet_error: crate::remote::tailnet::status().1,
     })
 }
 
@@ -156,6 +162,8 @@ pub async fn pairing_status(state: State<'_, AppState>) -> AppResult<PairingView
 async fn require_reachable(state: &AppState) -> AppResult<()> {
     match super::api::read_bind_state(&state.db).await.as_ref() {
         Some(b) if b.ok && b.address != LOOPBACK => Ok(()),
+        // Loopback, but Tailscale serves it to the tailnet over HTTPS.
+        Some(b) if b.ok && crate::remote::tailnet::status().0.is_some() => Ok(()),
         Some(b) if b.ok => Err(AppError::Invalid(
             "the API is only listening on 127.0.0.1 — switch on remote access before pairing a device".into(),
         )),

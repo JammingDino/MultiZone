@@ -273,6 +273,7 @@ pub async fn apply_api_settings(
         // last run's outcome sitting there looking current.
         write_bind_state(&state.db, &BindState::failed(port, LOOPBACK, "disabled in settings"))
             .await;
+        crate::remote::tailnet::sync(&state.db).await;
         return Ok(());
     }
     if token.trim().is_empty() {
@@ -288,9 +289,10 @@ pub async fn apply_api_settings(
         discovery: discovery.unwrap_or(true),
     };
 
-    start_and_record(&app, &state, &cfg)
-        .await
-        .map_err(|e| AppError::Other(format!("failed to start API server: {e}")))
+    let started = start_and_record(&app, &state, &cfg).await;
+    // The tailnet's HTTPS address follows the server: re-pointed or off.
+    crate::remote::tailnet::sync(&state.db).await;
+    started.map_err(|e| AppError::Other(format!("failed to start API server: {e}")))
 }
 
 /// Generate a fresh random bearer token for the API.
@@ -324,6 +326,9 @@ pub async fn start_if_enabled(app: &AppHandle) {
     if let Err(e) = start_and_record(app, &state, &cfg).await {
         tracing::error!("API server failed to start on launch: {e}");
     }
+    // In the background: the Tailscale CLI can take seconds, and launch must not wait on it.
+    let db = state.db.clone();
+    tauri::async_runtime::spawn(async move { crate::remote::tailnet::sync(&db).await });
 }
 
 #[cfg(test)]
