@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { Modal, ModalTitle } from "./Modal";
 import { HELP_TOPICS, searchHelp } from "@/lib/help";
@@ -8,6 +8,8 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(topic);
   const shown = searchHelp(query);
+  // A topic opened from elsewhere (a Try-it, a "?") can sit below the fold of the list.
+  useEffect(() => { if (topic) document.getElementById(`help-${topic}`)?.scrollIntoView({ block: "nearest" }); }, [topic]);
   return (
     <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="h-[600px] w-[560px]">
       <div className="flex min-h-0 flex-1 flex-col">
@@ -25,7 +27,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
           {shown.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Nothing matches "{query}".</p>}
           <div className="flex flex-col gap-2">
             {shown.map((t) => (
-              <section key={t.id} className="rounded-lg border border-[var(--color-border)]">
+              <section key={t.id} id={`help-${t.id}`} className="rounded-lg border border-[var(--color-border)]">
                 <button
                   onClick={() => setOpen(open === t.id ? null : t.id)}
                   aria-expanded={open === t.id || !!query}
