@@ -40,6 +40,7 @@ import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOU
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
 import { VIEW3 } from "@/lib/graph";
+import { DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, boardTab, chatTab, openTab, showBeside } from "@/lib/tabLayout";
 import type { AppSettings, Board, BoardGraph, BoardPen, BoardItem, BoardShape, BoardStroke, BoardUnit } from "@/lib/types";
@@ -76,6 +77,7 @@ const SAVE_MS = 400;
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
+const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
 const INK_FADE_MS = 2500; // the ink drawn while presenting is gone this long after the pen lifts
 type Tool = "radius" | "diameter" | "mpath" | "marea" | "wire" | "polyline" | "force" | "moment" | "circle" | "line" | "arrow" | "triangle" | "polygon" | "arc" | "measure" | "laser" | "frame" | "pen" | "highlighter" | "eraser" | "pan" | "select" | "lasso" | "text" | "note" | "node" | "rect" | "ellipse" | "diamond" | "connector" | "elbow" | "dim" | "ruler" | "angle" | "symbol" | "graph" | "math";
 /** Tools that draw a box (Shift squares it, Alt draws it from the centre); the rest draw a line (Shift: 15 degree steps). */
@@ -91,9 +93,9 @@ const SHAPE_TOOLS = ["radius", "diameter", "mpath", "marea", "wire", "polyline",
 const UNIT_PER_PX: Record<BoardUnit, number> = { px: 1, mm: 25.4 / 96, cm: 2.54 / 96, in: 1 / 96 };
 /** A text box or note being typed into; `i` is its place in the items, or -1 for a new one. */
 type Edit = { i: number; kind: "text" | "note" | "label" | "math"; x: number; y: number; w: number; h: number; s: string };
-const NOTE_BG = "#fde68a";
-/** A sticky note's pastels: yellow, green, blue, pink, orange, purple. */
-const NOTE_COLOURS = [NOTE_BG, "#bbf7d0", "#bfdbfe", "#fbcfe8", "#fed7aa", "#e9d5ff"];
+const NOTE_BG = "#ffe58a"; // the original's note yellow
+/** A sticky note's pastels, the original's eight: yellow, green, blue, pink, orange, purple, grey, teal. */
+const NOTE_COLOURS = [NOTE_BG, "#c7f0d8", "#cfe3ff", "#ffd6e7", "#ffd9b3", "#e2d9ff", "#e8eaee", "#c8f0f0"];
 /** What Copy took, kept for the page so a paste can land on another board. */
 const clip = { items: [] as BoardItem[], n: 0 };
 /** The look Copy style took, kept for the page like the clipboard above. */
@@ -147,7 +149,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [symGroup, setSymGroup] = useState<SymGroup>("circuit");
   const sel = useRef<number[]>([]); // indices into the items
   const drag = useRef<{ box: Box; corner: number; from: [number, number]; moved: boolean; end?: 1 | 2 | 3; carry?: Set<number>; targets?: Box[]; /** an Alt-drag: the board before the copies were made */ dupBase?: BoardItem[] }>({ box: [0, 0, 0, 0], corner: -1, from: [0, 0], moved: false });
-  const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean } | null>(null);
+  const marquee = useRef<{ from: [number, number]; pts: [number, number][]; lasso: boolean; keep?: number[] } | null>(null);
   const gaps = useRef<GapMark[]>([]); // the equal gaps a drag is spaced on
   const guides = useRef<Guide[]>([]); // the lines a drag is lined up on, while it is
   const snapMark = useRef<ReturnType<typeof snapAt>>(null); // what the pen's point snapped to, while it is down
@@ -204,6 +206,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const [dropper, setDropper] = useState(false); // the eyedropper is in hand: the next press takes the colour under it
   const penAt = useRef(-1e9), palms = useRef(new Set<number>()); // when the pen was last seen; touches taken for a resting palm
   const ptrKind = useRef("mouse"); // the last press's pointer type: how near counts as on an item
+  const oneTap = useRef<(Tap & { id: number; moved: boolean }) | null>(null), lastTap = useRef<Tap | null>(null), dblAt = useRef(-1e9); // a pen or finger's own double tap
+  const coarseNow = () => ptrKind.current !== "mouse"; // a pen or finger last: bigger handles, as the original's
   const rightAt = useRef<Pt | null>(null); // a right press that has not moved: a click, which opens the menu when it lifts, or a drag, which draws a selection
   const [flow, setFlow] = useState<{ code: string; error?: string } | null>(null);
   const [pdf, setPdf] = useState<{ path: string; pages: string; busy?: boolean; error?: string } | null>(null);
@@ -229,7 +233,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const flyHold = useRef(0); // a held rail button opens its flyout (420 ms, as the original)
   const flyHeld = useRef(false);
   /** A pen or finger held still where it landed: the menu's ring fills, then the press is armed like a right press (lift: the menu; drag: a selection). */
-  const holdMenu = useRef<{ x: number; y: number; t0: number; delay: number; id: number; slop: number; timer: number; menuTimer: number; armed: boolean } | null>(null);
+  const holdMenu = useRef<{ x: number; y: number; t0: number; delay: number; id: number; slop: number; drag: number; timer: number; menuTimer: number; armed: boolean } | null>(null);
   /** Where a mouse or pen hovers with the eraser out, for its ring. */
   const hoverAt = useRef<Pt | null>(null);
   const noteBg = useRef(NOTE_BG);
@@ -273,6 +277,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const presentTool = useRef<"laser" | "ink">("laser");
   const [laserOn, setLaserOn] = useState(true);
   const laser = useRef<Pt | null>(null);
+  const laserTrail = useRef<[number, number, number][]>([]); // where the laser went while pressed, screen px and when
   const trail = useRef<{ pts: [number, number][]; end: number }[]>([]);
   const swipe = useRef<Pt | null>(null);
   const preView = useRef<View | null>(null);
@@ -377,12 +382,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const lone = sel.current.length === 1 ? strokes.current[sel.current[0]] : undefined;
     if (sb && !bareLine(lone)) { // as the original: a thin solid outline a little outside, and eight hollow handles (corners and the middles of the sides)
-      const pad = 5 / v.z, [x0, y0, x1, y1] = [sb[0] - pad, sb[1] - pad, sb[2] + pad, sb[3] + pad], [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], hs = 8 / v.z;
+      const pad = 5 / v.z, [x0, y0, x1, y1] = [sb[0] - pad, sb[1] - pad, sb[2] + pad, sb[3] + pad], [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2], hs = (coarseNow() ? 13 : 8) / v.z; // bigger after a pen or finger, as the original's
       ctx.setLineDash([]); ctx.lineWidth = 1 / v.z;
       ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
       ctx.fillStyle = getComputedStyle(cv).getPropertyValue("--color-bg").trim() || "#fff";
       for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [mx, y0], [x1, my], [mx, y1], [x0, my]]) { ctx.beginPath(); ctx.roundRect(x - hs / 2, y - hs / 2, hs, hs, 2 / v.z); ctx.fill(); ctx.stroke(); }
-      const [tx, ty] = turnHandleAt(sb, v.z), tr = 10 / v.z; // the turn handle on its stalk: the original's accent disc with a white arrow curling round
+      const [tx, ty] = turnHandleAt(sb, v.z, coarseNow()), tr = (coarseNow() ? 13 : 10) / v.z; // the turn handle on its stalk: the original's accent disc with a white arrow curling round
       ctx.beginPath(); ctx.moveTo(mx, y0); ctx.lineTo(tx, ty + tr); ctx.stroke();
       ctx.beginPath(); ctx.arc(tx, ty, tr, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill(); ctx.lineWidth = 1.5 / v.z; ctx.stroke();
       const ar = tr * 0.52, a1 = Math.PI * 0.45, [ex, ey] = [tx + Math.cos(a1) * ar, ty + Math.sin(a1) * ar], hd = tr * 0.42;
@@ -524,6 +529,12 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    const lt = (laserTrail.current = laserTrail.current.filter((q) => now - q[2] < LASER_LIFE));
+    if (lt.length > 1) { // the original's trail: red, thinning and fading behind the laser
+      ctx.save(); ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#ff3b30";
+      for (let i = 1; i < lt.length; i++) { const k = 1 - (now - lt[i][2]) / LASER_LIFE; ctx.globalAlpha = k; ctx.lineWidth = 10 * k + 2; ctx.beginPath(); ctx.moveTo(lt[i - 1][0], lt[i - 1][1]); ctx.lineTo(lt[i][0], lt[i][1]); ctx.stroke(); }
+      ctx.restore();
+    }
     const l = laser.current;
     if (l && (presenting.current ? presentTool.current === "laser" : toolRef.current === "laser")) {
       ctx.fillStyle = LASER;
@@ -552,7 +563,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       ctx.beginPath(); ctx.arc(ha.x, ha.y, ERASER_PX, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    if (trail.current.some((t) => t.end)) redraw();
+    if (trail.current.some((t) => t.end) || laserTrail.current.length) redraw();
   }
   /** Typeset maths sits in a layer over the canvas, moved and scaled with the view; its measured size feeds the item's box. */
   function syncMath(ink: string, items: BoardItem[]) {
@@ -629,7 +640,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     sel.current = [];
     setSelN(0);
-    undo.current = [...undo.current.slice(-99), { b: strokes.current, a: next }];
+    undo.current = [...undo.current.slice(-199), { b: strokes.current, a: next }]; // 200 steps, as the original
     redo.current = [];
     strokes.current = next;
     setHist({ u: undo.current.length, r: 0 });
@@ -1008,10 +1019,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   const liftTimer = useRef(0);
   const clearHoldMenu = () => { const h = holdMenu.current; if (h) { window.clearTimeout(h.timer); window.clearTimeout(h.menuTimer); holdMenu.current = null; redraw(); } };
-  const armHoldMenu = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+  const armHoldMenu = (e: ReactPointerEvent<HTMLCanvasElement>, extra = 0) => {
     clearHoldMenu();
-    const p = at(e), delay = prefs.current.boardHoldDelay || 500;
-    const h = { x: p.x, y: p.y, t0: performance.now(), delay, id: e.pointerId, slop: e.pointerType === "touch" ? 10 : 6, timer: 0, menuTimer: 0, armed: false };
+    const p = at(e), delay = (prefs.current.boardHoldDelay || 500) + extra;
+    const h = { x: p.x, y: p.y, t0: performance.now(), delay, id: e.pointerId, slop: e.pointerType === "touch" ? 10 : 6, drag: dragSlop(e.pointerType), timer: 0, menuTimer: 0, armed: false };
     h.timer = window.setTimeout(() => {
       if (holdMenu.current !== h || !pointers.current.has(h.id)) return;
       // What the press had started goes, leaving no trace: a dot of ink, a box, a move, a text box about to open.
@@ -1233,8 +1244,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     redraw();
     return true;
   };
-  const fitNow = () => {
-    view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+  const fitNow = () => { // as the original's Shift+1: the selection if there is one, else everything, 90 px clear, at most 200%
+    view.current = fitView(sel.current.length ? chosen() : strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0, 90, 2);
     redraw();
   };
   /** A colour for the next note, and for the notes selected now. */
@@ -1385,9 +1396,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
 
   // ---------------------------------------------------------------- right-click menu (the original's press menu)
   /** The topmost item under a board point, or -1. */
-  const pickAt = (bx: number, by: number) => {
-    const items = strokes.current, r = (ptrKind.current === "touch" ? 16 : ptrKind.current === "pen" ? 10 : 8) / view.current.z; // the original's reach for each pointer
-    for (let i = items.length - 1; i >= 0; i--) if (hits(items[i], bx, by, r) || (items[i].t === "shape" && bindable(items[i]) && within(items[i], bx, by, 0))) return i;
+  const pickAt = (bx: number, by: number, filledOnly = false) => {
+    const items = strokes.current, r = hitPx(ptrKind.current) / view.current.z; // the original's reach for each pointer
+    // filledOnly: an empty shape is taken by its outline, a filled one anywhere inside (the original's hitTest), so a box can be drawn inside an empty one
+    for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (hits(it, bx, by, r) || (it.t === "shape" && bindable(it) && (!filledOnly || !!it.f) && within(it, bx, by, 0))) return i; }
     return -1;
   };
   /** Open the menu at screen point p: it picks what lies there (a group whole) unless that is already chosen, and lets go of the choice on bare paper. */
@@ -1736,6 +1748,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (s && presentTool.current === "laser" && e.pointerType !== "mouse" && Math.abs(p.x - s.x) > 60 && Math.abs(p.y - s.y) < Math.abs(p.x - s.x) / 2) presentStep(p.x < s.x ? 1 : -1);
     }
     laser.current = kind === "up" && e.pointerType !== "mouse" ? null : p;
+    if (presentTool.current === "laser" && kind !== "up" && swipe.current) laserTrail.current.push([p.x, p.y, performance.now()]);
     redraw();
   };
 
@@ -1784,6 +1797,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (e.pointerType === "pen") penAt.current = performance.now();
     if (e.pointerType === "touch" && (performance.now() - penAt.current < 1000 || e.width > 70)) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
     tapDown(e);
+    oneTap.current = pointers.current.size === 0 && e.button === 0 ? { id: e.pointerId, kind: e.pointerType, ...at(e), t0: performance.now(), t1: 0, moved: false } : null;
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
     if (readOnly.current && e.button === 0) { setNote("The share has ended: this copy is read-only."); return; } // pan and zoom still work
@@ -1833,7 +1847,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (pointers.current.size > 1) { clearHoldMenu(); return; }
     const holdable = (e.pointerType === "touch" || (e.pointerType === "pen" && prefs.current.boardHoldPen !== false)) && prefs.current.boardHoldMenu !== false;
     if (holdable && e.button === 0 && !spaceRef.current && tool !== "eraser" && tool !== "pan" && (e.buttons & 32) === 0 && !(e.pointerType === "touch" && metaRef.current.touch === "pan" && tool !== "select" && tool !== "lasso")) armHoldMenu(e);
-    if (tool === "laser" && e.button !== 1 && !spaceRef.current) { laser.current = at(e); redraw(); return; } // a pointer to show with, nothing is drawn
+    if (tool === "laser" && e.button !== 1 && !spaceRef.current) { laser.current = at(e); laserTrail.current.push([laser.current.x, laser.current.y, performance.now()]); redraw(); return; } // a pointer to show with, nothing is drawn
     const pen = e.pointerType === "pen";
     const [bx, by] = board(at(e));
     // The right button, or a pen's barrel button, does what Settings → Boards says; the middle button pans.
@@ -1845,8 +1859,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
       tl = act === "erase" ? "eraser" : act === "pan" ? "pan" : "select";
     }
     if (e.button === 0 && tl !== "select" && tl !== "lasso" && tl !== "eraser" && sel.current.length) { // as the original: with another tool in hand, a press on the selection (or its handles) moves it; elsewhere the tool draws and it lets go
-      const sb = unionBox(chosen()), r = 10 / view.current.z, th = sb && turnHandleAt(sb, view.current.z);
-      if (sb && ((bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]) || cornerAt(sb, bx, by, r) >= 0 || (th && Math.hypot(bx - th[0], by - th[1]) <= r))) tl = "select";
+      const sb = unionBox(chosen()), z = view.current.z, th = sb && turnHandleAt(sb, z, coarseNow());
+      if (sb && ((bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]) || cornerAt(sb, bx, by, handlePx(e.pointerType) / z) >= 0 || (th && Math.hypot(bx - th[0], by - th[1]) <= turnPx(e.pointerType) / z))) tl = "select";
     }
     if (e.button === 1 || tl === "pan" || spaceRef.current || (e.pointerType === "touch" && metaRef.current.touch === "pan")) { gesture.current = "pan"; setGrabbing(true); } // Workings' way: a finger pans, a pen draws
     else if (tl === "select" && cropRef.current && sel.current.length === 1 && (() => {
@@ -1863,15 +1877,28 @@ export function BoardTab({ boardId }: { boardId: string }) {
         if (hit?.ln) { followLink(hit.ln); return; }
       }
       eraseBase.current = strokes.current;
-      const sb = unionBox(chosen());
-      const only = chosen().length === 1 ? chosen()[0] : undefined, r = 10 / view.current.z;
+      let sb = unionBox(chosen());
+      const only = chosen().length === 1 ? chosen()[0] : undefined, z = view.current.z, r = endPx(e.pointerType) / z; // the original's reach for each pointer: a line's ends, the turn handle, the eight handles
       const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : bareLine(only) && Math.hypot(bx - bendPoint(only)[0], by - bendPoint(only)[1]) <= r ? 3 : undefined) : undefined; // 3: the bend
-      const th = sb && !end && !cropRef.current && !bareLine(only) ? turnHandleAt(sb, view.current.z) : null;
-      const corner = th && Math.hypot(bx - th[0], by - th[1]) <= r ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, r) : -1; // 8: the turn handle; a straight line has only its ends
+      const th = sb && !end && !cropRef.current && !bareLine(only) ? turnHandleAt(sb, z, coarseNow()) : null;
+      const corner = th && Math.hypot(bx - th[0], by - th[1]) <= turnPx(e.pointerType) / z ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, handlePx(e.pointerType) / z) : -1; // 8: the turn handle; a straight line has only its ends
+      // As the original: a press on an item takes it (Shift adds or drops it) and a drag moves it at once. A picture or PDF page is written on, so it is not (below).
+      let took = false;
+      if (!(sb && end) && !(sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3])))) {
+        const hi = pickAt(bx, by, true), hit = strokes.current[hi];
+        if (hit && hit.t !== "image" && !hit.lk) {
+          const g = withGroups(strokes.current, [hi]);
+          sel.current = !e.shiftKey ? g : sel.current.includes(hi) ? sel.current.filter((i) => !g.includes(i)) : [...sel.current, ...g];
+          setSelN(sel.current.length);
+          sb = unionBox(chosen());
+          took = true;
+          if (!sb) { redraw(); return; } // Shift dropped the last one
+        }
+      }
       if (sb && end) { // a line's end: drag it off its item, or onto another
         gesture.current = "move";
         drag.current = { box: sb, corner: -1, from: [bx, by], moved: false, end };
-      } else if (sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]))) {
+      } else if (sb && (took || corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3]))) {
         gesture.current = corner >= 0 ? "resize" : "move";
         let dupBase: BoardItem[] | undefined;
         if (corner < 0 && e.altKey) { // Alt+drag carries off a copy and leaves the original, as the original app does
@@ -1882,9 +1909,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
         }
         const carry = corner < 0 ? insideFrames(strokes.current, sel.current) : []; // a frame takes what is inside it along
         drag.current = { box: sb, corner, from: [bx, by], moved: false, ...(carry.length ? { carry: new Set(carry) } : {}), ...(dupBase ? { dupBase } : {}) };
+        if (holdMenu.current) armHoldMenu(e, GRAB_GRACE); // on what it can drag, the menu waits 300 ms more, so a hold then a drag is a drag
       } else {
         gesture.current = "marquee";
-        marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso" };
+        marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso", ...(e.shiftKey && sel.current.length ? { keep: sel.current } : {}) }; // Shift adds to what is chosen
         sel.current = [];
         setSelN(0);
         // A picture or PDF page is what you write on: a quick drag over it gathers the ink, and holding still 300 ms picks the page up to move (the original's PICKUP_MS).
@@ -2015,9 +2043,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const sd = stripDrag.current;
     if (sd && sd.id === e.pointerId && stripBox.current) { const p = at(e); stripBox.current.x = sd.bx + (p.x - sd.x) / view.current.z; stripBox.current.y = sd.by + (p.y - sd.y) / view.current.z; redraw(); return; }
     tapMove(e);
+    const ot = oneTap.current;
+    if (ot && ot.id === e.pointerId && Math.hypot(at(e).x - ot.x, at(e).y - ot.y) > tapSlop(e.pointerType)) ot.moved = true;
     sendCursor(at(e));
     if (presenting.current) { presentPointer(e, "move"); return; }
-    if (tool === "laser") { laser.current = at(e); redraw(); }
+    if (tool === "laser") { laser.current = at(e); if (pointers.current.has(e.pointerId)) laserTrail.current.push([laser.current.x, laser.current.y, performance.now()]); redraw(); }
     const last = pointers.current.get(e.pointerId);
     if (tool === "eraser" && e.pointerType !== "touch") { hoverAt.current = last ? null : at(e); if (!last) redraw(); }
     if (!last) {
@@ -2031,7 +2061,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     const p = at(e);
     const hm = holdMenu.current;
-    if (hm && e.pointerId === hm.id && Math.hypot(p.x - hm.x, p.y - hm.y) > hm.slop) { if (hm.armed) { window.clearTimeout(hm.menuTimer); holdMenu.current = null; } else clearHoldMenu(); }
+    if (hm && e.pointerId === hm.id && Math.hypot(p.x - hm.x, p.y - hm.y) > (hm.armed ? hm.drag : hm.slop)) { if (hm.armed) { window.clearTimeout(hm.menuTimer); holdMenu.current = null; } else clearHoldMenu(); }
     if (gesture.current === "pinch") {
       if (pointers.current.size < 2) return;
       const before = touchPair();
@@ -2044,7 +2074,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     }
     pointers.current.set(e.pointerId, p);
     if (rightAt.current && gesture.current === null) {
-      if (Math.hypot(p.x - rightAt.current.x, p.y - rightAt.current.y) < 6) return;
+      if (Math.hypot(p.x - rightAt.current.x, p.y - rightAt.current.y) < dragSlop(e.pointerType)) return; // the original's: mouse 5, pen 10, finger 16
       const [fx, fy] = board(rightAt.current);
       rightAt.current = null;
       gesture.current = "marquee";
@@ -2073,8 +2103,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (gesture.current === "move" || gesture.current === "resize") {
       const [x, y] = board(p), d = drag.current, chosenSet = new Set(sel.current);
       if (gesture.current === "move" && d.carry) for (const i of d.carry) chosenSet.add(i);
+      if (!d.moved && gesture.current === "move" && downAt.current && Math.hypot(p.x - downAt.current.x, p.y - downAt.current.y) < MOVE_SLOP) return; // a click does not nudge it
       d.moved = true;
       let mv: [number, number] = [x - d.from[0], y - d.from[1]];
+      if (gesture.current === "move" && !d.end && e.shiftKey) mv = axisLock(mv[0], mv[1]); // Shift keeps to one axis, as the original
       guides.current = []; gaps.current = [];
       if (gesture.current === "move" && !d.end && !(e.ctrlKey || e.metaKey || e.altKey)) { // Ctrl or Alt places freely
         const gridded = prefs.current.boardSnapGrid && (metaRef.current.paper === "grid" || metaRef.current.paper === "dots");
@@ -2108,10 +2140,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
             return n;
           }
         : d.corner === 8
-        ? (() => { // turn about the middle of the box as it was; Shift keeps to 15 degree steps
-            const [cx, cy] = [(d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2], step = Math.PI / 12;
+        ? (() => { // turn about the middle of the box as it was
+            const [cx, cy] = [(d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2];
             let a = Math.atan2(y - cy, x - cx) - Math.atan2(d.from[1] - cy, d.from[0] - cx);
-            if (e.shiftKey) a = Math.round(a / step) * step;
+            a = settleTurn(a, e.shiftKey); // settles near 15 degree steps, always with Shift, as the original
             return (it: BoardItem) => rotateAbout(it, cx, cy, a);
           })()
         : (() => { const r = resizeBy(d.box, d.corner, x, y); return (it: BoardItem) => scaleItem(it, r.sx, r.sy, r.ox, r.oy); })();
@@ -2120,6 +2152,10 @@ export function BoardTab({ boardId }: { boardId: string }) {
     } else if (gesture.current === "shape" && shapeDraft.current) {
       const [f, t] = constrainDrag(drag.current.from as [number, number], sp(tool, board(p)), !BOX_TOOLS.includes(tool), e.shiftKey || tool === "circle", e.altKey || tool === "circle");
       shapeDraft.current = makeDraft.current(t, f);
+      redraw();
+    } else if (gesture.current === "place" && tool === "note") { // the note's box as it is dragged
+      const [fx, fy] = drag.current.from, [tx, ty] = board(p);
+      shapeDraft.current = Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 24 ? { t: "shape", k: "rect", c: "#9ca3af", w: 1 / view.current.z, x1: fx, y1: fy, x2: tx, y2: ty } : null;
       redraw();
     } else if (gesture.current === "marquee" && marquee.current) {
       marquee.current.pts.push(board(p));
@@ -2142,6 +2178,14 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (stencilSnap.current) { stencilSnap.current = null; stencilRead.current = null; }
     if (stripDrag.current?.id === e.pointerId) { stripDrag.current = null; if (stripBox.current) stripBox.current.lineX = stripBox.current.x; return; }
     tapUp(e);
+    const t1 = oneTap.current;
+    if (t1 && t1.id === e.pointerId) {
+      oneTap.current = null;
+      const tap = { ...t1, t1: performance.now() };
+      if (e.type === "pointercancel" || t1.moved || tap.t1 - tap.t0 > TAP_MS || holdMenu.current?.armed) lastTap.current = null;
+      else if (isDoubleTap(lastTap.current, tap)) { lastTap.current = null; queueMicrotask(() => doubleAt(tap, tap.kind)); }
+      else lastTap.current = tap;
+    }
     clearHoldMenu();
     if (presenting.current) { presentPointer(e, "up"); return; }
     pointers.current.delete(e.pointerId);
@@ -2233,7 +2277,16 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }
       redraw();
     } else if (g === "place") {
-      if (e.type !== "pointercancel") { editIdx.current = -1; setEdit({ i: -1, kind: tool === "note" ? "note" : tool === "math" ? "math" : "text", x: drag.current.from[0], y: drag.current.from[1], w: 160, h: 120, s: "" }); }
+      shapeDraft.current = null;
+      if (e.type !== "pointercancel") {
+        // As the original: a note is the box dragged, or 190 square centred on a tap; text sits with its first line on the tap. Then the select tool is in hand.
+        const [fx, fy] = drag.current.from, [tx, ty] = board(at(e)), big = Math.abs(tx - fx) >= 24 && Math.abs(ty - fy) >= 24;
+        editIdx.current = -1;
+        if (tool === "note") setEdit(big ? { i: -1, kind: "note", x: Math.min(fx, tx), y: Math.min(fy, ty), w: Math.abs(tx - fx), h: Math.abs(ty - fy), s: "" } : { i: -1, kind: "note", x: fx - 95, y: fy - 95, w: 190, h: 190, s: "" });
+        else setEdit({ i: -1, kind: tool === "math" ? "math" : "text", x: fx, y: tool === "math" ? fy : fy - textSize * 0.68, w: 160, h: 120, s: "" });
+        if (tool !== "math") setTool("select");
+      }
+      redraw();
     } else if (g === "marquee" && marquee.current) {
       const m = marquee.current, items = strokes.current;
       marquee.current = null;
@@ -2247,25 +2300,33 @@ export function BoardTab({ boardId }: { boardId: string }) {
       } else if (m.lasso) found = inLasso(items, m.pts);
       else found = inBox(items, [Math.min(m.from[0], end[0]), Math.min(m.from[1], end[1]), Math.max(m.from[0], end[0]), Math.max(m.from[1], end[1])]);
       const set = new Set(found.filter((it) => !it.lk)); // what is locked is not picked
-      sel.current = withGroups(items, items.flatMap((it, i) => (set.has(it) ? [i] : []))); // a group is picked whole
+      sel.current = withGroups(items, items.flatMap((it, i) => (set.has(it) || m.keep?.includes(i) ? [i] : []))); // a group is picked whole; Shift kept what was chosen
       setSelN(sel.current.length);
       redraw();
     }
   };
 
-  const onDoubleClick = (e: React.MouseEvent) => {
-    // As the original: words are edited with any drawing tool out, and a double-click on bare board with select starts a text box.
+  /**
+   * A double-click or double tap at screen point p. As the original: words are edited with any drawing tool out, at the
+   * pointer's reach, and on bare board with select it starts a text box. The browser's dblclick and our own double tap
+   * (Windows makes none for a finger, and not reliably for a pen) make one action per pair.
+   */
+  const doubleAt = (p: Pt, kind: string) => {
     if (tool === "eraser" || tool === "text" || tool === "note" || tool === "math" || tool === "laser" || tool === "pan") return;
-    const [x, y] = board(at(e)), z = view.current.z;
-    if (tool === "pen" || tool === "highlighter") { // the two dots the clicks drew are taken back
+    if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
+    const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
+    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
+    if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
+    dblAt.current = performance.now();
+    if (tool === "pen" || tool === "highlighter") { // the two dots the taps drew are taken back (they are the newest, after anything they landed on)
       let n = strokes.current.length, k = 0;
-      while (k < 2 && n > 0) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
+      while (k < 2 && n > i + 1) { const it = strokes.current[n - 1], b = it.t === "stroke" ? bounds(it) : null; if (!b || (b[2] - b[0]) * z > 6 || (b[3] - b[1]) * z > 6) break; n--; k++; }
       if (k) { commit(strokes.current.slice(0, n)); redraw(); }
     }
-    const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" ? hits(it, x, y, 2) : (it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, 4 / z))) || (it.t === "frame" && hits(it, x, y, 4 / z)) || (it.t === "symbol" && hits(it, x, y, 4 / z)))).lastIndexOf(true);
     if (i >= 0) startEdit(i);
-    else if (tool === "select") { editIdx.current = -1; setEdit({ i: -1, kind: "text", x, y: y - 12, w: 160, h: 120, s: "" }); }
+    else { editIdx.current = -1; setEdit({ i: -1, kind: "text", x, y: y - textSize * 0.68, w: 160, h: 120, s: "" }); }
   };
+  const onDoubleClick = (e: React.MouseEvent) => doubleAt(at(e), ptrKind.current);
   /** Open the words of item `i` (text, a note, a shape's label, a frame's name) for typing. */
   const startEdit = (i: number) => {
     const it = strokes.current[i];
@@ -2372,6 +2433,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (k === "'") { e.preventDefault(); setBoard({ paper: PAPERS[(PAPERS.indexOf(metaRef.current.paper) + 1) % PAPERS.length] }); return; }
       if (k === "\\") { e.preventDefault(); setChrome((c) => !c); return; }
       if (k === "z" || k === "y") { e.preventDefault(); step(k === "z" && !e.shiftKey); }
+      if (k === "s") { e.preventDefault(); void save().then(() => toast("Saved")); } // as the original; a board saves itself anyway
       return;
     }
     // Alt+1 to 8: pen setups

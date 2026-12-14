@@ -402,7 +402,8 @@ export function cleanItems(v: unknown): BoardItem[] {
 }
 
 /** Where the turn handle of a selection box `b` sits at zoom `z`: on a stalk above the middle of its top, as the original's ring. */
-export const turnHandleAt = (b: Box, z: number): [number, number] => [(b[0] + b[2]) / 2, b[1] - 30 / z];
+/** Where the turn handle sits over selection box `b`: on a stalk, further up after a pen or finger (the original's 28 / 38 px). */
+export const turnHandleAt = (b: Box, z: number, coarse = false): [number, number] => [(b[0] + b[2]) / 2, b[1] - (coarse ? 40 : 30) / z];
 
 /** The handle of `b` within r of (x, y): corners 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left; the middles of the sides 4 top, 5 right, 6 bottom, 7 left (as the original's eight handles); or -1. */
 export function cornerAt(b: Box, x: number, y: number, r: number): number {
