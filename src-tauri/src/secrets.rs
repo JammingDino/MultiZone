@@ -512,6 +512,9 @@ mod tests {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         add(&db, "demo", "s3cret-value").await.unwrap();
+        let line = prompt_line(&db, r#"{"secrets":["DEMO"]}"#).await.unwrap();
+        assert!(line.contains("<secret:DEMO>") && !line.contains("s3cret-value"), "names only: {line}");
+        assert_eq!(prompt_line(&db, "{}").await, None, "a zone with none ticked is told nothing");
         let settings: String = sqlx::query_scalar("SELECT group_concat(value) FROM settings").fetch_one(&db).await.unwrap();
         assert!(!settings.contains("s3cret-value"), "settings hold names only");
         sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"secrets\":[\"DEMO\"]}', 0, 0)").execute(&db).await.unwrap();
