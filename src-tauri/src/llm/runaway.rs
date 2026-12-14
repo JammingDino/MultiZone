@@ -219,6 +219,8 @@ pub struct LoopGuard {
     warned: HashSet<u64>,
     /// Warnings not yet handed to the loop.
     warnings: Vec<String>,
+    /// Failures in a row per tool this turn, for the escalation ladder.
+    fail_streak: HashMap<String, usize>,
 }
 
 fn key_of(parts: &[&dyn std::fmt::Debug]) -> u64 {
@@ -273,11 +275,48 @@ impl LoopGuard {
             self.recent.pop_front();
         }
 
-        self.stuck_error()
+        let verdict = self
+            .stuck_error()
             .or_else(|| self.repeat(&brief))
             .or_else(|| self.oscillation())
             .or_else(|| self.handoff(tool, arguments))
-            .unwrap_or(Runaway::None)
+            .unwrap_or(Runaway::None);
+        self.ladder(tool, &brief, error);
+        verdict
+    }
+
+    /// The per-tool escalation ladder (14 Dec): failures of one tool in a row,
+    /// whatever the errors say. First is the plain error; the second adds a hint;
+    /// the third tells the model to stop using the tool this turn and report. Each
+    /// rung adds something new, since repeating the same correction changes
+    /// nothing. Skipped when a rule above already queued a note this step.
+    fn ladder(&mut self, tool: &str, brief: &str, failed: bool) {
+        if !failed {
+            self.fail_streak.remove(tool);
+            return;
+        }
+        let n = self.fail_streak.entry(tool.to_string()).or_insert(0);
+        *n += 1;
+        let n = *n;
+        // The same error again is the stuck-error rule's: it warns at three.
+        let same = self.recent.iter().rev().take(2).map(|s| s.error.as_ref()).collect::<Vec<_>>();
+        if !self.warnings.is_empty() || (same.len() == 2 && same[0] == same[1]) {
+            return;
+        }
+        let note = match n {
+            2 => format!(
+                "# `{tool}` failed again\nIt has failed twice in a row (last: {brief}). Before \
+                 the next try: read the file or the error again, check the path and the \
+                 arguments, or use a different tool for the same job."
+            ),
+            3 => format!(
+                "# Stop using `{tool}` this turn\n`{tool}` has failed three times in a row (last: \
+                 {brief}). Do not call it again in this turn. Say what you were trying to do and \
+                 what failed, and carry on with the rest of the task by other means."
+            ),
+            _ => return,
+        };
+        self.warnings.push(note);
     }
 
     /// The delegation cap. Unlike the other three rules this one is a plain
@@ -578,6 +617,28 @@ mod tests {
             let v = g.observe("read", &format!("{{\"path\":\"f{i}.rs\"}}"), &format!("body {i}"), false);
             assert_eq!(v, Runaway::None, "step {i}");
         }
+    }
+
+    /// The ladder: plain error, then a hint, then "stop using it", with
+    /// different errors each time (so the stuck-error rule stays out of it).
+    #[test]
+    fn ladder_climbs_per_tool_and_resets_on_success() {
+        let mut g = guard();
+        g.observe("edit", "{\"a\":1}", "no such file: a", true);
+        assert!(g.take_warnings().is_empty(), "first failure is just the error");
+        g.observe("edit", "{\"a\":2}", "old_text not found in b", true);
+        let w = g.take_warnings();
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("failed again") && w[0].contains("check the path"));
+        g.observe("edit", "{\"a\":3}", "permission denied c", true);
+        let w = g.take_warnings();
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("Stop using `edit`"));
+        // A success clears the streak; another tool is counted on its own.
+        g.observe("edit", "{\"a\":4}", "ok", false);
+        g.observe("edit", "{\"a\":5}", "err x", true);
+        g.observe("read", "{}", "err y", true);
+        assert!(g.take_warnings().is_empty());
     }
 
     /// Same file, same bytes, four times: a warning naming the call and what

@@ -145,3 +145,59 @@ Same local model, three fake mails (a delivery address and a signer, a move of t
 - ~~The floating panel covers the Summary page~~ Fixed (14 Dec, w3): narrower, shorter, and it folds when the write-up is ready (checked at 1400, 1280, 390, light and dark, mock provider).
 - Not tried: a real microphone recording, a phone, a longer meeting (20+ minutes), other models, whisper larger than `base.en`.
 
+
+## Part 6: tool-call help and nudges
+
+*15 Dec 2026, w3. The two post-release branches together (`work/w1-calls`: bad-call schema and example, text-call rescue; `work/w2`: "asked instead of acted" nudge, per-tool escalation ladder) on the local Qwen (`Qwen4-35B-A3B-oQ4e-mtp`, one request at a time). Merged without code conflicts on `work/w3-check`; only `docs/RELEASE_PLAN.md` clashed (kept both).*
+
+**Verdict: land with changes.** Nothing in the new code was seen to hurt. Two small fixes are in (below). The one thing to know: the ask-nudge was blind to the way a small model actually asks, which is fixed here, so it has been measured only on a handful of runs.
+
+### 1. The six edit-heavy Django tasks (round `1215w3chk`)
+
+Same six tasks as `1214w3` (django-15629, 14007, 13449, 11885, 14631, 13128), the bench zone as before (`mz`, string edits), fresh profile, extraction off. Because the `1214w3` baseline is from the day before, the unchanged `feat/0.21` binary was run on the same six tasks, 2 reps, straight after (`1215w3ctrl`).
+
+| | `1214w3` "string edits (today)" | `feat/0.21` today (12 cells) | w1+w2 combined (18 cells) |
+|---|---|---|---|
+| Solved | 18/18 | 11/12 | 13/18 (reps 1-2: 7/12, rep 3: 6/6) |
+| Steps, median | 30 | 40.5 | 49 |
+| Wall per cell, median | 152 s | 199 s | 259 s |
+| Cells at the 200-step backstop | 0 | 1 | 3 (all in reps 1-2) |
+| `edit` calls | 51/56 landed (91%) | 48 calls, 1 failed | 71 calls (first 12 cells), 4 failed |
+
+- **Read this as noise, not as a regression, but not as proof.** The first 12 combined cells solved 7/12 against 11/12 for the control (Fisher p about 0.07). Three of the five misses were the model's known 200-step grep/read loops; none of the nudge or rescue paths was involved (see 2). A third rep on the final build (with the two fixes) solved 6/6, median 37 steps, 161 s. The model's day-to-day variance on these tasks is as large as the gap: the same-day control itself is 11/12 and 4 minutes slower than yesterday's baseline.
+- The control, not the `1214w3` numbers, is the fair comparison (the local server was busy differently on each day).
+- A 4th rep and a longer control would settle it; I stopped after rep 3 (the second 18 cells would be another 1.5 hours).
+
+### 2. How often each thing fired (the first 12 combined cells)
+
+| Mechanism | Fired | Effect |
+|---|---|---|
+| Text-call rescue (`tool_rescue`) | 0 | none to judge; Qwen made proper calls throughout |
+| Per-tool escalation ladder (rung 2 and 3) | 0 | none: no tool failed twice in a row (the existing same-error rule did the 4 loop warnings) |
+| Ask nudge (`kind: asked_instead`) | 0 in the benchmark cells | the model never asked in a coding task that carried the bench prompt |
+| Corrective note after a failed call, with schema and example | 12 | none hurt: in every case the model's next calls were ordinary (the same tool again, another tool, or a read first); I did not grade each retry |
+| Loop-guard warning (unchanged) | 4 | as before |
+
+The schema line is sent once per tool per turn, as intended. The `execute_code` "missing `language`" refusal (3 times) is followed each time by a correct call.
+
+### 3. Does the nudge make it act? (unattended API runs, `wait=true`)
+
+A scratch Python repo (4 files), a plain zone with file, search and shell tools, and one instruction per run.
+
+- **Plain prompt** ("You are a helpful coding assistant."): 16 runs (each task with the nudge on and off) over `rename compute_total to calculate_total across the repo`, `add docstrings`, `update the README`, `add a test`, `delete caches and unused code`, `refactor to a dataclass`, `rename the package`. The model acted on its own every time it was a plain instruction. Nudge fired 0 times, and correctly had nothing to do. Even the open-ended ones (delete unused code, refactor, rename the package) were carried out in both nudge settings.
+- **Zone told to "state your plan and ask before changing anything"** (the worst case, which is what small models do unprompted):
+  - Before the fix, the nudge fired **0 of 6** times on plans that ended in "Shall I go ahead?" / "Want me to go ahead?" The detector was written for short replies: it ignored anything over 600 characters, and treated "I've reviewed the code" as a finished job. The real plans were 520 to 1,100 characters.
+  - After the fix it fires on 5 of those same 6 real replies (the sixth offered "A or B", a real choice, and is left alone). In a follow-up of three short instructions (`delete app/report.py`, `change the tax rate to 25%`, `remove the slug function`), 2 reps each, unattended: the nudge fired 5 times and **6/6 runs ended with the files changed**; with `nudge_ask: off` only 4/6 did (the other two stopped at the question).
+  - No false positive seen: all 5 firings were on real asks.
+
+### 4. Fixed on this branch
+
+- `fix(chat): the asked-instead nudge catches 500-2000 character plans ...` (`llm/continuity.rs`): cap 600 to 2000; "i've"/"i have" count as done only before an action verb ("I've updated"), not "I've reviewed"; tests include two of the real replies, and the old "long answer is left alone" test now uses 2,100 characters.
+- Same commit, `tools/shell.rs`: `bash`'s `workdir` given as the absolute project path was joined onto the project again ("workdir does not exist: .../work/Users/.../work", seen in a real cell), so a call that should work failed and cost a round trip. An absolute path inside the project (no `..`) is now kept; anything else still reads as relative. Test added.
+
+### 5. Not done or bigger
+
+- The ask nudge still never fires on a reply that offers a choice ("step 1 only, or both?") or one that says "done" anywhere; that is the intended conservatism, but a long report that ends in a permission question and mentions "completed" in passing would be nudged-not. Untested on a stronger model, where the cost of a wrong nudge is a pointless extra turn.
+- Rescue and the ladder were not exercised by any real run (Qwen did not write calls as text and no tool failed twice). They have unit tests only; a model that does emit text calls (a small Llama or Mistral) is the way to check them.
+- Not checked: Sonnet or other providers, non-Django tasks, the ladder's "stop using the tool this turn" rung on a task where the tool is needed again (the only risk I could see: a model told to stop `edit` after three failures in a turn has no other way to change a file).
+- Rows `ROUND=1215w3chk` and `1215w3ctrl` in `bench-cc/swe/results.jsonl`; scratch runner `/tmp/w3chk` (not kept).

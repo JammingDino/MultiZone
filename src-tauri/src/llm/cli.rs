@@ -704,7 +704,7 @@ pub fn mark_note(m: &ChatMessage) {
     set.insert(user_hash(m));
 }
 
-fn is_note(m: &ChatMessage) -> bool {
+pub(crate) fn is_note(m: &ChatMessage) -> bool {
     m.role == "user" && notes().lock().unwrap_or_else(|e| e.into_inner()).contains(&user_hash(m))
 }
 
