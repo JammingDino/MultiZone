@@ -442,6 +442,7 @@ mod tests {
             assert_eq!(v["sandbox"], "on");
             let why = v["sandbox_blocked"].as_str().unwrap();
             assert!(why.contains("/Users/x/app") && why.contains("ask the user"), "{why}");
+            assert!(why.contains("Settings, Runs") && !why.contains("Settings, Chat"), "the shell sandbox setting lives under Runs: {why}");
         } else {
             assert_eq!(v["sandbox"], "unavailable");
             assert!(v.get("sandbox_blocked").is_none());

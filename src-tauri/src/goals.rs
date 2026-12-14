@@ -818,6 +818,15 @@ async fn goal_dir(app: &AppHandle, goal: &Goal) -> AppResult<PathBuf> {
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
+/// Why a code goal's folder can't be used before git is asked, or None. A mistyped path says so, not "give a folder".
+fn folder_problem(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some("give `folder`: a git folder on this computer (for a goal that isn't code, pick “Research, writing or planning”, or `kind: \"general\"` over the API)".into());
+    }
+    (!Path::new(raw).is_dir()).then(|| format!("{raw} isn't a folder on this computer: check the path"))
+}
+
 pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
     let db = &app.state::<AppState>().db.clone();
     let bad = |m: &str| AppError::Invalid(m.to_string());
@@ -836,15 +845,12 @@ pub async fn create(app: &AppHandle, input: GoalInput) -> AppResult<Goal> {
         (PathBuf::new(), String::new())
     } else {
         let folder = PathBuf::from(input.folder.trim());
-        if input.folder.trim().is_empty() {
-            return Err(bad("give `folder`: a git folder on this computer (or `kind: \"general\"` for a goal that isn't code)"));
-        }
-        if !folder.is_dir() {
-            return Err(bad(&format!("{} isn't a folder on this computer: check the path", folder.display())));
+        if let Some(problem) = folder_problem(&input.folder) {
+            return Err(bad(&problem));
         }
         let top = git(&folder, &["rev-parse", "--show-toplevel"])
             .await
-            .map_err(|_| bad("that folder isn't in a git repository; a code goal needs one (or `kind: \"general\"` for a goal that isn't code)"))?;
+            .map_err(|_| bad("that folder isn't in a git repository; a code goal needs one (for a goal that isn't code, pick “Research, writing or planning”, or `kind: \"general\"` over the API)"))?;
         let folder = PathBuf::from(top.trim());
         let base = match input.base_branch.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
             Some(b) => b.to_string(),
@@ -1682,6 +1688,13 @@ pub fn start(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_goal_folder_that_is_wrong_says_how() {
+        assert!(folder_problem("  ").unwrap().starts_with("give `folder`"));
+        assert!(folder_problem("/no/such/goal/folder").unwrap().contains("isn't a folder"));
+        assert_eq!(folder_problem(&std::env::temp_dir().to_string_lossy()), None);
+    }
+
     use super::*;
 
     fn sh(dir: &Path, script: &str) {
