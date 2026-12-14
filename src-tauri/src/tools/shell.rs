@@ -173,7 +173,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
         project_dir.map(str::trim).filter(|d| !d.is_empty()),
         args.get("workdir").and_then(|v| v.as_str()).map(str::trim).filter(|w| !w.is_empty()),
     ) {
-        (Some(dir), Some(sub)) => Some(std::path::Path::new(dir).join(sub.trim_start_matches(['/', '\\']))),
+        (Some(dir), Some(sub)) => Some(workdir_in(dir, sub)),
         (Some(dir), None) => Some(std::path::PathBuf::from(dir)),
         (None, _) => None,
     };
@@ -304,6 +304,18 @@ impl Drop for Group {
 
 /// The call's `timeout`, else the zone's, else the default. A call may go up to
 /// `cap` (0: no limit), or to the zone's own limit when that is higher.
+/// `workdir` under the project: a relative one joins it; an absolute one that
+/// already lies inside it (models pass the project path itself) is kept, any
+/// other absolute one is read as relative, so it can't leave the project.
+fn workdir_in(dir: &str, sub: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(dir);
+    let s = std::path::Path::new(sub);
+    if s.is_absolute() && s.starts_with(d) && !s.components().any(|c| c == std::path::Component::ParentDir) {
+        return s.to_path_buf();
+    }
+    d.join(sub.trim_start_matches(['/', '\\']))
+}
+
 fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
     let base = zone.unwrap_or(DEFAULT_TIMEOUT_SECS);
     let cap = if cap == 0 { u64::MAX } else { cap.max(base) };
@@ -413,6 +425,17 @@ fn build_candidates(command: &str, shell: &str) -> Vec<Candidate> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workdir_keeps_an_absolute_path_inside_the_project() {
+        use super::workdir_in;
+        use std::path::PathBuf;
+        assert_eq!(workdir_in("/p/work", "/p/work"), PathBuf::from("/p/work"));
+        assert_eq!(workdir_in("/p/work", "/p/work/sub"), PathBuf::from("/p/work/sub"));
+        assert_eq!(workdir_in("/p/work", "sub"), PathBuf::from("/p/work/sub"));
+        assert_eq!(workdir_in("/p/work", "/etc"), PathBuf::from("/p/work/etc"));
+        assert_eq!(workdir_in("/p/work", "/p/work/../x"), PathBuf::from("/p/work/p/work/../x"));
+    }
+
     use super::*;
 
     #[test]
