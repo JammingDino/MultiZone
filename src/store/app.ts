@@ -2196,6 +2196,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
         // The backend held a send back because a turn was still running (see
         // `run_send_entry`). Show it as the queued chip it has become.
+        case "pending_held": {
+          const ids = event.items.map((i) => i.id);
+          pendingByChat[chatId] = [
+            ...(pendingByChat[chatId] ?? []).filter((p) => !ids.includes(p.id)),
+            ...event.items.map((i) => ({ id: i.id, text: i.text, mode: "next" as const, held: true })),
+          ];
+          break;
+        }
+
         case "pending_queued":
           pendingByChat[chatId] = [
             ...(pendingByChat[chatId] ?? []),

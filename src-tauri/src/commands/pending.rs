@@ -50,6 +50,9 @@ pub struct Pending {
     /// instructions, so the word still loads it when the message was queued.
     pub hidden: Vec<String>,
     pub mode: Mode,
+    /// Left behind by a turn that failed or was stopped: shown as a chip with
+    /// Send now / Discard, and never delivered by a later turn on its own.
+    pub held: bool,
 }
 
 static QUEUES: OnceLock<Mutex<HashMap<String, Vec<Pending>>>> = OnceLock::new();
@@ -64,7 +67,7 @@ pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>
     let mut map = queues().lock().unwrap();
     map.entry(chat_id.to_string())
         .or_default()
-        .push(Pending { id: id.clone(), text, hidden, mode });
+        .push(Pending { id: id.clone(), text, hidden, mode, held: false });
     id
 }
 
@@ -79,7 +82,7 @@ pub fn take_steers(chat_id: &str) -> Vec<Pending> {
     };
     let mut taken = Vec::new();
     list.retain(|p| {
-        if p.mode == Mode::Steer {
+        if p.mode == Mode::Steer && !p.held {
             taken.push(p.clone());
             false
         } else {
@@ -95,7 +98,20 @@ pub fn take_steers(chat_id: &str) -> Vec<Pending> {
 /// Take everything left for a chat — the `next` messages plus any steer the
 /// turn ended before reaching.
 pub fn take_all(chat_id: &str) -> Vec<Pending> {
-    queues().lock().unwrap().remove(chat_id).unwrap_or_default()
+    let mut map = queues().lock().unwrap();
+    let Some(list) = map.get_mut(chat_id) else { return Vec::new() };
+    let (held, taken) = std::mem::take(list).into_iter().partition(|p| p.held);
+    *list = held;
+    if list.is_empty() {
+        map.remove(chat_id);
+    }
+    taken
+}
+
+/// Keep what a failed or stopped turn left behind, for the user to send or discard.
+pub fn hold(chat_id: &str, queued: Vec<Pending>) {
+    let mut map = queues().lock().unwrap();
+    map.entry(chat_id.to_string()).or_default().extend(queued.into_iter().map(|p| Pending { held: true, ..p }));
 }
 
 /// Drop one queued message before it is delivered (the ✕ on its chip).
@@ -177,6 +193,17 @@ mod tests {
     }
 
     #[test]
+    fn held_messages_wait_for_the_user_and_are_not_delivered_by_a_later_turn() {
+        let chat = format!("chat-{}", new_id());
+        push(&chat, Some("a".into()), "left over".into(), vec![], Mode::Next);
+        hold(&chat, take_all(&chat));
+        push(&chat, Some("b".into()), "new".into(), vec![], Mode::Next);
+        assert_eq!(take_all(&chat).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert!(take_all(&chat).is_empty(), "the held one is still there, untouched");
+        assert!(remove(&chat, "a"), "Discard removes it");
+    }
+
+    #[test]
     fn removing_the_last_entry_clears_the_chat_key() {
         let chat = format!("chat-{}", new_id());
         push(&chat, Some("x".into()), "hi".into(), vec![], Mode::Next);
@@ -188,8 +215,8 @@ mod tests {
     #[test]
     fn queued_messages_keep_their_hidden_skill_parts() {
         let q = vec![
-            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next },
-            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next },
+            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false },
+            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false },
         ];
         let parts = as_parts(&q);
         assert!(matches!(&parts[0], InputPart::Text { text } if text == "one /review\n\ntwo"));
