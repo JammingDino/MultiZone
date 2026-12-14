@@ -2454,7 +2454,9 @@ fn not_offered(name: &str, step: &[Tool], turn: &[Tool]) -> Option<String> {
     let error = if turn.iter().any(|t| t.function.name == name) {
         format!("`{name}` is not offered on this step (the last of the turn), so it was not run. Answer with what you have.")
     } else {
-        format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given.")
+        let near = crate::llm::repair::nearest_names(name, turn, 3);
+        let near = if near.is_empty() { String::new() } else { format!(" Nearest: {}.", near.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")) };
+        format!("`{name}` is not one of the tools this zone offers here, so it was not run. Use only the tools you were given.{near}")
     };
     Some(serde_json::json!({ "error": error, "error_kind": "not_offered" }).to_string())
 }
@@ -2553,6 +2555,16 @@ async fn save_injected_call(
     api_messages.push(ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call.clone()]), tool_call_id: None, name: None });
     api_messages.push(ChatMessage { role: "tool".into(), content: Some(api_content), tool_call_id: Some(call.id), tool_calls: None, name: None });
     Ok(())
+}
+
+/// The user's last message asks to be shown or told about a call, so a call
+/// written out in the reply is the answer, not a miss.
+fn asked_for_example(api_messages: &[ChatMessage]) -> bool {
+    let text = api_messages.iter().rev().find(|m| m.role == "user").and_then(|m| match &m.content {
+        Some(MessageContent::Text(t)) => Some(t.to_lowercase()),
+        _ => None,
+    });
+    text.is_some_and(|t| ["show me", "example", "sample", "demonstrate", "syntax", "snippet", "what would", "how would", "how do you call"].iter().any(|k| t.contains(k)))
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
@@ -3111,6 +3123,9 @@ async fn run_participant_turn_inner(
     // itself is cut off mid-stream. On by default.
     let reply_guard = app_flag(&ctx.db, "replyGuard", true).await;
     let mut nudged_failures: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Tools whose schema and example this turn already sent after a bad call.
+    let mut schema_shown: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rescued_calls = 0usize;
     // Whether this turn has already spent its one fallback zone (0.14.1).
     let mut used_fallback = routed_to_fallback;
     // Overflow recovery (0.18): a provider refusing the request as too long is
@@ -3511,6 +3526,41 @@ async fn run_participant_turn_inner(
         if agg.runaway.is_some() {
             agg.tool_calls.clear();
         }
+        // Calls the model wrote as text (a fence, `<tool_call>`, `[TOOL_CALLS]`,
+        // `<function=…>`) run as real ones, through the same approval and zone
+        // checks below. Not when the user asked to be shown an example.
+        if repair_calls
+            && agg.tool_calls.is_empty()
+            && !agg.cancelled
+            && agg.error.is_none()
+            && rescued_calls < 5
+            && matches!(agg.runaway, None | Some(crate::llm::runaway::Runaway::PseudoCalls { .. }))
+            && !asked_for_example(&api_messages)
+        {
+            let offered = req.tools.as_deref().unwrap_or_default();
+            let found = crate::llm::repair::rescue_text_calls(&strip_thinking_blocks(&agg.content), offered);
+            if !found.is_empty() {
+                rescued_calls += found.len();
+                agg.runaway = None;
+                for (name, arguments) in found.into_iter().take(3) {
+                    crate::events::record(
+                        &ctx.db,
+                        chat_id,
+                        Some(&turn_id),
+                        persp,
+                        "tool_rescue",
+                        format!("Ran a call to `{name}` the model wrote as text"),
+                        Some(serde_json::json!({ "tool": name, "arguments": crate::llm::repair::clip(&arguments, 2000) })),
+                    )
+                    .await;
+                    agg.tool_calls.push(crate::llm::types::ToolCall {
+                        id: format!("call_{}", new_id()),
+                        call_type: "function".into(),
+                        function: crate::llm::types::FunctionCall { name, arguments },
+                    });
+                }
+            }
+        }
         for tc in &mut agg.tool_calls {
             let canon = tools::canonical_name(&tc.function.name);
             if canon != tc.function.name {
@@ -3526,9 +3576,9 @@ async fn run_participant_turn_inner(
         let mut repaired_calls: HashMap<String, Vec<String>> = HashMap::new();
         let mut invalid_calls: HashMap<String, String> = HashMap::new();
         if repair_calls {
-            use crate::llm::repair::{clip, repair, Outcome};
+            use crate::llm::repair::{clip, repair_with, Outcome};
             for tc in &mut agg.tool_calls {
-                match repair(&tc.function.name, &tc.function.arguments, &tools) {
+                match repair_with(&tc.function.name, &tc.function.arguments, &tools, &mut schema_shown) {
                     Outcome::Unchanged => {}
                     Outcome::Repaired { name, arguments, fixes } => {
                         crate::events::record(
