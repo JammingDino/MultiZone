@@ -178,6 +178,126 @@ pub fn stall_nudge(stall: Stall) -> &'static str {
     }
 }
 
+/// Phrases that ask leave to do the work (not a decision between options).
+const PERMISSION_PHRASES: &[&str] = &[
+    "shall i",
+    "should i go ahead",
+    "should i proceed",
+    "should i make",
+    "should i apply",
+    "should i edit",
+    "should i update",
+    "should i continue",
+    "would you like me to",
+    "do you want me to",
+    "want me to",
+    "can i go ahead",
+    "may i go ahead",
+    "may i proceed",
+    "ok to proceed",
+    "okay to proceed",
+    "is it ok if i",
+    "is it okay if i",
+    "go ahead and",
+    "shall we proceed",
+    "ready for me to",
+];
+
+/// First-person plans in the future or conditional tense, with an action verb.
+const PLAN_PHRASES: &[&str] = &[
+    "i would ",
+    "i'd ",
+    "i will ",
+    "i'll ",
+    "here's what i would do",
+    "here is what i would do",
+    "here's my plan",
+    "here is my plan",
+    "my plan is",
+    "the plan is",
+    "i plan to ",
+];
+const PLAN_VERBS: &[&str] = &[
+    "edit", "change", "update", "add", "modify", "create", "replace", "rewrite", "fix", "run", "delete",
+    "remove", "write", "patch", "rename", "insert", "implement", "refactor", "install", "apply", "make",
+];
+/// Past tense or a finished answer: this is a report, not a request to start.
+const DONE_MARKERS: &[&str] = &["i've ", "i have ", "done", "completed", "finished", "has been ", "have been "];
+const MAX_ASK_CHARS: usize = 600;
+
+/// True when a reply with no tool call asks leave to do the work, or only
+/// describes what it would do. Conservative: a short reply, no sign of finished
+/// work, a yes/no permission question (never "which / what / where"), or a plan
+/// whose sentence names an action. Whether that is a mistake depends on who is
+/// there to answer, which the caller decides.
+pub fn asked_instead_of_acting(content: &str) -> bool {
+    let t = content.trim();
+    if t.is_empty() || t.len() > MAX_ASK_CHARS || t.contains("```") {
+        return false;
+    }
+    let lower = t.to_lowercase();
+    if DONE_MARKERS.iter().any(|m| lower.contains(m)) {
+        return false;
+    }
+    let last = lower
+        .trim_end_matches(['?', '.', '!', ' '])
+        .rsplit(['.', '!', '?', '\n'])
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if lower.trim_end().ends_with('?') {
+        let wh = ["which ", "what ", "where ", "who ", "when ", "why ", "how "];
+        if wh.iter().any(|w| last.starts_with(w)) || last.contains(" or ") {
+            return false;
+        }
+        return PERMISSION_PHRASES.iter().any(|m| last.contains(m));
+    }
+    // A plan: some sentence promises or conditionally describes an action.
+    lower.split(['.', '!', '\n']).any(|sentence| {
+        PLAN_PHRASES.iter().any(|p| {
+            sentence.find(p).is_some_and(|at| {
+                let after = &sentence[at + p.len()..];
+                PLAN_VERBS.iter().any(|v| after.starts_with(v) || after.contains(&format!(" {v} ")))
+                    || p.contains("plan")
+            })
+        })
+    })
+}
+
+/// True when the user's message is an instruction to do something, not a
+/// question: it opens with an imperative verb (after "please"), and is not a
+/// question. Conservative on purpose.
+pub fn is_instruction(user_text: &str) -> bool {
+    let lower = user_text.trim().to_lowercase();
+    if lower.is_empty() || lower.ends_with('?') || lower.len() > 2000 {
+        return false;
+    }
+    let lower = lower.trim_start_matches("please ").trim_start_matches("now ");
+    let first = lower.split_whitespace().next().unwrap_or("");
+    matches!(
+        first,
+        "edit" | "fix" | "change" | "add" | "update" | "rename" | "create" | "write" | "delete" | "remove"
+            | "run" | "implement" | "refactor" | "replace" | "make" | "apply" | "install" | "move" | "set"
+    )
+}
+
+/// Whether the "asked instead of acted" nudge applies. `mode` is the zone's
+/// `nudge_ask`: "unattended" (the default), "always" (also when the user's
+/// message was an instruction) or "off".
+pub fn nudge_ask_applies(mode: Option<&str>, unattended: bool, user_text: &str) -> bool {
+    match mode.unwrap_or("unattended") {
+        "off" => false,
+        "always" => unattended || is_instruction(user_text),
+        _ => unattended,
+    }
+}
+
+/// What the model is told when it asked instead of acting.
+pub const ASKED_NUDGE: &str = "Go ahead — do it now with your tools. Nobody is here to answer a \
+    yes/no question. Ask with the question tool only if you truly need a decision between options; \
+    otherwise carry out the work, then report what you did.";
+
 /// The standing instruction block that teaches a model how this loop works.
 /// Injected into the system prompt for any zone that has tools, because a model
 /// that doesn't know it will be called again after a tool result has every
@@ -408,6 +528,51 @@ mod tests {
     fn long_answers_are_never_announcements() {
         let long = format!("{} Let me continue.", "x".repeat(MAX_ANNOUNCEMENT_CHARS));
         assert_eq!(classify_stall(&long, true), Stall::None);
+    }
+
+    #[test]
+    fn asking_leave_is_detected() {
+        for t in [
+            "Shall I go ahead and edit the file?",
+            "I found the bug in parse_args. Would you like me to fix it?",
+            "Do you want me to update the config now?",
+            "I can make that change. Want me to proceed?",
+            "I would edit src/main.rs to add the flag, then run the tests.",
+            "Here's what I would do: change the timeout to 30 and update the docs.",
+            "I'll update the README and add the missing section.",
+        ] {
+            assert!(asked_instead_of_acting(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn real_answers_and_decisions_are_left_alone() {
+        for t in [
+            "Which database should I use, Postgres or SQLite?",
+            "What should the file be called?",
+            "I've updated the config and the tests pass. Shall I also bump the version?",
+            "Done. Let me know if you want more.",
+            "The timeout is 30 seconds.",
+            "It will take about four minutes to run.",
+            "Would you like to use tabs or spaces?",
+            "",
+        ] {
+            assert!(!asked_instead_of_acting(t), "{t}");
+        }
+        assert!(!asked_instead_of_acting(&format!("{} Shall I go ahead?", "x".repeat(700))));
+    }
+
+    #[test]
+    fn instruction_and_mode() {
+        assert!(is_instruction("Fix the typo in README.md"));
+        assert!(is_instruction("please rename foo to bar"));
+        assert!(!is_instruction("Why is the build slow?"));
+        assert!(!is_instruction("Can you fix the typo?"));
+        assert!(!nudge_ask_applies(None, false, "fix it"));
+        assert!(nudge_ask_applies(None, true, "hi"));
+        assert!(nudge_ask_applies(Some("always"), false, "fix it"));
+        assert!(!nudge_ask_applies(Some("always"), false, "what is this?"));
+        assert!(!nudge_ask_applies(Some("off"), true, "fix it"));
     }
 
     #[test]
