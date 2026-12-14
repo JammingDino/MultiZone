@@ -495,6 +495,24 @@ pub async fn end_turn(db: &SqlitePool, turn_id: &str) -> Option<ResearchRun> {
     get(db, &id?).await.ok()
 }
 
+/// The turn could not start (or died before it began): the chat's open run ends
+/// with the error as its `stop_reason` (`failed: <error>`), so neither the window
+/// nor the API shows it researching for good.
+pub async fn fail(db: &SqlitePool, chat_id: &str, error: &str) -> Option<ResearchRun> {
+    let id: Option<String> = sqlx::query_scalar(
+        "UPDATE research_runs SET status = 'stopped', stop_reason = ?2, updated_at = ?3
+         WHERE chat_id = ?1 AND status IN ('queued', 'running') AND stop_reason IS NULL RETURNING id",
+    )
+    .bind(chat_id)
+    .bind(format!("failed: {error}"))
+    .bind(now_ts())
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    get(db, &id?).await.ok()
+}
+
 /// The user (or an agent) stops a run. A queued one never starts; a running
 /// one has its budget closed, so the turn's next step writes the answer.
 /// `turn_live`: whether the run's chat has a turn going; without one a running
@@ -1404,6 +1422,19 @@ mod tests {
         begin(&db, "c2", "t2").await.unwrap();
         let (_, r) = handle(&db, "c2", "research_note", &json!({ "budget": { "searches": 1, "pages": 1 } })).await.unwrap();
         assert_eq!((r.max_searches, r.max_fetches), (DEFAULT_SEARCHES, DEFAULT_FETCHES));
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_cannot_start_fails_the_run_and_stop_ends_one_that_never_began() {
+        let db = pool().await;
+        start(&db, "c1", "q", None, None, None, false).await.unwrap();
+        let failed = fail(&db, "c1", "no model").await.unwrap();
+        assert_eq!((failed.status.as_str(), failed.stop_reason.as_deref()), ("stopped", Some("failed: no model")));
+        assert!(fail(&db, "c1", "again").await.is_none(), "nothing left open");
+        // Stop on a run whose turn never began (queued) ends it, live or not.
+        let run = start(&db, "c1", "q2", None, None, None, true).await.unwrap();
+        let stopped = stop(&db, &run.id, true).await.unwrap();
+        assert_eq!((stopped.status.as_str(), stopped.stop_reason.as_deref()), ("stopped", Some("cancelled")));
     }
 
     #[tokio::test]

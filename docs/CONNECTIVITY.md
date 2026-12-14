@@ -30,6 +30,8 @@ Ten routes, in [api/mod.rs](../src-tauri/src/api/mod.rs):
 | `POST` | `/api/chats` · `/api/chats/:id/messages` (SSE) · `/api/chats/:id/zone` · `/api/chats/:id/regenerate` · `/api/chats/:id/cancel` |
 | `GET`/`POST`/`DELETE` | `/api/chats/:id/perspectives` |
 
+`GET /api/zones` is empty on a fresh profile until the page has loaded once: the page seeds the starter zones (and the Downloads default folder), and only once a provider exists. Create what you need with `POST /api/zones`, or load the UI first.
+
 That is the 0.5.x app. It is not the 0.10.x app.
 
 ### What the API cannot see

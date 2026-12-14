@@ -1444,7 +1444,11 @@ async fn start_research(
         let sink = StreamSink::tauri(st.app.clone());
         let parts = vec![InputPart::Text { text: question }];
         tokio::spawn(crate::chat_lock::carry(async move {
-            let _ = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await;
+            if let Err(e) = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await {
+                if let Some(run) = crate::research::fail(&ctx.db, &chat_id, &e.to_string()).await {
+                    crate::commands::research::announce(sink.app(), &run);
+                }
+            }
         }));
     }
     Ok((StatusCode::CREATED, Json(run)).into_response())
@@ -1469,7 +1473,11 @@ async fn start_compete(
         let sink = StreamSink::tauri(st.app.clone());
         let parts = vec![InputPart::Text { text: task }];
         tokio::spawn(crate::chat_lock::carry(async move {
-            let _ = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await;
+            if let Err(e) = run_send_entry(&ctx, &sink, &chat_id, parts, TurnOverride::default()).await {
+                if let Some(run) = crate::compete::run::fail(&ctx.db, &chat_id, &e.to_string()).await {
+                    crate::compete::run::announce(sink.app(), &run);
+                }
+            }
         }));
     }
     Ok((StatusCode::CREATED, Json(crate::compete::run::view(&run))).into_response())

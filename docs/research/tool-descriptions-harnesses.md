@@ -69,3 +69,6 @@ Bugs and friction to look at (all from this run):
 5. Probably unrelated to the hang but worth a check: the chat the first run used still showed one `running` research run after `POST /research/:id/stop`; the stop returned the run but its status did not change within a minute, because no turn was there to notice the closed budget.
 
 Cleanup: `mzh stop wres` (app and mock), the headless Chromium and the poll scripts were all stopped. Scratch files are in /private/tmp/wres (setup.mjs, run.mjs, rt.mjs, rt2.mjs). Week usage went from 36% to 37%.
+
+## MultiZone's own run (retry, 14 Dec)
+

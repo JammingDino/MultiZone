@@ -20,6 +20,7 @@ const VALVES: Record<string, string> = {
 export const budgetLine = (r: Run) => {
   const counts = `searches ${r.searches}/${r.maxSearches} · pages ${r.fetches}/${r.maxFetches}`;
   if (live(r)) return counts;
+  if (r.stopReason?.startsWith("failed:")) return `could not start: ${r.stopReason.slice(7).trim()}`;
   if (r.stopReason === "stuck") return `answered without using the rest of its budget (${counts})`;
   const why = r.stopReason && VALVES[r.stopReason];
   return why ? `stopped at ${counts}: ${why}` : `used ${many(r.searches, "search", "searches")} · ${many(r.fetches, "page", "pages")}`;
