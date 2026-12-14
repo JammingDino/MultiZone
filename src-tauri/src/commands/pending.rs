@@ -123,6 +123,18 @@ pub async fn forget(db: &SqlitePool, ids: &[String]) {
     }
 }
 
+/// A path that takes messages out without a db in hand (a background sub-agent's `settle`) leaves
+/// their rows behind: drop every row of the chat that the registry no longer holds.
+pub async fn sync_chat(db: &SqlitePool, chat_id: &str) {
+    let live: Vec<String> = list(chat_id).into_iter().map(|p| p.id).collect();
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM pending_messages WHERE chat_id = ?1")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    forget(db, &rows.into_iter().filter(|id| !live.contains(id)).collect::<Vec<_>>()).await;
+}
+
 /// A stop or failure left these behind.
 pub async fn mark_held(db: &SqlitePool, ids: &[String]) {
     for id in ids {
@@ -397,6 +409,24 @@ mod tests {
         forget(&db, &["b".into()]).await;
         assert!(rows(&db, &chat).await.is_empty() && list(&chat).is_empty());
         assert!(take_held(&chat, "a").is_none(), "a second Send now finds nothing");
+    }
+
+    #[tokio::test]
+    async fn a_settled_sub_agent_run_leaves_no_rows_behind() {
+        let db = db().await;
+        let chat = format!("sub-{}", new_id());
+        push(&chat, Some("a".into()), "late".into(), vec![], Mode::Next);
+        persist(&db, &chat, "a").await;
+        take_all(&chat); // what `settle` does, with no db in hand
+        sync_chat(&db, &chat).await;
+        assert!(rows(&db, &chat).await.is_empty(), "so a restart does not bring it back held");
+        // A held one stays.
+        push(&chat, Some("h".into()), "kept".into(), vec![], Mode::Next);
+        persist(&db, &chat, "h").await;
+        let q = take_all(&chat);
+        hold(&chat, q);
+        sync_chat(&db, &chat).await;
+        assert_eq!(rows(&db, &chat).await.len(), 1);
     }
 
     #[tokio::test]
