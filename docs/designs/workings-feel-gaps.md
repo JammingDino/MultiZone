@@ -7,7 +7,7 @@ pass read both codebases for the exact numbers: delays, slop, reach, zoom, defau
 - **Workings:** `~/Development/draw-plan-order-ref` (v0.7.19). Line numbers are in that tree.
 - **MultiZone, before this pass:** `feat/0.21` at efe50290. Line numbers are in that tree.
 - **Checked live:** `pw/w2feel.mjs` in the harness (Vite + Playwright Chromium, pointer events, CDP pen and touch), at 1280
-  (15 of 15) and 390 px with `?phone=1` (16 of 16). Unit tests: `scripts/board-feel.test.mjs`.
+  (17 of 17) and 390 px with `?phone=1` (21 of 21). Unit tests: `scripts/board-feel.test.mjs`.
 
 ## Gaps found and fixed
 
@@ -36,6 +36,9 @@ pass read both codebases for the exact numbers: delays, slop, reach, zoom, defau
 | Note tool tap | A 190 square centred on the tap; a drag sets its size; then select (`js/tools.js:684-700`) | 160 by 120 with its corner on the tap; a drag did nothing; tool stayed (`BoardTab.tsx:2236`) | As Workings, with the box shown while dragging |
 | Note colour | `#ffe58a`, eight colours (`js/app.js:40`, `js/ui.js:84`) | `#fde68a`, six (`BoardTab.tsx:94-96`) | The original's yellow and eight |
 | Text tool tap | First line on the tap (`y - size × 0.68`), then select (`js/tools.js:718, 722`) | Box's top on the tap; tool stayed (`BoardTab.tsx:2236`, `2267`) | As Workings, for the tool and for a double-click on bare board |
+| Pressure for a pen that reports none, and a finger | 0.35; a finger's own pressure, else 0.6 (mouse 0.55) (`js/app.js:2390-2395`) | 0.5 for a finger; a pen reporting none drew at 0 (`BoardTab.tsx:1002`) | The original's widths. On our scale (its mouse 0.55 is our 0.5) they are 0.307 and 0.546; a finger's real pressure is kept |
+| Text tool drag | Sets the width the words wrap to (past 12 units), shown while dragging (`js/tools.js:708-731`) | Always grew with the words (`BoardTab.tsx:2236`) | A dragged text box keeps that width (`w` on a text item: saved, scaled on resize, wrapped in every export) |
+| A finger with one finger set to pan | On the selection it takes it: with select, on a handle or a chosen item; with another tool, inside the selection (`js/app.js:661-662, 670-671`) | Always panned (`BoardTab.tsx:1866`) | As Workings |
 | Laser | A red trail behind it, 900 ms, 12 px thinning to 2, fading (`js/tools.js:789-805`) | A dot, no trail (`BoardTab.tsx:527-536`) | The trail, on the board and when presenting |
 
 ## Checked and already the same
@@ -63,14 +66,11 @@ Each matches Workings because the user asked for parity. A user of MultiZone may
 - **Shift+1 / Fit** fits the selection when there is one, and zooms up to 200% (was everything, up to 100%).
 - **A click with a little wobble** no longer moves an item or adds an undo step.
 
-## Left (bigger, or a choice to make)
+- **Finger ink** is a little heavier (the original's 0.6 against its mouse's 0.55), and a pen that reports no pressure
+  draws at the original's 0.35 instead of at nothing.
 
-- **Pen pressure for a pen that reports none, and a finger:** Workings uses 0.35 and 0.6 (or the real touch pressure)
-  (`js/app.js:2390-2395`); ours uses 0.5 for both. Our widths are tuned so a mouse line matches; changing this changes
-  how all new finger and pen ink looks, so it wants a side-by-side with a real pen first.
-- **Text tool drag sets the box's width** (`js/tools.js:711-716`): ours always grows with the words.
-- **A finger on the selection with "one finger pans"** grabs it (`js/app.js:661-662`); ours pans. Only matters with the
-  per-board Pans setting (our default is draw).
+## Left (small)
+
 - **Laser trail in board units** (Workings keeps it on the board as you zoom); ours is in screen pixels. Not noticeable
   while the laser is in use.
 - **Not checked:** a real pen or touch screen (CDP pen and touch only), the native window, WebKit.
