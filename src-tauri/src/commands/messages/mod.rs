@@ -2515,6 +2515,9 @@ async fn unoffered_refusal(db: &SqlitePool, chat_id: &str, name: &str, step: &[T
     if let Some(held) = crate::compete::run::refusal(db, chat_id, name).await {
         return Some(held);
     }
+    if let Some(waits) = crate::mcp::trust::waiting_refusal(db, name).await {
+        return Some(serde_json::json!({ "error": waits, "error_kind": "not_offered" }).to_string());
+    }
     if crate::study::withholds(name) && crate::study::study_project_for_chat(db, chat_id).await.is_some() {
         return Some(crate::study::refusal(name));
     }

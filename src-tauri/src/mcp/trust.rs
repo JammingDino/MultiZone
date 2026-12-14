@@ -100,6 +100,23 @@ pub async fn describe(db: &SqlitePool, s: &McpServer) -> Trust {
     Trust { state, fingerprint: Some(fingerprint), program, args: parts, env_keys }
 }
 
+/// Why a call to this MCP tool was not offered, when its stdio server waits for approval:
+/// the model should say so, not look as if it invented the name.
+pub async fn waiting_refusal(db: &SqlitePool, tool: &str) -> Option<String> {
+    let (short, _) = super::parse_qualified(tool)?;
+    let rows: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE transport = 'stdio'", super::SERVER_COLS))
+        .fetch_all(db)
+        .await
+        .ok()?;
+    let s = rows.into_iter().find(|s| super::short_id(&s.id) == short)?;
+    (!is_trusted(db, &s).await).then(|| {
+        format!(
+            "`{tool}` belongs to the MCP server \"{}\", which is waiting for the user to approve its command, so it was not run. Tell the user to approve it in Settings \u{2192} MCP, then try again; carry on without it meanwhile.",
+            s.name
+        )
+    })
+}
+
 /// How many stdio servers wait for approval (the startup banner).
 pub async fn pending_count(db: &SqlitePool) -> usize {
     let rows: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE transport = 'stdio'", super::SERVER_COLS))
@@ -156,6 +173,19 @@ mod tests {
         assert!(is_trusted(&db, &s).await);
         sqlx::query("UPDATE mcp_servers SET command = 'other' WHERE id = 's1'").execute(&db).await.unwrap();
         assert!(!is_trusted(&db, &get(&db).await).await, "but an edit after the upgrade asks");
+    }
+
+    #[tokio::test]
+    async fn a_call_to_a_waiting_servers_tool_says_so() {
+        let (db, s) = db_with("npx -y srv", false).await;
+        sqlx::query("UPDATE mcp_servers SET id = 'srv12345-aaaa' WHERE id = 's1'").execute(&db).await.unwrap();
+        let s = McpServer { id: "srv12345-aaaa".into(), ..s };
+        let q = super::super::qualified_name(&s.id, "echo");
+        let why = waiting_refusal(&db, &q).await.expect("pending server explains itself");
+        assert!(why.contains("waiting") && why.contains("Settings"), "{why}");
+        approve(&db, &s).await.unwrap();
+        assert!(waiting_refusal(&db, &q).await.is_none());
+        assert!(waiting_refusal(&db, "bash").await.is_none());
     }
 
     #[tokio::test]
