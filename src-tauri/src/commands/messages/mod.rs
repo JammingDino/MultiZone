@@ -2382,27 +2382,26 @@ fn cut_off_note(finish_reason: Option<&str>, why: String) -> String {
         .to_string()
 }
 
-fn corrective_note(failures: &[&(String, String)], tools: &[Tool]) -> Option<String> {
+fn corrective_note(failures: &[&(String, String)], tools: &[Tool], shown: &mut std::collections::HashSet<String>) -> Option<String> {
     if failures.is_empty() {
         return None;
     }
     let mut lines = vec!["Your last step did not work:".to_string()];
-    let mut hinted: Vec<&str> = Vec::new();
     for (name, err) in failures {
         let text = serde_json::from_str::<Value>(err)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_else(|| err.clone());
         lines.push(format!("- `{name}` failed: {}", crate::llm::repair::clip(text.trim(), 300)));
-        // The schema line, once per tool, unless the error already carries it.
-        if !hinted.contains(&name.as_str()) {
+        // The schema line, once per tool per turn (`shown` is also what the
+        // refusal's own schema and example mark), unless the error carries it.
+        if shown.insert(name.clone()) {
             if let Some(t) = tools.iter().find(|t| &t.function.name == name) {
                 let hint = crate::llm::repair::schema_hint(name, &t.function.parameters);
                 if !text.contains(&hint) {
                     lines.push(format!("  {hint}"));
                 }
             }
-            hinted.push(name);
         }
     }
     lines.push(
@@ -2560,7 +2559,7 @@ async fn save_injected_call(
 /// The user's last message asks to be shown or told about a call, so a call
 /// written out in the reply is the answer, not a miss.
 fn asked_for_example(api_messages: &[ChatMessage]) -> bool {
-    let text = api_messages.iter().rev().find(|m| m.role == "user").and_then(|m| match &m.content {
+    let text = api_messages.iter().rev().find(|m| m.role == "user" && !crate::llm::cli::is_note(m)).and_then(|m| match &m.content {
         Some(MessageContent::Text(t)) => Some(t.to_lowercase()),
         _ => None,
     });
@@ -4678,7 +4677,7 @@ async fn run_participant_turn_inner(
                 .iter()
                 .filter(|(name, err)| nudged_failures.insert(format!("{name}\u{0}{}", crate::llm::repair::clip(err, 200))))
                 .collect();
-            if let Some(note) = corrective_note(&fresh, &tools) {
+            if let Some(note) = corrective_note(&fresh, &tools, &mut schema_shown) {
                 let names: Vec<&str> = fresh.iter().map(|(n, _)| n.as_str()).collect();
                 crate::events::record(
                     &ctx.db,
@@ -5377,11 +5376,26 @@ mod tests {
         )];
         let a = ("read".to_string(), r#"{"error":"no such file: a.txt"}"#.to_string());
         let b = ("read".to_string(), r#"{"error":"no such file: b.txt"}"#.to_string());
-        let note = corrective_note(&[&a, &b], &tools).unwrap();
+        let mut shown = std::collections::HashSet::new();
+        let note = corrective_note(&[&a, &b], &tools, &mut shown).unwrap();
         assert!(note.contains("`read` failed: no such file: a.txt"), "{note}");
         assert!(note.contains("no such file: b.txt"), "{note}");
         assert_eq!(note.matches("`read` expects {path: string}").count(), 1, "{note}");
-        assert!(corrective_note(&[], &tools).is_none());
+        assert!(corrective_note(&[], &tools, &mut shown).is_none());
+        let again = corrective_note(&[&a], &tools, &mut shown).unwrap();
+        assert!(!again.contains("expects"), "schema not repeated within a turn: {again}");
+    }
+
+    #[test]
+    fn show_me_is_read_from_the_users_message_not_the_loops_notes() {
+        let user = |t: &str| ChatMessage { role: "user".into(), content: Some(MessageContent::Text(t.into())), tool_calls: None, tool_call_id: None, name: None };
+        let mut msgs = vec![user("show me an example tool call")];
+        assert!(asked_for_example(&msgs));
+        push_system_note(&mut msgs, "Your last step did not work: unique-note-w1".into());
+        assert!(asked_for_example(&msgs), "a corrective note must not hide the question");
+        let mut plain = vec![user("read a.txt")];
+        push_system_note(&mut plain, "Your last step did not work: unique-note-w1b show me".into());
+        assert!(!asked_for_example(&plain));
     }
 
     // ── Reaching plan mode at all (0.14.6) ───────────────────────────────────
