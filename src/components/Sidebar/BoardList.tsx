@@ -7,6 +7,7 @@ import { plainError } from "@/lib/errors";
 import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { phoneNow } from "@/lib/mobileLayout";
+import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { SIDEBAR_ROW } from "./ChatList";
 
 /** Open a board's tab in the focused pane. */
@@ -28,23 +29,14 @@ export async function newNotebook(projectId?: string): Promise<string> {
   return nb.id;
 }
 
-const TRY_NB_KEY = "mz.tryNotebook";
-
-/** What's New's "New notebook": the one it made before if it is still empty, else a new one (it made one per press). */
+/** What's New's "New notebook": the newest notebook still empty if there is one, else a new one (it made one per press). */
 export async function tryNotebook(): Promise<string> {
-  try {
-    const id = localStorage.getItem(TRY_NB_KEY);
-    if (id) {
-      const nb = await api.getNotebook(id);
-      if (nb.status === "new" && !nb.hasAudio && !nb.segments?.length) {
-        openBoard(nb.boardId);
-        return nb.id;
-      }
-    }
-  } catch { /* deleted, or no storage: make a new one */ }
-  const id = await newNotebook();
-  try { localStorage.setItem(TRY_NB_KEY, id); } catch { /* fine */ }
-  return id;
+  const empty = (await api.listNotebooks().catch(() => [])).filter(isEmptyNotebook).sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (empty) {
+    openBoard(empty.boardId);
+    return empty.id;
+  }
+  return newNotebook();
 }
 
 /** Pick a Workings .dpo (or .board) file and open it as a new board; what could not come across is noted on the board. */

@@ -25,3 +25,18 @@ export const budgetLine = (r: Run) => {
   const why = r.stopReason && VALVES[r.stopReason];
   return why ? `stopped at ${counts}: ${why}` : `used ${many(r.searches, "search", "searches")} · ${many(r.fetches, "page", "pages")}`;
 };
+
+/**
+ * What a run with no search yet is waiting on, from events the chat already has: the provider queue note,
+ * a request with no first token, then a plan not yet made. Null once it has searched or read anything.
+ */
+export function researchWait(
+  r: Pick<ResearchRun, "status" | "searches" | "fetches" | "subQuestions" | "parts">,
+  queuedProvider: string | undefined,
+  awaitingFirstToken: boolean,
+): string | null {
+  if (r.status !== "running" || r.searches > 0 || r.fetches > 0 || r.parts?.length) return null;
+  if (queuedProvider) return `Waiting for ${queuedProvider}…`;
+  if (awaitingFirstToken) return "Waiting for the model…";
+  return r.subQuestions.length === 0 ? "Planning searches…" : null;
+}

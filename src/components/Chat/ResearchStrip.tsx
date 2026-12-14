@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Square, Telescope, X } from "lucide-react";
 import type { ResearchRun } from "@/lib/types";
 import { teamProgress } from "@/lib/teamProgress";
-import { budgetLine } from "@/lib/researchLine";
+import { budgetLine, researchWait } from "@/lib/researchLine";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
@@ -177,6 +177,8 @@ const hidden = new Set<string>();
 export function ResearchStrip({ chatId }: { chatId: string }) {
   const { runs, heard } = useResearchRuns(chatId);
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const queued = useApp((s) => s.queuedByChat[chatId]);
+  const awaiting = useApp((s) => s.streamingByChat[chatId]?.firstTokenAt === null);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   const [open, setOpen] = useState(true);
   const [, rerender] = useState(0);
@@ -204,7 +206,7 @@ export function ResearchStrip({ chatId }: { chatId: string }) {
           {run.question}
         </span>
         <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
-          {statusOf(run, orphan)}
+          {(!orphan && researchWait(run, queued, awaiting)) || statusOf(run, orphan)}
         </span>
         {/* A running team's own counters aren't its progress: the merged bar below is (BN 6). */}
         {!(live(run) && run.parts?.length) && (
